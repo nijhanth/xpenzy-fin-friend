@@ -23,18 +23,23 @@ const formatPercent = (value: number) =>
 interface PlanComparisonProps {
   currentPlan?: Plan | null;
   onGetStarted?: () => void;
-  compactTopSpacing?: boolean;
+  onChooseFree?: () => void;
+  compact?: boolean;
+  signupMode?: boolean;
 }
 
 export const PlanComparison = ({
   currentPlan,
   onGetStarted,
-  compactTopSpacing = false,
+  onChooseFree,
+  compact = false,
+  signupMode = false,
 }: PlanComparisonProps) => {
   const [features, setFeatures] = useState<Feature[]>([]);
   const [assignments, setAssignments] = useState<PlanFeature[]>([]);
   const [premiumMonthlyPrice, setPremiumMonthlyPrice] = useState<number | null>(null);
   const [premiumDiscountPercent, setPremiumDiscountPercent] = useState(0);
+  const [discountDurationDays, setDiscountDurationDays] = useState(90);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
@@ -61,7 +66,7 @@ export const PlanComparison = ({
             .eq('is_included', true),
           supabase
             .from('subscription_plan_prices')
-            .select('monthly_price_inr, discount_percent')
+            .select('monthly_price_inr, discount_percent, discount_duration_days')
             .eq('plan', 'premium')
             .maybeSingle(),
         ]);
@@ -77,9 +82,11 @@ export const PlanComparison = ({
           setPricingError('Monthly pricing is temporarily unavailable.');
           setPremiumMonthlyPrice(null);
           setPremiumDiscountPercent(0);
+          setDiscountDurationDays(90);
         } else {
           setPremiumMonthlyPrice(priceResult.data?.monthly_price_inr ?? null);
           setPremiumDiscountPercent(priceResult.data?.discount_percent ?? 0);
+          setDiscountDurationDays(priceResult.data?.discount_duration_days ?? 90);
         }
       } catch (loadError) {
         if (!active) return;
@@ -107,7 +114,16 @@ export const PlanComparison = ({
   const comparedFeatures = features.filter(
     (feature) => freeKeys.has(feature.feature_key) || premiumKeys.has(feature.feature_key),
   );
-  const hasPremiumDiscount = premiumMonthlyPrice !== null && premiumDiscountPercent > 0;
+  const featureRows = comparedFeatures.map((feature) => ({
+    ...feature,
+    includedInFree: freeKeys.has(feature.feature_key),
+    includedInPremium: freeKeys.has(feature.feature_key) || premiumKeys.has(feature.feature_key),
+  }));
+  const discountDurationLabel = `${discountDurationDays} ${
+    discountDurationDays === 1 ? 'day' : 'days'
+  }`;
+  const hasPremiumDiscount =
+    premiumMonthlyPrice !== null && premiumDiscountPercent > 0 && currentPlan !== 'premium';
   const discountAmount = hasPremiumDiscount
     ? Math.round((premiumMonthlyPrice * premiumDiscountPercent / 100 + Number.EPSILON) * 100) / 100
     : 0;
@@ -124,55 +140,83 @@ export const PlanComparison = ({
     (premiumMonthlyPrice === null
       ? 'Monthly billing in INR. Price will appear when configured.'
       : hasPremiumDiscount
-        ? `${formatPercent(premiumDiscountPercent)}% discount. Monthly billing in INR; annual plans are not offered.`
+        ? `Intro offer for new subscribers. Then ${formatInr(premiumMonthlyPrice)}/month after ${discountDurationLabel}.`
         : 'Monthly billing in INR; annual plans are not offered.');
 
   return (
     <section
       id="plans"
-      className={`space-y-8 ${compactTopSpacing ? 'pb-12 sm:pb-16' : 'py-12 sm:py-16'}`}
-      aria-labelledby="plan-comparison-title"
+      className={
+        signupMode
+          ? 'space-y-6'
+          : compact
+            ? 'space-y-6 pb-12 sm:pb-16'
+            : 'space-y-8 py-12 sm:py-16'
+      }
+      aria-label={compact ? 'Plan comparison' : undefined}
+      aria-labelledby={compact ? undefined : 'plan-comparison-title'}
     >
-      <header className="mx-auto max-w-2xl space-y-3 text-center">
-        <Badge
-          variant="secondary"
-          className="gap-1.5 border border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-        >
-          <Sparkles className="h-3.5 w-3.5" aria-hidden />
-          Plans
-        </Badge>
-        <h2 id="plan-comparison-title" className="text-3xl font-bold tracking-tight sm:text-4xl">
-          Start free. Upgrade when you’re ready.
-        </h2>
-        <p className="text-muted-foreground">
-          Premium includes everything in Free, with additional features as they become available.
-        </p>
-      </header>
+      {!compact && (
+        <header className="mx-auto max-w-2xl space-y-3 text-center">
+          <Badge
+            variant="secondary"
+            className="gap-1.5 border border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden />
+            Plans
+          </Badge>
+          <h2 id="plan-comparison-title" className="text-3xl font-bold tracking-tight sm:text-4xl">
+            Start free. Upgrade when you’re ready.
+          </h2>
+          <p className="text-muted-foreground">
+            Premium includes everything in Free, with additional features as they become available.
+          </p>
+        </header>
+      )}
 
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className={`grid gap-5 ${signupMode ? 'grid-cols-1 sm:grid-cols-2' : 'md:grid-cols-2'}`}>
         <Card
           className={`overflow-hidden border-emerald-600/25 bg-gradient-to-br from-emerald-500/[0.07] to-card shadow-sm ${
             currentPlan === 'free' ? 'ring-2 ring-emerald-600/20' : ''
           }`}
         >
           <div className="h-1 bg-gradient-to-r from-emerald-700 to-emerald-400" />
-          <CardHeader className="flex-row items-start justify-between gap-4">
+          <CardHeader
+            className={`flex-row items-start justify-between gap-4 ${compact ? 'p-3 sm:p-4' : ''}`}
+          >
             <div className="space-y-1">
-              <Badge className="border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
-                Free plan
-              </Badge>
-              <CardTitle className="pt-2 text-xl">Free</CardTitle>
+              {!compact && (
+                <Badge className="border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
+                  Free plan
+                </Badge>
+              )}
+              <CardTitle className={compact ? 'text-lg' : 'pt-2 text-xl'}>Free</CardTitle>
               <p className="text-sm text-muted-foreground">The essentials for managing your money.</p>
             </div>
             {currentPlan === 'free' && (
-              <Badge className="shrink-0 bg-emerald-700 text-white hover:bg-emerald-700">Current plan</Badge>
+              <Badge className="shrink-0 bg-emerald-700 text-white hover:bg-emerald-700">
+                {signupMode ? 'Selected for signup' : 'Current plan'}
+              </Badge>
             )}
           </CardHeader>
-          <CardContent className="space-y-5">
-            <p className="text-3xl font-bold tracking-tight text-emerald-950 dark:text-emerald-100">
+          <CardContent className={compact ? 'space-y-3 p-3 pt-0 sm:p-4 sm:pt-0' : 'space-y-5'}>
+            <p
+              className={`font-bold tracking-tight text-emerald-950 dark:text-emerald-100 ${
+                compact ? 'text-2xl' : 'text-3xl'
+              }`}
+            >
               ₹0 <span className="text-sm font-normal text-muted-foreground">/ month</span>
             </p>
-            {onGetStarted && (
+            {signupMode ? (
+              <Button
+                type="button"
+                className="w-full"
+                onClick={onChooseFree}
+                disabled={!onChooseFree}
+              >
+                Continue with Free
+              </Button>
+            ) : onGetStarted ? (
               <Button
                 type="button"
                 variant="outline"
@@ -181,9 +225,9 @@ export const PlanComparison = ({
               >
                 Get started free
               </Button>
-            )}
+            ) : null}
           </CardContent>
-        </Card>
+      </Card>
 
         <Card
           className={`relative overflow-hidden border-amber-400/40 bg-[linear-gradient(135deg,#18352e_0%,#214b40_54%,#2da66a_100%)] text-white shadow-[0_20px_60px_-30px_rgba(24,53,46,0.65)] ${
@@ -192,19 +236,31 @@ export const PlanComparison = ({
         >
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-300 via-amber-500 to-yellow-200" />
           <div className="absolute right-0 top-1 rounded-bl-lg bg-amber-300 px-3 py-1 text-xs font-semibold text-[#18352e]">
-            {hasPremiumDiscount ? `${formatPercent(premiumDiscountPercent)}% OFF` : 'More insights'}
+            {hasPremiumDiscount
+              ? `${formatPercent(premiumDiscountPercent)}% OFF · first ${discountDurationLabel}`
+              : 'More insights'}
           </div>
-          <CardHeader className="flex-row items-start justify-between gap-4 pr-28 pt-8">
+          <CardHeader
+            className={`flex-row items-start justify-between gap-4 pr-36 ${
+              compact ? 'px-3 pb-2 pt-6 sm:px-4 sm:pb-3 sm:pt-7' : 'pt-8'
+            }`}
+          >
             <div className="space-y-1">
-              <Badge className="border border-amber-200/30 bg-amber-300/15 text-amber-100">Premium plan</Badge>
-              <CardTitle className="pt-2 text-xl text-white">Premium</CardTitle>
+              {!compact && (
+                <Badge className="border border-amber-200/30 bg-amber-300/15 text-amber-100">
+                  Premium plan
+                </Badge>
+              )}
+              <CardTitle className={compact ? 'pt-1 text-lg text-white' : 'pt-2 text-xl text-white'}>
+                Premium
+              </CardTitle>
               <p className="text-sm text-white/75">More ways to understand and plan ahead.</p>
             </div>
             {currentPlan === 'premium' && (
               <Badge className="shrink-0 bg-amber-300 text-[#18352e] hover:bg-amber-300">Current plan</Badge>
             )}
           </CardHeader>
-          <CardContent className="space-y-5">
+          <CardContent className={compact ? 'space-y-3 p-3 pt-0 sm:p-4 sm:pt-0' : 'space-y-5'}>
             {hasPremiumDiscount && (
               <p
                 className="text-sm font-medium text-white/65 line-through decoration-amber-200/80"
@@ -213,7 +269,7 @@ export const PlanComparison = ({
                 {formatInr(premiumMonthlyPrice)}
               </p>
             )}
-            <p className="text-3xl font-bold tracking-tight text-white">
+            <p className={`font-bold tracking-tight text-white ${compact ? 'text-2xl' : 'text-3xl'}`}>
               {premiumPriceLabel}
               {premiumMonthlyPrice !== null && !pricingError && (
                 <span className="ml-2 text-sm font-normal text-white/75">/ month</span>
@@ -257,20 +313,53 @@ export const PlanComparison = ({
               Plan features are being set up. Please check back soon.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[36rem] text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/30 text-left text-muted-foreground">
-                    <th scope="col" className="py-3 pr-4 font-medium">Feature</th>
-                    <th scope="col" className="w-28 bg-emerald-500/[0.06] px-3 py-3 text-center font-semibold text-emerald-800 dark:text-emerald-300">Free</th>
-                    <th scope="col" className="w-36 bg-amber-500/[0.08] px-3 py-3 text-center font-semibold text-amber-800 dark:text-amber-300">Premium</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {comparedFeatures.map((feature) => {
-                    const includedInFree = freeKeys.has(feature.feature_key);
-                    const includedInPremium = includedInFree || premiumKeys.has(feature.feature_key);
-                    return (
+            <>
+              <div className="space-y-3 md:hidden">
+                {featureRows.map((feature) => (
+                  <div key={feature.feature_key} className="rounded-lg border p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium">{feature.name}</p>
+                      {feature.availability === 'coming_soon' && (
+                        <Badge variant="outline" className="shrink-0 text-xs">
+                          Coming soon
+                        </Badge>
+                      )}
+                    </div>
+                    {feature.description && (
+                      <p className="mt-1 text-sm text-muted-foreground">{feature.description}</p>
+                    )}
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                      <span className="flex items-center gap-1.5">
+                        {feature.includedInFree ? (
+                          <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />
+                        ) : (
+                          <Minus className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden />
+                        )}
+                        Free: {feature.includedInFree ? 'Included' : 'Not included'}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        {feature.includedInPremium ? (
+                          <Check className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                        ) : (
+                          <Minus className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden />
+                        )}
+                        Premium: {feature.includedInPremium ? 'Included' : 'Not included'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[36rem] text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/30 text-left text-muted-foreground">
+                      <th scope="col" className="py-3 pr-4 font-medium">Feature</th>
+                      <th scope="col" className="w-28 bg-emerald-500/[0.06] px-3 py-3 text-center font-semibold text-emerald-800 dark:text-emerald-300">Free</th>
+                      <th scope="col" className="w-36 bg-amber-500/[0.08] px-3 py-3 text-center font-semibold text-amber-800 dark:text-amber-300">Premium</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {featureRows.map((feature) => (
                       <tr key={feature.feature_key} className="border-b transition-colors hover:bg-muted/30 last:border-0">
                         <th scope="row" className="py-4 pr-4 text-left font-medium">
                           <span>{feature.name}</span>
@@ -286,31 +375,38 @@ export const PlanComparison = ({
                           )}
                         </th>
                         <td className="bg-emerald-500/[0.035] px-3 py-4 text-center">
-                          {includedInFree ? (
+                          {feature.includedInFree ? (
                             <Check className="mx-auto h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-label="Included in Free" />
                           ) : (
                             <Minus className="mx-auto h-4 w-4 text-muted-foreground/60" aria-label="Not included in Free" />
                           )}
                         </td>
                         <td className="bg-amber-500/[0.045] px-3 py-4 text-center">
-                          {includedInPremium ? (
+                          {feature.includedInPremium ? (
                             <Check className="mx-auto h-4 w-4 text-amber-700 dark:text-amber-400" aria-label="Included in Premium" />
                           ) : (
                             <Minus className="mx-auto h-4 w-4 text-muted-foreground/60" aria-label="Not included in Premium" />
                           )}
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
           <p className="mt-4 border-t pt-4 text-center text-xs text-muted-foreground">
             Premium features marked “Coming soon” are planned and are not available yet.
           </p>
         </CardContent>
-      </Card>
+        </Card>
+      {signupMode && (
+        <div className="flex justify-end">
+          <Button type="button" onClick={onChooseFree} disabled={!onChooseFree}>
+            Continue with Free
+          </Button>
+        </div>
+      )}
     </section>
   );
 };

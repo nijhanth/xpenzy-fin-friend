@@ -890,18 +890,21 @@ export type Database = {
       subscription_plan_prices: {
         Row: {
           discount_percent: number
+          discount_duration_days: number
           monthly_price_inr: number | null
           plan: "free" | "premium"
           updated_at: string
         }
         Insert: {
           discount_percent?: number
+          discount_duration_days?: number
           monthly_price_inr?: number | null
           plan: "free" | "premium"
           updated_at?: string
         }
         Update: {
           discount_percent?: number
+          discount_duration_days?: number
           monthly_price_inr?: number | null
           plan?: "free" | "premium"
           updated_at?: string
