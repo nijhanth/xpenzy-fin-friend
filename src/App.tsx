@@ -8,6 +8,7 @@ import { useState } from "react";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
 import NotFound from "./pages/NotFound";
+import Admin from "./pages/Admin";
 import { Auth } from "./pages/Auth";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { PrivacyProvider } from "@/contexts/PrivacyContext";
@@ -68,6 +69,7 @@ const AppRoutes = () => {
         </AppLockWrapper>
       } />
       <Route path="/auth" element={<Auth onAuthSuccess={() => window.location.href = "/app"} />} />
+      <Route path="/admin" element={user ? <Admin /> : <Navigate to="/auth?mode=signin" replace />} />
       {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
       <Route path="*" element={<NotFound />} />
     </Routes>
