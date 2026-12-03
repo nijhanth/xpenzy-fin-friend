@@ -17,6 +17,9 @@ const formatInr = (value: number) =>
     maximumFractionDigits: 2,
   }).format(value);
 
+const formatPercent = (value: number) =>
+  new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(value);
+
 interface PlanComparisonProps {
   currentPlan?: Plan | null;
   onGetStarted?: () => void;
@@ -26,6 +29,7 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
   const [features, setFeatures] = useState<Feature[]>([]);
   const [assignments, setAssignments] = useState<PlanFeature[]>([]);
   const [premiumMonthlyPrice, setPremiumMonthlyPrice] = useState<number | null>(null);
+  const [premiumDiscountPercent, setPremiumDiscountPercent] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
@@ -52,7 +56,7 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
             .eq('is_included', true),
           supabase
             .from('subscription_plan_prices')
-            .select('monthly_price_inr')
+            .select('monthly_price_inr, discount_percent')
             .eq('plan', 'premium')
             .maybeSingle(),
         ]);
@@ -67,8 +71,10 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
           console.error('Could not load Premium price:', priceResult.error);
           setPricingError('Monthly pricing is temporarily unavailable.');
           setPremiumMonthlyPrice(null);
+          setPremiumDiscountPercent(0);
         } else {
           setPremiumMonthlyPrice(priceResult.data?.monthly_price_inr ?? null);
+          setPremiumDiscountPercent(priceResult.data?.discount_percent ?? 0);
         }
       } catch (loadError) {
         if (!active) return;
@@ -96,16 +102,25 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
   const comparedFeatures = features.filter(
     (feature) => freeKeys.has(feature.feature_key) || premiumKeys.has(feature.feature_key),
   );
+  const hasPremiumDiscount = premiumMonthlyPrice !== null && premiumDiscountPercent > 0;
+  const discountAmount = hasPremiumDiscount
+    ? Math.round((premiumMonthlyPrice * premiumDiscountPercent / 100 + Number.EPSILON) * 100) / 100
+    : 0;
+  const discountedMonthlyPrice = hasPremiumDiscount
+    ? Math.max(0, Math.round((premiumMonthlyPrice - discountAmount + Number.EPSILON) * 100) / 100)
+    : premiumMonthlyPrice;
   const premiumPriceLabel = pricingError
     ? 'Price unavailable'
     : premiumMonthlyPrice === null
       ? 'Coming soon'
-      : formatInr(premiumMonthlyPrice);
+      : formatInr(discountedMonthlyPrice ?? premiumMonthlyPrice);
   const premiumPriceDescription =
     pricingError ??
     (premiumMonthlyPrice === null
       ? 'Monthly billing in INR. Price will appear when configured.'
-      : 'Per month. Monthly billing in INR; annual plans are not offered.');
+      : hasPremiumDiscount
+        ? `${formatPercent(premiumDiscountPercent)}% discount. Monthly billing in INR; annual plans are not offered.`
+        : 'Monthly billing in INR; annual plans are not offered.');
 
   return (
     <section id="plans" className="space-y-8 py-12 sm:py-16" aria-labelledby="plan-comparison-title">
@@ -168,7 +183,7 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
         >
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-300 via-amber-500 to-yellow-200" />
           <div className="absolute right-0 top-1 rounded-bl-lg bg-amber-300 px-3 py-1 text-xs font-semibold text-[#18352e]">
-            More insights
+            {hasPremiumDiscount ? `${formatPercent(premiumDiscountPercent)}% OFF` : 'More insights'}
           </div>
           <CardHeader className="flex-row items-start justify-between gap-4 pr-28 pt-8">
             <div className="space-y-1">
@@ -181,7 +196,20 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
             )}
           </CardHeader>
           <CardContent className="space-y-5">
-            <p className="text-3xl font-bold tracking-tight text-white">{premiumPriceLabel}</p>
+            {hasPremiumDiscount && (
+              <p
+                className="text-sm font-medium text-white/65 line-through decoration-amber-200/80"
+                aria-label={`Regular monthly price ${formatInr(premiumMonthlyPrice)}`}
+              >
+                {formatInr(premiumMonthlyPrice)}
+              </p>
+            )}
+            <p className="text-3xl font-bold tracking-tight text-white">
+              {premiumPriceLabel}
+              {premiumMonthlyPrice !== null && !pricingError && (
+                <span className="ml-2 text-sm font-normal text-white/75">/ month</span>
+              )}
+            </p>
             <p className="text-sm text-white/75">{premiumPriceDescription}</p>
             <Button
               type="button"
