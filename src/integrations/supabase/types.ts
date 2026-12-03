@@ -14,6 +14,112 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_transfers: {
+        Row: {
+          amount: number
+          created_at: string
+          date: string
+          from_account_id: string
+          id: string
+          notes: string
+          savings_goal_id: string | null
+          to_account_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          created_at?: string
+          date?: string
+          from_account_id: string
+          id?: string
+          notes?: string
+          savings_goal_id?: string | null
+          to_account_id: string
+          user_id: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          date?: string
+          from_account_id?: string
+          id?: string
+          notes?: string
+          savings_goal_id?: string | null
+          to_account_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "account_transfers_from_account_id_user_id_fkey"
+            columns: ["from_account_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id", "user_id"]
+          },
+          {
+            foreignKeyName: "account_transfers_savings_goal_id_user_id_fkey"
+            columns: ["savings_goal_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "savings_goals"
+            referencedColumns: ["id", "user_id"]
+          },
+          {
+            foreignKeyName: "account_transfers_to_account_id_user_id_fkey"
+            columns: ["to_account_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id", "user_id"]
+          },
+        ]
+      }
+      ai_chat_messages: {
+        Row: {
+          content: string
+          created_at: string
+          id: string
+          role: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          content: string
+          created_at?: string
+          id?: string
+          role: string
+          user_id: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          id?: string
+          role?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      ai_user_memories: {
+        Row: {
+          created_at: string
+          id: string
+          memory: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          memory: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          memory?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       budget_categories: {
         Row: {
           category: string
@@ -129,6 +235,7 @@ export type Database = {
       }
       expense_entries: {
         Row: {
+          account_id: string | null
           amount: number
           category: string
           created_at: string | null
@@ -136,6 +243,7 @@ export type Database = {
           date: string
           goal_id: string | null
           id: string
+          linked_note_id: string | null
           notes: string | null
           payment_mode: string
           subcategory: string
@@ -144,6 +252,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          account_id?: string | null
           amount: number
           category: string
           created_at?: string | null
@@ -151,6 +260,7 @@ export type Database = {
           date: string
           goal_id?: string | null
           id?: string
+          linked_note_id?: string | null
           notes?: string | null
           payment_mode: string
           subcategory: string
@@ -158,6 +268,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          account_id?: string | null
           amount?: number
           category?: string
           created_at?: string | null
@@ -165,6 +276,7 @@ export type Database = {
           date?: string
           goal_id?: string | null
           id?: string
+          linked_note_id?: string | null
           notes?: string | null
           payment_mode?: string
           subcategory?: string
@@ -173,16 +285,83 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "expense_entries_account_owner_fkey"
+            columns: ["account_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id", "user_id"]
+          },
+          {
             foreignKeyName: "expense_entries_goal_id_fkey"
             columns: ["goal_id"]
             isOneToOne: false
             referencedRelation: "savings_goals"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "expense_entries_linked_note_id_fkey"
+            columns: ["linked_note_id"]
+            isOneToOne: false
+            referencedRelation: "notes"
+            referencedColumns: ["id"]
+          },
         ]
+      }
+      financial_accounts: {
+        Row: {
+          account_type: string
+          bank_name: string
+          branch_name: string | null
+          created_at: string
+          id: string
+          ifsc_code: string | null
+          is_active: boolean
+          is_default: boolean
+          last_four: string | null
+          name: string
+          opening_balance: number
+          opening_balance_date: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_type: string
+          bank_name: string
+          branch_name?: string | null
+          created_at?: string
+          id?: string
+          ifsc_code?: string | null
+          is_active?: boolean
+          is_default?: boolean
+          last_four?: string | null
+          name: string
+          opening_balance?: number
+          opening_balance_date?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_type?: string
+          bank_name?: string
+          branch_name?: string | null
+          created_at?: string
+          id?: string
+          ifsc_code?: string | null
+          is_active?: boolean
+          is_default?: boolean
+          last_four?: string | null
+          name?: string
+          opening_balance?: number
+          opening_balance_date?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       income_entries: {
         Row: {
+          account_id: string | null
           amount: number
           category: string
           created_at: string | null
@@ -196,6 +375,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          account_id?: string | null
           amount: number
           category: string
           created_at?: string | null
@@ -208,6 +388,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          account_id?: string | null
           amount?: number
           category?: string
           created_at?: string | null
@@ -219,7 +400,15 @@ export type Database = {
           updated_at?: string | null
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "income_entries_account_owner_fkey"
+            columns: ["account_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id", "user_id"]
+          },
+        ]
       }
       investment_entries: {
         Row: {
@@ -230,6 +419,7 @@ export type Database = {
           id: string
           initial_invested: number
           invested: number
+          linked_note_id: string | null
           name: string
           notes: string | null
           type: string
@@ -245,6 +435,7 @@ export type Database = {
           id?: string
           initial_invested: number
           invested: number
+          linked_note_id?: string | null
           name: string
           notes?: string | null
           type: string
@@ -259,21 +450,32 @@ export type Database = {
           id?: string
           initial_invested?: number
           invested?: number
+          linked_note_id?: string | null
           name?: string
           notes?: string | null
           type?: string
           updated_at?: string | null
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "investment_entries_linked_note_id_fkey"
+            columns: ["linked_note_id"]
+            isOneToOne: false
+            referencedRelation: "notes"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       investment_transactions: {
         Row: {
+          account_id: string | null
           amount: number
           created_at: string
           date: string
           id: string
           investment_id: string
+          linked_note_id: string | null
           notes: string | null
           profit_loss: number | null
           updated_at: string
@@ -281,28 +483,47 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          account_id?: string | null
           amount: number
           created_at?: string
           date?: string
           id?: string
           investment_id: string
+          linked_note_id?: string | null
           notes?: string | null
           profit_loss?: number | null
           updated_at?: string
           user_id: string
         }
         Update: {
+          account_id?: string | null
           amount?: number
           created_at?: string
           date?: string
           id?: string
           investment_id?: string
+          linked_note_id?: string | null
           notes?: string | null
           profit_loss?: number | null
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "investment_transactions_account_owner_fkey"
+            columns: ["account_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id", "user_id"]
+          },
+          {
+            foreignKeyName: "investment_transactions_linked_note_id_fkey"
+            columns: ["linked_note_id"]
+            isOneToOne: false
+            referencedRelation: "notes"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       messages: {
         Row: {
@@ -462,10 +683,13 @@ export type Database = {
       }
       savings_transactions: {
         Row: {
+          account_id: string | null
+          account_transfer_id: string | null
           amount: number
           created_at: string | null
           date: string
           id: string
+          linked_note_id: string | null
           notes: string | null
           savings_goal_id: string
           updated_at: string | null
@@ -473,26 +697,53 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          account_id?: string | null
+          account_transfer_id?: string | null
           amount: number
           created_at?: string | null
           date?: string
           id?: string
+          linked_note_id?: string | null
           notes?: string | null
           savings_goal_id: string
           updated_at?: string | null
           user_id: string
         }
         Update: {
+          account_id?: string | null
+          account_transfer_id?: string | null
           amount?: number
           created_at?: string | null
           date?: string
           id?: string
+          linked_note_id?: string | null
           notes?: string | null
           savings_goal_id?: string
           updated_at?: string | null
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "savings_transactions_account_owner_fkey"
+            columns: ["account_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id", "user_id"]
+          },
+          {
+            foreignKeyName: "savings_transactions_account_transfer_owner_fkey"
+            columns: ["account_transfer_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "account_transfers"
+            referencedColumns: ["id", "user_id"]
+          },
+          {
+            foreignKeyName: "savings_transactions_linked_note_id_fkey"
+            columns: ["linked_note_id"]
+            isOneToOne: false
+            referencedRelation: "notes"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "savings_transactions_savings_goal_id_fkey"
             columns: ["savings_goal_id"]
@@ -504,6 +755,7 @@ export type Database = {
       }
       user_preferences: {
         Row: {
+          ai_memory_enabled: boolean
           budget_alerts: boolean
           created_at: string
           id: string
@@ -516,6 +768,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_memory_enabled?: boolean
           budget_alerts?: boolean
           created_at?: string
           id?: string
@@ -527,6 +780,7 @@ export type Database = {
           weekly_reports?: boolean
         }
         Update: {
+          ai_memory_enabled?: boolean
           budget_alerts?: boolean
           created_at?: string
           id?: string
@@ -586,6 +840,10 @@ export type Database = {
           id: string
           user_id: string
         }[]
+      }
+      set_default_financial_account: {
+        Args: { p_account_id: string }
+        Returns: undefined
       }
       user_is_in_conversation: {
         Args: { conversation_uuid: string; user_uuid: string }
