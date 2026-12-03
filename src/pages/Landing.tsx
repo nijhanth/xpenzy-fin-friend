@@ -89,9 +89,9 @@ const Landing = () => {
   ];
 
   const stats = [
-    { value: "Free", label: "No subscription" },
-    { value: "$0", label: "No payment required" },
-    { value: "Always", label: "No trial period" },
+    { value: "Free", label: "Free plan available" },
+    { value: "₹0", label: "No payment required" },
+    { value: "Soon", label: "Premium plan" },
   ];
 
     return (
@@ -304,7 +304,7 @@ const Landing = () => {
               Ready to Transform Your Finances?
             </h2>
             <p className="text-xl text-muted-foreground">
-              Everything you need to organize your money, with no subscription and no payment details required.
+              Start with the Free plan. No payment details are required.
             </p>
             
             <div className="flex flex-col sm:flex-row gap-4 justify-center">

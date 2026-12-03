@@ -13,6 +13,7 @@ import { Reports } from './Reports';
 import { Notes } from './Notes';
 import { Security } from './Security';
 import { Settings } from './Settings';
+import { Subscription } from './Subscription';
 import { Dashboard } from './Dashboard';
 import { QuickAddExpense } from '@/components/forms/QuickAddExpense';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
@@ -64,6 +65,8 @@ const Index = () => {
         return <Budget />;
       case 'reports':
         return <Reports />;
+      case 'subscription':
+        return <Subscription />;
       case 'notes':
         return <Notes />;
       case 'security':

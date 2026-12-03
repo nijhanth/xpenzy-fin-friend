@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   Home, List, Target, MoreHorizontal, Wallet, PiggyBank, TrendingUp,
-  BarChart3, Calendar, StickyNote, Shield, Settings,
+  BarChart3, Calendar, StickyNote, Shield, Settings, CreditCard,
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
@@ -19,6 +19,7 @@ const moreItems = [
   { id: 'calendar', label: 'Calendar', icon: Calendar },
   { id: 'notes', label: 'Notes', icon: StickyNote },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'subscription', label: 'Subscription', icon: CreditCard },
   { id: 'security', label: 'Security', icon: Shield },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];

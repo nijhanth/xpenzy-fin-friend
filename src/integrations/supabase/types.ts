@@ -812,12 +812,37 @@ export type Database = {
         }
         Relationships: []
       }
+      user_subscriptions: {
+        Row: {
+          billing_interval: "monthly" | null
+          created_at: string
+          plan: "free" | "premium"
+          user_id: string
+        }
+        Insert: {
+          billing_interval?: "monthly" | null
+          created_at?: string
+          plan?: "free" | "premium"
+          user_id: string
+        }
+        Update: {
+          billing_interval?: "monthly" | null
+          created_at?: string
+          plan?: "free" | "premium"
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
       admin_overview: { Args: Record<PropertyKey, never>; Returns: Json }
+      is_admin: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       create_conversation_with_participants: {
         Args: { p_type: string; p_user1_id: string; p_user2_id: string }
         Returns: string
