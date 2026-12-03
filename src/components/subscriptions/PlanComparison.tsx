@@ -10,6 +10,13 @@ type Plan = 'free' | 'premium';
 type Feature = Tables<'subscription_features'>;
 type PlanFeature = Tables<'subscription_plan_features'>;
 
+const formatInr = (value: number) =>
+  new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 2,
+  }).format(value);
+
 interface PlanComparisonProps {
   currentPlan?: Plan | null;
   onGetStarted?: () => void;
@@ -18,18 +25,21 @@ interface PlanComparisonProps {
 export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProps) => {
   const [features, setFeatures] = useState<Feature[]>([]);
   const [assignments, setAssignments] = useState<PlanFeature[]>([]);
+  const [premiumMonthlyPrice, setPremiumMonthlyPrice] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pricingError, setPricingError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
+    setPricingError(null);
 
     const loadPlans = async () => {
       try {
-        const [featuresResult, assignmentsResult] = await Promise.all([
+        const [featuresResult, assignmentsResult, priceResult] = await Promise.all([
           supabase
             .from('subscription_features')
             .select('*')
@@ -40,6 +50,11 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
             .from('subscription_plan_features')
             .select('plan, feature_key')
             .eq('is_included', true),
+          supabase
+            .from('subscription_plan_prices')
+            .select('monthly_price_inr')
+            .eq('plan', 'premium')
+            .maybeSingle(),
         ]);
 
         if (!active) return;
@@ -48,6 +63,13 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
 
         setFeatures(featuresResult.data ?? []);
         setAssignments(assignmentsResult.data ?? []);
+        if (priceResult.error) {
+          console.error('Could not load Premium price:', priceResult.error);
+          setPricingError('Monthly pricing is temporarily unavailable.');
+          setPremiumMonthlyPrice(null);
+        } else {
+          setPremiumMonthlyPrice(priceResult.data?.monthly_price_inr ?? null);
+        }
       } catch (loadError) {
         if (!active) return;
         console.error('Could not load subscription features:', loadError);
@@ -74,6 +96,16 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
   const comparedFeatures = features.filter(
     (feature) => freeKeys.has(feature.feature_key) || premiumKeys.has(feature.feature_key),
   );
+  const premiumPriceLabel = pricingError
+    ? 'Price unavailable'
+    : premiumMonthlyPrice === null
+      ? 'Coming soon'
+      : formatInr(premiumMonthlyPrice);
+  const premiumPriceDescription =
+    pricingError ??
+    (premiumMonthlyPrice === null
+      ? 'Monthly billing in INR. Price will appear when configured.'
+      : 'Per month. Monthly billing in INR; annual plans are not offered.');
 
   return (
     <section id="plans" className="space-y-8 py-12 sm:py-16" aria-labelledby="plan-comparison-title">
@@ -149,12 +181,8 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
             )}
           </CardHeader>
           <CardContent className="space-y-5">
-            <p className="text-3xl font-bold tracking-tight text-white">
-              Coming soon
-            </p>
-            <p className="text-sm text-white/75">
-              Monthly billing in INR. Annual plans are not offered.
-            </p>
+            <p className="text-3xl font-bold tracking-tight text-white">{premiumPriceLabel}</p>
+            <p className="text-sm text-white/75">{premiumPriceDescription}</p>
             <Button
               type="button"
               className="w-full border border-amber-200/30 bg-amber-300/15 text-amber-50 hover:bg-amber-300/15"

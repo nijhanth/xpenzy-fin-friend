@@ -887,6 +887,24 @@ export type Database = {
         }
         Relationships: []
       }
+      subscription_plan_prices: {
+        Row: {
+          monthly_price_inr: number | null
+          plan: "free" | "premium"
+          updated_at: string
+        }
+        Insert: {
+          monthly_price_inr?: number | null
+          plan: "free" | "premium"
+          updated_at?: string
+        }
+        Update: {
+          monthly_price_inr?: number | null
+          plan?: "free" | "premium"
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
