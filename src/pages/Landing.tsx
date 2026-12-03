@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { FinanceLogo } from '@/components/ui/finance-logo';
+import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { 
@@ -107,6 +108,9 @@ const Landing = () => {
               </h1>
             </div>
             <div className="flex items-center gap-4">
+              <a href="#plans" className="text-sm font-medium text-muted-foreground hover:text-foreground">
+                Plans
+              </a>
               <Button 
                 variant="ghost" 
                 onClick={() => navigate('/auth?mode=signin')}
@@ -295,6 +299,10 @@ const Landing = () => {
           </div>
         </div>
       </section>
+
+      <div className="container mx-auto px-6">
+        <PlanComparison onGetStarted={() => navigate('/auth?mode=signup')} />
+      </div>
 
       {/* CTA Section */}
       <section className="py-24 bg-gradient-to-r from-primary/10 via-accent/10 to-primary/10">

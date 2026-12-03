@@ -833,6 +833,57 @@ export type Database = {
         }
         Relationships: []
       }
+      subscription_features: {
+        Row: {
+          availability: "available" | "coming_soon"
+          category: string
+          created_at: string
+          description: string
+          feature_key: string
+          is_active: boolean
+          name: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          availability?: "available" | "coming_soon"
+          category?: string
+          created_at?: string
+          description?: string
+          feature_key: string
+          is_active?: boolean
+          name: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          availability?: "available" | "coming_soon"
+          category?: string
+          created_at?: string
+          description?: string
+          feature_key?: string
+          is_active?: boolean
+          name?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      subscription_plan_features: {
+        Row: {
+          feature_key: string
+          plan: "free" | "premium"
+        }
+        Insert: {
+          feature_key: string
+          plan: "free" | "premium"
+        }
+        Update: {
+          feature_key?: string
+          plan?: "free" | "premium"
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -842,6 +893,13 @@ export type Database = {
       is_admin: {
         Args: Record<PropertyKey, never>
         Returns: boolean
+      }
+      admin_save_subscription_features: {
+        Args: {
+          p_free_feature_keys: string[]
+          p_premium_feature_keys: string[]
+        }
+        Returns: undefined
       }
       create_conversation_with_participants: {
         Args: { p_type: string; p_user1_id: string; p_user2_id: string }
