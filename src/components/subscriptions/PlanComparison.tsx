@@ -23,9 +23,14 @@ const formatPercent = (value: number) =>
 interface PlanComparisonProps {
   currentPlan?: Plan | null;
   onGetStarted?: () => void;
+  compactTopSpacing?: boolean;
 }
 
-export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProps) => {
+export const PlanComparison = ({
+  currentPlan,
+  onGetStarted,
+  compactTopSpacing = false,
+}: PlanComparisonProps) => {
   const [features, setFeatures] = useState<Feature[]>([]);
   const [assignments, setAssignments] = useState<PlanFeature[]>([]);
   const [premiumMonthlyPrice, setPremiumMonthlyPrice] = useState<number | null>(null);
@@ -123,7 +128,11 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
         : 'Monthly billing in INR; annual plans are not offered.');
 
   return (
-    <section id="plans" className="space-y-8 py-12 sm:py-16" aria-labelledby="plan-comparison-title">
+    <section
+      id="plans"
+      className={`space-y-8 ${compactTopSpacing ? 'pb-12 sm:pb-16' : 'py-12 sm:py-16'}`}
+      aria-labelledby="plan-comparison-title"
+    >
       <header className="mx-auto max-w-2xl space-y-3 text-center">
         <Badge
           variant="secondary"

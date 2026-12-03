@@ -153,7 +153,7 @@ export const Subscription = () => {
         </Card>
       ) : null}
 
-      <PlanComparison currentPlan={subscription?.plan} />
+      <PlanComparison currentPlan={subscription?.plan} compactTopSpacing />
     </main>
   );
 };
