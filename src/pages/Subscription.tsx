@@ -62,7 +62,10 @@ export const Subscription = () => {
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
       <header className="space-y-2">
-        <Badge variant="secondary" className="gap-1.5">
+        <Badge
+          variant="secondary"
+          className="gap-1.5 border border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+        >
           <CreditCard className="h-3.5 w-3.5" aria-hidden />
           Membership
         </Badge>
@@ -88,19 +91,58 @@ export const Subscription = () => {
           </CardContent>
         </Card>
       ) : subscription ? (
-        <Card className="border-primary/30">
-          <CardHeader className="flex-row items-start justify-between space-y-0">
-            <div>
-              <CardTitle className="text-xl">Your current plan</CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Your account is on the {subscription.plan === 'free' ? 'Free' : 'Premium'} plan.
-              </p>
+        <Card
+          className={`overflow-hidden ${
+            subscription.plan === 'free'
+              ? 'border-emerald-600/25 bg-gradient-to-br from-emerald-500/[0.05] to-card'
+              : 'border-amber-500/30 bg-gradient-to-br from-amber-500/[0.06] via-card to-emerald-500/[0.04]'
+          }`}
+        >
+          <div
+            className={`h-1 ${
+              subscription.plan === 'free'
+                ? 'bg-gradient-to-r from-emerald-700 to-emerald-400'
+                : 'bg-gradient-to-r from-amber-400 via-amber-500 to-emerald-600'
+            }`}
+          />
+          <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+            <div className="space-y-2">
+              <Badge
+                className={
+                  subscription.plan === 'free'
+                    ? 'border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                    : 'border-amber-500/20 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                }
+              >
+                Active membership
+              </Badge>
+              <div>
+                <CardTitle className="text-xl">Your current plan</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Your account is on the {subscription.plan === 'free' ? 'Free' : 'Premium'} plan.
+                </p>
+              </div>
             </div>
-            <Badge>{subscription.plan === 'free' ? 'Free' : 'Premium'}</Badge>
+            <Badge
+              className={`shrink-0 ${
+                subscription.plan === 'free'
+                  ? 'bg-emerald-700 text-white hover:bg-emerald-700'
+                  : 'bg-amber-300 text-[#18352e] hover:bg-amber-300'
+              }`}
+            >
+              {subscription.plan === 'free' ? 'Free' : 'Premium'}
+            </Badge>
           </CardHeader>
-          <CardContent>
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Check className="h-4 w-4 text-primary" aria-hidden />
+          <CardContent className="border-t border-border/60 bg-background/40 pt-4">
+            <p className="flex items-center gap-2 text-sm text-foreground/80">
+              <Check
+                className={`h-4 w-4 ${
+                  subscription.plan === 'free'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+                aria-hidden
+              />
               {subscription.plan === 'free'
                 ? 'No payment details required.'
                 : subscription.billing_interval === 'monthly'
