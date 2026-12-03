@@ -38,7 +38,8 @@ export const PlanComparison = ({ currentPlan, onGetStarted }: PlanComparisonProp
             .order('name'),
           supabase
             .from('subscription_plan_features')
-            .select('plan, feature_key'),
+            .select('plan, feature_key')
+            .eq('is_included', true),
         ]);
 
         if (!active) return;

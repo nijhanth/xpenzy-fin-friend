@@ -872,14 +872,17 @@ export type Database = {
       subscription_plan_features: {
         Row: {
           feature_key: string
+          is_included: boolean
           plan: "free" | "premium"
         }
         Insert: {
           feature_key: string
+          is_included?: boolean
           plan: "free" | "premium"
         }
         Update: {
           feature_key?: string
+          is_included?: boolean
           plan?: "free" | "premium"
         }
         Relationships: []
@@ -893,13 +896,6 @@ export type Database = {
       is_admin: {
         Args: Record<PropertyKey, never>
         Returns: boolean
-      }
-      admin_save_subscription_features: {
-        Args: {
-          p_free_feature_keys: string[]
-          p_premium_feature_keys: string[]
-        }
-        Returns: undefined
       }
       create_conversation_with_participants: {
         Args: { p_type: string; p_user1_id: string; p_user2_id: string }

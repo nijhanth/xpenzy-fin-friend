@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS public.subscription_features (
 
 CREATE TABLE IF NOT EXISTS public.subscription_plan_features (
   plan TEXT NOT NULL CHECK (plan IN ('free', 'premium')),
-  feature_key TEXT NOT NULL REFERENCES public.subscription_features(feature_key) ON DELETE CASCADE,
+  feature_key TEXT NOT NULL REFERENCES public.subscription_features(feature_key),
+  is_included BOOLEAN NOT NULL DEFAULT true,
   PRIMARY KEY (plan, feature_key)
 );
 
@@ -29,29 +30,26 @@ GRANT INSERT, UPDATE ON TABLE public.subscription_features TO authenticated;
 
 REVOKE ALL ON TABLE public.subscription_plan_features FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.subscription_plan_features TO anon, authenticated;
+GRANT INSERT, UPDATE ON TABLE public.subscription_plan_features TO authenticated;
 
-DROP POLICY IF EXISTS "Anyone can read active subscription features" ON public.subscription_features;
 CREATE POLICY "Anyone can read active subscription features"
   ON public.subscription_features
   FOR SELECT
   TO anon, authenticated
   USING (is_active);
 
-DROP POLICY IF EXISTS "Admins can read all subscription features" ON public.subscription_features;
 CREATE POLICY "Admins can read all subscription features"
   ON public.subscription_features
   FOR SELECT
   TO authenticated
   USING (public.is_admin());
 
-DROP POLICY IF EXISTS "Admins can add subscription features" ON public.subscription_features;
 CREATE POLICY "Admins can add subscription features"
   ON public.subscription_features
   FOR INSERT
   TO authenticated
   WITH CHECK (public.is_admin());
 
-DROP POLICY IF EXISTS "Admins can edit subscription features" ON public.subscription_features;
 CREATE POLICY "Admins can edit subscription features"
   ON public.subscription_features
   FOR UPDATE
@@ -59,13 +57,12 @@ CREATE POLICY "Admins can edit subscription features"
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
-DROP POLICY IF EXISTS "Anyone can read active plan features" ON public.subscription_plan_features;
 CREATE POLICY "Anyone can read active plan features"
   ON public.subscription_plan_features
   FOR SELECT
   TO anon, authenticated
   USING (
-    EXISTS (
+    is_included AND EXISTS (
       SELECT 1
       FROM public.subscription_features AS feature
       WHERE feature.feature_key = subscription_plan_features.feature_key
@@ -73,49 +70,24 @@ CREATE POLICY "Anyone can read active plan features"
     )
   );
 
-DROP POLICY IF EXISTS "Admins can read all plan features" ON public.subscription_plan_features;
 CREATE POLICY "Admins can read all plan features"
   ON public.subscription_plan_features
   FOR SELECT
   TO authenticated
   USING (public.is_admin());
 
-CREATE OR REPLACE FUNCTION public.admin_save_subscription_features(
-  p_free_feature_keys TEXT[],
-  p_premium_feature_keys TEXT[]
-)
-RETURNS VOID
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-BEGIN
-  IF NOT COALESCE(public.is_admin(), false) THEN
-    RAISE EXCEPTION 'Not authorized' USING ERRCODE = '42501';
-  END IF;
+CREATE POLICY "Admins can add plan feature assignments"
+  ON public.subscription_plan_features
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (public.is_admin());
 
-  IF COALESCE(p_free_feature_keys, ARRAY[]::TEXT[])
-     && COALESCE(p_premium_feature_keys, ARRAY[]::TEXT[]) THEN
-    RAISE EXCEPTION 'A feature cannot be both shared and Premium-only'
-      USING ERRCODE = '22023';
-  END IF;
-
-  DELETE FROM public.subscription_plan_features;
-
-  INSERT INTO public.subscription_plan_features (plan, feature_key)
-  SELECT 'free', feature_key
-  FROM unnest(COALESCE(p_free_feature_keys, ARRAY[]::TEXT[])) AS feature_key
-  ON CONFLICT DO NOTHING;
-
-  INSERT INTO public.subscription_plan_features (plan, feature_key)
-  SELECT 'premium', feature_key
-  FROM unnest(COALESCE(p_premium_feature_keys, ARRAY[]::TEXT[])) AS feature_key
-  ON CONFLICT DO NOTHING;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.admin_save_subscription_features(TEXT[], TEXT[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.admin_save_subscription_features(TEXT[], TEXT[]) TO authenticated;
+CREATE POLICY "Admins can edit plan feature assignments"
+  ON public.subscription_plan_features
+  FOR UPDATE
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
 
 INSERT INTO public.subscription_features
   (feature_key, name, description, category, availability, sort_order)
@@ -137,8 +109,8 @@ VALUES
   ('ai-insights', 'AI financial insights', 'Get helpful summaries and suggestions based on your activity.', 'Insights', 'coming_soon', 150)
 ON CONFLICT (feature_key) DO NOTHING;
 
-INSERT INTO public.subscription_plan_features (plan, feature_key)
-SELECT 'free', feature_key
+INSERT INTO public.subscription_plan_features (plan, feature_key, is_included)
+SELECT 'free', feature_key, true
 FROM public.subscription_features
 WHERE feature_key IN (
   'transaction-tracking',
@@ -152,10 +124,10 @@ WHERE feature_key IN (
   'basic-reports',
   'security-privacy'
 )
-ON CONFLICT DO NOTHING;
+ON CONFLICT (plan, feature_key) DO NOTHING;
 
-INSERT INTO public.subscription_plan_features (plan, feature_key)
-SELECT 'premium', feature_key
+INSERT INTO public.subscription_plan_features (plan, feature_key, is_included)
+SELECT 'premium', feature_key, true
 FROM public.subscription_features
 WHERE feature_key IN (
   'advanced-analytics',
@@ -164,6 +136,6 @@ WHERE feature_key IN (
   'financial-forecasts',
   'ai-insights'
 )
-ON CONFLICT DO NOTHING;
+ON CONFLICT (plan, feature_key) DO NOTHING;
 
 NOTIFY pgrst, 'reload schema';
