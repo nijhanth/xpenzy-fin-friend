@@ -5,7 +5,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ArrowLeft, RefreshCw, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
 
 type AdminUser = {
   id: string;
@@ -19,6 +23,8 @@ type AdminUser = {
   billing_interval: "monthly" | null;
 };
 type Overview = { users: AdminUser[] };
+type PlanLimit = { plan: "free" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
+const featureNames: Record<string, string> = { expenses: "Expenses", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Notes", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Assistant" };
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 
@@ -26,12 +32,20 @@ export default function Admin() {
   const [data, setData] = useState<Overview | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "denied" | "error">("loading");
   const [q, setQ] = useState("");
+  const [limits, setLimits] = useState<PlanLimit[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [overrideUser, setOverrideUser] = useState("");
+  const [overrideFeature, setOverrideFeature] = useState("expenses");
+  const [overrideLimit, setOverrideLimit] = useState("");
 
   const load = async () => {
     setState("loading");
     const { data, error } = await supabase.rpc("admin_overview");
     if (error) { setState(error.code === "42501" || /authorized/i.test(error.message) ? "denied" : "error"); return; }
     setData(data as unknown as Overview); setState("ok");
+    const { data: planLimits, error: limitsError } = await supabase.from("subscription_plan_features").select("plan,feature_key,is_included,is_enabled,counting_method,monthly_limit,record_limit,is_unlimited");
+    if (limitsError) { toast.error("Couldn't load plan limits. Apply the plan limits migration first."); return; }
+    setLimits((planLimits ?? []) as PlanLimit[]);
   };
   useEffect(() => { load(); }, []);
 
@@ -64,6 +78,28 @@ export default function Admin() {
       </header>
       <main className="mx-auto max-w-6xl p-4 space-y-6">
         {state === "error" && <Card><CardContent className="pt-6 flex items-center justify-between"><span>Couldn't load admin data.</span><Button size="sm" onClick={load}>Try again</Button></CardContent></Card>}
+        <Card>
+          <CardHeader><CardTitle className="text-base">Plan &amp; Feature Limits</CardTitle><p className="text-sm text-muted-foreground">Configure Free and Premium access independently. Changes affect plan settings, not existing user plans.</p></CardHeader>
+          <CardContent className="space-y-6">
+            {Object.entries(featureNames).map(([key, name]) => <section key={key} className="rounded-lg border p-4 space-y-4">
+              <h3 className="font-medium">{name}</h3><div className="grid gap-4 md:grid-cols-2">
+                {(["free", "premium"] as const).map(plan => { const row = limits.find(item => item.feature_key === key && item.plan === plan); if (!row) return <p key={plan} className="text-sm text-muted-foreground">{plan === "free" ? "Free" : "Premium"}: feature not in catalog</p>; return <div key={plan} className="space-y-3 rounded-md bg-muted/40 p-3">
+                  <div className="flex items-center justify-between"><Label className="capitalize">{plan}</Label><Switch checked={row.is_enabled} onCheckedChange={checked => updateLimit(plan, key, { is_enabled: checked, is_included: checked })} aria-label={`${plan} ${name} enabled`} /></div>
+                  <Select value={row.counting_method} onValueChange={value => updateLimit(plan, key, { counting_method: value })}><SelectTrigger><SelectValue placeholder="Counting method" /></SelectTrigger><SelectContent><SelectItem value="none">Access only</SelectItem><SelectItem value="monthly">Monthly usage</SelectItem><SelectItem value="active">Active records</SelectItem><SelectItem value="total">Total records</SelectItem></SelectContent></Select>
+                  <div className="flex items-center gap-2"><Switch checked={row.is_unlimited} onCheckedChange={checked => updateLimit(plan, key, { is_unlimited: checked })} aria-label={`${plan} ${name} unlimited`} /><Label>Unlimited</Label></div>
+                  {!row.is_unlimited && row.counting_method !== "none" && <Input type="number" min="0" value={row.counting_method === "monthly" ? row.monthly_limit ?? "" : row.record_limit ?? ""} placeholder="Set limit" onChange={event => { const value = event.target.value === "" ? null : Number(event.target.value); updateLimit(plan, key, row.counting_method === "monthly" ? { monthly_limit: value } : { record_limit: value }); }} aria-label={`${plan} ${name} limit`} />}
+                </div>; })}
+              </div>
+            </section>)}
+            <Button onClick={saveLimits} disabled={saving || limits.length === 0}>{saving ? "Saving…" : "Save plan limits"}</Button>
+          </CardContent>
+        </Card>
+        <Card><CardHeader><CardTitle className="text-base">Custom user limit</CardTitle></CardHeader><CardContent className="grid gap-3 md:grid-cols-4">
+          <Select value={overrideUser} onValueChange={setOverrideUser}><SelectTrigger><SelectValue placeholder="Select user" /></SelectTrigger><SelectContent>{(data?.users ?? []).map(user => <SelectItem key={user.id} value={user.id}>{user.name || user.email || user.id}</SelectItem>)}</SelectContent></Select>
+          <Select value={overrideFeature} onValueChange={setOverrideFeature}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{Object.entries(featureNames).map(([key, name]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectContent></Select>
+          <Input type="number" min="0" value={overrideLimit} onChange={event => setOverrideLimit(event.target.value)} placeholder="Custom limit" aria-label="Custom user limit" />
+          <Button onClick={saveOverride}>Save override</Button>
+        </CardContent></Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
             <CardTitle className="text-base">Users ({users.length})</CardTitle>
@@ -99,3 +135,18 @@ export default function Admin() {
     </div>
   );
 }
+
+  const updateLimit = (plan: "free" | "premium", key: string, changes: Partial<PlanLimit>) => setLimits(rows => rows.map(row => row.plan === plan && row.feature_key === key ? { ...row, ...changes } : row));
+  const saveLimits = async () => {
+    setSaving(true);
+    const { error } = await supabase.from("subscription_plan_features").upsert(limits.map(({ plan, feature_key, is_included, is_enabled, counting_method, monthly_limit, record_limit, is_unlimited }) => ({ plan, feature_key, is_included, is_enabled, counting_method, monthly_limit, record_limit, is_unlimited })), { onConflict: "plan,feature_key" });
+    setSaving(false);
+    if (error) toast.error(error.message); else toast.success("Plan limits saved");
+  };
+  const saveOverride = async () => {
+    const feature = limits.find(item => item.feature_key === overrideFeature && item.plan === "free");
+    if (!overrideUser || !feature || !overrideLimit || Number(overrideLimit) < 0) { toast.error("Choose a user and enter a valid limit"); return; }
+    const value = Number(overrideLimit);
+    const { error } = await supabase.from("user_feature_overrides").upsert({ user_id: overrideUser, feature_key: overrideFeature, monthly_limit: feature.counting_method === "monthly" ? value : null, record_limit: feature.counting_method === "monthly" ? null : value, is_enabled: true, is_unlimited: false }, { onConflict: "user_id,feature_key" });
+    if (error) toast.error(error.message); else toast.success("User override saved");
+  };
