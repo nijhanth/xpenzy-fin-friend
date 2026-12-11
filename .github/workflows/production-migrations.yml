@@ -40,6 +40,8 @@ jobs:
             exit 1
           fi
           echo "SUPABASE_PROJECT_ID=$project_id" >> "$GITHUB_ENV"
+      - name: List remote migration history
+        run: supabase migration list --remote="$SUPABASE_PROJECT_ID"
       - name: Preview pending migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_ID" --dry-run
       - name: Apply migrations
