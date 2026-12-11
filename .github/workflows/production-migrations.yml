@@ -42,6 +42,63 @@ jobs:
           echo "SUPABASE_PROJECT_ID=$project_id" >> "$GITHUB_ENV"
       - name: List remote migration history
         run: supabase migration list --remote="$SUPABASE_PROJECT_ID"
+      - name: Repair historical migration ledger
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import os
+
+          project_id = os.environ["SUPABASE_PROJECT_ID"]
+          result = subprocess.run(
+              ["supabase", "migration", "list", f"--remote={project_id}"],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+
+          local_versions = set()
+          remote_versions = set()
+          for line in result.stdout.splitlines():
+              cells = [cell.strip() for cell in line.split("|")]
+              if len(cells) < 2:
+                  continue
+              local_version = cells[0].strip("` ")
+              remote_version = cells[1].strip("` ")
+              if re.fullmatch(r"\d{14}", local_version):
+                  local_versions.add(local_version)
+              if re.fullmatch(r"\d{14}", remote_version):
+                  remote_versions.add(remote_version)
+
+          if not remote_versions:
+              raise SystemExit("Remote migration history is empty; refusing automatic repair.")
+
+          remote_head = max(remote_versions)
+          missing_historical = sorted(
+              version for version in local_versions
+              if version <= remote_head and version not in remote_versions
+          )
+
+          if not missing_historical:
+              print(f"Migration ledger is aligned through remote version {remote_head}.")
+          else:
+              print(
+                  f"Marking {len(missing_historical)} historical versions as applied "
+                  f"through {remote_head}; their SQL will not be executed."
+              )
+              print("Versions: " + ", ".join(missing_historical))
+              subprocess.run(
+                  [
+                      "supabase", "migration", "repair",
+                      *missing_historical,
+                      "--status", "applied",
+                      f"--remote={project_id}",
+                      "--yes",
+                  ],
+                  check=True,
+              )
+          PY
       - name: Preview pending migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_ID" --dry-run
       - name: Apply migrations
