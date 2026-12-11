@@ -449,7 +449,7 @@ export const Income = () => {
         </CardContent>
       </Card>
       
-      <AIInsightsCard title="AI income tips" focus="income" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector refreshKey={JSON.stringify(data.income)} />
+      <AIInsightsCard title="AI income tips" focus="income" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
       <IncomeForm 
         open={isFormOpen} 
         onClose={() => {

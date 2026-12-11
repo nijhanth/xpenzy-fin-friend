@@ -715,7 +715,7 @@ export const Expenses = () => {
         </CardContent>
       </Card>
 
-      <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector refreshKey={data.expenses} />
+      <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
       
       <ExpenseForm 
         open={isFormOpen} 

@@ -887,7 +887,7 @@ export const Savings = () => {
 
 
       
-      <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector refreshKey={JSON.stringify({ savings: data.savings, savingsTransactions: data.savingsTransactions, budgets: data.budgets })} />
+      <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
       <SavingsForm 
         open={isFormOpen} 
         onClose={() => {

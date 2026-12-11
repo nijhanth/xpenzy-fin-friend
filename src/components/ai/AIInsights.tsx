@@ -17,76 +17,184 @@ const insightLanguages = [
 ] as const;
 type InsightLanguage = (typeof insightLanguages)[number]['value'];
 
-export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'budget' | 'income' | 'savings' | 'investments' | 'notes'; autoGenerate?: boolean; isDataLoading?: boolean; refreshKey?: unknown; showLanguageSelector?: boolean }> = ({
-  title = 'AI Insights', focus = 'expenses', autoGenerate = false, isDataLoading = false, refreshKey, showLanguageSelector = false,
+export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'budget' | 'income' | 'savings' | 'investments' | 'notes'; autoGenerate?: boolean; isDataLoading?: boolean; showLanguageSelector?: boolean }> = ({
+  title = 'AI Insights', focus = 'expenses', autoGenerate = false, isDataLoading = false, showLanguageSelector = false,
 }) => {
   const [insights, setInsights] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorState, setErrorState] = useState<'none' | 'no_data' | 'error' | 'language_unavailable'>('none');
   const [period, setPeriod] = useState<'week' | 'month'>('month');
   const [language, setLanguage] = useState<InsightLanguage>('en');
+  const [isRefreshingAllLanguages, setIsRefreshingAllLanguages] = useState(false);
+  const [isShowingEnglishFallback, setIsShowingEnglishFallback] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
+  const [languageCacheSaveFailed, setLanguageCacheSaveFailed] = useState(false);
+  const requestInFlight = useRef(false);
   const lastAutoRequest = useRef('');
+  const autoInitialized = useRef(false);
 
-  const fetchInsights = useCallback(async (summaryPeriod: 'week' | 'month', outputLanguage: InsightLanguage) => {
-    if (isLoading) return null;
+  const fetchInsights = useCallback(async (
+    summaryPeriod: 'week' | 'month',
+    outputLanguage: InsightLanguage,
+    options: { forceRefresh?: boolean; generateIfMissing?: boolean } = {},
+  ) => {
+    if (requestInFlight.current) return null;
+    requestInFlight.current = true;
     setIsLoading(true);
+    setIsRefreshingAllLanguages(Boolean(options.forceRefresh));
     setErrorState('none');
+    setLanguageCacheSaveFailed(false);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      const session = sessionData?.session;
+      const accessToken = session?.access_token;
       if (!accessToken) throw new Error('Please sign in');
 
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30000); // 30s timeout
+      const loadCached = async (targetLanguage: InsightLanguage) => {
+        const { data: cached, error: cacheError } = await supabase
+          .from('ai_insights_cache')
+          .select('content')
+          .eq('user_id', session.user.id)
+          .eq('focus', focus)
+          .eq('period', summaryPeriod)
+          .eq('language', targetLanguage)
+          .maybeSingle();
+        if (cacheError) throw cacheError;
+        return cached?.content ?? null;
+      };
 
-      const resp = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          action: 'insights',
+      const generateAndSave = async (targetLanguage: InsightLanguage) => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        let resp: Response;
+        try {
+          resp = await fetch(CHAT_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: 'insights',
+              focus,
+              period: summaryPeriod,
+              language: targetLanguage,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            }),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeout);
+        }
+        if (!resp.ok) {
+          const errBody = await resp.text();
+          console.error('AI insights error:', resp.status, errBody);
+          throw new Error(resp.status === 429 ? 'rate-limited' : 'generation-failed');
+        }
+        const result = await resp.json();
+        if (result.language && result.language !== targetLanguage) throw new Error('language-unavailable');
+        const content = (result.content || '').trim();
+        const { error: saveError } = await supabase.from('ai_insights_cache').upsert({
+          user_id: session.user.id,
           focus,
           period: summaryPeriod,
-          language: outputLanguage,
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-
-      if (resp.status === 429) {
-        setInsights(null);
-        setErrorState('error');
-        console.error('AI insights: rate limited');
-        return;
-      }
-      if (!resp.ok) {
-        const errBody = await resp.text();
-        console.error('AI insights error:', resp.status, errBody);
-        throw new Error('Failed');
-      }
-
-      const data = await resp.json();
-      if (outputLanguage !== 'en' && data.language !== outputLanguage) {
-        setInsights(null);
-        setErrorState('language_unavailable');
-        return null;
-      }
-      const content = (data.content || '').trim();
-      console.log('AI insights response:', content.substring(0, 200));
-
-      if (!content) {
-        setErrorState('no_data');
-        setInsights(null);
-        return null;
-      } else {
-        setInsights(content);
+          language: targetLanguage,
+          content,
+          generated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,focus,period,language' });
+        if (saveError) throw new Error('cache-save-failed');
         return content;
+      };
+
+      const applyContent = (content: string | null) => {
+        setIsShowingEnglishFallback(false);
+        if (content) {
+          setInsights(content);
+          setErrorState('none');
+        } else {
+          setInsights(null);
+          setErrorState('no_data');
+        }
+      };
+
+      if (!options.forceRefresh) {
+        const cached = await loadCached(outputLanguage);
+        if (cached !== null) {
+          applyContent(cached);
+          return cached || null;
+        }
+        if (outputLanguage !== 'en') {
+          const englishCached = await loadCached('en');
+          if (englishCached !== null) {
+            applyContent(englishCached);
+            if (englishCached) setIsShowingEnglishFallback(true);
+            return englishCached || null;
+          }
+        }
+        if (options.generateIfMissing === false) {
+          setInsights(null);
+          setErrorState('language_unavailable');
+          return null;
+        }
       }
+
+      if (options.forceRefresh) {
+        const generated = new Map<InsightLanguage, string>();
+        for (const option of insightLanguages) {
+          try {
+            const content = await generateAndSave(option.value);
+            generated.set(option.value, content);
+            // If there is no insight-worthy data, the result is identical for each
+            // language; save the empty result without spending more AI calls.
+            if (!content) {
+              for (const remaining of insightLanguages) {
+                if (!generated.has(remaining.value)) {
+                  const { error: emptySaveError } = await supabase.from('ai_insights_cache').upsert({
+                    user_id: session.user.id,
+                    focus,
+                    period: summaryPeriod,
+                    language: remaining.value,
+                    content: '',
+                    generated_at: new Date().toISOString(),
+                  }, { onConflict: 'user_id,focus,period,language' });
+                  if (emptySaveError) setLanguageCacheSaveFailed(true);
+                  generated.set(remaining.value, '');
+                }
+              }
+              break;
+            }
+          } catch (error) {
+            console.error(`AI insights refresh failed for ${option.label}:`, error);
+            setLanguageCacheSaveFailed(true);
+          }
+        }
+        const selected = generated.get(outputLanguage);
+        if (selected === undefined) {
+          const cached = await loadCached(outputLanguage);
+          if (cached === null && outputLanguage !== 'en') {
+            const englishCached = await loadCached('en');
+            if (englishCached !== null) {
+              applyContent(englishCached);
+              if (englishCached) setIsShowingEnglishFallback(true);
+              return englishCached || null;
+            }
+          }
+          if (cached === null) {
+            setInsights(null);
+            setErrorState('error');
+            return null;
+          }
+          applyContent(cached);
+          return cached || null;
+        }
+        applyContent(selected);
+        return selected || null;
+      }
+
+      const content = await generateAndSave(outputLanguage);
+      applyContent(content);
+      return content || null;
     } catch (e: any) {
       console.error('AI insights fetch error:', e);
       if (e.name === 'AbortError') {
@@ -98,12 +206,14 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
       }
       return null;
     } finally {
+      requestInFlight.current = false;
+      setIsRefreshingAllLanguages(false);
       setIsLoading(false);
     }
-  }, [isLoading, focus]);
+  }, [focus]);
 
-  const refreshInsights = useCallback((outputLanguage: InsightLanguage = language) =>
-    fetchInsights(period, outputLanguage), [fetchInsights, language, period]);
+  const refreshInsights = useCallback((forceRefresh = false, outputLanguage: InsightLanguage = language, summaryPeriod: 'week' | 'month' = period) =>
+    fetchInsights(summaryPeriod, outputLanguage, { forceRefresh }), [fetchInsights, language, period]);
 
   const retryInsights = useCallback(async () => {
     await refreshInsights();
@@ -111,16 +221,20 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
 
   useEffect(() => {
     if (!autoGenerate || isLoading || isDataLoading) return;
-    const requestKey = `${period}:${String(refreshKey ?? '')}`;
+    const firstLoad = !autoInitialized.current;
+    autoInitialized.current = true;
+    const requestKey = `${period}:${language}`;
     if (lastAutoRequest.current === requestKey) return;
     lastAutoRequest.current = requestKey;
-    void refreshInsights();
-  }, [autoGenerate, refreshInsights, period, refreshKey, isLoading, isDataLoading]);
+    void fetchInsights(period, language, { generateIfMissing: firstLoad });
+  }, [autoGenerate, fetchInsights, period, language, isLoading, isDataLoading]);
 
   const handleLanguageChange = (value: string) => {
     const nextLanguage = value as InsightLanguage;
     setLanguage(nextLanguage);
-    void refreshInsights(nextLanguage);
+    setInsights(null);
+    setIsShowingEnglishFallback(false);
+    void fetchInsights(period, nextLanguage, { generateIfMissing: false });
   };
 
   if (isDismissed) {
@@ -166,7 +280,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
                 This {value}
               </Button>
             ))}
-            <Button variant="ghost" size="icon" aria-label="Refresh AI summary" onClick={() => void refreshInsights()} disabled={isLoading}>
+            <Button variant="ghost" size="icon" aria-label="Refresh and save all language versions" title="Refresh all language versions" onClick={() => void refreshInsights(true)} disabled={isLoading}>
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             </Button>
           </div>
@@ -201,16 +315,13 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
         {!insights && !isLoading && errorState === 'language_unavailable' && (
           <div className="text-center py-6">
             <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-yellow-500/60" />
-            <p className="text-sm text-muted-foreground">Tamil and other translated tips need the latest <code>ai-assistant</code> function deployed. Deploy it in Supabase, then choose the language again.</p>
-            <Button onClick={() => void retryInsights()} variant="outline" size="sm" className="mt-3" disabled={isLoading}>
-              <RefreshCw className="w-4 h-4 mr-2" /> Retry
-            </Button>
+            <p className="text-sm text-muted-foreground">No saved insight is available for this language and period. Use Refresh to generate and save all language versions.</p>
           </div>
         )}
         {(isLoading || (autoGenerate && isDataLoading)) && (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-primary mr-2" />
-            <span className="text-sm text-muted-foreground">{isDataLoading ? 'Preparing your records...' : 'Analyzing your finances...'}</span>
+            <span className="text-sm text-muted-foreground">{isDataLoading ? 'Preparing your records...' : isRefreshingAllLanguages ? 'Refreshing and saving all languages...' : 'Loading saved insights...'}</span>
           </div>
         )}
         {insights && !isLoading && (
@@ -218,6 +329,8 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
             <ReactMarkdown>{insights}</ReactMarkdown>
           </div>
         )}
+        {isShowingEnglishFallback && <p role="status" className="mt-3 text-xs text-muted-foreground">Showing the saved English insight. Use Refresh to generate and save this insight in all languages.</p>}
+        {languageCacheSaveFailed && <p role="status" className="mt-3 text-xs text-muted-foreground">Some language versions could not be saved. Use Refresh to try again.</p>}
         {showLanguageSelector && <div className="mt-5 flex items-center justify-end gap-3 border-t border-border/70 pt-4">
           <label htmlFor="ai-insights-language" className="text-xs font-medium text-muted-foreground">Translate to</label>
           <Select value={language} onValueChange={handleLanguageChange} disabled={isLoading}>

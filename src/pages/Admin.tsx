@@ -19,11 +19,11 @@ type AdminUser = {
   last_sign_in_at: string | null;
   verified: boolean;
   is_admin: boolean;
-  plan: "free" | "premium";
-  billing_interval: "monthly" | null;
+  plan: "free" | "standard" | "premium";
+  billing_interval: "monthly" | "quarterly" | null;
 };
 type Overview = { users: AdminUser[] };
-type PlanLimit = { plan: "free" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
+type PlanLimit = { plan: "free" | "standard" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
 const featureNames: Record<string, string> = { expenses: "Expenses", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Notes", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Assistant" };
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
@@ -79,11 +79,11 @@ export default function Admin() {
       <main className="mx-auto max-w-6xl p-4 space-y-6">
         {state === "error" && <Card><CardContent className="pt-6 flex items-center justify-between"><span>Couldn't load admin data.</span><Button size="sm" onClick={load}>Try again</Button></CardContent></Card>}
         <Card>
-          <CardHeader><CardTitle className="text-base">Plan &amp; Feature Limits</CardTitle><p className="text-sm text-muted-foreground">Configure Free and Premium access independently. Changes affect plan settings, not existing user plans.</p></CardHeader>
+        <CardHeader><CardTitle className="text-base">Plan &amp; Feature Limits</CardTitle><p className="text-sm text-muted-foreground">Configure Free, Standard, and Premium access independently. Changes affect plan settings, not existing user plans.</p></CardHeader>
           <CardContent className="space-y-6">
             {Object.entries(featureNames).map(([key, name]) => <section key={key} className="rounded-lg border p-4 space-y-4">
-              <h3 className="font-medium">{name}</h3><div className="grid gap-4 md:grid-cols-2">
-                {(["free", "premium"] as const).map(plan => { const row = limits.find(item => item.feature_key === key && item.plan === plan); if (!row) return <p key={plan} className="text-sm text-muted-foreground">{plan === "free" ? "Free" : "Premium"}: feature not in catalog</p>; return <div key={plan} className="space-y-3 rounded-md bg-muted/40 p-3">
+              <h3 className="font-medium">{name}</h3><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {(["free", "standard", "premium"] as const).map(plan => { const row = limits.find(item => item.feature_key === key && item.plan === plan); if (!row) return <p key={plan} className="text-sm text-muted-foreground">{plan === "free" ? "Free" : plan === "standard" ? "Standard" : "Premium"}: feature not in catalog</p>; return <div key={plan} className="space-y-3 rounded-md bg-muted/40 p-3">
                   <div className="flex items-center justify-between"><Label className="capitalize">{plan}</Label><Switch checked={row.is_enabled} onCheckedChange={checked => updateLimit(plan, key, { is_enabled: checked, is_included: checked })} aria-label={`${plan} ${name} enabled`} /></div>
                   <Select value={row.counting_method} onValueChange={value => updateLimit(plan, key, { counting_method: value })}><SelectTrigger><SelectValue placeholder="Counting method" /></SelectTrigger><SelectContent><SelectItem value="none">Access only</SelectItem><SelectItem value="monthly">Monthly usage</SelectItem><SelectItem value="active">Active records</SelectItem><SelectItem value="total">Total records</SelectItem></SelectContent></Select>
                   <div className="flex items-center gap-2"><Switch checked={row.is_unlimited} onCheckedChange={checked => updateLimit(plan, key, { is_unlimited: checked })} aria-label={`${plan} ${name} unlimited`} /><Label>Unlimited</Label></div>
@@ -120,8 +120,8 @@ export default function Admin() {
                       <Badge variant={u.verified ? "default" : "secondary"}>{u.verified ? "Verified" : "Unverified"}</Badge>
                       {u.is_admin && <Badge variant="outline">Admin</Badge>}
                     </td>
-                    <td className="py-3 pr-3"><Badge variant={u.plan === "premium" ? "default" : "secondary"}>{u.plan === "premium" ? "Premium" : "Free"}</Badge></td>
-                    <td className="py-3 pr-3">{u.billing_interval === "monthly" ? "Monthly" : "—"}</td>
+                    <td className="py-3 pr-3"><Badge variant={u.plan === "premium" ? "default" : "secondary"}>{u.plan === "free" ? "Free" : u.plan === "standard" ? "Standard" : "Premium"}</Badge></td>
+                    <td className="py-3 pr-3">{u.billing_interval === "monthly" ? "Monthly" : u.billing_interval === "quarterly" ? "Every 3 months" : "—"}</td>
                     <td className="py-3 pr-3 whitespace-nowrap">{fmt(u.created_at)}</td>
                     <td className="py-3 whitespace-nowrap">{fmt(u.last_sign_in_at)}</td>
                   </tr>
@@ -136,7 +136,7 @@ export default function Admin() {
   );
 }
 
-  const updateLimit = (plan: "free" | "premium", key: string, changes: Partial<PlanLimit>) => setLimits(rows => rows.map(row => row.plan === plan && row.feature_key === key ? { ...row, ...changes } : row));
+  const updateLimit = (plan: "free" | "standard" | "premium", key: string, changes: Partial<PlanLimit>) => setLimits(rows => rows.map(row => row.plan === plan && row.feature_key === key ? { ...row, ...changes } : row));
   const saveLimits = async () => {
     setSaving(true);
     const { error } = await supabase.from("subscription_plan_features").upsert(limits.map(({ plan, feature_key, is_included, is_enabled, counting_method, monthly_limit, record_limit, is_unlimited }) => ({ plan, feature_key, is_included, is_enabled, counting_method, monthly_limit, record_limit, is_unlimited })), { onConflict: "plan,feature_key" });

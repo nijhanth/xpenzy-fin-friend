@@ -296,7 +296,6 @@ export const Notes = () => {
     .filter((note) => localDate(note.due_date) >= today)
     .reduce((sum, note) => sum + (Number(note.amount) || 0), 0);
   const categories = useMemo(() => [...new Set(notes.map((note) => note.category).filter(Boolean))].sort(), [notes]);
-  const noteDigest = useMemo(() => notes.map((note) => `${note.id}:${note.is_completed}:${note.updated_at || note.due_date}`).join('|'), [notes]);
 
   const filteredNotes = notesByDueDate.filter((note) => {
     const dueDate = localDate(note.due_date);
@@ -539,7 +538,6 @@ export const Notes = () => {
         autoGenerate
         isDataLoading={loading}
         showLanguageSelector
-        refreshKey={noteDigest}
       />
 
       <Dialog open={!!linkingNote} onOpenChange={(open) => !open && !linkingExpense && setLinkingNote(null)}>

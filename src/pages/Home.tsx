@@ -72,7 +72,7 @@ const TradeChartTooltip = ({ active, payload }: any) => {
 };
 
 export const Home = () => {
-  const { data } = useFinancial();
+  const { data, isLoading } = useFinancial();
   const { user } = useAuth();
   const { preferences } = usePrivacy();
   const [activeForm, setActiveForm] = useState<'income' | 'expense' | 'savings' | 'investment' | null>(null);
@@ -451,7 +451,7 @@ export const Home = () => {
         <TabsContent value="insights" className="space-y-6 mt-4">
           {/* AI Insights & Prediction */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6">
-            <AIInsightsCard />
+            <AIInsightsCard autoGenerate isDataLoading={isLoading} showLanguageSelector />
             <ExpensePredictionCard />
           </div>
 

@@ -98,6 +98,36 @@ export type Database = {
         }
         Relationships: []
       }
+      ai_insights_cache: {
+        Row: {
+          content: string
+          focus: string
+          generated_at: string
+          id: string
+          language: string
+          period: string
+          user_id: string
+        }
+        Insert: {
+          content?: string
+          focus: string
+          generated_at?: string
+          id?: string
+          language: string
+          period: string
+          user_id: string
+        }
+        Update: {
+          content?: string
+          focus?: string
+          generated_at?: string
+          id?: string
+          language?: string
+          period?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       ai_user_memories: {
         Row: {
           created_at: string
@@ -814,21 +844,21 @@ export type Database = {
       }
       user_subscriptions: {
         Row: {
-          billing_interval: "monthly" | null
+          billing_interval: "monthly" | "quarterly" | null
           created_at: string
-          plan: "free" | "premium"
+          plan: "free" | "standard" | "premium"
           user_id: string
         }
         Insert: {
-          billing_interval?: "monthly" | null
+          billing_interval?: "monthly" | "quarterly" | null
           created_at?: string
-          plan?: "free" | "premium"
+          plan?: "free" | "standard" | "premium"
           user_id: string
         }
         Update: {
-          billing_interval?: "monthly" | null
+          billing_interval?: "monthly" | "quarterly" | null
           created_at?: string
-          plan?: "free" | "premium"
+          plan?: "free" | "standard" | "premium"
           user_id?: string
         }
         Relationships: []
@@ -873,17 +903,17 @@ export type Database = {
         Row: {
           feature_key: string
           is_included: boolean
-          plan: "free" | "premium"
+          plan: "free" | "standard" | "premium"
         }
         Insert: {
           feature_key: string
           is_included?: boolean
-          plan: "free" | "premium"
+          plan: "free" | "standard" | "premium"
         }
         Update: {
           feature_key?: string
           is_included?: boolean
-          plan?: "free" | "premium"
+          plan?: "free" | "standard" | "premium"
         }
         Relationships: []
       }
@@ -892,21 +922,24 @@ export type Database = {
           discount_percent: number
           discount_duration_days: number
           monthly_price_inr: number | null
-          plan: "free" | "premium"
+          plan: "free" | "standard" | "premium"
+          billing_period_months: number
           updated_at: string
         }
         Insert: {
           discount_percent?: number
           discount_duration_days?: number
           monthly_price_inr?: number | null
-          plan: "free" | "premium"
+          plan: "free" | "standard" | "premium"
+          billing_period_months?: number
           updated_at?: string
         }
         Update: {
           discount_percent?: number
           discount_duration_days?: number
           monthly_price_inr?: number | null
-          plan?: "free" | "premium"
+          plan?: "free" | "standard" | "premium"
+          billing_period_months?: number
           updated_at?: string
         }
         Relationships: []

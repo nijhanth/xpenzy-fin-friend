@@ -20,6 +20,8 @@ const banks = [
   'City Union Bank', 'DBS Bank India', 'HSBC India', 'Standard Chartered India',
 ];
 
+const wallets = ['Paytm', 'PhonePe', 'Amazon Pay', 'MobiKwik', 'Google Pay', 'Other wallet'];
+
 const accountTypes: Array<{ value: FinancialAccountType; label: string }> = [
   { value: 'savings', label: 'Savings account' },
   { value: 'current', label: 'Current account' },
@@ -99,18 +101,20 @@ export const AccountManagement = () => {
   };
 
   const saveAccount = async () => {
-    const bankName = bankChoice === 'Other' ? otherBank.trim() : bankChoice;
+    const isBankAccount = ['savings', 'current', 'salary'].includes(account.accountType);
+    const isCash = account.accountType === 'cash';
+    const bankName = isCash ? 'Cash' : bankChoice === 'Other' ? otherBank.trim() : bankChoice;
     const lastFour = account.lastFour?.trim() || '';
     const ifscCode = account.ifscCode?.trim().toUpperCase() || '';
-    if (!account.name.trim() || !bankName) {
-      toast({ title: 'Account name and bank are required', variant: 'destructive' });
+    if (!account.name.trim() || (!isCash && !bankName)) {
+      toast({ title: isCash ? 'A nickname is required' : 'Account name and provider are required', variant: 'destructive' });
       return;
     }
-    if (lastFour && !/^\d{4}$/.test(lastFour)) {
+    if (isBankAccount && lastFour && !/^\d{4}$/.test(lastFour)) {
       toast({ title: 'Enter only the last four account digits', variant: 'destructive' });
       return;
     }
-    if (ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
+    if (isBankAccount && ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
       toast({ title: 'Enter a valid-format IFSC code or leave it blank', variant: 'destructive' });
       return;
     }
@@ -124,8 +128,9 @@ export const AccountManagement = () => {
         ...account,
         name: account.name.trim(),
         bankName,
-        lastFour,
-        ifscCode,
+        branchName: isBankAccount ? account.branchName : '',
+        lastFour: isBankAccount ? lastFour : '',
+        ifscCode: isBankAccount ? ifscCode : '',
         isDefault: editingId
           ? account.isDefault
           : account.isActive && (account.isDefault || !data.accounts.some(item => item.isDefault && item.isActive)),
@@ -292,37 +297,42 @@ export const AccountManagement = () => {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editingId ? 'Edit account' : 'Add account'}</DialogTitle>
-            <DialogDescription>Use a nickname to tell multiple accounts at the same bank apart.</DialogDescription>
+            <DialogDescription>{account.accountType === 'cash' ? 'Track physical cash you keep on hand.' : account.accountType === 'wallet' ? 'Track a digital wallet balance.' : 'Add a bank or other account to track its balance.'}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="account-name">Account nickname</Label>
-              <Input id="account-name" maxLength={60} placeholder="e.g. Salary account" value={account.name} onChange={event => setAccount({ ...account, name: event.target.value })} />
+              <Label htmlFor="account-name">{account.accountType === 'cash' ? 'Cash location name' : account.accountType === 'wallet' ? 'Wallet name' : 'Account nickname'}</Label>
+              <Input id="account-name" maxLength={60} placeholder={account.accountType === 'cash' ? 'e.g. Home cash' : account.accountType === 'wallet' ? 'e.g. Personal PhonePe' : 'e.g. Salary account'} value={account.name} onChange={event => setAccount({ ...account, name: event.target.value })} />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="account-bank">Bank or provider</Label>
+            {account.accountType !== 'cash' && <div className="space-y-2">
+              <Label htmlFor="account-bank">{account.accountType === 'wallet' ? 'Wallet provider' : ['savings', 'current', 'salary'].includes(account.accountType) ? 'Bank' : 'Provider / institution'}</Label>
               <select id="account-bank" value={bankChoice} onChange={event => {
                 setBankChoice(event.target.value);
                 if (event.target.value !== 'Other') setAccount({
                   ...account,
                   bankName: event.target.value,
                   ...(event.target.value === 'Cash' ? { accountType: 'cash' as const } : {}),
+                  ...(wallets.includes(event.target.value) ? { accountType: 'wallet' as const } : {}),
                 });
               }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                <option value="">Select a bank or provider</option>
-                {banks.map(bank => <option key={bank} value={bank}>{bank}</option>)}
-                <option value="Cash">Cash</option>
+                <option value="">Select {account.accountType === 'wallet' ? 'a wallet' : 'a bank or provider'}</option>
+                {(account.accountType === 'wallet' ? wallets : ['savings', 'current', 'salary'].includes(account.accountType) ? banks : []).map(bank => <option key={bank} value={bank}>{bank}</option>)}
                 <option value="Other">Other / enter manually</option>
               </select>
-              {bankChoice === 'Other' && <Input maxLength={80} aria-label="Bank or provider name" placeholder="Enter bank or provider" value={otherBank} onChange={event => setOtherBank(event.target.value)} />}
-            </div>
+              {bankChoice === 'Other' && <Input maxLength={80} aria-label={account.accountType === 'wallet' ? 'Wallet provider name' : 'Provider or institution name'} placeholder={account.accountType === 'wallet' ? 'Enter wallet provider' : 'Enter provider or institution'} value={otherBank} onChange={event => setOtherBank(event.target.value)} />}
+            </div>}
             <div className="space-y-2">
               <Label htmlFor="account-type">Account type</Label>
-              <select id="account-type" value={account.accountType} onChange={event => setAccount({ ...account, accountType: event.target.value as FinancialAccountType })} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+              <select id="account-type" value={account.accountType} onChange={event => {
+                const nextType = event.target.value as FinancialAccountType;
+                setAccount({ ...account, accountType: nextType, bankName: nextType === 'cash' ? 'Cash' : '' });
+                setBankChoice('');
+                setOtherBank('');
+              }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
                 {accountTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
               </select>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            {['savings', 'current', 'salary'].includes(account.accountType) && <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="account-branch">Branch (optional)</Label>
                 <Input id="account-branch" maxLength={80} value={account.branchName || ''} onChange={event => setAccount({ ...account, branchName: event.target.value })} />
@@ -331,21 +341,27 @@ export const AccountManagement = () => {
                 <Label htmlFor="account-ifsc">IFSC (optional)</Label>
                 <Input id="account-ifsc" maxLength={11} autoCapitalize="characters" placeholder="e.g. SBIN0000001" value={account.ifscCode || ''} onChange={event => setAccount({ ...account, ifscCode: event.target.value.toUpperCase() })} />
               </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            </div>}
+            {['savings', 'current', 'salary'].includes(account.accountType) && <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="account-last-four">Last four digits (optional)</Label>
+                <Label htmlFor="account-last-four">Last four account digits (optional)</Label>
                 <Input id="account-last-four" inputMode="numeric" maxLength={4} value={account.lastFour || ''} onChange={event => setAccount({ ...account, lastFour: event.target.value.replace(/\D/g, '').slice(0, 4) })} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="account-opening-balance">Opening balance (₹)</Label>
-                <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance} onChange={event => setAccount({ ...account, openingBalance: Number(event.target.value) })} />
+                <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="account-opening-date">Balance as of</Label>
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
               </div>
-            </div>
+            </div>}
+            {account.accountType === 'cash' && <div className="space-y-2">
+              <Label htmlFor="account-opening-balance">Starting cash amount (₹)</Label>
+              <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+              <Label htmlFor="account-opening-date">Balance as of</Label>
+              <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
+            </div>}
             <p className="text-xs text-muted-foreground">The tracked balance starts with this amount on the selected date. Transactions before that date are excluded.</p>
             {editingId && (
               <label className="flex items-center gap-2 text-sm">
