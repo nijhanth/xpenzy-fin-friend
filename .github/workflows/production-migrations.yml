@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "supabase/migrations/**"
+      - ".github/workflows/production-migrations.yml"
   workflow_dispatch:
 
 permissions:
