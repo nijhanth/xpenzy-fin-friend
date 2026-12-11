@@ -26,11 +26,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
       - uses: supabase/setup-cli@v3
-
       - name: Preview pending migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_ID" --dry-run
-
       - name: Apply migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_ID" --yes
