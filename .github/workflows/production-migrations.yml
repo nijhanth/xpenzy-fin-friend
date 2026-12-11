@@ -27,6 +27,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v3
+      - name: Resolve Supabase project ID
+        shell: bash
+        run: |
+          project_id="$SUPABASE_PROJECT_ID"
+          if [ -z "$project_id" ]; then
+            project_id="$(sed -n 's/^project_id = "\([^"]*\)"/\1/p' supabase/config.toml | head -n 1)"
+          fi
+          if [ -z "$project_id" ]; then
+            echo "Supabase project ID is missing from the production environment and supabase/config.toml." >&2
+            exit 1
+          fi
+          echo "SUPABASE_PROJECT_ID=$project_id" >> "$GITHUB_ENV"
       - name: Preview pending migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_ID" --dry-run
       - name: Apply migrations
