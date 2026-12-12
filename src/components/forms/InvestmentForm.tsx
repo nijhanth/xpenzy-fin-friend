@@ -14,7 +14,7 @@ import { ReminderCompletionField } from '@/components/forms/ReminderCompletionFi
 import { offerReminderCompletion } from '@/lib/reminderCompletion';
 
 const investmentSchema = z.object({
-  type: z.enum(['Mutual Fund', 'Stocks', 'FD', 'Crypto', 'Gold', 'Real Estate', 'Custom']),
+  type: z.enum(['Mutual Fund', 'Stocks', 'FD', 'Crypto', 'Gold', 'Silver', 'Real Estate', 'Custom']),
   name: z.string().min(1, 'Investment name is required'),
   date: z.string().min(1, 'Date is required'),
   notes: z.string().optional().default(''),
@@ -76,6 +76,14 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
     const finalType = formData.type === 'Custom' && formData.customType 
       ? formData.customType as any
       : formData.type;
+    if (!isEditing && formData.type !== 'Mutual Fund') {
+      toast({
+        variant: 'destructive',
+        title: 'Use detailed asset tracking',
+        description: 'Stocks, metals, crypto, real estate, fixed deposits, and custom assets need category-specific transaction details.',
+      });
+      return;
+    }
     
     const investmentData = {
       type: finalType,
@@ -102,6 +110,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       });
     } else {
       const saved = await addInvestment(investmentData);
+      if (!saved) return;
       if (saved && relatedReminderId) void offerReminderCompletion(relatedReminderId);
       toast({
         title: "Investment Added",
@@ -128,7 +137,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Investment Type</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <Select onValueChange={field.onChange} defaultValue={field.value} disabled={!isEditing}>
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder="Select investment type" />
@@ -136,12 +145,17 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
                     </FormControl>
                     <SelectContent>
                       <SelectItem value="Mutual Fund">Mutual Fund</SelectItem>
-                      <SelectItem value="Stocks">Stocks</SelectItem>
-                      <SelectItem value="FD">Fixed Deposit</SelectItem>
-                      <SelectItem value="Crypto">Cryptocurrency</SelectItem>
-                      <SelectItem value="Gold">Gold</SelectItem>
-                      <SelectItem value="Real Estate">Real Estate</SelectItem>
-                      <SelectItem value="Custom">Custom</SelectItem>
+                      {isEditing && (
+                        <>
+                          <SelectItem value="Stocks">Stocks</SelectItem>
+                          <SelectItem value="FD">Fixed Deposit</SelectItem>
+                          <SelectItem value="Crypto">Cryptocurrency</SelectItem>
+                          <SelectItem value="Gold">Gold</SelectItem>
+                          <SelectItem value="Silver">Silver</SelectItem>
+                          <SelectItem value="Real Estate">Real Estate</SelectItem>
+                          <SelectItem value="Custom">Custom</SelectItem>
+                        </>
+                      )}
                     </SelectContent>
                   </Select>
                   <FormMessage />

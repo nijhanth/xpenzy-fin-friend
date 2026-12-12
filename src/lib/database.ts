@@ -1,5 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
-import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
+import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
 
 const isMissingAccountSchemaError = (error: unknown) =>
   typeof error === 'object'
@@ -288,7 +288,8 @@ export const investmentService = {
       date: item.date,
       notes: item.notes,
       customType: item.custom_type,
-      linked_note_id: item.linked_note_id ?? null
+      linked_note_id: item.linked_note_id ?? null,
+      created_at: item.created_at
     })) || [];
   },
 
@@ -321,7 +322,8 @@ export const investmentService = {
       date: data.date,
       notes: data.notes,
       customType: data.custom_type,
-      linked_note_id: data.linked_note_id ?? null
+      linked_note_id: data.linked_note_id ?? null,
+      created_at: data.created_at
     };
   },
 
@@ -354,7 +356,8 @@ export const investmentService = {
       date: data.date,
       notes: data.notes,
       customType: data.custom_type,
-      linked_note_id: data.linked_note_id ?? null
+      linked_note_id: data.linked_note_id ?? null,
+      created_at: data.created_at
     };
   },
 
@@ -605,6 +608,73 @@ export const investmentTransactionService = {
     if (error) throw error;
     return data || [];
   }
+};
+
+export const investmentAssetDetailsService = {
+  async getAll(): Promise<InvestmentAssetDetails[]> {
+    const { data: user } = await supabase.auth.getUser();
+    if (!user.user) throw new Error('Not authenticated');
+    const { data, error } = await supabase
+      .from('investment_asset_details')
+      .select('*')
+      .eq('user_id', user.user.id);
+    if (error) throw error;
+    return data || [];
+  },
+
+  async create(details: Omit<InvestmentAssetDetails, 'user_id'>): Promise<void> {
+    const { error } = await supabase.rpc('create_investment_asset_details', {
+      target_investment_id: details.investment_id,
+      target_unit_label: details.unit_label,
+      target_purity: details.purity,
+      target_is_legacy_tracking: details.is_legacy_tracking,
+    });
+    if (error) throw error;
+  },
+};
+
+export type InvestmentAssetEventInput = Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>;
+
+export const investmentAssetEventService = {
+  async getAll(): Promise<InvestmentAssetEvent[]> {
+    const { data: user } = await supabase.auth.getUser();
+    if (!user.user) throw new Error('Not authenticated');
+    const { data, error } = await supabase
+      .from('investment_asset_events')
+      .select('*')
+      .eq('user_id', user.user.id)
+      .order('date', { ascending: true })
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+    return data || [];
+  },
+
+  async create(event: InvestmentAssetEventInput, investedAfter: number, currentAfter: number): Promise<InvestmentAssetEvent> {
+    const { data: id, error } = await supabase.rpc('record_investment_asset_event', {
+      target_investment_id: event.investment_id,
+      target_event_type: event.event_type,
+      target_date: event.date,
+      target_quantity: event.quantity,
+      target_unit_price: event.unit_price,
+      target_total_value: event.total_value,
+      target_fees: event.fees,
+      target_taxes: event.taxes,
+      target_annual_interest_rate: event.annual_interest_rate,
+      target_compounding_frequency: event.compounding_frequency,
+      target_maturity_date: event.maturity_date,
+      target_notes: event.notes,
+      target_invested_after: investedAfter,
+      target_current_after: currentAfter,
+    });
+    if (error) throw error;
+    const { data, error: fetchError } = await supabase
+      .from('investment_asset_events')
+      .select('*')
+      .eq('id', id)
+      .single();
+    if (fetchError) throw fetchError;
+    return data;
+  },
 };
 
 // Savings Transactions Service
@@ -929,11 +999,13 @@ const dataExportService = {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
-    const [expenses, income, investments, investmentTransactions, savings, savingsTransactions, budgets, notes, preferences, profile, aiChatHistory, aiMemories, accounts, transfers] = await Promise.all([
+    const [expenses, income, investments, investmentTransactions, investmentAssetDetails, investmentAssetEvents, savings, savingsTransactions, budgets, notes, preferences, profile, aiChatHistory, aiMemories, accounts, transfers] = await Promise.all([
       supabase.from('expense_entries').select('*').eq('user_id', user.id),
       supabase.from('income_entries').select('*').eq('user_id', user.id),
       supabase.from('investment_entries').select('*').eq('user_id', user.id),
       supabase.from('investment_transactions').select('*').eq('user_id', user.id),
+      supabase.from('investment_asset_details').select('*').eq('user_id', user.id),
+      supabase.from('investment_asset_events').select('*').eq('user_id', user.id),
       supabase.from('savings_goals').select('*').eq('user_id', user.id),
       supabase.from('savings_transactions').select('*').eq('user_id', user.id),
       supabase.from('budget_categories').select('*').eq('user_id', user.id),
@@ -947,6 +1019,8 @@ const dataExportService = {
     ]);
     if (aiChatHistory.error) throw aiChatHistory.error;
     if (aiMemories.error) throw aiMemories.error;
+    if (investmentAssetDetails.error) throw investmentAssetDetails.error;
+    if (investmentAssetEvents.error) throw investmentAssetEvents.error;
     if (accounts.error && !isMissingAccountSchemaError(accounts.error)) throw accounts.error;
     if (transfers.error && !isMissingAccountSchemaError(transfers.error)) throw transfers.error;
     if (accounts.error || transfers.error) {
@@ -963,6 +1037,8 @@ const dataExportService = {
       income: income.data,
       investments: investments.data,
       investmentTransactions: investmentTransactions.data,
+      investmentAssetDetails: investmentAssetDetails.data,
+      investmentAssetEvents: investmentAssetEvents.data,
       savings: savings.data,
       savingsTransactions: savingsTransactions.data,
       budgets: budgets.data,
@@ -1007,6 +1083,8 @@ export const database = {
   savings: savingsService,
   investments: investmentService,
   investmentTransactions: investmentTransactionService,
+  investmentAssetDetails: investmentAssetDetailsService,
+  investmentAssetEvents: investmentAssetEventService,
   savingsTransactions: savingsTransactionService,
   budgets: budgetService,
   notes: notesService,

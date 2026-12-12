@@ -1,0 +1,212 @@
+import type {
+  InvestmentAssetDetails,
+  InvestmentAssetEvent,
+  InvestmentCompoundingFrequency,
+  InvestmentEntry,
+} from '../types/financial';
+
+interface InvestmentLot {
+  quantity: number;
+  purchaseDate: string;
+  annualInterestRate: number;
+  compoundingFrequency: InvestmentCompoundingFrequency;
+  maturityDate: string;
+}
+
+export interface InvestmentAssetMetrics {
+  invested: number;
+  currentValue: number;
+  remainingQuantity: number;
+  realizedProfitLoss: number;
+  unrealizedProfitLoss: number;
+  totalProfitLoss: number;
+  totalAcquisitionCost: number;
+  returnPercentage: number;
+  valuationDate: string | null;
+  currentUnitPrice: number | null;
+}
+
+const frequencyPeriods: Record<InvestmentCompoundingFrequency, number> = {
+  daily: 365,
+  monthly: 12,
+  quarterly: 4,
+  semiannual: 2,
+  annual: 1,
+  at_maturity: 1,
+};
+
+const yearFraction = (start: string, end: string) => {
+  let cursor = new Date(`${start}T00:00:00Z`);
+  const endDate = new Date(`${end}T00:00:00Z`);
+  let fraction = 0;
+  while (cursor < endDate) {
+    const yearEnd = new Date(Date.UTC(cursor.getUTCFullYear() + 1, 0, 1));
+    const intervalEnd = yearEnd < endDate ? yearEnd : endDate;
+    const daysInYear = (yearEnd.getTime() - Date.UTC(cursor.getUTCFullYear(), 0, 1)) / 86_400_000;
+    fraction += (intervalEnd.getTime() - cursor.getTime()) / 86_400_000 / daysInYear;
+    cursor = intervalEnd;
+  }
+  return fraction;
+};
+
+const compoundValue = (principal: number, lot: InvestmentLot, asOfDate: string) => {
+  const endDate = asOfDate < lot.maturityDate ? asOfDate : lot.maturityDate;
+  const years = yearFraction(lot.purchaseDate, endDate);
+  if (lot.compoundingFrequency === 'at_maturity') {
+    return principal * (1 + lot.annualInterestRate / 100 * years);
+  }
+  const periods = frequencyPeriods[lot.compoundingFrequency];
+  return principal * (1 + lot.annualInterestRate / 100 / periods) ** (periods * years);
+};
+
+const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+export function calculateInvestmentAssetMetrics(
+  investment: Pick<InvestmentEntry, 'type' | 'invested' | 'current'>,
+  details: InvestmentAssetDetails,
+  events: InvestmentAssetEvent[],
+  asOfDate = new Date().toISOString().slice(0, 10),
+): InvestmentAssetMetrics {
+  const orderedEvents = events
+    .filter(event => event.date <= asOfDate)
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => a.event.date.localeCompare(b.event.date)
+      || (a.event.created_at ?? '').localeCompare(b.event.created_at ?? '')
+      || a.index - b.index)
+    .map(item => item.event);
+
+  let remainingQuantity = 0;
+  let remainingBasis = 0;
+  let totalAcquisitionCost = 0;
+  let realizedProfitLoss = 0;
+  let latestUnitPrice: number | null = null;
+  let valuationDate: string | null = null;
+  const fdLots: InvestmentLot[] = [];
+
+  for (const event of orderedEvents) {
+    if (event.event_type === 'valuation') {
+      if (event.unit_price === null || !Number.isFinite(event.unit_price) || event.unit_price < 0) {
+        throw new Error('A valuation must include a valid non-negative unit price.');
+      }
+      latestUnitPrice = event.unit_price;
+      valuationDate = event.date;
+      continue;
+    }
+
+    const quantity = Number(event.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('Investment transactions must have a positive quantity.');
+    }
+
+    if (event.event_type === 'opening' || event.event_type === 'purchase') {
+      const fees = Number(event.fees || 0);
+      const taxes = Number(event.taxes || 0);
+      if (fees < 0 || taxes < 0 || !Number.isFinite(fees + taxes)) {
+        throw new Error('Fees and taxes must be valid non-negative amounts.');
+      }
+      const grossCost = event.event_type === 'opening'
+        ? Number(event.total_value)
+        : quantity * Number(event.unit_price);
+      if (!Number.isFinite(grossCost) || grossCost < 0) {
+        throw new Error('Enter a valid purchase cost.');
+      }
+      const acquisitionCost = grossCost + fees + taxes;
+      remainingQuantity += quantity;
+      remainingBasis += acquisitionCost;
+      totalAcquisitionCost += acquisitionCost;
+      if (event.unit_price !== null) latestUnitPrice = event.unit_price;
+
+      if (investment.type === 'FD' && event.annual_interest_rate !== null
+        && event.compounding_frequency && event.maturity_date) {
+        const rate = Number(event.annual_interest_rate);
+        if (!Number.isFinite(rate) || rate < 0 || event.maturity_date < event.date) {
+          throw new Error('Enter a valid FD interest rate and maturity date.');
+        }
+        fdLots.push({
+          quantity,
+          purchaseDate: event.date,
+          annualInterestRate: rate,
+          compoundingFrequency: event.compounding_frequency,
+          maturityDate: event.maturity_date,
+        });
+      }
+      continue;
+    }
+
+    if (quantity > remainingQuantity + 1e-8) {
+      throw new Error('The withdrawal quantity exceeds the available holding.');
+    }
+    const unitPrice = Number(event.unit_price);
+    const fees = Number(event.fees || 0);
+    const taxes = Number(event.taxes || 0);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0 || fees < 0 || taxes < 0) {
+      throw new Error('Enter valid sale proceeds, fees, and taxes.');
+    }
+    const basisRemoved = remainingQuantity === 0 ? 0 : remainingBasis * (quantity / remainingQuantity);
+    realizedProfitLoss += quantity * unitPrice - fees - taxes - basisRemoved;
+    remainingBasis -= basisRemoved;
+    remainingQuantity -= quantity;
+    latestUnitPrice = unitPrice;
+
+    if (investment.type === 'FD') {
+      const quantityRatio = remainingQuantity / (remainingQuantity + quantity);
+      for (const lot of fdLots) lot.quantity *= quantityRatio;
+    }
+  }
+
+  let currentValue = latestUnitPrice === null ? 0 : remainingQuantity * latestUnitPrice;
+  if (investment.type === 'FD') {
+    const activeFds = fdLots.filter(lot => lot.quantity > 1e-8);
+    const projectedValue = activeFds.reduce((sum, lot) => sum + compoundValue(lot.quantity, lot, asOfDate), 0);
+    const tradeEvents = orderedEvents.filter(event => event.event_type === 'purchase' || event.event_type === 'sale' || event.event_type === 'opening');
+    const lastTradeDate = tradeEvents[tradeEvents.length - 1]?.date;
+    if (valuationDate === null || (lastTradeDate !== undefined && valuationDate < lastTradeDate)) {
+      currentValue = projectedValue;
+      latestUnitPrice = remainingQuantity > 0 ? projectedValue / remainingQuantity : null;
+    } else {
+      const projectedAtValuation = activeFds.reduce((sum, lot) => sum + compoundValue(lot.quantity, lot, valuationDate as string), 0);
+      const valuationValue = remainingQuantity * (latestUnitPrice ?? 0);
+      const valuationScale = projectedAtValuation > 0 ? valuationValue / projectedAtValuation : 1;
+      currentValue = projectedValue * valuationScale;
+      latestUnitPrice = remainingQuantity > 0 ? currentValue / remainingQuantity : null;
+    }
+  }
+
+  const invested = roundMoney(remainingBasis);
+  currentValue = roundMoney(currentValue);
+  const unrealizedProfitLoss = roundMoney(currentValue - invested);
+  const realized = roundMoney(realizedProfitLoss);
+  const totalProfitLoss = roundMoney(realized + unrealizedProfitLoss);
+
+  return {
+    invested,
+    currentValue,
+    remainingQuantity: Math.max(0, remainingQuantity),
+    realizedProfitLoss: realized,
+    unrealizedProfitLoss,
+    totalProfitLoss,
+    totalAcquisitionCost: roundMoney(totalAcquisitionCost),
+    returnPercentage: totalAcquisitionCost > 0 ? totalProfitLoss / totalAcquisitionCost * 100 : 0,
+    valuationDate,
+    currentUnitPrice: latestUnitPrice,
+  };
+}
+
+export function calculateInvestmentAssetEventRealizedProfitLoss(
+  investment: Pick<InvestmentEntry, 'type' | 'invested' | 'current'>,
+  details: InvestmentAssetDetails,
+  events: InvestmentAssetEvent[],
+  eventId: string,
+) {
+  const orderedEvents = events
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => a.event.date.localeCompare(b.event.date)
+      || (a.event.created_at ?? '').localeCompare(b.event.created_at ?? '')
+      || a.index - b.index)
+    .map(item => item.event);
+  const targetIndex = orderedEvents.findIndex(event => event.id === eventId);
+  if (targetIndex < 0 || orderedEvents[targetIndex].event_type !== 'sale') return null;
+  const priorProfit = calculateInvestmentAssetMetrics(investment, details, orderedEvents.slice(0, targetIndex)).realizedProfitLoss;
+  const currentProfit = calculateInvestmentAssetMetrics(investment, details, orderedEvents.slice(0, targetIndex + 1)).realizedProfitLoss;
+  return roundMoney(currentProfit - priorProfit);
+}

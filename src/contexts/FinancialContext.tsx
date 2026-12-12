@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentTransaction, BudgetCategory, SavingsTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
-import { incomeService, expenseService, savingsService, investmentService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService } from '@/lib/database';
+import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
+import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService } from '@/lib/database';
+import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -26,16 +27,20 @@ interface FinancialContextType {
   getMonthlyExpenseLimitReached: () => Promise<number | null>;
   getActiveSavingsGoalLimitReached: () => Promise<number | null>;
   getSavingsGoalLimit: () => Promise<number | null>;
+  getInvestmentLimit: () => Promise<number | null>;
   addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => Promise<boolean>;
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
+  addInvestmentAssetDetails: (details: Omit<InvestmentAssetDetails, 'user_id'>) => Promise<boolean>;
+  addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
+  withdrawFromInvestment: (investmentId: string, proceeds: number, date: string) => Promise<number | undefined>;
   addInvestmentTransaction: (transaction: Omit<InvestmentTransaction, 'id'>, showToast?: boolean) => Promise<void>;
-  updateInvestmentTransaction: (id: string, transaction: Partial<InvestmentTransaction>, showToast?: boolean) => Promise<void>;
+  updateInvestmentTransaction: (id: string, transaction: Partial<InvestmentTransaction>, showToast?: boolean) => Promise<boolean>;
   deleteInvestmentTransaction: (id: string) => Promise<void>;
   getInvestmentTransactions: (investmentId: string) => InvestmentTransaction[];
   addSavingsTransaction: (transaction: Omit<SavingsTransaction, 'id'>) => Promise<boolean>;
   allocateExistingSavingsBalance: (goalId: string, amount: number, date: string) => Promise<boolean>;
   withdrawFromSavingsGoal: (goalId: string, amount: number, date: string, notes?: string) => Promise<boolean>;
-  updateSavingsTransaction: (id: string, transaction: Partial<SavingsTransaction>) => Promise<void>;
+  updateSavingsTransaction: (id: string, transaction: Partial<SavingsTransaction>, showToast?: boolean) => Promise<boolean>;
   deleteSavingsTransaction: (id: string) => Promise<void>;
   getSavingsTransactions: (savingsGoalId: string) => SavingsTransaction[];
   addBudget: (budget: Omit<BudgetCategory, 'id'>) => Promise<BudgetCategory | undefined>;
@@ -45,7 +50,7 @@ interface FinancialContextType {
   updateIncome: (id: string, income: Partial<Omit<IncomeEntry, 'id'>>) => void;
   updateExpense: (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => Promise<boolean>;
   updateSavings: (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>) => Promise<boolean>;
-  updateInvestmentEntry: (id: string, investment: Partial<Omit<InvestmentEntry, 'id'>>, showToast?: boolean) => Promise<void>;
+  updateInvestmentEntry: (id: string, investment: Partial<Omit<InvestmentEntry, 'id'>>, showToast?: boolean) => Promise<boolean>;
   updateBudget: (id: string, budget: Partial<Omit<BudgetCategory, 'id'>>) => void;
   deleteIncome: (id: string) => void;
   deleteExpense: (id: string) => void;
@@ -82,6 +87,14 @@ const getSavingsGoalLimitReached = (error: unknown) => {
 
 const isRestrictedSavingsGoalError = (error: unknown) =>
   /savings goal is read-only on your current plan|transaction history for a restricted savings goal is read-only/i.test(getErrorMessage(error));
+
+const getInvestmentLimitReached = (error: unknown) => {
+  const match = getErrorMessage(error).match(/investment limit reached\s*\((\d+)\s+records?\)/i);
+  return match ? Number(match[1]) : null;
+};
+
+const isRestrictedInvestmentError = (error: unknown) =>
+  /investment is read-only on your current plan|transaction history for a restricted investment is read-only/i.test(getErrorMessage(error));
 
 const showMonthlyLimitReached = (feature: string, limit: number, toast: ReturnType<typeof useToast>['toast']) => {
   const quantity = feature === 'income entry'
@@ -203,6 +216,46 @@ const getSavingsGoalLimit = async (): Promise<number | null> => {
   return assignment?.counting_method !== 'active' || unlimited || limit === null ? null : limit;
 };
 
+const getInvestmentLimit = async (): Promise<number | null> => {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) return null;
+
+  const [{ data: subscription, error: subscriptionError }, { data: override, error: overrideError }] = await Promise.all([
+    supabase.from('user_subscriptions').select('plan').eq('user_id', authData.user.id).maybeSingle(),
+    supabase.from('user_feature_overrides').select('is_enabled,record_limit,is_unlimited')
+      .eq('user_id', authData.user.id).eq('feature_key', 'investment-tracking').maybeSingle(),
+  ]);
+  if (subscriptionError) throw subscriptionError;
+  if (overrideError) throw overrideError;
+  const { data: assignment, error: assignmentError } = await supabase.from('subscription_plan_features')
+    .select('is_enabled,is_included,counting_method,record_limit,is_unlimited')
+    .eq('plan', subscription?.plan ?? 'free').eq('feature_key', 'investment-tracking').maybeSingle();
+  if (assignmentError) throw assignmentError;
+
+  const enabled = override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included ?? false;
+  if (!enabled) return 0;
+  const unlimited = override?.is_unlimited ?? assignment?.is_unlimited ?? false;
+  const limit = override?.record_limit ?? assignment?.record_limit ?? null;
+  return !['active', 'total'].includes(assignment?.counting_method ?? '') || unlimited || limit === null
+    ? null
+    : limit;
+};
+
+const getInvestmentLimitReachedForUser = async (): Promise<number | null> => {
+  const limit = await getInvestmentLimit();
+  if (limit === null) return null;
+
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) return null;
+  const { count, error: countError } = await supabase.from('investment_entries')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', authData.user.id);
+  if (countError) throw countError;
+  return (count ?? 0) >= limit ? limit : null;
+};
+
 export const useFinancial = () => {
   const context = useContext(FinancialContext);
   if (!context) {
@@ -218,6 +271,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     savings: [],
     investments: [],
     investmentTransactions: [],
+    investmentAssetDetails: [],
+    investmentAssetEvents: [],
     savingsTransactions: [],
     budgets: [],
     accounts: [],
@@ -235,6 +290,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       savings: [],
       investments: [],
       investmentTransactions: [],
+      investmentAssetDetails: [],
+      investmentAssetEvents: [],
       savingsTransactions: [],
       budgets: [],
       accounts: [],
@@ -350,15 +407,39 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           return;
         }
 
-        const [incomeData, expenseData, savingsData, investmentData, budgetData, investmentTransactionData, savingsTransactionData] = await Promise.all([
+        const [incomeData, expenseData, savingsData, investmentData, budgetData, investmentTransactionData, investmentAssetDetailsData, investmentAssetEventData, savingsTransactionData] = await Promise.all([
           incomeService.getAll(),
           expenseService.getAll(),
           savingsService.getAll(),
           investmentService.getAll(),
           budgetService.getAll(),
           investmentTransactionService.getAll(),
+          investmentAssetDetailsService.getAll(),
+          investmentAssetEventService.getAll(),
           savingsTransactionService.getAll()
         ]);
+        let currentInvestmentData = investmentData;
+        if (investmentAssetDetailsData.length > 0) {
+          try {
+            const { error: refreshError } = await supabase.rpc('refresh_investment_asset_totals');
+            if (refreshError) throw refreshError;
+            currentInvestmentData = await investmentService.getAll();
+          } catch (refreshError) {
+            console.error('Automatic investment valuation refresh failed:', refreshError);
+            currentInvestmentData = investmentData.map(investment => {
+              const details = investmentAssetDetailsData.find(item => item.investment_id === investment.id);
+              if (!details) return investment;
+              const events = investmentAssetEventData.filter(item => item.investment_id === investment.id);
+              const metrics = calculateInvestmentAssetMetrics(investment, details, events);
+              return { ...investment, invested: metrics.invested, current: metrics.currentValue };
+            });
+            toast({
+              variant: 'destructive',
+              title: 'Investment values recalculated temporarily',
+              description: 'Automatic values could not be saved. Current calculations are shown for this session.',
+            });
+          }
+        }
         let accounts: FinancialAccount[] = [];
         let transfers: AccountTransfer[] = [];
         let accountSchemaAvailable = true;
@@ -377,7 +458,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           });
         }
 
-        const existingInvestmentIds = new Set(investmentData.map(investment => investment.id));
+        const existingInvestmentIds = new Set(currentInvestmentData.map(investment => investment.id));
         const orphanedInvestmentIds = [...new Set(investmentTransactionData
           .filter(transaction => !existingInvestmentIds.has(transaction.investment_id))
           .map(transaction => transaction.investment_id))];
@@ -409,8 +490,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           income: incomeData,
           expenses: expenseData,
           savings: savingsData,
-          investments: investmentData,
+          investments: currentInvestmentData,
           investmentTransactions: visibleInvestmentTransactions,
+          investmentAssetDetails: investmentAssetDetailsData,
+          investmentAssetEvents: investmentAssetEventData,
           savingsTransactions: savingsTransactionData,
           budgets: visibleBudgets,
           accounts,
@@ -738,7 +821,47 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     description: 'Upgrade to Premium to manage this goal. You can still view its history, withdraw money, or delete it.',
   });
 
+  const canManageInvestment = async (investmentId: string): Promise<boolean> => {
+    try {
+      const limit = await getInvestmentLimit();
+      if (limit === null) return true;
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) return false;
+      const { data: investments, error } = await supabase.from('investment_entries')
+        .select('id,created_at').eq('user_id', authData.user.id)
+        .order('created_at', { ascending: true, nullsFirst: true }).order('id', { ascending: true });
+      if (error) throw error;
+      return (investments ?? []).slice(0, limit).some(investment => investment.id === investmentId);
+    } catch (error) {
+      console.error('Could not check investment access:', error);
+      toast({ variant: 'destructive', title: 'Could not check investment access', description: 'Try again before changing this investment.' });
+      return false;
+    }
+  };
+
+  const showRestrictedInvestmentMessage = () => toast({
+    variant: 'destructive',
+    title: 'Investment is read-only',
+    description: 'Upgrade to Premium to manage this investment. You can still view its history, withdraw it, or delete it.',
+  });
+
   const addInvestment = async (investment: Omit<InvestmentEntry, 'id'>, showToast: boolean = true) => {
+    try {
+      const limit = await getInvestmentLimitReachedForUser();
+      if (limit !== null) {
+        const message = `Your plan allows ${limit} investments. Upgrade to Premium to create more investments.`;
+        if (!showToast) throw new Error(`Investment limit reached (${limit} records). ${message}`);
+        toast({ variant: 'destructive', title: 'Investment limit reached', description: message });
+        return undefined;
+      }
+    } catch (error) {
+      if (!showToast) throw error;
+      console.error('Could not check investment limit:', error);
+      toast({ variant: 'destructive', title: 'Could not check investment limit', description: 'Try again before creating this investment.' });
+      return undefined;
+    }
+
     try {
       const newInvestment = await investmentService.create(investment);
       
@@ -755,6 +878,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return newInvestment;
     } catch (error) {
       console.error('Error adding investment:', error);
+      const limitReached = getInvestmentLimitReached(error);
+      if (limitReached !== null) {
+        const message = `Your plan allows ${limitReached} investments. Upgrade to Premium to create more investments.`;
+        if (!showToast) throw error;
+        toast({ variant: 'destructive', title: 'Investment limit reached', description: message });
+        return undefined;
+      }
       if (!showToast) throw error;
       const newInvestment: InvestmentEntry = {
       ...investment,
@@ -774,7 +904,101 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
+  const addInvestmentAssetDetails = async (details: Omit<InvestmentAssetDetails, 'user_id'>): Promise<boolean> => {
+    try {
+      await investmentAssetDetailsService.create(details);
+      const investmentAssetDetails = await investmentAssetDetailsService.getAll();
+      setData(prev => ({ ...prev, investmentAssetDetails }));
+      return true;
+    } catch (error) {
+      console.error('Error enabling detailed investment tracking:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Could not enable detailed tracking',
+        description: getErrorMessage(error),
+      });
+      return false;
+    }
+  };
+
+  const addInvestmentAssetEvent = async (
+    event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>,
+  ): Promise<boolean> => {
+    const investment = data.investments.find(item => item.id === event.investment_id);
+    const details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
+    if (!investment || !details) {
+      toast({
+        variant: 'destructive',
+        title: 'Detailed investment not found',
+        description: 'Refresh the page and try again.',
+      });
+      return false;
+    }
+    if (event.event_type !== 'sale' && !await canManageInvestment(event.investment_id)) {
+      showRestrictedInvestmentMessage();
+      return false;
+    }
+
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error('Authentication is required.');
+      const provisionalEvent: InvestmentAssetEvent = {
+        ...event,
+        id: `pending-${Date.now()}`,
+        user_id: authData.user.id,
+        created_at: new Date().toISOString(),
+      };
+      const relatedEvents = data.investmentAssetEvents.filter(item => item.investment_id === event.investment_id);
+      const metrics = calculateInvestmentAssetMetrics(investment, details, [...relatedEvents, provisionalEvent]);
+      const savedEvent = await investmentAssetEventService.create(event, metrics.invested, metrics.currentValue);
+      setData(prev => ({
+        ...prev,
+        investmentAssetEvents: [...prev.investmentAssetEvents, savedEvent],
+        investments: prev.investments.map(item => item.id === investment.id
+          ? { ...item, invested: metrics.invested, current: metrics.currentValue }
+          : item),
+      }));
+
+      try {
+        const investments = await investmentService.getAll();
+        const investmentAssetEvents = await investmentAssetEventService.getAll();
+        setData(prev => ({ ...prev, investments, investmentAssetEvents }));
+      } catch (refreshError) {
+        console.error('Investment transaction saved but refresh failed:', refreshError);
+        toast({
+          variant: 'destructive',
+          title: 'Transaction saved, but refresh failed',
+          description: 'Reload the page to see the latest investment totals and history.',
+        });
+      }
+      return true;
+    } catch (error) {
+      console.error('Error recording detailed investment transaction:', error);
+      if (isRestrictedInvestmentError(error)) showRestrictedInvestmentMessage();
+      else toast({
+        variant: 'destructive',
+        title: 'Could not save investment transaction',
+        description: getErrorMessage(error),
+      });
+      return false;
+    }
+  };
+
   const addInvestmentTransaction = async (transaction: Omit<InvestmentTransaction, 'id'>, showToast: boolean = true) => {
+    if (data.investmentAssetDetails.some(details => details.investment_id === transaction.investment_id)) {
+      const error = new Error('Use detailed purchase, sale, or valuation actions for this investment.');
+      if (!showToast) throw error;
+      toast({ variant: 'destructive', title: 'Use detailed investment actions', description: error.message });
+      return;
+    }
+    if (!await canManageInvestment(transaction.investment_id)) {
+      const error = new Error('Investment is read-only on your current plan.');
+      showRestrictedInvestmentMessage();
+      if (!showToast) throw error;
+      return;
+    }
+
     try {
       const newTransaction = await investmentTransactionService.create(transaction);
       setData(prev => ({
@@ -804,6 +1028,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     } catch (error) {
       console.error('Error adding investment transaction:', error);
       if (!showToast) throw error;
+      if (isRestrictedInvestmentError(error)) {
+        showRestrictedInvestmentMessage();
+        return;
+      }
       toast({
         title: "Error",
         description: "Failed to add money to investment",
@@ -813,6 +1041,23 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateInvestmentTransaction = async (id: string, transaction: Partial<InvestmentTransaction>, showToast: boolean = true) => {
+    const existingTransaction = data.investmentTransactions.find(item => item.id === id);
+    if (existingTransaction && data.investmentAssetDetails.some(details => details.investment_id === existingTransaction.investment_id)) {
+      if (showToast) toast({
+        variant: 'destructive',
+        title: 'Detailed investment history is read-only',
+        description: 'Record a new purchase, sale, or valuation instead of changing its preserved legacy history.',
+      });
+      return false;
+    }
+    if (!existingTransaction || !await canManageInvestment(existingTransaction.investment_id)
+      || (transaction.investment_id !== undefined
+        && transaction.investment_id !== existingTransaction.investment_id
+        && !await canManageInvestment(transaction.investment_id))) {
+      showRestrictedInvestmentMessage();
+      return false;
+    }
+
     try {
       const updatedTransaction = await investmentTransactionService.update(id, transaction);
       setData(prev => ({
@@ -843,6 +1088,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     } catch (error) {
       console.error('Error updating investment transaction:', error);
       if (!showToast) throw error;
+      if (isRestrictedInvestmentError(error)) {
+        showRestrictedInvestmentMessage();
+        return false;
+      }
       toast({
         title: "Error",
         description: "Failed to update investment transaction",
@@ -853,6 +1102,20 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteInvestmentTransaction = async (id: string) => {
+    const transaction = data.investmentTransactions.find(item => item.id === id);
+    if (transaction && data.investmentAssetDetails.some(details => details.investment_id === transaction.investment_id)) {
+      toast({
+        variant: 'destructive',
+        title: 'Detailed investment history is preserved',
+        description: 'Delete the entire investment if you no longer want to keep its history.',
+      });
+      return;
+    }
+    if (!transaction || !await canManageInvestment(transaction.investment_id)) {
+      showRestrictedInvestmentMessage();
+      return;
+    }
+
     try {
       await investmentTransactionService.delete(id);
       setData(prev => ({
@@ -879,6 +1142,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       });
     } catch (error) {
       console.error('Error deleting investment transaction:', error);
+      if (isRestrictedInvestmentError(error)) {
+        showRestrictedInvestmentMessage();
+        return;
+      }
       toast({
         title: "Error",
         description: "Failed to delete investment transaction",
@@ -889,6 +1156,42 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const getInvestmentTransactions = (investmentId: string): InvestmentTransaction[] => {
     return data.investmentTransactions.filter(t => t.investment_id === investmentId);
+  };
+
+  const withdrawFromInvestment = async (investmentId: string, proceeds: number, date: string): Promise<number | undefined> => {
+    try {
+      const { data: realizedProfitLoss, error } = await supabase.rpc('withdraw_from_investment', {
+        target_investment_id: investmentId,
+        proceeds_amount: proceeds,
+        withdrawal_date: date,
+      });
+      if (error) throw error;
+
+      try {
+        const [investments, investmentTransactions, budgets] = await Promise.all([
+          investmentService.getAll(),
+          investmentTransactionService.getAll(),
+          budgetService.getAll(),
+        ]);
+        setData(prev => ({ ...prev, investments, investmentTransactions, budgets }));
+      } catch (refreshError) {
+        console.error('Investment withdrawal saved but financial data refresh failed:', refreshError);
+        toast({
+          variant: 'destructive',
+          title: 'Withdrawal saved, but refresh failed',
+          description: 'Reload the page to see the updated investment balance and transaction history.',
+        });
+      }
+      return Number(realizedProfitLoss);
+    } catch (error) {
+      console.error('Error withdrawing from investment:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Could not withdraw from investment',
+        description: getErrorMessage(error),
+      });
+      return undefined;
+    }
   };
 
   const addSavingsTransaction = async (transaction: Omit<SavingsTransaction, 'id'>) => {
@@ -1228,6 +1531,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateInvestmentEntry = async (id: string, investment: Partial<Omit<InvestmentEntry, 'id'>>, showToast: boolean = true) => {
+    if (!await canManageInvestment(id)) {
+      if (!showToast) throw new Error('Investment is read-only on your current plan.');
+      showRestrictedInvestmentMessage();
+      return false;
+    }
+
     try {
       const updatedInvestment = await investmentService.update(id, investment);
       setData(prev => ({
@@ -1239,6 +1548,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return true;
     } catch (error) {
       console.error('Error updating investment:', error);
+      if (isRestrictedInvestmentError(error)) {
+        showRestrictedInvestmentMessage();
+        if (!showToast) throw error;
+        return false;
+      }
       if (!showToast) throw error;
       toast({
         variant: "destructive",
@@ -1325,12 +1639,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const deleteInvestment = async (id: string): Promise<boolean> => {
     try {
-      await investmentTransactionService.deleteByInvestmentId(id);
-      await investmentService.delete(id);
+      const { error } = await supabase.rpc('delete_investment', { target_investment_id: id });
+      if (error) throw error;
       setData(prev => ({
         ...prev,
         investments: prev.investments.filter(item => item.id !== id),
         investmentTransactions: prev.investmentTransactions.filter(transaction => transaction.investment_id !== id),
+        investmentAssetDetails: prev.investmentAssetDetails.filter(details => details.investment_id !== id),
+        investmentAssetEvents: prev.investmentAssetEvents.filter(event => event.investment_id !== id),
         budgets: prev.budgets.map(budget => budget.linked_type === 'investment' && budget.linked_id === id
           ? { ...budget, current: 0 }
           : budget),
@@ -1429,8 +1745,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       getMonthlyExpenseLimitReached,
       getActiveSavingsGoalLimitReached,
       getSavingsGoalLimit,
+      getInvestmentLimit,
       addSavingsGoal,
       addInvestment,
+      addInvestmentAssetDetails,
+      addInvestmentAssetEvent,
+      withdrawFromInvestment,
       addInvestmentTransaction,
       updateInvestmentTransaction,
       deleteInvestmentTransaction,

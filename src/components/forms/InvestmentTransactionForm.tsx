@@ -91,13 +91,13 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
     }
   }, [editingId, open, form, data.investmentTransactions, data.accounts, initialDate]);
 
-  const onSubmit = async (data: TransactionFormData) => {
+  const onSubmit = async (formData: TransactionFormData) => {
     if (submitLock.current) return;
     submitLock.current = true;
     try {
       if (editingId) {
         const existingTransaction = data.investmentTransactions.find(transaction => transaction.id === editingId);
-        const saved = await updateInvestmentTransaction(editingId, { ...data, account_id: data.account_id ?? null, linked_note_id: relatedReminderId || null });
+        const saved = await updateInvestmentTransaction(editingId, { ...formData, account_id: formData.account_id ?? null, linked_note_id: relatedReminderId || null });
         if (!saved) return;
         if (relatedReminderId && relatedReminderId !== existingTransaction?.linked_note_id) {
           void offerReminderCompletion(relatedReminderId);
@@ -105,12 +105,12 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
       } else {
         await addInvestmentTransaction({
           investment_id: investmentId,
-          amount: data.amount,
-          date: data.date,
-          account_id: data.account_id ?? null,
+          amount: formData.amount,
+          date: formData.date,
+          account_id: formData.account_id ?? null,
           linked_note_id: relatedReminderId || null,
-          notes: data.notes || (data.amount > 0 ? `Monthly contribution to ${investmentName}` : `Monthly performance update for ${investmentName}`),
-          profit_loss: data.profit_loss
+          notes: formData.notes || (formData.amount > 0 ? `Monthly contribution to ${investmentName}` : `Monthly performance update for ${investmentName}`),
+          profit_loss: formData.profit_loss
         }, false);
         void offerReminderCompletion(relatedReminderId);
       }

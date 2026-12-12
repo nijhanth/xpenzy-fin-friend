@@ -585,6 +585,87 @@ export type Database = {
           },
         ]
       }
+      investment_asset_details: {
+        Row: {
+          created_at: string
+          investment_id: string
+          is_legacy_tracking: boolean
+          purity: string | null
+          unit_label: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          investment_id: string
+          is_legacy_tracking?: boolean
+          purity?: string | null
+          unit_label: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          investment_id?: string
+          is_legacy_tracking?: boolean
+          purity?: string | null
+          unit_label?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      investment_asset_events: {
+        Row: {
+          annual_interest_rate: number | null
+          compounding_frequency: string | null
+          created_at: string
+          date: string
+          event_type: string
+          fees: number
+          id: string
+          investment_id: string
+          maturity_date: string | null
+          notes: string | null
+          quantity: number | null
+          taxes: number
+          total_value: number | null
+          unit_price: number | null
+          user_id: string
+        }
+        Insert: {
+          annual_interest_rate?: number | null
+          compounding_frequency?: string | null
+          created_at?: string
+          date: string
+          event_type: string
+          fees?: number
+          id?: string
+          investment_id: string
+          maturity_date?: string | null
+          notes?: string | null
+          quantity?: number | null
+          taxes?: number
+          total_value?: number | null
+          unit_price?: number | null
+          user_id: string
+        }
+        Update: {
+          annual_interest_rate?: number | null
+          compounding_frequency?: string | null
+          created_at?: string
+          date?: string
+          event_type?: string
+          fees?: number
+          id?: string
+          investment_id?: string
+          maturity_date?: string | null
+          notes?: string | null
+          quantity?: number | null
+          taxes?: number
+          total_value?: number | null
+          unit_price?: number | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       messages: {
         Row: {
           content: string
@@ -893,6 +974,36 @@ export type Database = {
         }
         Relationships: []
       }
+      user_feature_overrides: {
+        Row: {
+          feature_key: string
+          is_enabled: boolean | null
+          is_unlimited: boolean | null
+          monthly_limit: number | null
+          record_limit: number | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          feature_key: string
+          is_enabled?: boolean | null
+          is_unlimited?: boolean | null
+          monthly_limit?: number | null
+          record_limit?: number | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          feature_key?: string
+          is_enabled?: boolean | null
+          is_unlimited?: boolean | null
+          monthly_limit?: number | null
+          record_limit?: number | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       subscription_features: {
         Row: {
           availability: "available" | "coming_soon"
@@ -995,6 +1106,23 @@ export type Database = {
     }
     Functions: {
       admin_overview: { Args: Record<PropertyKey, never>; Returns: Json }
+      create_investment_asset_details: {
+        Args: {
+          target_investment_id: string
+          target_is_legacy_tracking: boolean
+          target_purity: string | null
+          target_unit_label: string
+        }
+        Returns: undefined
+      }
+      delete_investment: {
+        Args: { target_investment_id: string }
+        Returns: undefined
+      }
+      refresh_investment_asset_totals: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       is_admin: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -1022,6 +1150,25 @@ export type Database = {
           user_id: string
         }[]
       }
+      record_investment_asset_event: {
+        Args: {
+          target_annual_interest_rate: number | null
+          target_compounding_frequency: string | null
+          target_current_after: number
+          target_date: string
+          target_event_type: string
+          target_fees: number
+          target_invested_after: number
+          target_investment_id: string
+          target_maturity_date: string | null
+          target_notes: string | null
+          target_quantity: number | null
+          target_taxes: number
+          target_total_value: number | null
+          target_unit_price: number | null
+        }
+        Returns: string
+      }
       set_default_financial_account: {
         Args: { p_account_id: string }
         Returns: undefined
@@ -1029,6 +1176,14 @@ export type Database = {
       user_is_in_conversation: {
         Args: { conversation_uuid: string; user_uuid: string }
         Returns: boolean
+      }
+      withdraw_from_investment: {
+        Args: {
+          proceeds_amount: number
+          target_investment_id: string
+          withdrawal_date: string
+        }
+        Returns: number
       }
     }
     Enums: {

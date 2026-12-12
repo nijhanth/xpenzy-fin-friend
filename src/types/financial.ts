@@ -39,7 +39,7 @@ export interface SavingsGoal {
 
 export interface InvestmentEntry {
   id: string;
-  type: 'Mutual Fund' | 'Stocks' | 'FD' | 'Crypto' | 'Gold' | 'Real Estate' | 'Custom';
+  type: 'Mutual Fund' | 'Stocks' | 'FD' | 'Crypto' | 'Gold' | 'Silver' | 'Real Estate' | 'Custom';
   name: string;
   initial_invested: number;
   invested: number;
@@ -48,6 +48,36 @@ export interface InvestmentEntry {
   notes: string;
   customType?: string;
   linked_note_id?: string | null;
+  created_at?: string | null;
+}
+
+export type InvestmentAssetEventType = 'opening' | 'purchase' | 'sale' | 'valuation';
+export type InvestmentCompoundingFrequency = 'daily' | 'monthly' | 'quarterly' | 'semiannual' | 'annual' | 'at_maturity';
+
+export interface InvestmentAssetDetails {
+  investment_id: string;
+  user_id: string;
+  unit_label: string;
+  purity: string | null;
+  is_legacy_tracking: boolean;
+}
+
+export interface InvestmentAssetEvent {
+  id: string;
+  investment_id: string;
+  user_id: string;
+  event_type: InvestmentAssetEventType;
+  date: string;
+  quantity: number | null;
+  unit_price: number | null;
+  total_value: number | null;
+  fees: number;
+  taxes: number;
+  annual_interest_rate: number | null;
+  compounding_frequency: InvestmentCompoundingFrequency | null;
+  maturity_date: string | null;
+  notes: string | null;
+  created_at?: string;
 }
 
 export interface InvestmentTransaction {
@@ -122,6 +152,8 @@ export interface FinancialData {
   savings: SavingsGoal[];
   investments: InvestmentEntry[];
   investmentTransactions: InvestmentTransaction[];
+  investmentAssetDetails: InvestmentAssetDetails[];
+  investmentAssetEvents: InvestmentAssetEvent[];
   savingsTransactions: SavingsTransaction[];
   budgets: BudgetCategory[];
   accounts: FinancialAccount[];
