@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { getAccountBalances } from '@/lib/financialAccounts';
+import { formatDisplayDate } from '@/lib/dateFormat';
 import { useAuth } from '@/contexts/AuthContext';
 import { SavingsForm } from '@/components/forms/SavingsForm';
 import { SavingsTransactionForm } from '@/components/forms/SavingsTransactionForm';
@@ -88,8 +89,24 @@ const goalActivityTone = (type: GoalActivityType, amount = 0) => type === 'adjus
 const goalActivitySign = (type: GoalActivityType) => type === 'adjustment' || type === 'allocation' ? '' : type === 'contribution' ? '+' : '−';
 
 export const Savings = () => {
-  const { data, isLoading: isFinancialLoading, getSavingsTransactions, deleteSavingsTransaction, deleteExpense, markGoalCompleted, restoreGoal, allocateExistingSavingsBalance } = useFinancial();
+  const { data, isLoading: isFinancialLoading, getSavingsTransactions, deleteSavingsTransaction, deleteExpense, markGoalCompleted, restoreGoal, allocateExistingSavingsBalance, getSavingsGoalLimit } = useFinancial();
   const { user } = useAuth();
+  const [savingsGoalLimit, setSavingsGoalLimit] = useState<number | null>(null);
+  const [savingsLimitLoaded, setSavingsLimitLoaded] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setSavingsLimitLoaded(false);
+    if (!user?.id) return () => { active = false; };
+    void getSavingsGoalLimit().then(limit => {
+      if (active) setSavingsGoalLimit(limit);
+    }).catch(error => {
+      console.error('Could not load savings goal limit:', error);
+      if (active) setSavingsGoalLimit(0);
+    }).finally(() => {
+      if (active) setSavingsLimitLoaded(true);
+    });
+    return () => { active = false; };
+  }, [user?.id, getSavingsGoalLimit]);
   useEffect(() => {
     if (!user?.id) return;
     try {
@@ -129,6 +146,16 @@ export const Savings = () => {
 
   // Active-only buckets — KPI/circle should reflect only active goals
   const activeGoals = data.savings.filter(g => (g.status ?? 'active') === 'active');
+  const manageableGoalIds = useMemo(() => {
+    if (!savingsLimitLoaded || savingsGoalLimit === null) return new Set<string>();
+    const orderedGoals = [...activeGoals].sort((a, b) => {
+      const createdAtDifference = String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''));
+      return createdAtDifference || a.id.localeCompare(b.id);
+    });
+    return new Set(orderedGoals.slice(0, savingsGoalLimit).map(goal => goal.id));
+  }, [activeGoals, savingsGoalLimit, savingsLimitLoaded]);
+  const hasRestrictedActiveGoals = savingsLimitLoaded && savingsGoalLimit !== null && activeGoals.length > savingsGoalLimit;
+  const hasReachedSavingsGoalLimit = savingsLimitLoaded && savingsGoalLimit !== null && activeGoals.length >= savingsGoalLimit;
   const activeGoalAllocation = activeGoals.reduce((sum, g) => sum + g.current, 0);
   const activeTargets = activeGoals.reduce((sum, g) => sum + g.target, 0);
   const activeUsed = activeGoals.reduce((sum, goal) => sum + getGoalUsedAmount(goal.id), 0);
@@ -393,7 +420,7 @@ export const Savings = () => {
         type: 'spending' as const,
         transaction: null,
       })),
-    ].sort((a, b) => b.date.localeCompare(a.date));
+    ].sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
   };
 
   const removeExistingAssignment = async () => {
@@ -419,7 +446,7 @@ export const Savings = () => {
             <Badge variant="outline" className="gap-1.5 bg-background/70"><WalletCards className="h-3.5 w-3.5 text-savings" />{formatCurrency(availableBankBalance)} unallocated bank balance</Badge>
           </div>
         </div>
-        <Button size="lg" className="relative w-full shrink-0 bg-savings text-white shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)}>
+        <Button size="lg" className="relative w-full shrink-0 bg-savings text-white shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
           <Plus className="w-4 h-4 mr-2" /> Create savings goal
         </Button>
       </div>
@@ -548,9 +575,18 @@ export const Savings = () => {
           <Badge variant="secondary">{activeGoals.length} active</Badge>
         </CardHeader>
         <CardContent className="px-3 pb-4 sm:px-6">
+          {hasRestrictedActiveGoals && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
+            <p className="font-semibold">Some savings goals are read-only on your current plan.</p>
+            <p className="mt-1 text-muted-foreground">Upgrade to Premium to manage restricted goals. You can still view their history, withdraw money, or delete them.</p>
+          </div>}
+          {hasReachedSavingsGoalLimit && !hasRestrictedActiveGoals && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
+            <p className="font-semibold">You’ve reached your active savings goal limit of {savingsGoalLimit}.</p>
+            <p className="mt-1 text-muted-foreground">Upgrade to Premium to create more goals.</p>
+          </div>}
           {activeGoals.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               {activeGoals.map((goal) => {
+                const canManageGoal = savingsLimitLoaded && (savingsGoalLimit === null || manageableGoalIds.has(goal.id));
                 const used = getGoalUsedAmount(goal.id);
                 const netSaved = Math.max(0, goal.current - used);
                 const progress = goal.target > 0 ? (netSaved / goal.target) * 100 : 0;
@@ -560,11 +596,11 @@ export const Savings = () => {
                   <div key={goal.id} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border/70 bg-background/60 p-3 shadow-sm transition-shadow hover:shadow-card sm:gap-4 sm:p-4">
                     <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3 className="break-words font-semibold leading-tight text-foreground">{goal.name}</h3>
+                        <div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-semibold leading-tight text-foreground">{goal.name}</h3>{!canManageGoal && savingsLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}</div>
                         <p className="mt-1 text-sm text-muted-foreground">{formatCurrency(netSaved)} <span className="text-xs">of {formatCurrency(goal.target)} saved</span></p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <Button
+                        {canManageGoal && <Button
                           size="sm"
                           variant="default"
                           onClick={() => handleAddMoney(goal.id, goal.name)}
@@ -572,7 +608,7 @@ export const Savings = () => {
                         >
                           <Wallet className="h-4 w-4 sm:mr-1" />
                           <span className="hidden sm:inline">Add money</span>
-                        </Button>
+                        </Button>}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="outline" size="icon" className="h-9 w-9" aria-label={`More actions for ${goal.name}`}>
@@ -580,26 +616,27 @@ export const Savings = () => {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-56">
-                            <DropdownMenuItem onSelect={() => openGoalAmountDialog(goal)}>
+                            {canManageGoal && <DropdownMenuItem onSelect={() => openGoalAmountDialog(goal)}>
                               <WalletCards className="mr-2 h-4 w-4" />Assign existing savings
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setSpendingGoalId(goal.id)}>
+                            </DropdownMenuItem>}
+                            {canManageGoal && <DropdownMenuItem onSelect={() => setSpendingGoalId(goal.id)}>
                               <ArrowDownToLine className="mr-2 h-4 w-4" />Spend from goal
-                            </DropdownMenuItem>
+                            </DropdownMenuItem>}
                             <DropdownMenuItem disabled={netSaved <= 0} onSelect={() => setWithdrawalGoalId(goal.id)}>
                               <ArrowUpFromLine className="mr-2 h-4 w-4" />Withdraw to bank
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => toggleGoalHistory(goal.id)}>
                               <History className="mr-2 h-4 w-4" />{expandedGoals.has(goal.id) ? 'Hide history' : 'View history'}
                             </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => markGoalCompleted(goal.id)} className="text-success focus:text-success">
+                            {canManageGoal && <DropdownMenuItem onSelect={() => markGoalCompleted(goal.id)} className="text-success focus:text-success">
                               <CircleCheck className="mr-2 h-4 w-4" />Close goal
-                            </DropdownMenuItem>
+                            </DropdownMenuItem>}
                           </DropdownMenuContent>
                         </DropdownMenu>
                         <EditDeleteMenu
                           onEdit={() => handleEdit(goal.id)}
                           onDelete={() => handleDelete(goal.id)}
+                          canEdit={canManageGoal}
                           itemName="savings goal"
                           deleteTitle="Delete Savings Goal"
                           deleteDescription="This permanently deletes the goal and its contribution history. Expenses linked to it remain in your expense records but are no longer counted toward this goal. Goal totals and savings trends will change."
@@ -640,14 +677,14 @@ export const Savings = () => {
                                         {goalActivitySign(activity.type)}{formatCurrency(activity.amount)}
                                       </span>
                                     </div>
-                                    {activity.type === 'contribution' && activity.transaction && <EditDeleteMenu
+                                    {canManageGoal && activity.type === 'contribution' && activity.transaction && <EditDeleteMenu
                                       onEdit={() => handleEditTransaction(activity.transaction.id, goal)}
                                       onDelete={() => handleDeleteTransaction(activity.transaction.id)}
                                       itemName="transaction"
                                       deleteTitle="Delete Contribution"
                                       deleteDescription="Are you sure you want to delete this contribution? This will affect the total saved amount."
                                     />}
-                                    {activity.type === 'allocation' && (
+                                    {canManageGoal && activity.type === 'allocation' && (
                                       <div className="flex items-center gap-1">
                                         <Button variant="ghost" size="sm" onClick={() => openGoalAmountDialog(goal)} aria-label="Edit existing savings assignment">Edit assignment</Button>
                                         <Button
@@ -662,7 +699,7 @@ export const Savings = () => {
                                         </Button>
                                       </div>
                                     )}
-                                    {activity.type === 'spending' && <EditDeleteMenu
+                                    {canManageGoal && activity.type === 'spending' && <EditDeleteMenu
                                       onEdit={() => setEditingGoalExpenseId(activity.id)}
                                       onDelete={() => handleDeleteGoalSpending(activity.id)}
                                       itemName="goal spending"
@@ -688,7 +725,7 @@ export const Savings = () => {
               <Target className="w-16 h-16 mx-auto mb-4 opacity-50" />
               <h3 className="text-lg font-medium mb-2">No active savings goals</h3>
               <p className="mx-auto mb-4 max-w-md text-sm">Add your bank accounts and opening balances in Settings → Accounts. Create a savings goal whenever you want to set money aside for something specific.</p>
-              <Button onClick={() => setIsFormOpen(true)} className="bg-savings text-white">
+              <Button onClick={() => setIsFormOpen(true)} className="bg-savings text-white" disabled={hasReachedSavingsGoalLimit}>
                 <Plus className="w-4 h-4 mr-2" />
                 Create a savings goal
               </Button>
@@ -735,7 +772,15 @@ export const Savings = () => {
                         <Button variant="outline" size="sm" className="w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
                           Withdraw to bank
                         </Button>
-                        <Button variant="outline" size="sm" className="col-span-2 w-full sm:col-span-1" onClick={() => restoreGoal(goal.id)}>Restore goal</Button>
+                        <Button variant="outline" size="sm" className="w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Upgrade to Premium or free an active goal slot before restoring this goal.' : undefined}>Restore goal</Button>
+                        <EditDeleteMenu
+                          onEdit={() => undefined}
+                          onDelete={() => handleDelete(goal.id)}
+                          canEdit={false}
+                          itemName="savings goal"
+                          deleteTitle="Delete Savings Goal"
+                          deleteDescription="This permanently deletes the goal and its contribution history. Expenses linked to it remain in your expense records but are no longer counted toward this goal."
+                        />
                       </div>
                     </div>
                     {expandedGoals.has(goal.id) && (

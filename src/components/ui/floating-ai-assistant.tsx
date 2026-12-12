@@ -10,6 +10,9 @@ import ReactMarkdown from 'react-markdown';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
+import { Progress } from '@/components/ui/progress';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -72,6 +75,7 @@ interface PendingRecordChange {
   date: string;
   paymentMode: string;
   notes: string;
+  accountId?: string | null;
   name?: string;
   target?: number;
   targetId?: string;
@@ -124,9 +128,20 @@ const limitContext = (messages: Message[]) => {
 const getChatHistoryError = (action: 'load' | 'save', error: { message: string }) =>
   new Error(`Could not ${action} chat history: ${error.message}`);
 
+const isExplicitExpenseCreationRequest = (message: string) =>
+  (/\b(add|record|log|save|enter|create)\b/i.test(message)
+    && /\b(expense|spending|spent|purchase)\b/i.test(message))
+  || (/\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(message)
+    && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/i.test(message));
+
 export const FloatingAIAssistant = () => {
   const {
     data: financialData,
+    addExpense,
+    addSavingsGoal,
+    addSavingsTransaction,
+    getMonthlyExpenseLimitReached,
+    getActiveSavingsGoalLimitReached,
     refreshBudgets,
     refreshExpenses,
     refreshIncome,
@@ -148,6 +163,7 @@ export const FloatingAIAssistant = () => {
   const [transactionDraft, setTransactionDraft] = useState<TransactionDraft | null>(null);
   const [pendingRecordChange, setPendingRecordChange] = useState<PendingRecordChange | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState('');
+  const [tokenUsage, setTokenUsage] = useState<{ used: number; limit: number | null }>({ used: 0, limit: null });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatLanguageRef = useRef(chatLanguage);
@@ -199,6 +215,44 @@ export const FloatingAIAssistant = () => {
   }, [authLoading, userId]);
 
   useEffect(() => {
+    if (!userId) {
+      setTokenUsage({ used: 0, limit: null });
+      return;
+    }
+
+    let cancelled = false;
+    const refreshTokenUsage = async () => {
+      const now = new Date();
+      const monthStartDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const monthStart = monthStartDate.toISOString();
+      const [{ data: rows }, { data: subscription }] = await Promise.all([
+        supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart),
+        supabase.from('user_subscriptions').select('plan').eq('user_id', userId).maybeSingle(),
+      ]);
+      const plan = subscription?.plan || 'free';
+      const { data: feature } = await supabase.from('subscription_plan_features')
+        .select('is_enabled,is_included,counting_method,monthly_limit,is_unlimited')
+        .eq('plan', plan).eq('feature_key', 'ai-insights').maybeSingle();
+      if (cancelled) return;
+      const used = (rows || []).reduce((sum, row) => sum + Math.max(0, row.total_tokens || 0), 0);
+      const limit = feature?.is_enabled && !feature.is_unlimited && feature.counting_method === 'monthly'
+        ? feature.monthly_limit
+        : null;
+      setTokenUsage({ used, limit: limit ?? null });
+    };
+    void refreshTokenUsage();
+    const channel = supabase.channel(`ai-token-usage-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'ai_token_usage', filter: `user_id=eq.${userId}` }, () => { void refreshTokenUsage(); })
+      .subscribe();
+    window.addEventListener('focus', refreshTokenUsage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refreshTokenUsage);
+      void supabase.removeChannel(channel);
+    };
+  }, [userId]);
+
+  useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
@@ -237,6 +291,26 @@ export const FloatingAIAssistant = () => {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save chat history.');
     }
+  };
+
+  const appendExpenseLimitMessage = async (limit: number, userId: string) => {
+    const message: Message = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. I can’t add another expense until it resets next month.`,
+    };
+    setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
+    await persistWithNotice(message, userId);
+  };
+
+  const appendSavingsGoalLimitMessage = async (limit: number, userId: string) => {
+    const message: Message = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: `Your plan allows ${limit} active savings ${limit === 1 ? 'goal' : 'goals'}. Close an active goal before creating another.`,
+    };
+    setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
+    await persistWithNotice(message, userId);
   };
 
   const selectImage = async (file: File) => {
@@ -407,6 +481,16 @@ export const FloatingAIAssistant = () => {
 
     try {
       await persistWithNotice(userMsg, user.id);
+      if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
+        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
+      }
+      if (isExplicitExpenseCreationRequest(userMsg.content)) {
+        const expenseLimit = await getMonthlyExpenseLimitReached();
+        if (expenseLimit !== null) {
+          await appendExpenseLimitMessage(expenseLimit, user.id);
+          return;
+        }
+      }
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
@@ -432,9 +516,15 @@ export const FloatingAIAssistant = () => {
           throw new Error('AI is not configured or has no available credits. You can still use Xpenzy without AI.');
         }
         if (resp.status === 429) {
+          const message = String(err.error || '');
+          if (/monthly.{0,40}limit|ai tokens?|tokens? remain/i.test(message)) throw new Error(message);
           throw new Error('Gemini free-tier quota or rate limit reached. Check Google AI Studio usage, then try again later.');
         }
-        throw new Error(err.error || 'AI service error');
+        const serviceError = String(err.error || err.message || '');
+        if (resp.status === 503 && /name resolution failed|failed to connect|could not connect/i.test(serviceError)) {
+          throw new Error('The local Supabase AI function is not running. Start the ai-assistant Edge Function, then try again.');
+        }
+        throw new Error(serviceError || 'AI service error');
       }
 
       const reader = resp.body?.getReader();
@@ -474,7 +564,11 @@ export const FloatingAIAssistant = () => {
               await refreshSavings();
             }
             if (delta?.pendingRecordChange && typeof delta.pendingRecordChange === 'object') {
-              setPendingRecordChange(delta.pendingRecordChange as PendingRecordChange);
+              const change = delta.pendingRecordChange as PendingRecordChange;
+              setPendingRecordChange({
+                ...change,
+                ...(change.mode === 'create_expense' ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
+              });
             }
             if (content) {
               assistantContent += content;
@@ -498,10 +592,13 @@ export const FloatingAIAssistant = () => {
       }
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
+      const isTokenLimit = /monthly.{0,40}limit|ai tokens?|tokens? remain/i.test(errorMessage);
       const errorMessageEntry: Message = {
         id: crypto.randomUUID(),
         role: 'assistant',
-        content: errorMessage === 'Failed to fetch'
+        content: isTokenLimit
+          ? `⚠️ ${errorMessage}`
+          : errorMessage === 'Failed to fetch'
           ? 'Sorry, I could not reach the AI service. The ai-assistant Supabase function may not be deployed. Please try again after deployment.'
           : `Sorry, I encountered an error: ${errorMessage}. Please try again.`,
       };
@@ -561,6 +658,23 @@ export const FloatingAIAssistant = () => {
 
     setIsLoading(true);
     try {
+      if (change.mode === 'create_expense') {
+        const expenseLimit = await getMonthlyExpenseLimitReached();
+        if (expenseLimit !== null) {
+          setPendingRecordChange(null);
+          await appendExpenseLimitMessage(expenseLimit, user.id);
+          return;
+        }
+      }
+      if (change.mode === 'create_savings_goal') {
+        const savingsGoalLimit = await getActiveSavingsGoalLimitReached();
+        if (savingsGoalLimit !== null) {
+          setPendingRecordChange(null);
+          await appendSavingsGoalLimitMessage(savingsGoalLimit, user.id);
+          return;
+        }
+      }
+
       if (change.mode === 'create_budget' || change.mode === 'edit_budget') {
         const budgetValues = {
           category: change.category.trim(), limit_amount: change.amount,
@@ -592,26 +706,44 @@ export const FloatingAIAssistant = () => {
         if (error) throw error;
         await refreshIncome();
       } else if (change.mode === 'create_expense') {
-        const { error } = await supabase.from('expense_entries').insert({
-          amount: change.amount, category: change.category.trim(), subcategory: 'General', date: change.date,
-          payment_mode: change.paymentMode, notes: change.notes.trim(), user_id: user.id,
+        const saved = await addExpense({
+          amount: change.amount,
+          category: change.category.trim(),
+          subcategory: 'General',
+          date: change.date,
+          paymentMode: change.paymentMode,
+          notes: change.notes.trim(),
+          accountId: change.accountId ?? null,
         });
-        if (error) throw error;
-        await refreshExpenses();
+        if (!saved) {
+          const expenseLimit = await getMonthlyExpenseLimitReached();
+          if (expenseLimit !== null) {
+            setPendingRecordChange(null);
+            await appendExpenseLimitMessage(expenseLimit, user.id);
+          }
+          return;
+        }
       } else if (change.mode === 'create_savings_goal') {
-        const { error } = await supabase.from('savings_goals').insert({
+        const saved = await addSavingsGoal({
           name: change.name!.trim(), target: change.target!, current: 0, date: change.date,
           notes: change.notes.trim(), user_id: user.id,
         });
-        if (error) throw error;
-        await refreshSavings();
+        if (!saved) {
+          // The database trigger is authoritative if another request used the
+          // final slot after the pre-check. Re-read the limit so AI can explain it.
+          const savingsGoalLimit = await getActiveSavingsGoalLimitReached();
+          if (savingsGoalLimit !== null) {
+            setPendingRecordChange(null);
+            await appendSavingsGoalLimitMessage(savingsGoalLimit, user.id);
+          }
+          return;
+        }
       } else if (change.mode === 'create_savings_contribution') {
-        const { error } = await supabase.from('savings_transactions').insert({
+        const saved = await addSavingsTransaction({
           savings_goal_id: change.targetId!, amount: change.amount, date: change.date,
           notes: change.notes.trim(), user_id: user.id,
         });
-        if (error) throw error;
-        await refreshSavingsTransactions();
+        if (!saved) return;
       } else if (change.mode === 'create_investment_holding') {
         const customType = change.investmentType === 'Custom' ? change.customType!.trim() : null;
         const { error } = await supabase.from('investment_entries').insert({
@@ -723,17 +855,19 @@ export const FloatingAIAssistant = () => {
 
     try {
       if (transactionType === 'expense') {
-        const { error } = await supabase.from('expense_entries').insert({
+        const saved = await addExpense({
           amount,
           date,
           category: category.trim(),
           subcategory: 'General',
-          payment_mode: paymentMode,
+          paymentMode,
           notes: description.trim(),
-          user_id: user.id,
         });
-        if (error) throw error;
-        await refreshExpenses();
+        if (!saved) {
+          const expenseLimit = await getMonthlyExpenseLimitReached();
+          if (expenseLimit !== null) await appendExpenseLimitMessage(expenseLimit, user.id);
+          return;
+        }
       } else if (transactionType === 'income') {
         const { error } = await supabase.from('income_entries').insert({
           amount,
@@ -849,6 +983,19 @@ export const FloatingAIAssistant = () => {
                 </Button>
               </div>
             </div>
+            {user && (
+              <div className="mt-2 rounded-md border border-border/70 bg-muted/30 px-2.5 py-1.5" aria-label="AI token usage this month">
+                <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                  <span className={cn('font-medium text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')}>
+                    {tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit ? 'Monthly limit reached' : 'AI token usage'}
+                  </span>
+                  <span className="tabular-nums text-foreground">
+                    {tokenUsage.used.toLocaleString()}{tokenUsage.limit !== null ? ` / ${tokenUsage.limit.toLocaleString()}` : ' used'}
+                  </span>
+                </div>
+                {tokenUsage.limit !== null && <Progress className={cn('mt-1 h-2', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />}
+              </div>
+            )}
             <div className="mt-3 flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-muted-foreground">{chatLanguageLabel[chatLanguage]}</span>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
@@ -860,7 +1007,7 @@ export const FloatingAIAssistant = () => {
           
           <>
             {!hasAcceptedDataUse && (
-              <div className="shrink-0 space-y-3 border-b border-border bg-muted/40 p-3">
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto border-b border-border bg-muted/40 p-3">
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <Sparkles className="h-4 w-4 text-primary" aria-hidden />
                   Allow AI chat and screenshot reading
@@ -871,7 +1018,7 @@ export const FloatingAIAssistant = () => {
                 <Button type="button" size="sm" onClick={() => setHasAcceptedDataUse(true)}>Continue to AI</Button>
               </div>
             )}
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
+              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
                 {messages.map((message) => (
                   <div key={message.id} className={cn("flex", message.role === 'user' ? "justify-end" : "justify-start")}>
                     <div className={cn(
@@ -889,11 +1036,13 @@ export const FloatingAIAssistant = () => {
                   </div>
                 ))}
                 {pendingRecordChange && (
-                  <section className="space-y-3 rounded-xl border border-amber-500/40 bg-background p-3" aria-label="Confirm financial record change">
+                  <section className="space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5" aria-label="Confirm financial record change">
                     <div>
-                      <h3 className="text-sm font-semibold">Review before saving</h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {pendingRecordChange.mode === 'edit_budget'
+                      <h3 className="text-sm font-semibold leading-5">Review before saving</h3>
+                      <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
+                        {pendingRecordChange.mode === 'create_expense'
+                          ? 'Nothing is saved until you confirm.'
+                          : pendingRecordChange.mode === 'edit_budget'
                           ? 'Proposed budget update. Nothing will change until you confirm.'
                           : pendingRecordChange.mode.startsWith('edit_')
                           ? `Proposed ${pendingRecordChange.mode === 'edit_income' ? 'income' : 'expense'} edit. Nothing will change until you confirm.`
@@ -917,40 +1066,51 @@ export const FloatingAIAssistant = () => {
                     )}
                     <div className="grid grid-cols-2 gap-2">
                       {pendingRecordChange.mode !== 'create_investment_holding' && (
-                      <label className="space-y-1 text-xs text-muted-foreground">
+                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : 'Amount (₹)'}
                         <Input type="number" min="0.01" max="1000000000" step="0.01" value={pendingRecordChange.amount}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9" />
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
-                      <label className="space-y-1 text-xs text-muted-foreground">
+                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         Date
                         <Input type="date" value={pendingRecordChange.date}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="h-9" />
                       </label>
                       )}
                     </div>
-                    <label className="block space-y-1 text-xs text-muted-foreground">
-                      {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : 'Category'}
-                      <Input value={pendingRecordChange.category} maxLength={100}
-                        disabled={['create_budget', 'edit_budget'].includes(pendingRecordChange.mode)}
-                        onChange={(event) => setPendingRecordChange((current) => current ? {
-                          ...current,
-                          category: event.target.value,
-                          ...(current.mode === 'create_savings_goal' || current.mode === 'create_investment_holding' ? { name: event.target.value } : {}),
-                        } : current)} className="h-9" />
-                    </label>
+                    <div className={cn(pendingRecordChange.mode === 'create_expense' && financialData.accounts.length > 0 ? 'grid grid-cols-2 items-end gap-2' : 'space-y-1.5')}>
+                      <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
+                        {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : 'Category'}
+                        <Input value={pendingRecordChange.category} maxLength={100}
+                          disabled={['create_budget', 'edit_budget'].includes(pendingRecordChange.mode)}
+                          onChange={(event) => setPendingRecordChange((current) => current ? {
+                            ...current,
+                            category: event.target.value,
+                            ...(current.mode === 'create_savings_goal' || current.mode === 'create_investment_holding' ? { name: event.target.value } : {}),
+                          } : current)} className="h-9 min-w-0 text-sm" />
+                      </label>
+                      {pendingRecordChange.mode === 'create_expense' && (
+                        <AccountPicker
+                          id="ai-expense-account"
+                          accounts={financialData.accounts}
+                          value={pendingRecordChange.accountId}
+                          onChange={(accountId) => setPendingRecordChange((current) => current ? { ...current, accountId } : current)}
+                          compact
+                        />
+                      )}
+                    </div>
                     {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <div className="grid grid-cols-2 gap-2">
-                        <label className="space-y-1 text-xs text-muted-foreground">Budget type
+                        <label className="space-y-1 text-xs font-medium text-muted-foreground">Budget type
                           <select value={pendingRecordChange.budgetType || 'expenses'}
                             onChange={(event) => setPendingRecordChange((current) => current ? { ...current, budgetType: event.target.value as 'expenses' | 'savings' | 'investment' } : current)}
                             className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
                             <option value="expenses">Expense</option><option value="savings">Savings</option><option value="investment">Investment</option>
                           </select>
                         </label>
-                        <label className="space-y-1 text-xs text-muted-foreground">Period
+                        <label className="space-y-1 text-xs font-medium text-muted-foreground">Period
                           <select value={pendingRecordChange.budgetPeriod || 'monthly'}
                             onChange={(event) => setPendingRecordChange((current) => current ? { ...current, budgetPeriod: event.target.value as 'weekly' | 'monthly' | 'yearly' } : current)}
                             className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
@@ -958,7 +1118,7 @@ export const FloatingAIAssistant = () => {
                           </select>
                         </label>
                         {pendingRecordChange.budgetType === 'investment' && (
-                          <label className="col-span-2 space-y-1 text-xs text-muted-foreground">Investment holding
+                          <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">Investment holding
                             <select value={pendingRecordChange.targetId || ''} onChange={(event) => {
                               const selected = financialData.investments.find((item) => item.id === event.target.value);
                               setPendingRecordChange((current) => current && selected ? { ...current, targetId: selected.id, category: selected.name } : current);
@@ -968,7 +1128,7 @@ export const FloatingAIAssistant = () => {
                           </label>
                         )}
                         {pendingRecordChange.budgetType === 'savings' && (
-                          <label className="col-span-2 space-y-1 text-xs text-muted-foreground">Savings goal
+                          <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">Savings goal
                             <select value={pendingRecordChange.targetId || ''} onChange={(event) => {
                               const selected = financialData.savings.find((item) => item.id === event.target.value);
                               setPendingRecordChange((current) => current && selected ? { ...current, targetId: selected.id, category: selected.name } : current);
@@ -983,7 +1143,7 @@ export const FloatingAIAssistant = () => {
                       <p className="rounded-md bg-muted/60 p-2 text-xs">To: {pendingRecordChange.targetName}</p>
                     )}
                     {pendingRecordChange.mode === 'create_investment_holding' && (
-                      <label className="block space-y-1 text-xs text-muted-foreground">Investment type
+                      <label className="block space-y-1 text-xs font-medium text-muted-foreground">Investment type
                         <select value={pendingRecordChange.investmentType || 'Mutual Fund'}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, investmentType: event.target.value } : current)}
                           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
@@ -992,14 +1152,14 @@ export const FloatingAIAssistant = () => {
                       </label>
                     )}
                     {pendingRecordChange.mode === 'create_investment_holding' && pendingRecordChange.investmentType === 'Custom' && (
-                      <label className="block space-y-1 text-xs text-muted-foreground">Custom type
+                      <label className="block space-y-1 text-xs font-medium text-muted-foreground">Custom type
                         <Input value={pendingRecordChange.customType || ''} maxLength={100}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, customType: event.target.value } : current)} className="h-9" />
                       </label>
                     )}
                     <div className="grid grid-cols-2 gap-2">
                       {['create_income', 'create_expense', 'edit_income', 'edit_expense'].includes(pendingRecordChange.mode) && (
-                      <label className="space-y-1 text-xs text-muted-foreground">
+                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         Payment method
                         <select value={pendingRecordChange.paymentMode}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, paymentMode: event.target.value } : current)}
@@ -1009,7 +1169,7 @@ export const FloatingAIAssistant = () => {
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
-                      <label className="space-y-1 text-xs text-muted-foreground">
+                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         Notes
                         <Input value={pendingRecordChange.notes} maxLength={500}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, notes: event.target.value } : current)} className="h-9" />
@@ -1017,8 +1177,8 @@ export const FloatingAIAssistant = () => {
                       )}
                     </div>
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" className="flex-1" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>Cancel</Button>
-                      <Button type="button" className="flex-1" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
+                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>Cancel</Button>
+                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
                         {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Confirm and save
                       </Button>
                     </div>
@@ -1162,9 +1322,9 @@ export const FloatingAIAssistant = () => {
                     ))}
                   </div>
                 )}
-              </div>
+              </div>}
 
-              <div className="shrink-0 border-t border-border p-3">
+              {hasAcceptedDataUse && <div className="shrink-0 border-t border-border p-3">
                 {imageDataUrl && (
                   <div className="mb-2 flex items-center gap-2 rounded-lg border border-border p-2">
                     <img src={imageDataUrl} alt="Selected payment screenshot preview" className="h-12 w-12 rounded object-cover" />
@@ -1235,7 +1395,7 @@ export const FloatingAIAssistant = () => {
                     ? 'JPEG, PNG, or WebP up to 3 MB. Verify extracted details before saving.'
                     : 'Continue to AI above to enable messaging and screenshot upload.'}
                 </p>
-              </div>
+              </div>}
           </>
         </Card>
       )}

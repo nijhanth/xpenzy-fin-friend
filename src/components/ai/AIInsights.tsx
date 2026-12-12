@@ -23,9 +23,10 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
   const [insights, setInsights] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorState, setErrorState] = useState<'none' | 'no_data' | 'error' | 'language_unavailable'>('none');
+  const [isLocalFunctionUnavailable, setIsLocalFunctionUnavailable] = useState(false);
   const [period, setPeriod] = useState<'week' | 'month'>('month');
   const [language, setLanguage] = useState<InsightLanguage>('en');
-  const [isRefreshingAllLanguages, setIsRefreshingAllLanguages] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isShowingEnglishFallback, setIsShowingEnglishFallback] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const [languageCacheSaveFailed, setLanguageCacheSaveFailed] = useState(false);
@@ -41,8 +42,9 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
     if (requestInFlight.current) return null;
     requestInFlight.current = true;
     setIsLoading(true);
-    setIsRefreshingAllLanguages(Boolean(options.forceRefresh));
+    setIsRefreshing(Boolean(options.forceRefresh));
     setErrorState('none');
+    setIsLocalFunctionUnavailable(false);
     setLanguageCacheSaveFailed(false);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
@@ -90,6 +92,10 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
         if (!resp.ok) {
           const errBody = await resp.text();
           console.error('AI insights error:', resp.status, errBody);
+          if (resp.status === 503 && /name resolution failed|failed to connect|could not connect/i.test(errBody)) {
+            setIsLocalFunctionUnavailable(true);
+            throw new Error('local-function-unavailable');
+          }
           throw new Error(resp.status === 429 ? 'rate-limited' : 'generation-failed');
         }
         const result = await resp.json();
@@ -140,54 +146,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
       }
 
       if (options.forceRefresh) {
-        const generated = new Map<InsightLanguage, string>();
-        for (const option of insightLanguages) {
-          try {
-            const content = await generateAndSave(option.value);
-            generated.set(option.value, content);
-            // If there is no insight-worthy data, the result is identical for each
-            // language; save the empty result without spending more AI calls.
-            if (!content) {
-              for (const remaining of insightLanguages) {
-                if (!generated.has(remaining.value)) {
-                  const { error: emptySaveError } = await supabase.from('ai_insights_cache').upsert({
-                    user_id: session.user.id,
-                    focus,
-                    period: summaryPeriod,
-                    language: remaining.value,
-                    content: '',
-                    generated_at: new Date().toISOString(),
-                  }, { onConflict: 'user_id,focus,period,language' });
-                  if (emptySaveError) setLanguageCacheSaveFailed(true);
-                  generated.set(remaining.value, '');
-                }
-              }
-              break;
-            }
-          } catch (error) {
-            console.error(`AI insights refresh failed for ${option.label}:`, error);
-            setLanguageCacheSaveFailed(true);
-          }
-        }
-        const selected = generated.get(outputLanguage);
-        if (selected === undefined) {
-          const cached = await loadCached(outputLanguage);
-          if (cached === null && outputLanguage !== 'en') {
-            const englishCached = await loadCached('en');
-            if (englishCached !== null) {
-              applyContent(englishCached);
-              if (englishCached) setIsShowingEnglishFallback(true);
-              return englishCached || null;
-            }
-          }
-          if (cached === null) {
-            setInsights(null);
-            setErrorState('error');
-            return null;
-          }
-          applyContent(cached);
-          return cached || null;
-        }
+        const selected = await generateAndSave(outputLanguage);
         applyContent(selected);
         return selected || null;
       }
@@ -197,6 +156,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
       return content || null;
     } catch (e: any) {
       console.error('AI insights fetch error:', e);
+      if (e?.message === 'cache-save-failed') setLanguageCacheSaveFailed(true);
       if (e.name === 'AbortError') {
         setInsights(null);
         setErrorState('error');
@@ -207,7 +167,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
       return null;
     } finally {
       requestInFlight.current = false;
-      setIsRefreshingAllLanguages(false);
+      setIsRefreshing(false);
       setIsLoading(false);
     }
   }, [focus]);
@@ -280,7 +240,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
                 This {value}
               </Button>
             ))}
-            <Button variant="ghost" size="icon" aria-label="Refresh and save all language versions" title="Refresh all language versions" onClick={() => void refreshInsights(true)} disabled={isLoading}>
+            <Button variant="ghost" size="icon" aria-label={`Refresh ${language} insight`} title={`Refresh ${language} insight`} onClick={() => void refreshInsights(true)} disabled={isLoading}>
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             </Button>
           </div>
@@ -306,7 +266,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
         {!insights && !isLoading && errorState === 'error' && (
           <div className="text-center py-6">
             <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-yellow-500/60" />
-            <p className="text-sm text-muted-foreground mb-3">AI is temporarily unavailable. Check the Lovable AI setup and available credits, then try again.</p>
+            <p className="text-sm text-muted-foreground mb-3">{isLocalFunctionUnavailable ? 'The local Supabase AI function is not running. Start the ai-assistant Edge Function, then try again.' : 'AI is temporarily unavailable. Check the Gemini API key and Edge Function logs, then try again.'}</p>
             <Button onClick={() => void retryInsights()} variant="outline" size="sm" disabled={isLoading}>
               <RefreshCw className="w-4 h-4 mr-2" /> Retry
             </Button>
@@ -315,13 +275,13 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
         {!insights && !isLoading && errorState === 'language_unavailable' && (
           <div className="text-center py-6">
             <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-yellow-500/60" />
-            <p className="text-sm text-muted-foreground">No saved insight is available for this language and period. Use Refresh to generate and save all language versions.</p>
+            <p className="text-sm text-muted-foreground">No saved insight is available for this language and period. Use Refresh to generate it in the selected language.</p>
           </div>
         )}
         {(isLoading || (autoGenerate && isDataLoading)) && (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-primary mr-2" />
-            <span className="text-sm text-muted-foreground">{isDataLoading ? 'Preparing your records...' : isRefreshingAllLanguages ? 'Refreshing and saving all languages...' : 'Loading saved insights...'}</span>
+            <span className="text-sm text-muted-foreground">{isDataLoading ? 'Preparing your records...' : isRefreshing ? 'Refreshing selected language...' : 'Loading saved insights...'}</span>
           </div>
         )}
         {insights && !isLoading && (
@@ -329,8 +289,8 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
             <ReactMarkdown>{insights}</ReactMarkdown>
           </div>
         )}
-        {isShowingEnglishFallback && <p role="status" className="mt-3 text-xs text-muted-foreground">Showing the saved English insight. Use Refresh to generate and save this insight in all languages.</p>}
-        {languageCacheSaveFailed && <p role="status" className="mt-3 text-xs text-muted-foreground">Some language versions could not be saved. Use Refresh to try again.</p>}
+        {isShowingEnglishFallback && <p role="status" className="mt-3 text-xs text-muted-foreground">Showing the saved English insight. Use Refresh to generate it in the selected language.</p>}
+        {languageCacheSaveFailed && <p role="status" className="mt-3 text-xs text-muted-foreground">This language’s insight could not be saved. Use Refresh to try again.</p>}
         {showLanguageSelector && <div className="mt-5 flex items-center justify-end gap-3 border-t border-border/70 pt-4">
           <label htmlFor="ai-insights-language" className="text-xs font-medium text-muted-foreground">Translate to</label>
           <Select value={language} onValueChange={handleLanguageChange} disabled={isLoading}>

@@ -21,9 +21,12 @@ interface FinancialContextType {
   refreshSavings: () => Promise<void>;
   refreshSavingsTransactions: () => Promise<void>;
   refreshInvestmentTransactions: () => Promise<void>;
-  addIncome: (income: Omit<IncomeEntry, 'id'>) => void;
+  addIncome: (income: Omit<IncomeEntry, 'id'>) => Promise<boolean>;
   addExpense: (expense: Omit<ExpenseEntry, 'id'>) => Promise<ExpenseEntry | undefined> | void;
-  addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => void;
+  getMonthlyExpenseLimitReached: () => Promise<number | null>;
+  getActiveSavingsGoalLimitReached: () => Promise<number | null>;
+  getSavingsGoalLimit: () => Promise<number | null>;
+  addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => Promise<boolean>;
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
   addInvestmentTransaction: (transaction: Omit<InvestmentTransaction, 'id'>, showToast?: boolean) => Promise<void>;
   updateInvestmentTransaction: (id: string, transaction: Partial<InvestmentTransaction>, showToast?: boolean) => Promise<void>;
@@ -41,7 +44,7 @@ interface FinancialContextType {
   addMoneyToInvestment: (investmentId: string, amount: number, date: string) => void;
   updateIncome: (id: string, income: Partial<Omit<IncomeEntry, 'id'>>) => void;
   updateExpense: (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => Promise<boolean>;
-  updateSavings: (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>) => void;
+  updateSavings: (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>) => Promise<boolean>;
   updateInvestmentEntry: (id: string, investment: Partial<Omit<InvestmentEntry, 'id'>>, showToast?: boolean) => Promise<void>;
   updateBudget: (id: string, budget: Partial<Omit<BudgetCategory, 'id'>>) => void;
   deleteIncome: (id: string) => void;
@@ -61,6 +64,143 @@ const getErrorMessage = (error: unknown) => {
     return error.message;
   }
   return 'Unexpected database error.';
+};
+
+const getMonthlyLimitReached = (error: unknown) => {
+  const match = getErrorMessage(error).match(/monthly\s+(expenses|income)\s+limit reached\s*\((\d+)\s+records?\)/i);
+  if (!match) return null;
+  return {
+    feature: match[1].toLowerCase() === 'expenses' ? 'expense' : 'income entry',
+    limit: Number(match[2]),
+  };
+};
+
+const getSavingsGoalLimitReached = (error: unknown) => {
+  const match = getErrorMessage(error).match(/active savings goals limit reached\s*\((\d+)\s+records?\)/i);
+  return match ? Number(match[1]) : null;
+};
+
+const isRestrictedSavingsGoalError = (error: unknown) =>
+  /savings goal is read-only on your current plan|transaction history for a restricted savings goal is read-only/i.test(getErrorMessage(error));
+
+const showMonthlyLimitReached = (feature: string, limit: number, toast: ReturnType<typeof useToast>['toast']) => {
+  const quantity = feature === 'income entry'
+    ? `${limit} ${limit === 1 ? 'income entry' : 'income entries'}`
+    : `${limit} ${limit === 1 ? 'expense' : 'expenses'}`;
+  toast({
+    variant: 'destructive',
+    title: 'Monthly limit reached',
+    description: `You’ve reached your monthly limit of ${quantity}. You can add more next month.`,
+  });
+};
+
+const getMonthlyExpenseLimitReached = async (): Promise<number | null> => {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) return null;
+
+  const [{ data: subscription, error: subscriptionError }, { data: features, error: featuresError }] = await Promise.all([
+    supabase
+      .from('user_subscriptions')
+      .select('plan')
+      .eq('user_id', authData.user.id)
+      .maybeSingle(),
+    supabase
+      .from('subscription_features')
+      .select('feature_key')
+      .eq('is_active', true)
+      .in('feature_key', ['expenses', 'transaction-tracking'])
+      .order('sort_order')
+      .order('name'),
+  ]);
+
+  if (subscriptionError) throw subscriptionError;
+  if (featuresError) throw featuresError;
+
+  const plan = subscription?.plan ?? 'free';
+  const featureKey = features?.[0]?.feature_key;
+  if (!featureKey) return null;
+
+  const { data: assignment, error: assignmentError } = await supabase
+    .from('subscription_plan_features')
+    .select('is_enabled, is_included, counting_method, monthly_limit, is_unlimited')
+    .eq('plan', plan)
+    .eq('feature_key', featureKey)
+    .maybeSingle();
+
+  if (assignmentError) throw assignmentError;
+  const isEnabled = assignment?.is_enabled ?? assignment?.is_included ?? false;
+  const limit = assignment?.monthly_limit;
+  if (!isEnabled || assignment?.counting_method !== 'monthly' || assignment.is_unlimited || limit === null || limit === undefined) {
+    return null;
+  }
+
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const { count, error: countError } = await supabase
+    .from('expense_entries')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', authData.user.id)
+    .gte('created_at', monthStart);
+
+  if (countError) throw countError;
+  return (count ?? 0) >= limit ? limit : null;
+};
+
+const getActiveSavingsGoalLimitReached = async (): Promise<number | null> => {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) return null;
+
+  const [{ data: subscription, error: subscriptionError }, { data: override, error: overrideError }] = await Promise.all([
+    supabase.from('user_subscriptions').select('plan').eq('user_id', authData.user.id).maybeSingle(),
+    supabase.from('user_feature_overrides').select('is_enabled,record_limit,is_unlimited')
+      .eq('user_id', authData.user.id).eq('feature_key', 'savings-goals').maybeSingle(),
+  ]);
+  if (subscriptionError) throw subscriptionError;
+  if (overrideError) throw overrideError;
+
+  const { data: assignment, error: assignmentError } = await supabase.from('subscription_plan_features')
+    .select('is_enabled,is_included,counting_method,record_limit,is_unlimited')
+    .eq('plan', subscription?.plan ?? 'free').eq('feature_key', 'savings-goals').maybeSingle();
+  if (assignmentError) throw assignmentError;
+
+  const enabled = override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included ?? false;
+  if (!enabled) return 0;
+  const unlimited = override?.is_unlimited ?? assignment?.is_unlimited ?? false;
+  const limit = override?.record_limit ?? assignment?.record_limit ?? null;
+  if (assignment?.counting_method !== 'active' || unlimited || limit === null) return null;
+
+  const { count, error: countError } = await supabase.from('savings_goals')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', authData.user.id)
+    .eq('status', 'active');
+  if (countError) throw countError;
+  return (count ?? 0) >= limit ? limit : null;
+};
+
+const getSavingsGoalLimit = async (): Promise<number | null> => {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) return null;
+
+  const [{ data: subscription, error: subscriptionError }, { data: override, error: overrideError }] = await Promise.all([
+    supabase.from('user_subscriptions').select('plan').eq('user_id', authData.user.id).maybeSingle(),
+    supabase.from('user_feature_overrides').select('is_enabled,record_limit,is_unlimited')
+      .eq('user_id', authData.user.id).eq('feature_key', 'savings-goals').maybeSingle(),
+  ]);
+  if (subscriptionError) throw subscriptionError;
+  if (overrideError) throw overrideError;
+  const { data: assignment, error: assignmentError } = await supabase.from('subscription_plan_features')
+    .select('is_enabled,is_included,counting_method,record_limit,is_unlimited')
+    .eq('plan', subscription?.plan ?? 'free').eq('feature_key', 'savings-goals').maybeSingle();
+  if (assignmentError) throw assignmentError;
+
+  const enabled = override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included ?? false;
+  if (!enabled) return 0;
+  const unlimited = override?.is_unlimited ?? assignment?.is_unlimited ?? false;
+  const limit = override?.record_limit ?? assignment?.record_limit ?? null;
+  return assignment?.counting_method !== 'active' || unlimited || limit === null ? null : limit;
 };
 
 export const useFinancial = () => {
@@ -369,15 +509,21 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const addIncome = async (income: Omit<IncomeEntry, 'id'>) => {
+  const addIncome = async (income: Omit<IncomeEntry, 'id'>): Promise<boolean> => {
     try {
       const newIncome = await incomeService.create(income);
       setData(prev => ({
         ...prev,
         income: [newIncome, ...prev.income]
       }));
+      return true;
     } catch (error) {
       console.error('Error adding income:', error);
+      const limitReached = getMonthlyLimitReached(error);
+      if (limitReached) {
+        showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
+        return false;
+      }
       const newIncome: IncomeEntry = {
       ...income,
       id: Date.now().toString()
@@ -391,6 +537,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to save income to database. Saved locally instead."
       });
+      return true;
     }
   };
 
@@ -414,6 +561,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const restoreGoal = async (id: string) => {
+    if (!await canManageSavingsGoal(id)) {
+      showRestrictedSavingsGoalMessage();
+      return;
+    }
     const goalToRestore = data.savings.find(goal => goal.id === id);
     if (goalToRestore && data.savings.some(goal => {
       if (goal.id === id || goal.name.trim().toLocaleLowerCase() !== goalToRestore.name.trim().toLocaleLowerCase()) return false;
@@ -444,6 +595,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const markGoalCompleted = async (id: string) => {
+    if (!await canManageSavingsGoal(id)) {
+      showRestrictedSavingsGoalMessage();
+      return;
+    }
     const goalToComplete = data.savings.find(goal => goal.id === id);
     if (!goalToComplete) return;
     try {
@@ -475,6 +630,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const addExpense = async (expense: Omit<ExpenseEntry, 'id'>) => {
     try {
+      const monthlyLimit = await getMonthlyExpenseLimitReached();
+      if (monthlyLimit !== null) {
+        showMonthlyLimitReached('transaction', monthlyLimit, toast);
+        return undefined;
+      }
+
       const newExpense = await expenseService.create(expense);
       setData(prev => ({
         ...prev,
@@ -484,6 +645,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return newExpense;
     } catch (error) {
       console.error('Error adding expense:', error);
+      const limitReached = getMonthlyLimitReached(error);
+      if (limitReached) {
+        showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
+        return undefined;
+      }
       toast({
         variant: "destructive",
         title: "Error",
@@ -493,7 +659,19 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const addSavingsGoal = async (savings: Omit<SavingsGoal, 'id'>) => {
+  const addSavingsGoal = async (savings: Omit<SavingsGoal, 'id'>): Promise<boolean> => {
+    try {
+      const limit = await getActiveSavingsGoalLimitReached();
+      if (limit !== null) {
+        toast({ variant: 'destructive', title: 'Savings goal limit reached', description: `Your plan allows ${limit} active savings ${limit === 1 ? 'goal' : 'goals'}. Upgrade to Premium to create more goals.` });
+        return false;
+      }
+    } catch (error) {
+      console.error('Could not check savings goal limit:', error);
+      toast({ variant: 'destructive', title: 'Could not check savings goal limit', description: 'Try again before creating this goal.' });
+      return false;
+    }
+
     const nameStillInUse = data.savings.some(goal => {
       if (goal.name.trim().toLocaleLowerCase() !== savings.name.trim().toLocaleLowerCase()) return false;
       const usedAmount = data.expenses.filter(expense => expense.goalId === goal.id).reduce((total, expense) => total + Number(expense.amount || 0), 0);
@@ -502,7 +680,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     });
     if (nameStillInUse) {
       toast({ variant: 'destructive', title: 'Goal name still has an active balance', description: 'Close the active goal and withdraw or spend its remaining saved amount before reusing the name.' });
-      return;
+      return false;
     }
     try {
       const newSavings = await savingsService.create(savings);
@@ -510,8 +688,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         ...prev,
         savings: [newSavings, ...prev.savings]
       }));
+      return true;
     } catch (error) {
       console.error('Error adding savings goal:', error);
+      const limitReached = getSavingsGoalLimitReached(error);
+      if (limitReached !== null) {
+        toast({ variant: 'destructive', title: 'Savings goal limit reached', description: `Your plan allows ${limitReached} active savings ${limitReached === 1 ? 'goal' : 'goals'}. Upgrade to Premium to create more goals.` });
+        return false;
+      }
       const newSavings: SavingsGoal = {
       ...savings,
       id: Date.now().toString()
@@ -525,8 +709,34 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to save savings goal to database. Saved locally instead."
       });
+      return true;
     }
   };
+
+  const canManageSavingsGoal = async (goalId: string): Promise<boolean> => {
+    try {
+      const limit = await getSavingsGoalLimit();
+      if (limit === null) return true;
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) return false;
+      const { data: goals, error } = await supabase.from('savings_goals')
+        .select('id,created_at').eq('user_id', authData.user.id).eq('status', 'active')
+        .order('created_at', { ascending: true }).order('id', { ascending: true });
+      if (error) throw error;
+      return (goals ?? []).slice(0, limit).some(goal => goal.id === goalId);
+    } catch (error) {
+      console.error('Could not check savings goal access:', error);
+      toast({ variant: 'destructive', title: 'Could not check goal access', description: 'Try again before changing this savings goal.' });
+      return false;
+    }
+  };
+
+  const showRestrictedSavingsGoalMessage = () => toast({
+    variant: 'destructive',
+    title: 'Savings goal is read-only',
+    description: 'Upgrade to Premium to manage this goal. You can still view its history, withdraw money, or delete it.',
+  });
 
   const addInvestment = async (investment: Omit<InvestmentEntry, 'id'>, showToast: boolean = true) => {
     try {
@@ -682,6 +892,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const addSavingsTransaction = async (transaction: Omit<SavingsTransaction, 'id'>) => {
+    if (!await canManageSavingsGoal(transaction.savings_goal_id)) {
+      showRestrictedSavingsGoalMessage();
+      return false;
+    }
     try {
       const newTransaction = await savingsTransactionService.create(transaction);
       setData(prev => ({
@@ -709,6 +923,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return true;
     } catch (error) {
       console.error('Error adding savings transaction:', error);
+      if (isRestrictedSavingsGoalError(error)) {
+        showRestrictedSavingsGoalMessage();
+        return false;
+      }
       toast({
         title: "Error",
         description: "Failed to add money to savings goal",
@@ -719,6 +937,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const allocateExistingSavingsBalance = async (goalId: string, amount: number, date: string): Promise<boolean> => {
+    if (!await canManageSavingsGoal(goalId)) {
+      showRestrictedSavingsGoalMessage();
+      return false;
+    }
     const goal = data.savings.find(item => item.id === goalId);
     if (!goal || !Number.isFinite(amount) || amount < 0 || !date) return false;
 
@@ -768,6 +990,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return true;
     } catch (error) {
       console.error('Error allocating existing balance:', error);
+      if (isRestrictedSavingsGoalError(error)) {
+        showRestrictedSavingsGoalMessage();
+        return false;
+      }
       toast({ variant: 'destructive', title: 'Could not save allocation', description: getErrorMessage(error) });
       return false;
     }
@@ -785,32 +1011,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     try {
-      const recordedAmount = data.savingsTransactions
-        .filter(transaction => transaction.savings_goal_id === goalId)
-        .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-      const balanceAdjustment = Number(goal.current || 0) - recordedAmount;
-      const createdTransactions: SavingsTransaction[] = [];
-      if (Math.abs(balanceAdjustment) > 0.009) {
-        createdTransactions.push(await savingsTransactionService.create({
-          savings_goal_id: goalId,
-          amount: balanceAdjustment,
-          date,
-          notes: `Existing balance adjustment: reconcile recorded transactions for ${goal.name}`,
-        }));
-      }
-
-      createdTransactions.push(await savingsTransactionService.create({
-        savings_goal_id: goalId,
-        amount: -amount,
-        date,
-        notes: notes?.trim() || `Withdrawal to bank from ${goal.name}`,
-      }));
-
-      setData(prev => ({
-        ...prev,
-        savings: prev.savings.map(item => item.id === goalId ? { ...item, current: Number(item.current || 0) - amount } : item),
-        savingsTransactions: [...createdTransactions, ...prev.savingsTransactions],
-      }));
+      const { error } = await (supabase.rpc as any)('withdraw_from_savings_goal', {
+        goal_id: goalId,
+        withdrawal_amount: amount,
+        withdrawal_date: date,
+        withdrawal_notes: notes?.trim() || null,
+      });
+      if (error) throw error;
 
       try {
         const [savings, savingsTransactions, budgets] = await Promise.all([
@@ -832,6 +1039,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateSavingsTransaction = async (id: string, transaction: Partial<SavingsTransaction>, showToast: boolean = true) => {
+    const existingTransaction = data.savingsTransactions.find(item => item.id === id);
+    const targetGoalId = transaction.savings_goal_id ?? existingTransaction?.savings_goal_id;
+    if (targetGoalId && !await canManageSavingsGoal(targetGoalId)) {
+      showRestrictedSavingsGoalMessage();
+      return false;
+    }
     try {
       const updatedTransaction = await savingsTransactionService.update(id, transaction);
       setData(prev => ({
@@ -985,7 +1198,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const updateSavings = async (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>) => {
+  const updateSavings = async (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>): Promise<boolean> => {
+    if (!await canManageSavingsGoal(id)) {
+      showRestrictedSavingsGoalMessage();
+      return false;
+    }
     try {
       const updatedSavings = await savingsService.update(id, savings);
       setData(prev => ({
@@ -994,13 +1211,19 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           item.id === id ? updatedSavings : item
         )
       }));
+      return true;
     } catch (error) {
       console.error('Error updating savings goal:', error);
+      if (isRestrictedSavingsGoalError(error)) {
+        showRestrictedSavingsGoalMessage();
+        return false;
+      }
       toast({
         variant: "destructive",
         title: "Error",
         description: "Failed to update savings goal in database."
       });
+      return false;
     }
   };
 
@@ -1203,6 +1426,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       refreshInvestmentTransactions,
       addIncome,
       addExpense,
+      getMonthlyExpenseLimitReached,
+      getActiveSavingsGoalLimitReached,
+      getSavingsGoalLimit,
       addSavingsGoal,
       addInvestment,
       addInvestmentTransaction,

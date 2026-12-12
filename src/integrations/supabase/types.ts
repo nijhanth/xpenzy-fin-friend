@@ -98,6 +98,36 @@ export type Database = {
         }
         Relationships: []
       }
+      ai_token_usage: {
+        Row: {
+          action: string
+          completion_tokens: number
+          created_at: string
+          id: string
+          prompt_tokens: number
+          total_tokens: number
+          user_id: string
+        }
+        Insert: {
+          action: string
+          completion_tokens?: number
+          created_at?: string
+          id?: string
+          prompt_tokens?: number
+          total_tokens?: number
+          user_id: string
+        }
+        Update: {
+          action?: string
+          completion_tokens?: number
+          created_at?: string
+          id?: string
+          prompt_tokens?: number
+          total_tokens?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
       ai_insights_cache: {
         Row: {
           content: string
@@ -901,19 +931,34 @@ export type Database = {
       }
       subscription_plan_features: {
         Row: {
+          counting_method: string
           feature_key: string
+          is_enabled: boolean
           is_included: boolean
+          is_unlimited: boolean
+          monthly_limit: number | null
           plan: "free" | "standard" | "premium"
+          record_limit: number | null
         }
         Insert: {
+          counting_method?: string
           feature_key: string
+          is_enabled?: boolean
           is_included?: boolean
+          is_unlimited?: boolean
+          monthly_limit?: number | null
           plan: "free" | "standard" | "premium"
+          record_limit?: number | null
         }
         Update: {
+          counting_method?: string
           feature_key?: string
+          is_enabled?: boolean
           is_included?: boolean
+          is_unlimited?: boolean
+          monthly_limit?: number | null
           plan?: "free" | "standard" | "premium"
+          record_limit?: number | null
         }
         Relationships: []
       }

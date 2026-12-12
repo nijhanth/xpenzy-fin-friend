@@ -101,7 +101,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
         description: `₹${formData.amount.toLocaleString()} income updated successfully!`
       });
     } else {
-      await addIncome(incomeData);
+      const saved = await addIncome(incomeData);
+      if (!saved) return;
       toast({
         title: "Income Added",
         description: `₹${formData.amount.toLocaleString()} income added successfully!`

@@ -78,13 +78,15 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
     };
 
     if (isEditing && editingId) {
-      await updateSavings(editingId, savingsData);
+      const updated = await updateSavings(editingId, savingsData);
+      if (!updated) return;
       toast({
         title: "Savings Goal Updated",
         description: `Goal "${formData.name}" updated successfully!`
       });
     } else {
-      await addSavingsGoal({ ...savingsData, current: 0 });
+      const added = await addSavingsGoal({ ...savingsData, current: 0 });
+      if (!added) return;
       toast({
         title: "Savings Goal Added",
         description: `Goal "${formData.name}" with target ₹${formData.target.toLocaleString()} created successfully!`

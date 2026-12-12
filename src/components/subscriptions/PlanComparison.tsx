@@ -33,28 +33,20 @@ const formatFeatureLimit = (assignment: PlanFeature | undefined) => {
 const isAssignmentIncluded = (assignment: PlanFeature | undefined) =>
   Boolean(assignment && (assignment.is_enabled ?? assignment.is_included));
 
-const formatFeatureName = (feature: Feature) => {
-  const labels: Record<string, string> = {
-    expenses: 'Transactions',
-    'transaction-tracking': 'Transactions',
-    income: 'Income',
-    budgets: 'Budgets',
-    'savings-goals': 'Savings',
-    savings: 'Savings',
-    'investment-tracking': 'Investments',
-    investments: 'Investments',
-    'calendar-reminders': 'Calendar',
-    calendar: 'Calendar',
-    'financial-notes': 'Notes',
-    notes: 'Notes',
-    'basic-reports': 'Reports',
-    reports: 'Reports',
-    'ai-tokens': 'AI Tokens',
-    ai_tokens: 'AI Tokens',
-    'ai-tokens-usage': 'AI Tokens',
-  };
-  return labels[feature.feature_key] ?? feature.name;
-};
+// Keep the public plan cards aligned with the features admins can configure.
+// Some legacy catalogs contain multiple keys for one feature (for example,
+// expenses and transaction-tracking), so resolve one catalog entry per group.
+const configurableFeatureGroups: Array<{ label: string; keys: string[] }> = [
+  { label: 'Expense', keys: ['expenses', 'transaction-tracking'] },
+  { label: 'Income', keys: ['income'] },
+  { label: 'Budgets', keys: ['budgets'] },
+  { label: 'Savings', keys: ['savings-goals', 'savings'] },
+  { label: 'Investments', keys: ['investment-tracking', 'investments'] },
+  { label: 'Calendar', keys: ['calendar-reminders', 'calendar'] },
+  { label: 'Notes', keys: ['financial-notes', 'notes'] },
+  { label: 'Reports', keys: ['basic-reports', 'reports'] },
+  { label: 'AI Tokens', keys: ['ai-tokens', 'ai_tokens', 'ai-tokens-usage', 'ai-token', 'ai-insights', 'ai-assistant'] },
+];
 
 interface PlanComparisonProps {
   currentPlan?: Plan | null;
@@ -155,7 +147,12 @@ export const PlanComparison = ({
   }, [retryKey]);
 
   const retry = () => setRetryKey((key) => key + 1);
-  const featureRows = features.map((feature) => {
+  const managedFeatures = configurableFeatureGroups.flatMap(({ label, keys }) => {
+    const feature = features.find((item) => keys.includes(item.feature_key))
+      ?? (keys.includes('ai-tokens') ? features.find((item) => ['ai tokens', 'ai assistant', 'ai insights', 'ai financial insights'].includes(item.name.trim().toLowerCase())) : undefined);
+    return feature ? [{ feature, label }] : [];
+  });
+  const featureRows = managedFeatures.map(({ feature, label }) => {
     const freeAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'free');
     const standardAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'standard');
     const configuredPremiumAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'premium');
@@ -167,6 +164,7 @@ export const PlanComparison = ({
     const includedInPremium = isAssignmentIncluded(premiumAssignment);
     return {
       ...feature,
+      displayName: label,
       includedInFree,
       includedInStandard,
       includedInPremium,
@@ -208,7 +206,7 @@ export const PlanComparison = ({
                   : feature.premiumLimitLabel;
               return (
                 <li key={feature.feature_key} className={`flex items-start justify-between gap-3 text-sm ${isPremium ? 'text-white/90' : ''}`}>
-                  <span>{formatFeatureName(feature)}</span>
+                  <span>{feature.displayName}</span>
                   <span className={`shrink-0 text-right text-xs ${isPremium ? 'text-white/70' : 'text-muted-foreground'}`}>
                     {limitLabel}
                   </span>

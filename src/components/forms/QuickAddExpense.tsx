@@ -126,7 +126,6 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
         linkedNoteId: relatedReminderId || null,
       });
       if (!added) {
-        setError('Could not save this expense. Please try again.');
         return;
       }
       if (relatedReminderId) await completeLinkedReminder(relatedReminderId);

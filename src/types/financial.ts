@@ -26,6 +26,7 @@ export interface ExpenseEntry {
 
 export interface SavingsGoal {
   id: string;
+  created_at?: string;
   name: string;
   target: number;
   current: number;
