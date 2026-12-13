@@ -26,6 +26,11 @@ export interface InvestmentAssetMetrics {
   currentUnitPrice: number | null;
 }
 
+export interface InvestmentAssetPeriodMetrics {
+  investedChange: number;
+  profitLoss: number;
+}
+
 const frequencyPeriods: Record<InvestmentCompoundingFrequency, number> = {
   daily: 365,
   monthly: 12,
@@ -189,6 +194,21 @@ export function calculateInvestmentAssetMetrics(
     returnPercentage: totalAcquisitionCost > 0 ? totalProfitLoss / totalAcquisitionCost * 100 : 0,
     valuationDate,
     currentUnitPrice: latestUnitPrice,
+  };
+}
+
+export function calculateInvestmentAssetPeriodMetrics(
+  investment: Pick<InvestmentEntry, 'type' | 'invested' | 'current'>,
+  details: InvestmentAssetDetails,
+  events: InvestmentAssetEvent[],
+  previousPeriodEnd: string,
+  periodEnd: string,
+): InvestmentAssetPeriodMetrics {
+  const previous = calculateInvestmentAssetMetrics(investment, details, events, previousPeriodEnd);
+  const current = calculateInvestmentAssetMetrics(investment, details, events, periodEnd);
+  return {
+    investedChange: roundMoney(current.invested - previous.invested),
+    profitLoss: roundMoney(current.totalProfitLoss - previous.totalProfitLoss),
   };
 }
 

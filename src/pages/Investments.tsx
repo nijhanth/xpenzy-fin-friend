@@ -19,13 +19,12 @@ import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
 import { readFirstWorksheet } from '@/lib/xlsxReader';
 import type { InvestmentAssetEventType, InvestmentEntry, InvestmentTransaction } from '@/types/financial';
-import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
+import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics, calculateInvestmentAssetPeriodMetrics } from '@/lib/investmentCalculations';
+import { parseMutualFundSummary, type ImportedMutualFund, type ImportedSummary } from '@/lib/investmentStatementImport';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { useAuth } from '@/contexts/AuthContext';
 
-type ImportedMutualFund = { name: string; units: number; invested: number; current: number; monthlyContribution: number; linkedReminderId?: string; type: 'Mutual Fund' | 'Stocks' };
-type ImportedSummary = { holdings: ImportedMutualFund[]; asOfDate: string; summaryInvested: number; summaryCurrent: number; source: 'Groww' | 'Angel One' };
 type FundSnapshot = { date: string; invested: number; current: number; units: number; transaction?: InvestmentTransaction };
 type GrowthRange = '1m' | '3m' | '6m' | '1y' | 'all';
 
@@ -71,50 +70,6 @@ function readStatementSnapshot(transaction: { date: string; amount: number; prof
     current: invested + Number(transaction.profit_loss || 0),
     units: 0,
     transaction: transaction as InvestmentTransaction,
-  };
-}
-
-function parseMutualFundSummary(rows: string[][]) {
-  const headerIndex = rows.findIndex(row => row.some(cell => cell?.trim().toLowerCase() === 'scheme name'));
-  if (headerIndex < 0) throw new Error('Could not find a “Scheme Name” holdings table in this workbook.');
-  const headers = rows[headerIndex].map(value => value?.trim().toLowerCase() || '');
-  const column = (name: string) => headers.indexOf(name);
-  const nameColumn = column('scheme name');
-  const unitsColumn = column('units');
-  const investedColumn = column('invested value');
-  const currentColumn = column('current value');
-  if ([nameColumn, unitsColumn, investedColumn, currentColumn].some(index => index < 0)) {
-    throw new Error('The holdings table must include Scheme Name, Units, Invested Value, and Current Value columns.');
-  }
-
-  const holdings = new Map<string, ImportedMutualFund>();
-  for (const row of rows.slice(headerIndex + 1)) {
-    const name = row[nameColumn]?.trim();
-    if (!name) continue;
-    const toAmount = (value?: string) => Number((value || '').replace(/[,₹\s]/g, ''));
-    const units = toAmount(row[unitsColumn]);
-    const invested = toAmount(row[investedColumn]);
-    const current = toAmount(row[currentColumn]);
-    if (![units, invested, current].every(Number.isFinite)) continue;
-    const currentHolding = holdings.get(name) || { name, units: 0, invested: 0, current: 0, monthlyContribution: 0, type: 'Mutual Fund' as const };
-    currentHolding.units += units;
-    currentHolding.invested += invested;
-    currentHolding.current += current;
-    holdings.set(name, currentHolding);
-  }
-  if (!holdings.size) throw new Error('No mutual fund holdings were found in this workbook.');
-
-  const summaryRow = rows.find(row => row.some(cell => cell?.trim().toLowerCase() === 'total investments'));
-  const summaryInvested = summaryRow ? Number((summaryRow[1] || '').replace(/[,₹\s]/g, '')) : NaN;
-  const summaryCurrent = summaryRow ? Number((summaryRow[2] || '').replace(/[,₹\s]/g, '')) : NaN;
-  const asOfText = rows.flat().find(value => /^HOLDINGS AS ON \d{4}-\d{2}-\d{2}$/i.test(value?.trim() || ''));
-  const asOfDate = asOfText?.trim().match(/\d{4}-\d{2}-\d{2}/)?.[0] || new Date().toISOString().slice(0, 10);
-  return {
-    holdings: [...holdings.values()],
-    asOfDate,
-    summaryInvested: Number.isFinite(summaryInvested) ? summaryInvested : [...holdings.values()].reduce((sum, item) => sum + item.invested, 0),
-    summaryCurrent: Number.isFinite(summaryCurrent) ? summaryCurrent : [...holdings.values()].reduce((sum, item) => sum + item.current, 0),
-    source: 'Groww' as const,
   };
 }
 
@@ -497,33 +452,96 @@ export const Investments = () => {
     .filter(transaction => transaction.date?.startsWith(historyMonthKey))
     .sort((a, b) => b.date.localeCompare(a.date)),
   [data.investmentTransactions, historyMonthKey]);
-  const monthContributions = selectedMonthTransactions.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-  const monthProfitLoss = selectedMonthTransactions
-    .reduce((sum, transaction) => {
-      if (transaction.notes?.includes('kind=basis') || transaction.notes?.includes('lifetime gain/loss')) return sum;
-      return sum + (realizedProfitLossFromNotes(transaction.notes) ?? Number(transaction.profit_loss || 0));
-    }, 0);
   const selectedPeriodEnd = `${historyMonthKey}-${new Date(Number(historyYear), Number(historyMonth), 0).getDate().toString().padStart(2, '0')}`;
+  const previousPeriodEnd = new Date(Date.UTC(Number(historyYear), Number(historyMonth) - 1, 0)).toISOString().slice(0, 10);
   const todayKey = new Date().toISOString().slice(0, 10);
   const selectedUpdateDate = historyMonthKey === todayKey.slice(0, 7) ? todayKey : selectedPeriodEnd;
-  const historicalTotals = useMemo(() => data.investments.reduce((totals, investment) => {
-    if (investment.date > selectedPeriodEnd) return totals;
-    const allInvestmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === investment.id);
-    const transactionsToDate = allInvestmentTransactions.filter(transaction => transaction.date <= selectedPeriodEnd);
-    const details = data.investmentAssetDetails.find(item => item.investment_id === investment.id);
-    const assetEvents = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
-    const openingDate = assetEvents.find(event => event.event_type === 'opening')?.date
-      || assetEvents.find(event => event.event_type === 'purchase')?.date;
-    if (details && openingDate && selectedPeriodEnd >= openingDate) {
-      const metrics = calculateInvestmentAssetMetrics(investment, details, assetEvents, selectedPeriodEnd);
-      return { invested: totals.invested + metrics.invested, current: totals.current + metrics.currentValue };
+  const historicalPeriodTotals = useMemo(() => {
+    const calculateTotals = (periodEnd: string) => data.investments.reduce((totals, investment) => {
+      if (investment.date > periodEnd) return totals;
+      const allInvestmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === investment.id);
+      const transactionsToDate = allInvestmentTransactions.filter(transaction => transaction.date <= periodEnd);
+      const details = data.investmentAssetDetails.find(item => item.investment_id === investment.id);
+      const assetEvents = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
+      const openingDate = assetEvents.find(event => event.event_type === 'opening')?.date
+        || assetEvents.find(event => event.event_type === 'purchase')?.date;
+      if (details && openingDate && periodEnd >= openingDate) {
+        const metrics = calculateInvestmentAssetMetrics(investment, details, assetEvents, periodEnd);
+        return { invested: totals.invested + metrics.invested, current: totals.current + metrics.currentValue };
+      }
+      const legacyBase = Number(investment.initial_invested || 0)
+        || (allInvestmentTransactions.length === 0 ? Number(investment.invested || 0) : 0);
+      const invested = legacyBase + transactionsToDate.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
+      const profitLoss = transactionsToDate.reduce((sum, transaction) => sum + Number(transaction.profit_loss || 0), 0);
+      return { invested: totals.invested + invested, current: totals.current + invested + profitLoss };
+    }, { invested: 0, current: 0 });
+
+    return {
+      current: calculateTotals(selectedPeriodEnd),
+      previous: calculateTotals(previousPeriodEnd),
+    };
+  }, [data.investments, data.investmentTransactions, data.investmentAssetDetails, data.investmentAssetEvents, selectedPeriodEnd, previousPeriodEnd]);
+  const historicalTotals = historicalPeriodTotals.current;
+  const previousHistoricalTotals = historicalPeriodTotals.previous;
+  const monthContributions = historicalTotals.invested - previousHistoricalTotals.invested;
+  const selectedMonthAssetEvents = useMemo(() => data.investmentAssetEvents
+    .filter(event => event.date?.startsWith(historyMonthKey))
+    .sort((a, b) => b.date.localeCompare(a.date)),
+  [data.investmentAssetEvents, historyMonthKey]);
+  const monthProfitLoss = useMemo(() => {
+    const detailedStartDates = new Map<string, string>();
+    for (const details of data.investmentAssetDetails) {
+      const firstAssetEventDate = data.investmentAssetEvents
+        .filter(event => event.investment_id === details.investment_id
+          && (event.event_type === 'opening' || event.event_type === 'purchase'))
+        .map(event => event.date)
+        .sort()[0];
+      if (firstAssetEventDate) detailedStartDates.set(details.investment_id, firstAssetEventDate);
     }
-    const legacyBase = Number(investment.initial_invested || 0)
-      || (allInvestmentTransactions.length === 0 ? Number(investment.invested || 0) : 0);
-    const invested = legacyBase + transactionsToDate.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-    const profitLoss = transactionsToDate.reduce((sum, transaction) => sum + Number(transaction.profit_loss || 0), 0);
-    return { invested: totals.invested + invested, current: totals.current + invested + profitLoss };
-  }, { invested: 0, current: 0 }), [data.investments, data.investmentTransactions, data.investmentAssetDetails, data.investmentAssetEvents, selectedPeriodEnd]);
+
+    const legacyProfitLoss = selectedMonthTransactions
+      .filter(transaction => {
+        const detailedStartDate = detailedStartDates.get(transaction.investment_id);
+        return !detailedStartDate || transaction.date <= detailedStartDate;
+      })
+      .reduce((sum, transaction) => {
+        if (transaction.notes?.includes('kind=basis') || transaction.notes?.includes('lifetime gain/loss')) return sum;
+        return sum + (realizedProfitLossFromNotes(transaction.notes) ?? Number(transaction.profit_loss || 0));
+      }, 0);
+
+    const detailedProfitLoss = data.investmentAssetDetails.reduce((sum, details) => {
+      const investment = data.investments.find(item => item.id === details.investment_id);
+      if (!investment) return sum;
+      const events = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
+      const firstAssetEventDate = detailedStartDates.get(investment.id);
+      if (!firstAssetEventDate || firstAssetEventDate > selectedPeriodEnd) return sum;
+
+      const previousHasDetailedEvents = events.some(event => event.date <= previousPeriodEnd);
+      const previousProfitLoss = previousHasDetailedEvents
+        ? calculateInvestmentAssetMetrics(investment, details, events, previousPeriodEnd).totalProfitLoss
+        : details.is_legacy_tracking
+          ? data.investmentTransactions
+            .filter(transaction => transaction.investment_id === investment.id && transaction.date <= firstAssetEventDate)
+            .reduce((transactionSum, transaction) => {
+              if (transaction.notes?.includes('kind=basis') || transaction.notes?.includes('lifetime gain/loss')) return transactionSum;
+              return transactionSum + (realizedProfitLossFromNotes(transaction.notes) ?? Number(transaction.profit_loss || 0));
+            }, 0)
+          : 0;
+      const periodMetrics = calculateInvestmentAssetPeriodMetrics(
+        investment,
+        details,
+        events,
+        previousPeriodEnd,
+        selectedPeriodEnd,
+      );
+      const periodProfitLoss = previousHasDetailedEvents
+        ? periodMetrics.profitLoss
+        : calculateInvestmentAssetMetrics(investment, details, events, selectedPeriodEnd).totalProfitLoss - previousProfitLoss;
+      return sum + periodProfitLoss;
+    }, 0);
+
+    return legacyProfitLoss + detailedProfitLoss;
+  }, [selectedMonthTransactions, data.investmentAssetDetails, data.investments, data.investmentAssetEvents, data.investmentTransactions, previousPeriodEnd, selectedPeriodEnd]);
 
   const handleEdit = (entryId: string) => {
     setEditingEntry(entryId);
@@ -577,7 +595,10 @@ export const Investments = () => {
 
   const handleAddMoney = (investmentId: string, investmentName: string) => {
     setCurrentInvestment({ id: investmentId, name: investmentName });
-    const existingMonthlyUpdate = getTransactions(investmentId).find(transaction => transaction.date?.startsWith(historyMonthKey));
+    const existingMonthlyUpdate = getTransactions(investmentId).find(transaction =>
+      transaction.date?.startsWith(historyMonthKey)
+      && !transaction.notes?.startsWith(statementSnapshotPrefix)
+      && !transaction.notes?.startsWith('Manual redemption:'));
     setEditingTransaction(existingMonthlyUpdate?.id || null);
     setTransactionFormOpen(true);
   };
@@ -593,12 +614,30 @@ export const Investments = () => {
   };
 
   const handleEditTransaction = (transactionId: string, investment: any) => {
+    const transaction = data.investmentTransactions.find(item => item.id === transactionId);
+    if (transaction?.notes?.startsWith(statementSnapshotPrefix)) {
+      toast({
+        variant: 'destructive',
+        title: 'Statement snapshot is read-only',
+        description: 'Import a corrected statement to update this historical snapshot.',
+      });
+      return;
+    }
     setCurrentInvestment({ id: investment.id, name: investment.name });
     setEditingTransaction(transactionId);
     setTransactionFormOpen(true);
   };
 
   const handleDeleteTransaction = async (transactionId: string) => {
+    const transaction = data.investmentTransactions.find(item => item.id === transactionId);
+    if (transaction?.notes?.startsWith(statementSnapshotPrefix)) {
+      toast({
+        variant: 'destructive',
+        title: 'Statement snapshot is read-only',
+        description: 'Import a corrected statement to update this historical snapshot.',
+      });
+      return;
+    }
     try {
       await deleteInvestmentTransaction(transactionId);
       toast({
@@ -1104,7 +1143,7 @@ export const Investments = () => {
             ))}
           </div>
           <p className="text-xs text-muted-foreground">Monthly profit/loss is the change for that month. Historical portfolio values are recalculated from dated updates up to the selected month.</p>
-          {selectedMonthTransactions.length ? (
+          {selectedMonthTransactions.length || selectedMonthAssetEvents.length ? (
             <div className="max-h-[420px] space-y-2 overflow-y-auto overscroll-contain pr-2" aria-label={`${selectedMonthLabel} investment updates`}>
               {selectedMonthTransactions.map(transaction => {
                 const investment = data.investments.find(entry => entry.id === transaction.investment_id);
@@ -1127,6 +1166,47 @@ export const Investments = () => {
                         deleteTitle="Delete Monthly Update"
                         deleteDescription="Deleting this update will change this month and later portfolio totals."
                       />}
+                    </div>
+                  </div>
+                );
+              })}
+              {selectedMonthAssetEvents.map(assetEvent => {
+                const investment = data.investments.find(entry => entry.id === assetEvent.investment_id);
+                const details = data.investmentAssetDetails.find(item => item.investment_id === assetEvent.investment_id);
+                const unit = details?.unit_label || 'units';
+                const quantity = Number(assetEvent.quantity || 0);
+                const unitPrice = Number(assetEvent.unit_price || 0);
+                const eventLabel = assetEvent.event_type === 'opening' ? 'Opening balance'
+                  : assetEvent.event_type === 'purchase' ? 'Purchase'
+                    : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
+                const eventAmount = assetEvent.event_type === 'opening'
+                  ? Number(assetEvent.total_value || 0)
+                  : assetEvent.event_type === 'purchase'
+                    ? quantity * unitPrice + assetEvent.fees + assetEvent.taxes
+                    : assetEvent.event_type === 'sale'
+                      ? quantity * unitPrice - assetEvent.fees - assetEvent.taxes
+                      : unitPrice;
+                const amountLabel = assetEvent.event_type === 'opening' ? 'Opening cost basis'
+                  : assetEvent.event_type === 'purchase' ? 'Purchase cost'
+                    : assetEvent.event_type === 'sale' ? 'Sale proceeds' : `Market price per ${unit}`;
+                const saleProfitLoss = assetEvent.event_type === 'sale' && investment && details
+                  ? calculateInvestmentAssetEventRealizedProfitLoss(
+                    investment,
+                    details,
+                    data.investmentAssetEvents.filter(event => event.investment_id === assetEvent.investment_id),
+                    assetEvent.id,
+                  )
+                  : null;
+                return (
+                  <div key={assetEvent.id} className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-foreground">{investment?.name || 'Investment'}</p>
+                      <p className="text-xs text-muted-foreground">{formatDisplayDate(assetEvent.date)} · {eventLabel}</p>
+                      {assetEvent.event_type !== 'valuation' && <p className="text-xs text-muted-foreground">{quantity} {unit}{assetEvent.event_type !== 'opening' && ` · ${formatCurrency(unitPrice)} per ${unit}`}</p>}
+                    </div>
+                    <div className="shrink-0 text-right text-xs">
+                      <p className="font-medium text-foreground">{amountLabel} {formatCurrency(eventAmount)}</p>
+                      {saleProfitLoss !== null && <p className={saleProfitLoss >= 0 ? 'text-success' : 'text-destructive'}>Realized P/L {formatCurrency(saleProfitLoss)}</p>}
                     </div>
                   </div>
                 );

@@ -924,13 +924,31 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const addInvestmentAssetEvent = async (
     event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>,
   ): Promise<boolean> => {
-    const investment = data.investments.find(item => item.id === event.investment_id);
-    const details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
+    let investment = data.investments.find(item => item.id === event.investment_id);
+    let details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
+    if (!investment || !details) {
+      try {
+        const [investments, assetDetails] = await Promise.all([
+          investmentService.getAll(),
+          investmentAssetDetailsService.getAll(),
+        ]);
+        investment = investment ?? investments.find(item => item.id === event.investment_id);
+        details = details ?? assetDetails.find(item => item.investment_id === event.investment_id);
+      } catch (error) {
+        console.error('Could not refresh detailed investment setup:', error);
+        toast({
+          variant: 'destructive',
+          title: 'Could not load detailed investment',
+          description: getErrorMessage(error),
+        });
+        return false;
+      }
+    }
     if (!investment || !details) {
       toast({
         variant: 'destructive',
         title: 'Detailed investment not found',
-        description: 'Refresh the page and try again.',
+        description: 'The investment or its tracking details could not be found. Refresh the page and try again.',
       });
       return false;
     }
@@ -943,27 +961,36 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!authData.user) throw new Error('Authentication is required.');
+      const currentAssetEvents = await investmentAssetEventService.getAll();
       const provisionalEvent: InvestmentAssetEvent = {
         ...event,
         id: `pending-${Date.now()}`,
         user_id: authData.user.id,
         created_at: new Date().toISOString(),
       };
-      const relatedEvents = data.investmentAssetEvents.filter(item => item.investment_id === event.investment_id);
+      const relatedEvents = currentAssetEvents.filter(item => item.investment_id === event.investment_id);
       const metrics = calculateInvestmentAssetMetrics(investment, details, [...relatedEvents, provisionalEvent]);
       const savedEvent = await investmentAssetEventService.create(event, metrics.invested, metrics.currentValue);
       setData(prev => ({
         ...prev,
-        investmentAssetEvents: [...prev.investmentAssetEvents, savedEvent],
-        investments: prev.investments.map(item => item.id === investment.id
-          ? { ...item, invested: metrics.invested, current: metrics.currentValue }
-          : item),
+        investmentAssetDetails: prev.investmentAssetDetails.some(item => item.investment_id === details.investment_id)
+          ? prev.investmentAssetDetails
+          : [...prev.investmentAssetDetails, details],
+        investmentAssetEvents: [...prev.investmentAssetEvents.filter(item => item.id !== savedEvent.id), savedEvent],
+        investments: prev.investments.some(item => item.id === investment?.id)
+          ? prev.investments.map(item => item.id === investment?.id
+            ? { ...item, invested: metrics.invested, current: metrics.currentValue }
+            : item)
+          : [{ ...investment, invested: metrics.invested, current: metrics.currentValue }, ...prev.investments],
       }));
 
       try {
-        const investments = await investmentService.getAll();
-        const investmentAssetEvents = await investmentAssetEventService.getAll();
-        setData(prev => ({ ...prev, investments, investmentAssetEvents }));
+        const [investments, investmentAssetDetails, investmentAssetEvents] = await Promise.all([
+          investmentService.getAll(),
+          investmentAssetDetailsService.getAll(),
+          investmentAssetEventService.getAll(),
+        ]);
+        setData(prev => ({ ...prev, investments, investmentAssetDetails, investmentAssetEvents }));
       } catch (refreshError) {
         console.error('Investment transaction saved but refresh failed:', refreshError);
         toast({

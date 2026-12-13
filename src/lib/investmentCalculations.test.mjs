@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics } from './investmentCalculations.ts';
+import {
+  calculateInvestmentAssetEventRealizedProfitLoss,
+  calculateInvestmentAssetMetrics,
+  calculateInvestmentAssetPeriodMetrics,
+} from './investmentCalculations.ts';
 
 const investment = { type: 'Stocks', invested: 0, current: 0 };
 const details = { investment_id: 'investment-1', user_id: 'user-1', unit_label: 'shares', purity: null, is_legacy_tracking: false };
@@ -115,4 +119,18 @@ test('uses the last manual market valuation and preserves history dates', () => 
 
   assert.equal(metrics.currentValue, 270);
   assert.equal(metrics.valuationDate, '2025-02-01');
+});
+
+test('calculates detailed-investment changes and profit/loss between month ends', () => {
+  const events = [
+    event('1', 'purchase', '2025-01-01', 10, 100, { fees: 10, taxes: 5 }),
+    event('2', 'valuation', '2025-01-31', null, 120),
+    event('3', 'purchase', '2025-02-01', 5, 110, { fees: 1, taxes: 2 }),
+    event('4', 'sale', '2025-02-02', 3, 130, { fees: 5, taxes: 2 }),
+  ];
+
+  assert.deepEqual(
+    calculateInvestmentAssetPeriodMetrics(investment, details, events, '2025-01-31', '2025-02-28'),
+    { investedChange: 239.4, profitLoss: 190 },
+  );
 });
