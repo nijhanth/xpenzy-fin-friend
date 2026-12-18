@@ -18,7 +18,9 @@ const investmentSchema = z.object({
   name: z.string().min(1, 'Investment name is required'),
   date: z.string().min(1, 'Date is required'),
   notes: z.string().optional().default(''),
-  customType: z.string().optional()
+  customType: z.string().optional(),
+  invested: z.coerce.number().min(0).optional().default(0),
+  current: z.coerce.number().min(0).optional().default(0)
 });
 
 type InvestmentFormData = z.infer<typeof investmentSchema>;
@@ -48,7 +50,9 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       name: '',
       date: new Date().toISOString().split('T')[0],
       notes: '',
-      customType: ''
+      customType: '',
+      invested: 0,
+      current: 0
     }
   });
 
@@ -63,7 +67,9 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
           name: existingEntry.name,
           date: existingEntry.date,
           notes: existingEntry.notes,
-          customType: existingEntry.customType || ''
+          customType: existingEntry.customType || '',
+          invested: existingEntry.invested,
+          current: existingEntry.current
         });
       }
     } else if (!editingId) {
@@ -85,12 +91,13 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       return;
     }
     
+    const existingForAmounts = isEditing && editingId ? data.investments.find(entry => entry.id === editingId) : undefined;
     const investmentData = {
       type: finalType,
       name: formData.name,
-      initial_invested: 0, // Base investment amount (never changes)
-      invested: 0, // Will be calculated as initial_invested + sum(transactions)
-      current: 0, // Will be calculated as invested + profit/loss
+      initial_invested: existingForAmounts?.initial_invested ?? 0,
+      invested: isEditing ? Number(formData.invested) || 0 : 0,
+      current: isEditing ? Number(formData.current) || 0 : 0,
       date: formData.date,
       notes: formData.notes || '',
       customType: formData.type === 'Custom' ? formData.customType : undefined,
@@ -207,6 +214,25 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
                 </FormItem>
               )}
             />
+
+            {isEditing && (
+              <div className="grid grid-cols-2 gap-3">
+                <FormField control={form.control} name="invested" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Invested amount (₹)</FormLabel>
+                    <FormControl><Input className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" {...field} /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="current" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Current value (₹)</FormLabel>
+                    <FormControl><Input className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" {...field} /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+              </div>
+            )}
 
             <FormField
               control={form.control}
