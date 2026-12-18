@@ -346,6 +346,7 @@ export const Investments = () => {
     
     // Convert to chart data format
     return Array.from(typeMap.entries())
+      .filter(([, value]) => value > 0)
       .map(([name, value]) => ({
         name,
         value,
@@ -1243,7 +1244,7 @@ export const Investments = () => {
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-lg font-semibold flex items-center gap-2">
               <Target className="w-5 h-5 text-investment" />
-              Investment Allocation
+              Where your money is
             </CardTitle>
             <Badge variant="outline" className="text-xs">
               {allocationData.length} Types
@@ -1252,7 +1253,7 @@ export const Investments = () => {
           <CardContent>
             {allocationData.length > 0 ? (
               <div className="relative">
-                <div className="h-52 sm:h-64">
+                <div className="relative h-48 sm:h-56">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <defs>
@@ -1270,8 +1271,8 @@ export const Investments = () => {
                         data={allocationData}
                         cx="50%"
                         cy="50%"
-                        innerRadius={60}
-                        outerRadius={100}
+                        innerRadius={55}
+                        outerRadius={88}
                         paddingAngle={3}
                         dataKey="value"
                         animationDuration={900}
@@ -1289,9 +1290,12 @@ export const Investments = () => {
                         ))}
                       </Pie>
                       <Tooltip content={<AllocationTooltip />} />
-                      <Legend content={<AllocationLegend />} />
                     </PieChart>
                   </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <p className="text-xs text-muted-foreground">Total value</p>
+                    <p className="text-lg font-bold tabular-nums text-foreground">₹{allocationData.reduce((sum, d) => sum + d.value, 0).toLocaleString('en-IN')}</p>
+                  </div>
                 </div>
                 <div className="mt-1 space-y-2.5 px-1" aria-label="Share of each investment type">
                   {[...allocationData].sort((a, b) => b.value - a.value).map((entry) => {
@@ -1309,13 +1313,6 @@ export const Investments = () => {
                       </div>
                     );
                   })}
-                </div>
-                {/* Center Label */}
-                <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none" style={{ marginTop: '-40px' }}>
-                  <p className="text-xs text-muted-foreground">Total Value</p>
-                  <p className="text-lg font-bold text-foreground">
-                    ₹{allocationData.reduce((sum, d) => sum + d.value, 0).toLocaleString()}
-                  </p>
                 </div>
               </div>
             ) : (
