@@ -62,14 +62,12 @@ import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
-import { useNavigate } from 'react-router-dom';
 import { format, startOfWeek, endOfWeek, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
 import { formatCompactDisplayDate, formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
 
-export const Expenses = () => {
+export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
-  const navigate = useNavigate();
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
   const { deleteExpense } = useFinancial();
@@ -249,25 +247,17 @@ export const Expenses = () => {
   };
 
   const handleDelete = async (entryId: string) => {
-    await deleteExpense(entryId);
-    toast({
-      title: "Expense Deleted",
-      description: "Expense entry has been successfully deleted."
-    });
+    const deleted = await deleteExpense(entryId);
+    if (deleted) {
+      toast({
+        title: "Expense Deleted",
+        description: "Expense entry has been successfully deleted."
+      });
+    }
   };
 
-  const handleViewReport = (reportType: string) => {
-    navigate('/reports', { 
-      state: { 
-        reportType,
-        filters: { 
-          year: selectedYear, 
-          month: selectedMonth, 
-          week: selectedWeek, 
-          date: selectedDate 
-        }
-      }
-    });
+  const handleViewReport = (_reportType: string) => {
+    onViewReport?.();
   };
 
   return (
@@ -444,7 +434,7 @@ export const Expenses = () => {
                 {categoryExpenses.length} categories • ₹{totalExpenses.toLocaleString()} total
               </p>
             </div>
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" onClick={() => handleViewReport('category')}>
+            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" aria-label="View expense category report" onClick={() => handleViewReport('category')}>
               <BarChart3 className="w-4 h-4" />
             </Button>
           </CardHeader>
@@ -542,7 +532,7 @@ export const Expenses = () => {
                 Avg: ₹{avgDailySpending.toLocaleString(undefined, { maximumFractionDigits: 0 })}/day
               </p>
             </div>
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" onClick={() => handleViewReport('daily')}>
+            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" aria-label="View daily spending report" onClick={() => handleViewReport('daily')}>
               <BarChart3 className="w-4 h-4" />
             </Button>
           </CardHeader>

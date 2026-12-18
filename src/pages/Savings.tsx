@@ -332,11 +332,13 @@ export const Savings = () => {
   };
 
   const handleDelete = async (entryId: string) => {
-    await deleteSavings(entryId);
-    toast({
-      title: "Savings Goal Deleted",
-      description: "Savings goal has been successfully deleted."
-    });
+    const deleted = await deleteSavings(entryId);
+    if (deleted) {
+      toast({
+        title: "Savings Goal Deleted",
+        description: "Savings goal has been successfully deleted."
+      });
+    }
   };
 
   const handleAddMoney = (goalId: string, goalName: string) => {
@@ -380,7 +382,8 @@ export const Savings = () => {
 
   const handleDeleteGoalSpending = async (expenseId: string) => {
     try {
-      await deleteExpense(expenseId);
+      const deleted = await deleteExpense(expenseId);
+      if (!deleted) return;
       toast({ title: 'Goal spending deleted', description: 'The goal balance and spending history have been updated.' });
     } catch (error) {
       console.error('Error deleting goal spending:', error);

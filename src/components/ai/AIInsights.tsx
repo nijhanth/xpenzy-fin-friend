@@ -266,7 +266,7 @@ export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'bu
         {!insights && !isLoading && errorState === 'error' && (
           <div className="text-center py-6">
             <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-yellow-500/60" />
-            <p className="text-sm text-muted-foreground mb-3">{isLocalFunctionUnavailable ? 'The local Supabase AI function is not running. Start the ai-assistant Edge Function, then try again.' : 'AI is temporarily unavailable. Check the Gemini API key and Edge Function logs, then try again.'}</p>
+            <p className="text-sm text-muted-foreground mb-3">{'AI tips are temporarily unavailable. Please try again later.'}</p>
             <Button onClick={() => void retryInsights()} variant="outline" size="sm" disabled={isLoading}>
               <RefreshCw className="w-4 h-4 mr-2" /> Retry
             </Button>

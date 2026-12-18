@@ -56,7 +56,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 }).format(amount);
 
-export const Income = () => {
+export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [timePeriod, setTimePeriod] = useState<'7d' | '30d' | '3m'>('30d');
@@ -144,11 +144,13 @@ export const Income = () => {
   };
 
   const handleDelete = async (entryId: string) => {
-    await deleteIncome(entryId);
-    toast({
-      title: "Income Deleted",
-      description: "Income entry has been successfully deleted."
-    });
+    const deleted = await deleteIncome(entryId);
+    if (deleted) {
+      toast({
+        title: "Income Deleted",
+        description: "Income entry has been successfully deleted."
+      });
+    }
   };
 
   return (
@@ -393,7 +395,7 @@ export const Income = () => {
             <DollarSign className="w-5 h-5" />
             Income history <Badge variant="secondary">{data.income.length} entries</Badge>
           </CardTitle>
-          <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" onClick={onViewReport}>
             <BarChart3 className="w-4 h-4 mr-2" />
             View Report
           </Button>

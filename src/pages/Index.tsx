@@ -16,11 +16,14 @@ import { Settings } from './Settings';
 import { Subscription } from './Subscription';
 import { Dashboard } from './Dashboard';
 import { QuickAddExpense } from '@/components/forms/QuickAddExpense';
+import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 
 const Index = () => {
   const [currentScreen, setCurrentScreen] = useState('dashboard');
   const [addOpen, setAddOpen] = useState(false);
+  const [addIncomeOpen, setAddIncomeOpen] = useState(false);
+  const [reportType, setReportType] = useState<'overview' | 'expenses' | 'income'>('overview');
   const { user, loading } = useAuth();
   const appUpdate = useAppUpdate();
 
@@ -48,13 +51,13 @@ const Index = () => {
   const renderScreen = () => {
     switch (currentScreen) {
       case 'dashboard':
-        return <Dashboard onAdd={() => setAddOpen(true)} onNavigate={setCurrentScreen} />;
+        return <Dashboard onAdd={() => setAddOpen(true)} onAddIncome={() => setAddIncomeOpen(true)} onNavigate={setCurrentScreen} />;
       case 'home':
         return <Home />;
       case 'income':
-        return <Income />;
+        return <Income onViewReport={() => { setReportType('income'); setCurrentScreen('reports'); }} />;
       case 'expenses':
-        return <Expenses />;
+        return <Expenses onViewReport={() => { setReportType('expenses'); setCurrentScreen('reports'); }} />;
       case 'savings':
         return <Savings />;
       case 'investments':
@@ -64,7 +67,7 @@ const Index = () => {
       case 'budget':
         return <Budget />;
       case 'reports':
-        return <Reports />;
+        return <Reports initialReportType={reportType} />;
       case 'subscription':
         return <Subscription />;
       case 'notes':
@@ -74,7 +77,7 @@ const Index = () => {
       case 'settings':
         return <Settings appUpdate={appUpdate} />;
       default:
-        return <Dashboard onAdd={() => setAddOpen(true)} onNavigate={setCurrentScreen} />;
+        return <Dashboard onAdd={() => setAddOpen(true)} onAddIncome={() => setAddIncomeOpen(true)} onNavigate={setCurrentScreen} />;
     }
   };
 
@@ -82,6 +85,7 @@ const Index = () => {
     <AppLayout activeTab={currentScreen} onTabChange={setCurrentScreen}>
       {renderScreen()}
       <QuickAddExpense open={addOpen} onOpenChange={setAddOpen} />
+      <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />
     </AppLayout>
   );
 };

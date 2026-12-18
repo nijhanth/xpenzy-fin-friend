@@ -51,12 +51,12 @@ interface FinancialContextType {
   updateExpense: (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => Promise<boolean>;
   updateSavings: (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>) => Promise<boolean>;
   updateInvestmentEntry: (id: string, investment: Partial<Omit<InvestmentEntry, 'id'>>, showToast?: boolean) => Promise<boolean>;
-  updateBudget: (id: string, budget: Partial<Omit<BudgetCategory, 'id'>>) => void;
-  deleteIncome: (id: string) => void;
-  deleteExpense: (id: string) => void;
-  deleteSavings: (id: string) => void;
+  updateBudget: (id: string, budget: Partial<Omit<BudgetCategory, 'id'>>) => Promise<boolean>;
+  deleteIncome: (id: string) => Promise<boolean>;
+  deleteExpense: (id: string) => Promise<boolean>;
+  deleteSavings: (id: string) => Promise<boolean>;
   deleteInvestment: (id: string) => Promise<boolean>;
-  deleteBudget: (id: string) => void;
+  deleteBudget: (id: string) => Promise<boolean>;
   markGoalCompleted: (id: string) => Promise<void>;
   restoreGoal: (id: string) => Promise<void>;
 }
@@ -1599,6 +1599,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           item.id === id ? updatedBudget : item
         )
       }));
+      return true;
     } catch (error) {
       console.error('Error updating budget:', error);
       toast({
@@ -1606,6 +1607,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to update budget in database."
       });
+      return false;
     }
   };
 
@@ -1616,6 +1618,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         ...prev,
         income: prev.income.filter(item => item.id !== id)
       }));
+      return true;
     } catch (error) {
       console.error('Error deleting income:', error);
       toast({
@@ -1623,6 +1626,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to delete income from database."
       });
+      return false;
     }
   };
 
@@ -1635,6 +1639,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         expenses: prev.expenses.filter(item => item.id !== id)
       }));
       await refreshGoalAfterLinkedExpense(previousExpense?.goalId);
+      return true;
     } catch (error) {
       console.error('Error deleting expense:', error);
       toast({
@@ -1642,6 +1647,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to delete expense from database."
       });
+      return false;
     }
   };
 
@@ -1654,6 +1660,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         savingsTransactions: prev.savingsTransactions.filter(transaction => transaction.savings_goal_id !== id),
         expenses: prev.expenses.map(expense => expense.goalId === id ? { ...expense, goalId: null } : expense),
       }));
+      return true;
     } catch (error) {
       console.error('Error deleting savings goal:', error);
       toast({
@@ -1661,6 +1668,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to delete savings goal from database."
       });
+      return false;
     }
   };
 
@@ -1738,6 +1746,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         ...prev,
         budgets: prev.budgets.filter(item => item.id !== id)
       }));
+      return true;
     } catch (error) {
       console.error('Error deleting budget:', error);
       toast({
@@ -1745,6 +1754,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: "Error",
         description: "Failed to delete budget from database."
       });
+      return false;
     }
   };
 

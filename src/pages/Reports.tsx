@@ -146,9 +146,9 @@ function filterByDate<T extends { date: string }>(items: T[], startDate: Date, e
   });
 }
 
-export const Reports = () => {
+export const Reports = ({ initialReportType = 'overview' }: { initialReportType?: ReportType }) => {
   const { data } = useFinancial();
-  const [reportType, setReportType] = useState<ReportType>('overview');
+  const [reportType, setReportType] = useState<ReportType>(initialReportType);
   const [dateRanges, setDateRanges] = useState<Record<ReportType, DateRange>>({ overview: 'thisMonth', expenses: 'thisMonth', income: 'thisMonth', savings: 'thisMonth', investments: 'thisMonth', payments: 'thisMonth' });
   const [draftDateRanges, setDraftDateRanges] = useState<Record<ReportType, DateRange>>({ overview: 'thisMonth', expenses: 'thisMonth', income: 'thisMonth', savings: 'thisMonth', investments: 'thisMonth', payments: 'thisMonth' });
   const [customDates, setCustomDates] = useState<Partial<Record<ReportType, { start?: Date; end?: Date }>>>({});

@@ -112,7 +112,6 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [signupOtp, setSignupOtp] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [acceptTerms, setAcceptTerms] = useState(false);
 
   // Inline errors
@@ -197,7 +196,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           : normalizedMessage.includes('email not confirmed')
             ? 'Please confirm your email address before signing in. Check your inbox for the verification code.'
             : normalizedMessage.includes('invalid api key')
-              ? 'Supabase rejected the app API key. Check the Supabase URL and publishable key configured for this deployment.'
+              ? 'Sign in is temporarily unavailable. Please try again later.'
               : message || 'Sign in failed. Please try again.';
         setErrors({ form: friendly });
         toast({ variant: 'destructive', title: 'Sign In Failed', description: friendly });
@@ -568,17 +567,6 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             {errors.password && (
               <p className="text-sm text-destructive">{errors.password}</p>
             )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="keep-signed"
-              checked={keepSignedIn}
-              onCheckedChange={(c) => setKeepSignedIn(!!c)}
-            />
-            <Label htmlFor="keep-signed" className="text-sm text-muted-foreground cursor-pointer">
-              Keep me signed in
-            </Label>
           </div>
 
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}

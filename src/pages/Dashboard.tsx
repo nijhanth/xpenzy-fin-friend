@@ -106,10 +106,11 @@ const DateRangeFilterControl = ({ filter, widget, options }: { filter: DateRange
 
 interface Props {
   onAdd: () => void;
+  onAddIncome: () => void;
   onNavigate: (tab: string) => void;
 }
 
-export const Dashboard = ({ onAdd, onNavigate }: Props) => {
+export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { data, isLoading, refreshBudgets, refreshExpenses, refreshIncome, refreshSavingsTransactions, refreshInvestmentTransactions } = useFinancial();
   const { user, signOut } = useAuth();
   const { toast } = useToast();
@@ -595,7 +596,7 @@ export const Dashboard = ({ onAdd, onNavigate }: Props) => {
           <div className="px-5 py-10 text-center sm:px-6"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No activity in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another date range or add a transaction.</p><Button variant="outline" className="mt-4 rounded-xl" onClick={onAdd}><Plus className="mr-2 h-4 w-4" />Add an expense</Button></div>
         )}
         <div className="grid grid-cols-2 border-t border-border/70 bg-muted/20">
-          <button onClick={() => onNavigate('income')} className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Add income</button>
+          <button onClick={onAddIncome} className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Add income</button>
           <button onClick={() => onNavigate('expenses')} className="flex items-center justify-center gap-2 border-l border-border/70 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingDown className="h-3.5 w-3.5 text-rose-600" /> View expenses</button>
         </div>
       </section>

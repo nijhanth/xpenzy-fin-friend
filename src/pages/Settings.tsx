@@ -11,7 +11,6 @@ import {
   Trash2, 
   Shield,
   LockKeyhole,
-  ChevronRight,
   Edit,
   FileText,
   Sparkles,
@@ -58,8 +57,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   const { requestPermission } = useNotifications();
   
   const [pushNotifications, setPushNotifications] = useState(true);
-  const [weeklyReports, setWeeklyReports] = useState(true);
-  const [budgetAlerts, setBudgetAlerts] = useState(true);
   const [aiMemoryEnabled, setAiMemoryEnabled] = useState(true);
   const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>([]);
   const [isUpdatingAIMemory, setIsUpdatingAIMemory] = useState(false);
@@ -89,8 +86,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           const isDark = prefs.theme === 'dark';
           setTheme(isDark ? 'dark' : 'light');
           setPushNotifications(prefs.push_notifications);
-          setWeeklyReports(prefs.weekly_reports);
-          setBudgetAlerts(prefs.budget_alerts);
           setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
         }
 
@@ -149,16 +144,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
     }
     setPushNotifications(value);
     await updatePreference('push_notifications', value);
-  };
-
-  const handleWeeklyReportsChange = async (value: boolean) => {
-    setWeeklyReports(value);
-    await updatePreference('weekly_reports', value);
-  };
-
-  const handleBudgetAlertsChange = async (value: boolean) => {
-    setBudgetAlerts(value);
-    await updatePreference('budget_alerts', value);
   };
 
   const handleAIMemoryChange = async (value: boolean) => {
@@ -631,9 +616,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
                 <p className="text-sm text-muted-foreground">English</p>
               </div>
             </div>
-            <Button variant="ghost" size="icon">
-              <ChevronRight className="w-4 h-4" />
-            </Button>
+            <span className="text-xs font-medium text-muted-foreground">English only for now</span>
           </div>
         </CardContent>
       </Card>
@@ -649,8 +632,8 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="font-medium">Push Notifications</p>
-              <p className="text-sm text-muted-foreground">Get alerts for transactions</p>
+              <p className="font-medium">Reminder Notifications</p>
+              <p className="text-sm text-muted-foreground">Get alerts for your reminders</p>
             </div>
             <Switch 
               checked={pushNotifications} 
@@ -664,12 +647,12 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           <div className="flex items-center justify-between">
             <div>
               <p className="font-medium">Weekly Reports</p>
-              <p className="text-sm text-muted-foreground">Receive weekly summaries</p>
+              <p className="text-sm text-muted-foreground">Coming soon — weekly summaries are not sent yet</p>
             </div>
-            <Switch 
-              checked={weeklyReports} 
-              onCheckedChange={handleWeeklyReportsChange}
-              disabled={isLoading}
+            <Switch
+              checked={false}
+              disabled
+              aria-label="Weekly reports (coming soon)"
             />
           </div>
           
@@ -678,12 +661,12 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           <div className="flex items-center justify-between">
             <div>
               <p className="font-medium">Budget Alerts</p>
-              <p className="text-sm text-muted-foreground">Alert when budget exceeds</p>
+              <p className="text-sm text-muted-foreground">Coming soon — budget alerts are not sent yet</p>
             </div>
-            <Switch 
-              checked={budgetAlerts} 
-              onCheckedChange={handleBudgetAlertsChange}
-              disabled={isLoading}
+            <Switch
+              checked={false}
+              disabled
+              aria-label="Budget alerts (coming soon)"
             />
           </div>
         </CardContent>

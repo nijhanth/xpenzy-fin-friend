@@ -269,7 +269,8 @@ export const Budget = () => {
     };
 
     if (editingBudget) {
-      updateBudget(editingBudget.id, budgetData);
+      const updated = await updateBudget(editingBudget.id, budgetData);
+      if (!updated) return;
       toast({
         title: "Budget Updated",
         description: `Budget for ${newBudget.name} has been updated`,
@@ -302,11 +303,13 @@ export const Budget = () => {
   };
 
   const handleDeleteBudget = async (budgetId: string) => {
-    await deleteBudget(budgetId);
-    toast({
-      title: "Budget Deleted",
-      description: "Budget has been successfully deleted."
-    });
+    const deleted = await deleteBudget(budgetId);
+    if (deleted) {
+      toast({
+        title: "Budget Deleted",
+        description: "Budget has been successfully deleted."
+      });
+    }
   };
 
   const totalBudget = budgetsWithRealSpent.reduce((sum, budget) => sum + budget.limit_amount, 0);

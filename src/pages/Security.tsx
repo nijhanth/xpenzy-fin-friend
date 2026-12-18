@@ -159,13 +159,13 @@ export const Security = () => {
                 </div>
                 <div>
                   <h3 className="font-medium">Biometric Authentication</h3>
-                  <p className="text-sm text-muted-foreground">Use fingerprint or face recognition</p>
+                  <p className="text-sm text-muted-foreground">Fingerprint or face unlock is coming soon</p>
                 </div>
               </div>
-              <Switch 
-                checked={settings?.biometric_auth ?? false}
-                onCheckedChange={(checked) => updateSetting('biometric_auth', checked)}
-                disabled={!settings}
+              <Switch
+                checked={false}
+                disabled
+                aria-label="Biometric authentication (coming soon)"
               />
             </div>
 

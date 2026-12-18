@@ -513,18 +513,19 @@ export const FloatingAIAssistant = () => {
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         if (resp.status === 402 || String(err.error || '').includes('LOVABLE_API_KEY')) {
-          throw new Error('AI is not configured or has no available credits. You can still use Xpenzy without AI.');
+          throw new Error('AI is temporarily unavailable. You can still use Xpenzy without AI.');
         }
         if (resp.status === 429) {
           const message = String(err.error || '');
           if (/monthly.{0,40}limit|ai tokens?|tokens? remain/i.test(message)) throw new Error(message);
-          throw new Error('Gemini free-tier quota or rate limit reached. Check Google AI Studio usage, then try again later.');
+          throw new Error('AI is busy right now. Please try again in a few minutes.');
         }
         const serviceError = String(err.error || err.message || '');
         if (resp.status === 503 && /name resolution failed|failed to connect|could not connect/i.test(serviceError)) {
-          throw new Error('The local Supabase AI function is not running. Start the ai-assistant Edge Function, then try again.');
+          throw new Error('AI is temporarily unavailable. Please try again later.');
         }
-        throw new Error(serviceError || 'AI service error');
+        console.error('AI service error:', serviceError);
+        throw new Error('AI could not reply. Please try again.');
       }
 
       const reader = resp.body?.getReader();
