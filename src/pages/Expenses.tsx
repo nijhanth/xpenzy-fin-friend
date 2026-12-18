@@ -264,7 +264,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   if (isFinancialLoading) return <PageSkeleton label="transactions" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 sm:p-6 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 sm:p-6 animate-fade-in">
       <div className="relative isolate overflow-hidden rounded-2xl border border-expense/15 bg-gradient-to-br from-card via-card to-expense/10 p-5 shadow-card sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-expense/10 blur-3xl" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
@@ -318,9 +318,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </Select>
       </div>
 
+      <div className="grid grid-cols-2 items-start gap-3">
       {/* Date Filters */}
-      <details className="group">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <details className="group [&[open]]:col-span-2">
+        <summary className="flex h-11 cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Filter className="h-4 w-4" aria-hidden />
           Filter by date
         </summary>
@@ -413,9 +414,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       </details>
 
       {/* Charts Section */}
-      <details className="group">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center border-b border-border py-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        Spending breakdown
+      <details className="group [&[open]]:col-span-2">
+      <summary className="flex h-11 cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <BarChart3 className="h-4 w-4" aria-hidden />
+        Breakdown
       </summary>
       <div className="mt-4 space-y-6">
         {/* Expense by Category Donut Chart - Trade Style */}
@@ -617,6 +619,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </Card>
       </div>
       </details>
+      </div>
 
       {/* Expense Entries List */}
       <Card className="bg-gradient-card border-border shadow-card">
