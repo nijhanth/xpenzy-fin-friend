@@ -294,7 +294,26 @@ export const FloatingAIAssistant = () => {
 
     const fetchServerVoice = async (chunk: string, accessToken: string): Promise<HTMLAudioElement | null> => {
       const cacheKey = `${voiceNameRef.current}|${chatLanguageRef.current}|${chunk}`;
-      const cachedUrl = voiceAudioCacheRef.current.get(cacheKey);
+      let cachedUrl = voiceAudioCacheRef.current.get(cacheKey);
+      if (!cachedUrl) {
+        try {
+          const saved = window.localStorage.getItem(`xpenzy-voice-cache:${cacheKey}`);
+          if (saved) {
+            const pcmSaved = Uint8Array.from(atob(saved), (char) => char.charCodeAt(0));
+            const wavSaved = new ArrayBuffer(44 + pcmSaved.length);
+            const viewSaved = new DataView(wavSaved);
+            const writeSaved = (offset: number, value: string) => { for (let i = 0; i < value.length; i += 1) viewSaved.setUint8(offset + i, value.charCodeAt(i)); };
+            writeSaved(0, 'RIFF'); viewSaved.setUint32(4, 36 + pcmSaved.length, true); writeSaved(8, 'WAVEfmt ');
+            viewSaved.setUint32(16, 16, true); viewSaved.setUint16(20, 1, true); viewSaved.setUint16(22, 1, true);
+            viewSaved.setUint32(24, 24000, true); viewSaved.setUint32(28, 48000, true);
+            viewSaved.setUint16(32, 2, true); viewSaved.setUint16(34, 16, true); writeSaved(36, 'data');
+            viewSaved.setUint32(40, pcmSaved.length, true);
+            new Uint8Array(wavSaved, 44).set(pcmSaved);
+            cachedUrl = URL.createObjectURL(new Blob([wavSaved], { type: 'audio/wav' }));
+            voiceAudioCacheRef.current.set(cacheKey, cachedUrl);
+          }
+        } catch { /* ignore saved cache errors */ }
+      }
       if (cachedUrl) {
         setVoiceStatus(`Playing server voice: ${voiceTypes.find((voice) => voice.value === voiceNameRef.current)?.gemini || ''} (${voiceNameRef.current})`);
         return new Audio(cachedUrl);
@@ -331,6 +350,7 @@ export const FloatingAIAssistant = () => {
         const audioUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
         if (voiceAudioCacheRef.current.size > 24) voiceAudioCacheRef.current.clear();
         voiceAudioCacheRef.current.set(cacheKey, audioUrl);
+        try { window.localStorage.setItem(`xpenzy-voice-cache:${cacheKey}`, result.audio); } catch { /* storage full: skip */ }
         return new Audio(audioUrl);
       } catch {
         return null;
