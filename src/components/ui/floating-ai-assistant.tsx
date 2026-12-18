@@ -1209,8 +1209,8 @@ export const FloatingAIAssistant = () => {
               </div>
             </div>
             {user && (
-              <div className="mt-2 rounded-md border border-border/70 bg-muted/30 px-2.5 py-1.5" aria-label="AI token usage this month">
-                <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+              <div className="mt-1.5" aria-label="AI token usage this month">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className={cn('font-medium text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')}>
                     {tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit ? 'Monthly limit reached' : 'AI token usage'}
                   </span>
@@ -1221,15 +1221,15 @@ export const FloatingAIAssistant = () => {
                 {tokenUsage.limit !== null && <Progress className={cn('mt-1 h-2', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />}
               </div>
             )}
-            <div className="mt-3 flex items-center justify-between gap-3">
+            <div className="mt-2 flex items-center gap-2">
               <button
                 type="button"
                 aria-pressed={voiceReply}
                 onClick={() => setVoiceReply((value) => !value)}
-                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+                className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
               >
                 {voiceReply ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
-                {isSpeaking ? 'Speaking…' : 'Voice reply'}
+                {isSpeaking ? 'Speaking…' : 'Voice'}
               </button>
               <button
                 type="button"
@@ -1238,11 +1238,10 @@ export const FloatingAIAssistant = () => {
                 className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground'}`}
               >
                 <Mic className="h-4 w-4" aria-hidden />
-                {conversationMode ? (isRecording ? 'Listening… tap mic to finish' : isSpeaking ? 'AI speaking…' : 'Conversation on') : 'Conversation'}
+                {conversationMode ? (isRecording ? 'Listening…' : isSpeaking ? 'Speaking…' : 'Talking') : 'Talk'}
               </button>
-              <span className="text-xs font-medium text-muted-foreground">{chatLanguageLabel[chatLanguage]}</span>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
-                <SelectTrigger className="h-8 w-32 text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
+                <SelectTrigger className="ml-auto h-9 w-24 shrink-0 rounded-full text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
                 <SelectContent>{chatLanguages.map((language) => <SelectItem key={language.value} value={language.value}>{language.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
@@ -1585,7 +1584,7 @@ export const FloatingAIAssistant = () => {
                 )}
                 <div className="flex gap-2">
                   <Input
-                    placeholder={isTranscribing ? 'Converting voice to text…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask, or tap the mic to speak…'}
+                    placeholder={isTranscribing ? 'Converting voice to text…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask anything…'}
                     aria-label="Ask Xpenzy AI about your finances"
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
@@ -1650,11 +1649,9 @@ export const FloatingAIAssistant = () => {
                     {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                   </Button>
                 </div>
-                <p className="mt-2 text-[11px] text-muted-foreground">
-                  {hasAcceptedDataUse
-                    ? 'Tap the mic to speak (up to 1 minute), or add a JPEG/PNG/WebP screenshot up to 3 MB. Verify details before saving.'
-                    : 'Continue to AI above to enable messaging and screenshot upload.'}
-                </p>
+                {!hasAcceptedDataUse && (
+                  <p className="mt-2 text-[11px] text-muted-foreground">Continue to AI above to enable messaging.</p>
+                )}
               </div>}
           </>
         </Card>
