@@ -312,8 +312,8 @@ serve(async (req) => {
         "female-soft": "Voice style: a soft, warm woman — gentle and friendly.",
         "female-clear": "Voice style: a clear, friendly woman — bright and natural.",
       } as Record<string, string>)[voiceStyle] || "";
-      const attemptTts = async (voice: string) => {
-        const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+      const attemptTts = async (voice: string, model = "gemini-3.8-flash-lite-tts") => {
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
@@ -332,9 +332,13 @@ serve(async (req) => {
       if (quotaResponse) return quotaResponse;
       let attempt = firstAttempt;
       let usedVoice = chosenVoice;
+      if (!attempt.response.ok || !attempt.audio) {
+        console.error("Gemini TTS lite failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
+        attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-tts");
+      }
       if ((!attempt.response.ok || !attempt.audio) && chosenVoice !== "Charon") {
         console.error("Gemini TTS failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
-        attempt = await attemptTts("Charon");
+        attempt = await attemptTts("Charon", "gemini-3.8-flash-tts");
         usedVoice = "Charon";
       }
       if (!attempt.response.ok || !attempt.audio) {
