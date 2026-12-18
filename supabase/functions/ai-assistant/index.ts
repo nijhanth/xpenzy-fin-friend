@@ -336,7 +336,9 @@ serve(async (req) => {
         // Backup model may have separate quota.
         attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-tts", "new");
         if (attempt.response.status === 429) {
-          return new Response(JSON.stringify({ error: "Voice limit reached. Please wait a minute and try again.", ttsStatus: 429 }), {
+          const quotaInfo = JSON.stringify(attempt.result).slice(0, 600);
+          console.error("Gemini TTS quota:", quotaInfo);
+          return new Response(JSON.stringify({ error: "Voice limit reached. Please wait a minute and try again.", ttsStatus: 429, quotaInfo }), {
             status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
         }
