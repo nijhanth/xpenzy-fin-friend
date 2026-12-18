@@ -480,12 +480,12 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
       {/* Header */}
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-2xl font-bold text-foreground mb-2">Settings</h1>
-          <p className="text-sm text-muted-foreground">Customize your Xpenzy experience</p>
+          
         </div>
         <UserMenu />
       </div>
@@ -712,7 +712,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             </div>
             <Button
               variant="outline"
-              size="sm"
+              className="h-11"
               onClick={() => { void handleClearAIMemories(); }}
               disabled={isLoading || isUpdatingAIMemory || aiMemories.length === 0}
             >
@@ -999,7 +999,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  className="h-11"
                   onClick={() => avatarInputRef.current?.click()}
                   disabled={isUploadingAvatar}
                 >
@@ -1012,7 +1012,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
+                    className="h-11"
                     onClick={() => { void handleRemoveAvatar(); }}
                     disabled={isUploadingAvatar}
                   >

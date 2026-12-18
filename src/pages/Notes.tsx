@@ -344,16 +344,13 @@ export const Notes = () => {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 pb-8 pt-4 sm:space-y-6 sm:px-6 sm:pt-8">
+    <div className="mx-auto w-full max-w-6xl space-y-4 px-4 pb-8 pt-4 sm:space-y-6 sm:px-6 sm:pt-8">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-            <Bell className="h-3.5 w-3.5" /> Bills, plans & due dates
-          </div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Notes & Reminders</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Keep important payments and plans on schedule.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Bills and payments you don’t want to miss.</p>
         </div>
-        <Button onClick={() => setShowAddDialog(true)} className="min-h-11 w-full rounded-xl sm:w-auto">
+        <Button onClick={() => setShowAddDialog(true)} className="h-12 w-full rounded-xl text-base sm:w-auto">
           <Plus className="mr-2 h-4 w-4" /> Add reminder
         </Button>
       </header>
@@ -389,10 +386,10 @@ export const Notes = () => {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(12rem,1fr)_10rem_12rem] lg:w-auto lg:min-w-[38rem]">
             <div className="relative col-span-2 sm:col-span-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search reminders" aria-label="Search reminders" className="min-h-11 pl-9" />
+              <Input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search reminders" aria-label="Search reminders" className="h-12 pl-9 text-base" />
             </div>
             <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-              <SelectTrigger aria-label="Filter by category" className="min-h-11"><SelectValue placeholder="All categories" /></SelectTrigger>
+              <SelectTrigger aria-label="Filter by category" className="h-12 text-base"><SelectValue placeholder="All categories" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All categories</SelectItem>
                 {categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}

@@ -941,17 +941,16 @@ export const Investments = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
       {/* Header */}
       <div className="relative isolate flex flex-col gap-5 overflow-hidden rounded-2xl border border-investment/15 bg-gradient-to-br from-card via-card to-investment/10 p-5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-investment/10 blur-3xl" />
         <div>
-          <Badge variant="secondary" className="mb-3 gap-1.5"><Sparkles className="h-3.5 w-3.5" /> Portfolio overview</Badge>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Track your investments over time</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Record each month’s contributions and profit or loss, then review the portfolio at any past month end.</p>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Investments</h1>
+          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">What you invested and what it is worth now.</p>
         </div>
         <div className="relative flex flex-wrap gap-2">
-          <Button size="lg" className="shrink-0 bg-investment text-white shadow-sm" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
+          <Button size="lg" className="h-12 w-full shrink-0 bg-investment text-base text-white shadow-sm sm:w-auto" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
             <Plus className="mr-2 h-4 w-4" /> Add Investment
           </Button>
         </div>
@@ -1326,7 +1325,7 @@ export const Investments = () => {
                 { id: '1y', label: '1Y' },
                 { id: 'all', label: 'All' },
               ] as const).map(({ id, label }) => (
-                <Button key={id} type="button" size="sm" variant={growthRange === id ? 'secondary' : 'ghost'} aria-pressed={growthRange === id} onClick={() => setGrowthRange(id)} className="h-8 min-w-0 px-2 text-xs sm:px-3">
+                <Button key={id} type="button" variant={growthRange === id ? 'secondary' : 'ghost'} aria-pressed={growthRange === id} onClick={() => setGrowthRange(id)} className="h-11 min-w-0 px-3 text-xs">
                   {label}
                 </Button>
               ))}
@@ -1491,44 +1490,43 @@ export const Investments = () => {
                       </div>
                       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                         {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
-                          <Button size="sm" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
+                          <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
                             <Wallet className="mr-1 h-3 w-3" /> Add purchase
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'valuation' })}>
+                          <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'valuation' })}>
                             Update value
                           </Button>
                         </>}
                         {assetDetails && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
-                          size="sm"
+                          className="h-11"
                           variant="outline"
                           onClick={() => setAssetEventDialog({ investment, eventType: 'sale' })}
                         >
                           <CircleDollarSign className="mr-1 h-3 w-3" /> Sell / withdraw
                         </Button>}
                         {(!assetDetails && investment.type !== 'Mutual Fund' || needsOpeningBalance) && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <Button
-                          size="sm"
+                          className="h-11"
                           variant="outline"
                           onClick={() => { setAssetSetupTarget(investment); setAssetSetupOpen(true); }}
                         >
                           {needsOpeningBalance ? 'Complete setup' : 'Set up tracking'}
                         </Button>}
                         {!assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <Button
-                          size="sm"
                           onClick={() => handleAddMoney(investment.id, investment.name)}
-                          className="bg-investment/10 border-investment/30 text-investment hover:bg-investment/20"
+                          className="h-11 bg-investment/10 border-investment/30 text-investment hover:bg-investment/20"
                           variant="outline"
                         >
                           <Wallet className="w-3 h-3 mr-1" /> Monthly Update
                         </Button>}
                         {!assetDetails && !redeemedDateFromNotes(investment.notes) && <Button
-                          size="sm"
+                          className="h-11"
                           variant="outline"
                           onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionError(''); }}
                         >
                           <CircleDollarSign className="mr-1 h-3 w-3" /> Withdraw
                         </Button>}
                         <Button
-                          size="sm"
+                          className="h-11"
                           variant="ghost"
                           onClick={() => toggleInvestmentHistory(investment.id)}
                         >

@@ -130,7 +130,7 @@ export const Calendar = () => {
   }, [data.income, data.expenses, currentDate]);
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 sm:p-6">
       {/* Header with Navigation */}
       <div className="flex items-center justify-between">
         <div>
@@ -138,13 +138,13 @@ export const Calendar = () => {
           <p className="text-muted-foreground">{format(currentDate, 'MMMM yyyy')}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={goToToday}>
+          <Button variant="outline" className="h-11 px-4" onClick={goToToday}>
             Today
           </Button>
-          <Button variant="ghost" size="icon" aria-label="Previous month" onClick={goToPreviousMonth}>
+          <Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Previous month" onClick={goToPreviousMonth}>
             <ChevronLeft className="w-4 h-4" />
           </Button>
-          <Button variant="ghost" size="icon" aria-label="Next month" onClick={goToNextMonth}>
+          <Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Next month" onClick={goToNextMonth}>
             <ChevronRight className="w-4 h-4" />
           </Button>
         </div>
@@ -307,19 +307,6 @@ export const Calendar = () => {
         </Card>
       </div>
 
-      {/* Navigation Help */}
-      <Card className="bg-muted/30">
-        <CardContent className="p-4">
-          <div className="text-center text-sm text-muted-foreground">
-            <p className="mb-2">💡 <strong>Navigation Tips:</strong></p>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-              <p>• Use ← → arrows to navigate months</p>
-              <p>• Click "Today" to return to current date</p>
-              <p>• Dots indicate days with transactions</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 };

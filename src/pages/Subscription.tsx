@@ -74,7 +74,7 @@ export const Subscription = () => {
         </Badge>
         <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Subscription</h1>
         <p className="text-sm text-muted-foreground">
-          View your current plan and learn about what’s coming next.
+          Your plan and usage.
         </p>
       </header>
 

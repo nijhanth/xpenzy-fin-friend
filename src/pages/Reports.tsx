@@ -595,7 +595,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             Reports
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            {reportTypes.find(type => type.id === reportType)?.description}. {isSnapshotReport ? 'This is a current balance snapshot; date filters do not apply.' : 'Activity is filtered to the selected period; savings and investments are shown as current balances.'}
+            {isSnapshotReport ? 'Current balances.' : 'Activity for the selected period.'}
           </p>
         </div>
         <Badge variant="outline" className="w-fit gap-2 rounded-full border-border/70 bg-card px-3 py-1.5 text-xs font-medium shadow-sm">
@@ -610,17 +610,17 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             {reportTypes.map(type => {
               const TypeIcon = type.icon;
               const selected = reportType === type.id;
-              return <Button key={type.id} type="button" aria-pressed={selected} variant="ghost" size="sm" className={'h-10 shrink-0 gap-2 rounded-xl px-3 ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-4 w-4" />{type.label}</Button>;
+              return <Button key={type.id} type="button" aria-pressed={selected} variant="ghost" className={'h-11 shrink-0 gap-2 rounded-xl px-3 ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-4 w-4" />{type.label}</Button>;
             })}
           </div>
           {isSnapshotReport ? (
             <p className="border-t border-border/60 pt-4 text-sm text-muted-foreground">
-              Showing live {reportType} balances. Choose Overview, Expenses, Income, or Payment methods to filter activity by date.
+              Showing current {reportType} balances.
             </p>
           ) : (
           <div className="flex flex-col gap-4 border-t border-border/60 pt-4 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0 flex-1 space-y-3">
-              <div className="flex items-center gap-2"><CalendarIcon className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold">Date range</h2><span className="text-xs text-muted-foreground">Choose a period, then apply</span></div>
+              <div className="flex items-center gap-2"><CalendarIcon className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold">Date range</h2></div>
               <div className="flex flex-wrap gap-2">
                 {[
                   { label: 'This month', value: 'thisMonth' as DateRange },
@@ -629,18 +629,18 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                   { label: '30 days', value: 'last30Days' as DateRange },
                   { label: '90 days', value: 'last90Days' as DateRange },
                   { label: 'This year', value: 'thisYear' as DateRange },
-                ].map(option => <Button key={option.value} type="button" aria-pressed={draftDateRange === option.value} variant="outline" onClick={() => setDateRange(option.value)} size="sm" className={'h-8 rounded-lg px-3 text-xs ' + (draftDateRange === option.value ? 'border-primary bg-primary/10 text-primary hover:bg-primary/15' : 'border-border/70 bg-background')}>{option.label}</Button>)}
+                ].map(option => <Button key={option.value} type="button" aria-pressed={draftDateRange === option.value} variant="outline" onClick={() => setDateRange(option.value)} size="sm" className={'h-11 rounded-lg px-3 text-sm ' + (draftDateRange === option.value ? 'border-primary bg-primary/10 text-primary hover:bg-primary/15' : 'border-border/70 bg-background')}>{option.label}</Button>)}
                 <Button type="button" aria-pressed={draftDateRange === 'custom'} variant="outline" onClick={() => setDateRange('custom')} size="sm" className={'h-8 rounded-lg px-3 text-xs ' + (draftDateRange === 'custom' ? 'border-primary bg-primary/10 text-primary' : 'border-border/70 bg-background')}>Custom</Button>
               </div>
               {draftDateRange === 'custom' && <div className="grid max-w-lg grid-cols-2 gap-3">
-                <label className="space-y-1 text-xs font-medium text-muted-foreground">From<input type="date" value={draftStartDate ? format(draftStartDate, 'yyyy-MM-dd') : ''} onChange={event => { const date = event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined; setDraftCustomDates(current => ({ ...current, [reportType]: { ...current[reportType], start: date } })); }} className="block h-10 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" /></label>
-                <label className="space-y-1 text-xs font-medium text-muted-foreground">To<input type="date" value={draftEndDate ? format(draftEndDate, 'yyyy-MM-dd') : ''} onChange={event => { const date = event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined; setDraftCustomDates(current => ({ ...current, [reportType]: { ...current[reportType], end: date } })); }} className="block h-10 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" /></label>
+                <label className="space-y-1 text-xs font-medium text-muted-foreground">From<input type="date" value={draftStartDate ? format(draftStartDate, 'yyyy-MM-dd') : ''} onChange={event => { const date = event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined; setDraftCustomDates(current => ({ ...current, [reportType]: { ...current[reportType], start: date } })); }} className="block h-12 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" /></label>
+                <label className="space-y-1 text-xs font-medium text-muted-foreground">To<input type="date" value={draftEndDate ? format(draftEndDate, 'yyyy-MM-dd') : ''} onChange={event => { const date = event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined; setDraftCustomDates(current => ({ ...current, [reportType]: { ...current[reportType], end: date } })); }} className="block h-12 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" /></label>
               </div>}
             </div>
             <div className="flex items-center gap-2 lg:justify-end">
               <p className="mr-auto text-xs text-muted-foreground lg:mr-2">Applied: <span className="font-medium text-foreground">{formatDisplayDate(startDate)} to {formatDisplayDate(endDate)}</span></p>
-              <Button variant="outline" size="sm" className="h-10 rounded-xl px-4" onClick={() => { setDateRange('thisMonth'); setDraftCustomDates(current => ({ ...current, [reportType]: undefined })); setDateRanges(current => ({ ...current, [reportType]: 'thisMonth' })); setCustomDates(current => ({ ...current, [reportType]: undefined })); }}>Reset</Button>
-              <Button size="sm" className="h-10 rounded-xl px-5 shadow-sm" disabled={invalidDraftRange} onClick={applyDateFilters}>Apply filters</Button>
+              <Button variant="outline" className="h-11 rounded-xl px-4" onClick={() => { setDateRange('thisMonth'); setDraftCustomDates(current => ({ ...current, [reportType]: undefined })); setDateRanges(current => ({ ...current, [reportType]: 'thisMonth' })); setCustomDates(current => ({ ...current, [reportType]: undefined })); }}>Reset</Button>
+              <Button className="h-11 rounded-xl px-5 shadow-sm" disabled={invalidDraftRange} onClick={applyDateFilters}>Apply filters</Button>
             </div>
           </div>
           )}
@@ -688,15 +688,15 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                 </p>
               </div>
               <div className="grid w-full grid-cols-3 gap-2 sm:w-auto">
-                <Button variant="outline" size="sm" className="w-full px-2" onClick={() => exportData('csv')}>
+                <Button variant="outline" className="h-11 w-full px-2" onClick={() => exportData('csv')}>
                   <Download className="mr-1.5 h-4 w-4" aria-hidden />
                   CSV
                 </Button>
-                <Button variant="outline" size="sm" className="w-full px-2" onClick={() => exportData('json')}>
+                <Button variant="outline" className="h-11 w-full px-2" onClick={() => exportData('json')}>
                   <Download className="mr-1.5 h-4 w-4" aria-hidden />
                   JSON
                 </Button>
-                <Button variant="outline" size="sm" className="w-full px-2" onClick={() => exportData('pdf')}>
+                <Button variant="outline" className="h-11 w-full px-2" onClick={() => exportData('pdf')}>
                   <Download className="mr-1.5 h-4 w-4" aria-hidden />
                   PDF
                 </Button>

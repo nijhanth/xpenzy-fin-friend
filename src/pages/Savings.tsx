@@ -433,16 +433,15 @@ export const Savings = () => {
       <div className="relative isolate flex flex-col gap-4 overflow-hidden rounded-2xl border border-savings/15 bg-gradient-to-br from-card via-card to-savings/10 p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-savings/10 blur-3xl" />
         <div className="relative min-w-0 flex-1">
-          <Badge variant="secondary" className="mb-3 gap-1.5"><Sparkles className="h-3.5 w-3.5" /> Savings &amp; bank balance</Badge>
-          <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-3xl">Track your balance and savings</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Bank balances come from the opening balances and transactions recorded in Settings → Accounts. Create goals to track money set aside for something specific.</p>
+          <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-3xl">Savings</h1>
+          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Your bank balance and savings goals.</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <Badge variant="outline" className="gap-1.5 bg-background/70"><Target className="h-3.5 w-3.5 text-savings" />{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'}</Badge>
             <Badge variant="outline" className="gap-1.5 bg-background/70"><CalendarDays className="h-3.5 w-3.5 text-savings" />{formatCurrency(monthlyContributions)} net added this month</Badge>
             <Badge variant="outline" className="gap-1.5 bg-background/70"><WalletCards className="h-3.5 w-3.5 text-savings" />{formatCurrency(availableBankBalance)} unallocated bank balance</Badge>
           </div>
         </div>
-        <Button size="lg" className="relative w-full shrink-0 bg-savings text-white shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
+        <Button size="lg" className="relative h-12 w-full shrink-0 bg-savings text-base text-white shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
           <Plus className="w-4 h-4 mr-2" /> Create savings goal
         </Button>
       </div>
@@ -454,7 +453,7 @@ export const Savings = () => {
             <p className="mt-1 text-2xl font-bold tabular-nums text-foreground sm:text-3xl">{isFinancialLoading ? '—' : formatCurrency(estimatedBankBalance)}</p>
             <p className="mt-1 break-words text-xs text-muted-foreground">
               {data.accounts.some(account => account.isActive)
-                ? 'Calculated from active account opening balances and their assigned income, expenses, savings, investments, and transfers.'
+                ? 'From your active accounts in Settings.'
                 : 'Add an account and its opening balance in Settings → Accounts to track your bank balance here.'}
             </p>
           </div>
@@ -597,17 +596,16 @@ export const Savings = () => {
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         {canManageGoal && <Button
-                          size="sm"
                           variant="default"
                           onClick={() => handleAddMoney(goal.id, goal.name)}
-                          className="h-9 bg-savings px-3 text-white hover:bg-savings/90"
+                          className="h-11 bg-savings px-3 text-white hover:bg-savings/90"
                         >
                           <Wallet className="h-4 w-4 sm:mr-1" />
                           <span className="hidden sm:inline">Add money</span>
                         </Button>}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="outline" size="icon" className="h-9 w-9" aria-label={`More actions for ${goal.name}`}>
+                            <Button variant="outline" size="icon" className="h-11 w-11" aria-label={`More actions for ${goal.name}`}>
                               <MoreHorizontal className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -682,11 +680,11 @@ export const Savings = () => {
                                     />}
                                     {canManageGoal && activity.type === 'allocation' && (
                                       <div className="flex items-center gap-1">
-                                        <Button variant="ghost" size="sm" onClick={() => openGoalAmountDialog(goal)} aria-label="Edit existing savings assignment">Edit assignment</Button>
+                                        <Button variant="ghost" className="h-11" onClick={() => openGoalAmountDialog(goal)} aria-label="Edit existing savings assignment">Edit assignment</Button>
                                         <Button
                                           variant="ghost"
                                           size="sm"
-                                          className="text-destructive hover:text-destructive"
+                                          className="h-11 text-destructive hover:text-destructive"
                                           onClick={() => setAssignmentToRemove({ id: goal.id, name: goal.name, amount: activity.amount })}
                                           aria-label={`Remove existing savings assignment for ${goal.name}`}
                                         >
@@ -761,14 +759,14 @@ export const Savings = () => {
                         {goal.completed_date && <p className="text-xs text-muted-foreground">Completed on {formatDisplayDate(goal.completed_date)}</p>}
                       </div>
                       <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
-                        <Button variant="outline" size="sm" className="w-full" onClick={() => toggleGoalHistory(goal.id)}>
+                        <Button variant="outline" className="h-11 w-full" onClick={() => toggleGoalHistory(goal.id)}>
                           <History className="mr-1 h-3.5 w-3.5" />
                           {expandedGoals.has(goal.id) ? 'Hide history' : 'View history'}
                         </Button>
-                        <Button variant="outline" size="sm" className="w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
+                        <Button variant="outline" className="h-11 w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
                           Withdraw to bank
                         </Button>
-                        <Button variant="outline" size="sm" className="w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Upgrade to Premium or free an active goal slot before restoring this goal.' : undefined}>Restore goal</Button>
+                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Upgrade to Premium or free an active goal slot before restoring this goal.' : undefined}>Restore goal</Button>
                         <EditDeleteMenu
                           onEdit={() => undefined}
                           onDelete={() => handleDelete(goal.id)}
@@ -793,7 +791,7 @@ export const Savings = () => {
                               <span className={`shrink-0 font-semibold ${goalActivityTone(item.type, item.amount)}`}>
                                 {goalActivitySign(item.type)}{formatCurrency(item.amount)}
                               </span>
-                              {item.type === 'allocation' && <Button variant="ghost" size="sm" onClick={() => openGoalAmountDialog(goal)} aria-label="Edit existing savings assignment">Edit assignment</Button>}
+                              {item.type === 'allocation' && <Button variant="ghost" className="h-11" onClick={() => openGoalAmountDialog(goal)} aria-label="Edit existing savings assignment">Edit assignment</Button>}
                               {item.type === 'spending' && <EditDeleteMenu
                                 onEdit={() => setEditingGoalExpenseId(item.id)}
                                 onDelete={() => handleDeleteGoalSpending(item.id)}

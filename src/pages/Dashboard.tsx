@@ -433,7 +433,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             <div><div className="flex items-center gap-2"><Target className="h-4 w-4 text-primary" /><h2 className="font-semibold text-foreground">Monthly budget</h2></div><p className="mt-1 text-xs text-muted-foreground">Expense, savings, and investment budgets | {budgetDateFilter.label}</p></div>
             <div className="flex flex-wrap items-center gap-2">
               <DateRangeFilterControl filter={budgetDateFilter} widget="Monthly budget" />
-              <Button variant="ghost" size="sm" className="shrink-0 text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
+              <Button variant="ghost" className="h-11 shrink-0 text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
             </div>
           </div>
           {isLoading ? <div className="mt-5 grid gap-5 sm:grid-cols-[10rem_minmax(0,1fr)]"><Skeleton className="mx-auto h-36 w-36 rounded-full" /><div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-10 w-full" />)}</div></div> : stats.budget > 0 ? (
@@ -479,7 +479,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               <Target className="mx-auto h-7 w-7 text-muted-foreground/70" />
               <p className="mt-2 text-sm font-medium text-foreground">No monthly budget yet</p>
               <p className="mt-1 text-xs text-muted-foreground">Set expense, savings, or investment limits to see your progress here.</p>
-              <Button variant="outline" size="sm" className="mt-3 rounded-lg" onClick={() => onNavigate('budget')}>Create a budget</Button>
+              <Button variant="outline" className="h-11 mt-3 rounded-lg" onClick={() => onNavigate('budget')}>Create a budget</Button>
             </div>
           )}
         </div>
@@ -588,7 +588,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 { value: 'custom', label: 'Custom range' },
               ]}
             />
-            <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onNavigate('expenses')}>See all <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
+            <Button variant="ghost" className="h-11 shrink-0" onClick={() => onNavigate('expenses')}>See all <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
           </div>
         </div>
         {isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}</div> : stats.activity.length ? (
