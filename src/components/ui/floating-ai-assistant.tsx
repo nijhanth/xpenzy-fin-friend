@@ -204,6 +204,8 @@ export const FloatingAIAssistant = () => {
   const stopRecordingRef = useRef<(send: boolean) => Promise<void>>(async () => undefined);
   const speakingAudioRef = useRef<HTMLAudioElement | null>(null);
   const speakSessionRef = useRef(0);
+  const pendingRecordChangeRef = useRef<PendingRecordChange | null>(null);
+  const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -215,6 +217,8 @@ export const FloatingAIAssistant = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatLanguageRef = useRef(chatLanguage);
 
+  pendingRecordChangeRef.current = pendingRecordChange;
+
   const stopSpeaking = () => {
     speakSessionRef.current += 1;
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -225,6 +229,7 @@ export const FloatingAIAssistant = () => {
   const speakReply = async (text: string) => {
     const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim().slice(0, 1200);
     if (!clean) return;
+    lastSpokenRef.current = { text: clean, at: Date.now() };
     const session = speakSessionRef.current + 1;
     speakSessionRef.current = session;
     const isCurrent = () => speakSessionRef.current === session;
@@ -663,7 +668,15 @@ export const FloatingAIAssistant = () => {
       if (!response.ok) throw new Error(result.error || 'Voice could not be converted to text.');
       const transcript = typeof result.transcript === 'string' ? result.transcript.trim() : '';
       if (!transcript) { toast.error('I could not hear that clearly. Please speak again.'); return; }
-      if (conversationModeRef.current) {
+      const spokenWords = new Set(lastSpokenRef.current.text.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean));
+      const heardWords = transcript.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
+      const isEcho = heardWords.length > 6 && Date.now() - lastSpokenRef.current.at < 30000
+        && heardWords.filter((word) => spokenWords.has(word)).length / heardWords.length >= 0.7;
+      if (isEcho) {
+        if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+        return;
+      }
+      if (conversationModeRef.current || pendingRecordChangeRef.current) {
         setInputValue('');
         window.setTimeout(() => { void handleSendMessage(transcript); }, 50);
       } else {
@@ -734,7 +747,27 @@ export const FloatingAIAssistant = () => {
       return;
     }
     const outgoingText = (textOverride ?? inputValue).trim();
-    if (!outgoingText || isLoading || isHistoryLoading || !user || pendingRecordChange) return;
+    if (!outgoingText || isLoading || isHistoryLoading || !user) return;
+    const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
+    const isShortPhrase = phraseWords.length <= 5;
+    const isCancelPhrase = isShortPhrase && /(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)/.test(phraseWords.join(' '));
+    const isConfirmPhrase = isShortPhrase && !isCancelPhrase
+      && /(confirm|confirmed|save|unsaved|yes|yeah|okay|ok|ஆம்|சரி|हाँ|हां|అవును|సరే)/.test(phraseWords.join(' '));
+    if (pendingRecordChangeRef.current) {
+      // "Confirm and save" spoken aloud must confirm the card, not go to the AI
+      // as a new request (that created the same entry again and looped).
+      if (isCancelPhrase) { setInputValue(''); void cancelPendingRecordChange(); return; }
+      if (isConfirmPhrase) { setInputValue(''); void confirmPendingRecordChange(); return; }
+      toast.error('Please confirm or cancel the entry above first.');
+      return;
+    }
+    const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
+    if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
+      setInputValue('');
+      toast.success('Already saved.');
+      if (voiceReplyRef.current || conversationModeRef.current) void speakReply('Already saved.');
+      return;
+    }
 
     const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
     const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
@@ -800,6 +833,7 @@ export const FloatingAIAssistant = () => {
 
       const decoder = new TextDecoder();
       let buffer = '';
+      let pendingChangeForSpeech: PendingRecordChange | null = null;
       const assistantId = crypto.randomUUID();
 
       while (true) {
@@ -833,6 +867,7 @@ export const FloatingAIAssistant = () => {
             }
             if (delta?.pendingRecordChange && typeof delta.pendingRecordChange === 'object') {
               const change = delta.pendingRecordChange as PendingRecordChange;
+              pendingChangeForSpeech = change;
               setPendingRecordChange({
                 ...change,
                 ...(change.mode === 'create_expense' ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
@@ -856,7 +891,27 @@ export const FloatingAIAssistant = () => {
       }
 
       if (assistantContent) {
-        if (voiceReplyRef.current || conversationModeRef.current) void speakReply(assistantContent);
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          if (pendingChangeForSpeech) {
+            const change = pendingChangeForSpeech;
+            const label = change.mode === 'create_expense' ? 'expense'
+              : change.mode === 'create_income' ? 'income'
+              : change.mode.includes('budget') ? 'budget'
+              : change.mode.includes('savings') ? 'savings'
+              : change.mode.includes('investment') ? 'investment' : 'entry';
+            const name = change.category || change.name || change.targetName || '';
+            const amount = Number(change.amount || change.target || 0).toLocaleString('en-IN');
+            const promptByLanguage: Record<ChatLanguage, string> = {
+              en: `${name} ${label}, ${amount} rupees. Say confirm to save, or tap Confirm and save.`,
+              ta: `${name} ${label}, ${amount} ரூபாய். சேமிக்க confirm என்று சொல்லுங்கள், அல்லது Confirm and save ஐத் தட்டுங்கள்.`,
+              hi: `${name} ${label}, ${amount} रुपये। सेव करने के लिए confirm कहें, या Confirm and save दबाएँ।`,
+              te: `${name} ${label}, ${amount} రూపాయలు. సేవ్ చేయడానికి confirm అని చెప్పండి, లేదా Confirm and save నొక్కండి.`,
+            };
+            void speakReply(promptByLanguage[chatLanguageRef.current]);
+          } else {
+            void speakReply(assistantContent);
+          }
+        }
         await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
       }
     } catch (e) {
@@ -879,8 +934,9 @@ export const FloatingAIAssistant = () => {
   };
 
   const confirmPendingRecordChange = async () => {
-    if (!pendingRecordChange || !user || isLoading) return;
-    const change = pendingRecordChange;
+    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    stopSpeaking();
+    const change = pendingRecordChangeRef.current;
     const supportedModes: PendingRecordChange['mode'][] = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_savings_goal', 'create_savings_contribution', 'create_investment_holding', 'create_investment_contribution', 'create_budget', 'edit_budget'];
     if (!supportedModes.includes(change.mode)) {
       toast.error('This change request is invalid. No record was changed.');
@@ -1077,6 +1133,15 @@ export const FloatingAIAssistant = () => {
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       setPendingRecordChange(null);
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        const spokenByLanguage: Record<ChatLanguage, string> = {
+          en: `Saved. ${change.category || change.name || changeLabels[change.mode]} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} rupees.`,
+          ta: `சேமிக்கப்பட்டது. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} ரூபாய்.`,
+          hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।`,
+          te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.`,
+        };
+        void speakReply(spokenByLanguage[chatLanguageRef.current]);
+      }
       await persistWithNotice(confirmation, user.id);
       toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`);
     } catch (error) {
@@ -1087,10 +1152,20 @@ export const FloatingAIAssistant = () => {
   };
 
   const cancelPendingRecordChange = async () => {
-    if (!pendingRecordChange || !user || isLoading) return;
+    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    stopSpeaking();
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
+    if (voiceReplyRef.current || conversationModeRef.current) {
+      const canceledByLanguage: Record<ChatLanguage, string> = {
+        en: 'Canceled. Nothing was saved.',
+        ta: 'ரத்து செய்யப்பட்டது. எதுவும் சேமிக்கப்படவில்லை.',
+        hi: 'रद्द कर दिया। कुछ भी सेव नहीं हुआ।',
+        te: 'రద్దు చేశాను. ఏదీ సేవ్ కాలేదు.',
+      };
+      void speakReply(canceledByLanguage[chatLanguageRef.current]);
+    }
     await persistWithNotice(message, user.id);
   };
 
@@ -1628,7 +1703,7 @@ export const FloatingAIAssistant = () => {
                 )}
                 <div className="flex gap-2">
                   <Input
-                    placeholder={isTranscribing ? 'Converting voice to text…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask anything…'}
+                    placeholder={isTranscribing ? 'Converting voice to text…' : pendingRecordChange ? 'Say or type "confirm" to save…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask anything…'}
                     aria-label="Ask Xpenzy AI about your finances"
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
@@ -1647,7 +1722,7 @@ export const FloatingAIAssistant = () => {
                       }
                     }}
                     className="min-w-0 flex-1"
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || Boolean(pendingRecordChange)}
+                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading}
                   />
                   <input
                     ref={fileInputRef}
@@ -1669,7 +1744,7 @@ export const FloatingAIAssistant = () => {
                     aria-label={isRecording ? 'Stop recording and convert voice to text' : 'Speak your question'}
                     title={isRecording ? 'Stop recording' : 'Speak instead of typing'}
                     onClick={() => void toggleRecording()}
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || isTranscribing || Boolean(pendingRecordChange)}
+                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || isTranscribing}
                   >
                     {isTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </Button>
