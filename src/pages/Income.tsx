@@ -450,9 +450,12 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         title={viewingEntry ? (viewingEntry.notes?.trim() || viewingEntry.category) : null}
         amount={viewingEntry ? `₹${viewingEntry.amount.toLocaleString('en-IN')}` : undefined}
         rows={viewingEntry ? [
-          { label: 'Category', value: viewingEntry.category },
+          { label: 'Amount', value: `₹${viewingEntry.amount.toLocaleString('en-IN')}` },
           { label: 'Date', value: formatDisplayDate(viewingEntry.date) },
-          { label: 'Received by', value: viewingEntry.paymentMode },
+          { label: 'Category', value: viewingEntry.category },
+          { label: 'Custom category', value: viewingEntry.customCategory || '' },
+          { label: 'Payment mode', value: viewingEntry.paymentMode },
+          { label: 'Account', value: (() => { const account = data.accounts.find((item) => item.id === viewingEntry.accountId); return account ? `${account.name}${account.bankName ? ` · ${account.bankName}` : ''}${account.lastFour ? ` · ••${account.lastFour}` : ''}` : ''; })() },
           { label: 'Notes', value: viewingEntry.notes?.trim() || '' },
         ] : []}
         onClose={() => setViewingEntry(null)}

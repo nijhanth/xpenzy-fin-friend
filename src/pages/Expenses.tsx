@@ -704,12 +704,16 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         title={viewingEntry ? (viewingEntry.notes?.trim() || viewingEntry.category) : null}
         amount={viewingEntry ? `₹${viewingEntry.amount.toLocaleString('en-IN')}` : undefined}
         rows={viewingEntry ? [
-          { label: 'Category', value: viewingEntry.category },
-          ...(viewingEntry.subcategory ? [{ label: 'Subcategory', value: viewingEntry.subcategory }] : []),
+          { label: 'Amount', value: `₹${viewingEntry.amount.toLocaleString('en-IN')}` },
           { label: 'Date', value: formatDisplayDate(viewingEntry.date) },
-          { label: 'Paid by', value: viewingEntry.paymentMode },
+          { label: 'Category', value: viewingEntry.category },
+          { label: 'Subcategory', value: viewingEntry.subcategory || '' },
+          { label: 'Custom category', value: viewingEntry.customCategory || '' },
+          { label: 'Payment mode', value: viewingEntry.paymentMode },
+          { label: 'Account', value: (() => { const account = data.accounts.find((item) => item.id === viewingEntry.accountId); return account ? `${account.name}${account.bankName ? ` · ${account.bankName}` : ''}${account.lastFour ? ` · ••${account.lastFour}` : ''}` : ''; })() },
           { label: 'Notes', value: viewingEntry.notes?.trim() || '' },
-          ...(viewingEntry.linkedNoteId ? [{ label: 'Reminder', value: reminderTitles[viewingEntry.linkedNoteId] || 'Linked reminder' }] : []),
+          { label: 'Linked goal', value: data.savings.find((goal) => goal.id === viewingEntry.goalId)?.name || '' },
+          { label: 'Linked reminder', value: viewingEntry.linkedNoteId ? (reminderTitles[viewingEntry.linkedNoteId] || 'Linked reminder') : '' },
         ] : []}
         onClose={() => setViewingEntry(null)}
         onEdit={viewingEntry ? () => { const id = viewingEntry.id; setViewingEntry(null); handleEdit(id); } : undefined}
