@@ -269,28 +269,26 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-expense/10 blur-3xl" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <Badge variant="secondary" className="mb-3 gap-1.5"><ReceiptText className="h-3.5 w-3.5" /> Spending overview</Badge>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Transactions</h1>
-            <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Review expenses, spot spending patterns, and find any transaction quickly. Showing all years by default.</p>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Expenses</h1>
+            <p className="mt-1 text-sm text-muted-foreground">All your spending in one place.</p>
           </div>
-          <Button size="lg" className="shrink-0 bg-gradient-expense shadow-sm" onClick={() => setIsFormOpen(true)}>
+          <Button size="lg" className="h-12 w-full shrink-0 bg-gradient-expense text-base shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)}>
             <Plus className="mr-2 h-4 w-4" /> Add expense
           </Button>
         </div>
       </div>
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Expense overview">
         {[
-          { label: "Total spend", value: formatCurrency(totalExpenses), detail: "For the selected filters", icon: CreditCard, color: "text-rose-600 dark:text-rose-400", tint: "bg-rose-500/10" },
-          { label: "Transactions", value: filteredExpenses.length.toLocaleString("en-IN"), detail: "Matching expense entries", icon: ReceiptText, color: "text-sky-600 dark:text-sky-400", tint: "bg-sky-500/10" },
-          { label: "Average entry", value: formatCurrency(averageTransaction), detail: "Per transaction", icon: Calculator, color: "text-violet-600 dark:text-violet-400", tint: "bg-violet-500/10" },
-          { label: "Top category", value: topCategory?.name || "No data yet", detail: topCategory ? `${formatCurrency(topCategory.value)} in this category` : "Add an expense to get started", icon: ShoppingBag, color: "text-amber-600 dark:text-amber-400", tint: "bg-amber-500/10" },
-        ].map(({ label, value, detail, icon: Icon, color, tint }) => (
+          { label: "Total spend", value: formatCurrency(totalExpenses), icon: CreditCard, color: "text-rose-600 dark:text-rose-400", tint: "bg-rose-500/10" },
+          { label: "Entries", value: filteredExpenses.length.toLocaleString("en-IN"), icon: ReceiptText, color: "text-sky-600 dark:text-sky-400", tint: "bg-sky-500/10" },
+          { label: "Average", value: formatCurrency(averageTransaction), icon: Calculator, color: "text-violet-600 dark:text-violet-400", tint: "bg-violet-500/10" },
+          { label: "Top category", value: topCategory?.name || "—", icon: ShoppingBag, color: "text-amber-600 dark:text-amber-400", tint: "bg-amber-500/10" },
+        ].map(({ label, value, icon: Icon, color, tint }) => (
           <Card key={label} className="border-border/80 bg-card shadow-sm">
-            <CardContent className="flex min-h-28 items-start justify-between gap-2 p-4 sm:p-5">
+            <CardContent className="flex items-center justify-between gap-2 p-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
-                <p className="mt-2 truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">{value}</p>
-                <p className="mt-1 truncate text-[11px] text-muted-foreground sm:text-xs">{detail}</p>
+                <p className="mt-1 truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">{value}</p>
               </div>
               <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tint} ${color}`}><Icon className="h-4 w-4" /></span>
             </CardContent>
@@ -303,14 +301,14 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           <Input
             id="transaction-search"
             aria-label="Search transactions"
-            placeholder="Search category, note, or payment method"
+            placeholder="Search expenses"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            className="pl-9"
+            className="h-12 pl-9 text-base"
           />
         </div>
         <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-          <SelectTrigger aria-label="Filter by category">
+          <SelectTrigger aria-label="Filter by category" className="h-12 text-base">
             <SelectValue placeholder="All categories" />
           </SelectTrigger>
           <SelectContent>
@@ -322,7 +320,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
       {/* Date Filters */}
       <details className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Filter className="h-4 w-4" aria-hidden />
           Filter by date
         </summary>
@@ -416,7 +414,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
       {/* Charts Section */}
       <details className="group">
-      <summary className="cursor-pointer list-none border-b border-border py-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center border-b border-border py-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         Spending breakdown
       </summary>
       <div className="mt-4 space-y-6">
@@ -625,9 +623,9 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <CreditCard className="w-5 h-5" />
-            {hasActiveFilters ? `${filteredExpenses.length} matching transactions` : `All transactions (${filteredExpenses.length})`}
+            {hasActiveFilters ? `${filteredExpenses.length} matching expenses` : `All expenses (${filteredExpenses.length})`}
           </CardTitle>
-          <Button variant="outline" size="sm" onClick={() => handleViewReport('recent')}>
+          <Button variant="outline" className="h-11 shrink-0" onClick={() => handleViewReport('recent')}>
             <BarChart3 className="w-4 h-4 mr-2" />
             View Report
           </Button>
@@ -641,34 +639,21 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                   className="flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-all duration-200 hover:shadow-card sm:p-4"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="mb-1.5 flex min-w-0 items-center gap-2 overflow-hidden">
-                      <Badge variant="outline" className="max-w-[40%] truncate text-xs">
-                        {entry.category}
-                      </Badge>
-                      {entry.subcategory && (
-                        <Badge variant="secondary" className="max-w-[35%] truncate text-xs">
-                          {entry.subcategory}
-                        </Badge>
-                      )}
-                      <Badge variant="default" className="max-w-[30%] truncate text-xs">
-                        {entry.paymentMode}
-                      </Badge>
-                    </div>
+                    <p className="truncate font-medium text-foreground">
+                      {entry.notes?.trim() || entry.category}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                      {entry.category}{entry.subcategory ? ` · ${entry.subcategory}` : ''} · {entry.paymentMode} · {formatDisplayDate(entry.date)}
+                    </p>
                     {entry.linkedNoteId && (
-                      <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         <Bell className="h-3 w-3 shrink-0" />
-                        Reminder: {reminderTitles[entry.linkedNoteId] || 'Linked reminder'}
+                        {reminderTitles[entry.linkedNoteId] || 'Linked reminder'}
                       </p>
                     )}
-                    <p className="font-medium text-foreground">₹{entry.amount.toLocaleString()}</p>
-                    {entry.accountId && <p className="truncate text-xs text-muted-foreground">{data.accounts.find(account => account.id === entry.accountId)?.name || 'Archived account'}</p>}
-                    {entry.notes && <p className="truncate text-sm text-muted-foreground">{entry.notes}</p>}
                   </div>
-                  <div className="shrink-0 text-right">
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground mb-1">
-                      <Calendar className="w-3 h-3" />
-                      {formatDisplayDate(entry.date)}
-                    </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <p className="font-semibold tabular-nums text-foreground">₹{entry.amount.toLocaleString('en-IN')}</p>
                     <EditDeleteMenu
                       onEdit={() => handleEdit(entry.id)}
                       onDelete={() => handleDelete(entry.id)}
@@ -683,7 +668,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           ) : data.expenses.length ? (
             <div className="py-12 text-center text-muted-foreground">
               <Search className="mx-auto mb-4 h-8 w-8" aria-hidden />
-              <h3 className="font-medium text-foreground">No matching transactions</h3>
+              <h3 className="font-medium text-foreground">No matching expenses</h3>
               <p className="mt-1 text-sm">Try another search or clear a filter.</p>
               <Button variant="ghost" className="mt-2" onClick={() => {
                 setSearchQuery('');
@@ -698,8 +683,8 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             <div className="py-12 text-center text-muted-foreground">
               <CreditCard className="w-16 h-16 mx-auto mb-4 opacity-50" />
               <h3 className="text-lg font-medium mb-2">No Expenses</h3>
-              <p className="text-sm mb-4">Start tracking your expenses by adding your first entry</p>
-              <Button onClick={() => setIsFormOpen(true)} className="bg-gradient-expense">
+              <p className="text-sm mb-4">Add your first expense to start tracking.</p>
+              <Button onClick={() => setIsFormOpen(true)} className="h-12 bg-gradient-expense px-6 text-base">
                 <Plus className="w-4 h-4 mr-2" />
                 Add First Expense
               </Button>

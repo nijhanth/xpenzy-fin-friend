@@ -46,18 +46,18 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="h-8 w-8">
+          <Button variant="ghost" size="icon" className="h-11 w-11" aria-label={`Edit or delete ${itemName}`}>
             <MoreVertical className="w-4 h-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
-          {canEdit && <DropdownMenuItem onClick={onEdit} className="cursor-pointer">
+          {canEdit && <DropdownMenuItem onClick={onEdit} className="min-h-11 cursor-pointer">
             <Edit className="w-4 h-4 mr-2" />
             Edit
           </DropdownMenuItem>}
           <DropdownMenuItem 
             onClick={() => setShowDeleteDialog(true)}
-            className="cursor-pointer text-destructive focus:text-destructive"
+            className="min-h-11 cursor-pointer text-destructive focus:text-destructive"
           >
             <Trash2 className="w-4 h-4 mr-2" />
             Delete
