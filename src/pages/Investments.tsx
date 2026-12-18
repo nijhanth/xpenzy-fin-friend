@@ -1240,7 +1240,7 @@ export const Investments = () => {
       {/* Charts Section */}
       <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
         {/* Where your money is Pie Chart - Modern Trade Style */}
-        <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
+        <Card className="relative overflow-hidden border-border shadow-card" style={{ background: 'linear-gradient(150deg, hsl(var(--card)) 55%, hsl(var(--investment) / 0.10) 100%)' }}>
           <CardHeader className="flex flex-row items-center justify-between px-4 pb-1 pt-3">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
               <Target className="w-5 h-5 text-investment" />
@@ -1253,7 +1253,7 @@ export const Investments = () => {
           <CardContent>
             {allocationData.length > 0 ? (
               <div className="relative">
-                <div className="relative h-40 sm:h-48">
+                <div className="relative h-44 sm:h-52">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <defs>
@@ -1271,8 +1271,8 @@ export const Investments = () => {
                         data={allocationData}
                         cx="50%"
                         cy="50%"
-                        innerRadius={46}
-                        outerRadius={72}
+                        innerRadius={52}
+                        outerRadius={82}
                         paddingAngle={3}
                         dataKey="value"
                         animationDuration={900}
@@ -1297,18 +1297,18 @@ export const Investments = () => {
                     <p className="text-lg font-bold tabular-nums text-foreground">₹{allocationData.reduce((sum, d) => sum + d.value, 0).toLocaleString('en-IN')}</p>
                   </div>
                 </div>
-                <div className="mt-1 space-y-2.5 px-1" aria-label="Share of each investment type">
+                <div className="mt-1 space-y-2 px-1" aria-label="Share of each investment type">
                   {[...allocationData].sort((a, b) => b.value - a.value).map((entry) => {
                     const total = allocationData.reduce((sum, d) => sum + d.value, 0) || 1;
                     const share = (entry.value / total) * 100;
                     return (
-                      <div key={entry.name}>
+                      <div key={entry.name} className="rounded-xl border border-border/50 bg-background/60 px-3 py-2">
                         <div className="flex items-center justify-between gap-3 text-sm">
                           <span className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: entry.color }} /><span className="truncate font-medium text-foreground">{entry.name}</span></span>
                           <span className="shrink-0 tabular-nums text-muted-foreground">₹{entry.value.toLocaleString('en-IN')} · <span className="font-semibold text-foreground">{share.toFixed(1)}%</span></span>
                         </div>
                         <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
-                          <div className="allocation-bar h-full rounded-full" style={{ width: `${share}%`, background: entry.color }} />
+                          <div className="allocation-bar allocation-bar-shine h-full rounded-full" style={{ width: `${Math.max(share, 1.5)}%`, background: `linear-gradient(90deg, ${entry.color}99, ${entry.color})` }} />
                         </div>
                       </div>
                     );
