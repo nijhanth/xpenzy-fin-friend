@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square } from 'lucide-react';
+import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square, Volume2, VolumeX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -193,6 +193,11 @@ export const FloatingAIAssistant = () => {
   const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(false);
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [voiceReply, setVoiceReply] = useState(() => {
+    try { return window.localStorage.getItem('xpenzy-ai-voice-reply') === 'on'; } catch { return false; }
+  });
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const voiceReplyRef = useRef(voiceReply);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -203,6 +208,26 @@ export const FloatingAIAssistant = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatLanguageRef = useRef(chatLanguage);
+
+  const speakReply = (text: string) => {
+    if (!('speechSynthesis' in window)) return;
+    const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
+    if (!clean) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(clean.slice(0, 1200));
+    utterance.lang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
+    utterance.rate = 1;
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    voiceReplyRef.current = voiceReply;
+    try { window.localStorage.setItem('xpenzy-ai-voice-reply', voiceReply ? 'on' : 'off'); } catch { /* Session only. */ }
+    if (!voiceReply && 'speechSynthesis' in window) { window.speechSynthesis.cancel(); setIsSpeaking(false); }
+  }, [voiceReply]);
 
   useEffect(() => {
     chatLanguageRef.current = chatLanguage;
@@ -702,6 +727,7 @@ export const FloatingAIAssistant = () => {
 
       if (assistantContent) {
         await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        if (voiceReplyRef.current) speakReply(assistantContent);
       }
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
@@ -1110,6 +1136,15 @@ export const FloatingAIAssistant = () => {
               </div>
             )}
             <div className="mt-3 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                aria-pressed={voiceReply}
+                onClick={() => setVoiceReply((value) => !value)}
+                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+              >
+                {voiceReply ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
+                {isSpeaking ? 'Speaking…' : 'Voice reply'}
+              </button>
               <span className="text-xs font-medium text-muted-foreground">{chatLanguageLabel[chatLanguage]}</span>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
                 <SelectTrigger className="h-8 w-32 text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
