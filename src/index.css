@@ -368,3 +368,7 @@
 @media (prefers-reduced-motion: reduce) {
   .market-rate-card, .market-sparkline, .market-sheen { animation: none; }
 }
+
+@keyframes allocation-bar-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.allocation-bar { transform-origin: left; animation: allocation-bar-grow .9s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .allocation-bar { animation: none; } }

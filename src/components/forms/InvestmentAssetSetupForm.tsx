@@ -116,7 +116,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMessage('');
-    const enteredQuantity = toNumber(quantity);
+    const enteredQuantity = category === 'Real Estate' && !isLegacySetup ? 1 : toNumber(quantity);
     const enteredBasis = toNumber(basis);
     const enteredCurrent = toNumber(currentValue);
     const enteredRate = annualRate.trim() === '' ? NaN : Number(annualRate);
@@ -199,7 +199,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       if (!investmentId) throw new Error('Investment could not be created.');
       const details: Omit<InvestmentAssetDetails, 'user_id'> = {
         investment_id: investmentId,
-        unit_label: category === 'Gold' || category === 'Silver' ? 'g' : unitLabel.trim(),
+        unit_label: category === 'Gold' || category === 'Silver' ? 'g' : category === 'Custom' ? unitLabel.trim() : unitForType(category),
         purity: purity.trim() || null,
         is_legacy_tracking: isLegacySetup,
       };
@@ -317,7 +317,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
               <Label htmlFor="asset-date">{isLegacySetup ? 'Opening balance date' : 'Purchase date'}</Label>
               <Input id="asset-date" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
             </div>
-            {category !== 'Gold' && category !== 'Silver' && <div className="space-y-2">
+            {category === 'Custom' && <div className="space-y-2">
               <Label htmlFor="asset-unit">Quantity unit</Label>
               <Input id="asset-unit" value={unitLabel} onChange={event => setUnitLabel(event.target.value)} maxLength={40} />
             </div>}
@@ -381,40 +381,51 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             })()}
           </> : <>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="asset-quantity">{isLegacySetup ? 'Opening quantity' : category === 'FD' ? 'Principal (₹)' : 'Quantity'}</Label>
-              <Input id="asset-quantity" type="number" min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
-            </div>
+            {category !== 'Real Estate' && <div className="space-y-2">
+              <Label htmlFor="asset-quantity">{isLegacySetup ? 'Opening quantity' : category === 'FD' ? 'Deposit amount (₹)' : category === 'Crypto' ? 'How many coins?' : category === 'Stocks' ? 'How many shares?' : 'Quantity'}</Label>
+              <Input id="asset-quantity" className="h-12 text-base" type="number" min="0.00000001" step="any" inputMode="decimal" placeholder={category === 'FD' ? 'e.g. 100000' : category === 'Crypto' ? 'e.g. 0.05' : category === 'Stocks' ? 'e.g. 10' : undefined} value={quantity} onChange={event => setQuantity(event.target.value)} />
+              {category === 'Crypto' && <p className="text-xs text-muted-foreground">Fraction is fine — e.g. 0.05 Bitcoin.</p>}
+            </div>}
             {isLegacySetup ? <div className="space-y-2">
               <Label htmlFor="asset-basis">Opening cost basis (₹)</Label>
               <Input id="asset-basis" type="number" min="0.01" step="0.01" value={basis} onChange={event => setBasis(event.target.value)} />
-            </div> : <div className="space-y-2">
-              <Label htmlFor="asset-unit-price">{category === 'FD' ? 'Principal per rupee (₹)' : 'Purchase price per unit (₹)'}</Label>
-              <Input id="asset-unit-price" type="number" min="0.01" step="any" value={category === 'FD' ? '1' : unitPrice} onChange={event => setUnitPrice(event.target.value)} disabled={category === 'FD'} />
+            </div> : category !== 'FD' && <div className="space-y-2">
+              <Label htmlFor="asset-unit-price">{category === 'Real Estate' ? 'Property price (₹)' : category === 'Crypto' ? 'Price per coin when you bought (₹)' : category === 'Stocks' ? 'Price per share when you bought (₹)' : 'Price per unit (₹)'}</Label>
+              <Input id="asset-unit-price" className="h-12 text-base" type="number" min="0.01" step="any" inputMode="decimal" placeholder={category === 'Real Estate' ? 'e.g. 5000000' : undefined} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+              {category === 'Real Estate' && <p className="text-xs text-muted-foreground">Full price of the property. Registration charges can go below.</p>}
             </div>}
           </div>
           {isLegacySetup ? <div className="space-y-2">
             <Label htmlFor="asset-current-value">Current value (₹)</Label>
             <Input id="asset-current-value" type="number" min="0" step="0.01" value={currentValue} onChange={event => setCurrentValue(event.target.value)} />
-          </div> : <div className="grid gap-3 sm:grid-cols-2">
+          </div> : category !== 'FD' && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="asset-fees">Purchase fees / charges (₹) — optional</Label>
-              <Input id="asset-fees" type="number" min="0" step="0.01" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
+              <Label htmlFor="asset-fees">{category === 'Real Estate' ? 'Registration / stamp duty (₹) — optional' : category === 'Crypto' ? 'Exchange fees (₹) — optional' : 'Brokerage / charges (₹) — optional'}</Label>
+              <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="asset-taxes">Purchase taxes (₹) — optional</Label>
-              <Input id="asset-taxes" type="number" min="0" step="0.01" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
+              <Label htmlFor="asset-taxes">Taxes paid (₹) — optional</Label>
+              <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
             </div>
           </div>}
+          {!isLegacySetup && (() => {
+            const qty = category === 'Real Estate' ? 1 : Number(quantity) || 0;
+            const total = category === 'FD' ? qty : qty * (Number(unitPrice) || 0) + (Number(fees) || 0) + (Number(taxes) || 0);
+            if (!(total > 0)) return null;
+            return <div className="rounded-xl bg-muted/60 p-3 text-sm" role="status">
+              <p className="font-medium text-foreground">Total invested: ₹{total.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+              {category === 'FD' && Number(annualRate) > 0 && <p className="mt-0.5 text-xs text-muted-foreground">At {annualRate}% interest, about ₹{(total * Number(annualRate) / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })} interest per year before tax.</p>}
+            </div>;
+          })()}
           </>}
 
           {category === 'FD' && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="fd-rate">Annual interest rate (%)</Label>
-              <Input id="fd-rate" type="number" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} placeholder="Enter the bank's rate" />
+              <Label htmlFor="fd-rate">Interest rate per year (%)</Label>
+              <Input id="fd-rate" type="number" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} placeholder="e.g. 7.1" />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="fd-frequency">Compounding frequency</Label>
+              <Label htmlFor="fd-frequency">Interest calculated</Label>
               <Select value={frequency} onValueChange={value => setFrequency(value as InvestmentCompoundingFrequency)}>
                 <SelectTrigger id="fd-frequency"><SelectValue /></SelectTrigger>
                 <SelectContent>

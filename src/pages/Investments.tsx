@@ -1238,7 +1238,7 @@ export const Investments = () => {
 
       {/* Charts Section */}
       <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
-        {/* Investment Allocation Pie Chart - Modern Trade Style */}
+        {/* Where your money is Pie Chart - Modern Trade Style */}
         <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-lg font-semibold flex items-center gap-2">
@@ -1274,6 +1274,8 @@ export const Investments = () => {
                         outerRadius={100}
                         paddingAngle={3}
                         dataKey="value"
+                        animationDuration={900}
+                        animationEasing="ease-out"
                         stroke="hsl(var(--background))"
                         strokeWidth={2}
                         filter="url(#allocationShadow)"
@@ -1290,6 +1292,23 @@ export const Investments = () => {
                       <Legend content={<AllocationLegend />} />
                     </PieChart>
                   </ResponsiveContainer>
+                </div>
+                <div className="mt-1 space-y-2.5 px-1" aria-label="Share of each investment type">
+                  {[...allocationData].sort((a, b) => b.value - a.value).map((entry) => {
+                    const total = allocationData.reduce((sum, d) => sum + d.value, 0) || 1;
+                    const share = (entry.value / total) * 100;
+                    return (
+                      <div key={entry.name}>
+                        <div className="flex items-center justify-between gap-3 text-sm">
+                          <span className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: entry.color }} /><span className="truncate font-medium text-foreground">{entry.name}</span></span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">₹{entry.value.toLocaleString('en-IN')} · <span className="font-semibold text-foreground">{share.toFixed(1)}%</span></span>
+                        </div>
+                        <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
+                          <div className="allocation-bar h-full rounded-full" style={{ width: `${share}%`, background: entry.color }} />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
                 {/* Center Label */}
                 <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none" style={{ marginTop: '-40px' }}>
@@ -1313,7 +1332,7 @@ export const Investments = () => {
           </CardContent>
         </Card>
 
-        {/* Portfolio Growth Area Chart - Modern Trade Style */}
+        {/* How your money grew Area Chart - Modern Trade Style */}
         <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
           <CardHeader className="space-y-3 pb-2 sm:flex sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
             <CardTitle className="flex items-center gap-2 text-lg font-semibold">
@@ -1335,7 +1354,19 @@ export const Investments = () => {
             </div>
           </CardHeader>
           <CardContent className="min-w-0 px-3 pb-4 pt-2 sm:p-6">
-            {growthData.length > 0 && growthData.some(d => d.value > 0) ? (
+            {growthData.length > 0 && growthData.some(d => d.value > 0) ? (<>
+              {(() => {
+                const first = growthData.find(d => d.value > 0)?.value ?? 0;
+                const last = growthData[growthData.length - 1]?.value ?? 0;
+                const change = last - first;
+                const pct = first > 0 ? (change / first) * 100 : 0;
+                return (
+                  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-sm" role="status">
+                    <span className="font-semibold tabular-nums text-foreground">Now ₹{last.toLocaleString('en-IN')}</span>
+                    <span className={`font-medium tabular-nums ${change >= 0 ? 'text-success' : 'text-destructive'}`}>{change >= 0 ? '▲' : '▼'} ₹{Math.abs(change).toLocaleString('en-IN')} ({Math.abs(pct).toFixed(1)}%) in this period</span>
+                  </div>
+                );
+              })()}
               <div className="h-48 min-w-0 sm:h-60">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={growthData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
@@ -1401,9 +1432,9 @@ export const Investments = () => {
                     <span>Avg: {formatCurrency(avgPortfolioValue)}</span>
                   </div>
                 </div>
-                <p className="mt-2 text-center text-[11px] text-muted-foreground">Hover or tap the chart to see portfolio value and change.</p>
+                <p className="mt-2 text-center text-[11px] text-muted-foreground">Tap the chart to see value on any date. Dashed line = average.</p>
               </div>
-            ) : (
+              </>) : (
               <div className="h-48 sm:h-56 flex items-center justify-center text-muted-foreground">
                 <div className="text-center">
                   <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-investment/10 flex items-center justify-center">
