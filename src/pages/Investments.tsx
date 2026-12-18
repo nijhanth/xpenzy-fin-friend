@@ -1121,8 +1121,8 @@ export const Investments = () => {
       <Card className="border-border/80 bg-gradient-card shadow-sm">
         <CardHeader className="gap-3 px-4 pb-1 pt-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-investment" />Monthly performance history</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">Review and edit contributions and profit/loss for any month.</p>
+            <CardTitle className="flex items-center gap-2 text-base font-semibold"><CalendarDays className="h-4 w-4 shrink-0 text-investment" />Monthly history</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">Contributions and profit/loss by month.</p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:w-64">
             <div>
@@ -1447,7 +1447,7 @@ export const Investments = () => {
         </Card>
       </div>
 
-      {/* Investment Holdings */}
+      {/* Your holdings */}
       <Card className="border-border/80 bg-gradient-card shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between px-4 pb-1 pt-3">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
