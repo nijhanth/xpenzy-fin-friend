@@ -12,15 +12,17 @@ export const Calendar = () => {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   
-  // Navigate to previous month
-  const goToPreviousMonth = () => {
-    setCurrentDate(prev => subMonths(prev, 1));
+  // Navigate months and keep the selected day inside the visible month,
+  // so the day panel never shows a different month than the grid.
+  const goToMonth = (next: Date) => {
+    setCurrentDate(next);
+    setSelectedDate(prev => {
+      const lastDay = endOfMonth(next).getDate();
+      return new Date(next.getFullYear(), next.getMonth(), Math.min(prev.getDate(), lastDay));
+    });
   };
-
-  // Navigate to next month
-  const goToNextMonth = () => {
-    setCurrentDate(prev => addMonths(prev, 1));
-  };
+  const goToPreviousMonth = () => goToMonth(subMonths(currentDate, 1));
+  const goToNextMonth = () => goToMonth(addMonths(currentDate, 1));
 
   // Go to today
   const goToToday = () => {
@@ -39,50 +41,25 @@ export const Calendar = () => {
     return eachDayOfInterval({ start: calendarStart, end: calendarEnd });
   }, [currentDate]);
 
-  // Filter transactions for the current month and group by exact date
+  // Group every transaction by its local calendar date (yyyy-MM-dd), so
+  // padding days from adjacent months and last-day entries are never hidden.
   const transactionsByDate = useMemo(() => {
-    const monthStart = startOfMonth(currentDate);
-    const monthEnd = endOfMonth(currentDate);
     const grouped: Record<string, any[]> = {};
-    
-    // Filter and group income by exact date
-    data.income
-      .filter(income => {
-        const incomeDate = new Date(income.date);
-        return incomeDate >= monthStart && incomeDate <= monthEnd;
-      })
-      .forEach(income => {
-        const dateKey = income.date; // Use the exact date string as key
-        if (!grouped[dateKey]) grouped[dateKey] = [];
-        grouped[dateKey].push({
-          type: 'income',
-          category: income.customCategory || income.category,
-          amount: income.amount,
-          time: new Date(income.date).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }),
-          notes: income.notes
-        });
+    const addEntry = (entry: any, type: 'income' | 'expense') => {
+      const dateKey = String(entry.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+      if (!grouped[dateKey]) grouped[dateKey] = [];
+      grouped[dateKey].push({
+        type,
+        category: entry.customCategory || entry.category,
+        amount: entry.amount,
+        notes: entry.notes,
       });
-
-    // Filter and group expenses by exact date
-    data.expenses
-      .filter(expense => {
-        const expenseDate = new Date(expense.date);
-        return expenseDate >= monthStart && expenseDate <= monthEnd;
-      })
-      .forEach(expense => {
-        const dateKey = expense.date; // Use the exact date string as key
-        if (!grouped[dateKey]) grouped[dateKey] = [];
-        grouped[dateKey].push({
-          type: 'expense',
-          category: expense.customCategory || expense.category,
-          amount: expense.amount,
-          time: new Date(expense.date).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }),
-          notes: expense.notes
-        });
-      });
-
+    };
+    data.income.forEach(income => addEntry(income, 'income'));
+    data.expenses.forEach(expense => addEntry(expense, 'expense'));
     return grouped;
-  }, [data.income, data.expenses, currentDate]);
+  }, [data.income, data.expenses]);
 
   // Calculate daily totals for the current month
   const dailyTotals = useMemo(() => {
@@ -121,14 +98,14 @@ export const Calendar = () => {
   };
 
   const getDayStyle = (dayInfo: ReturnType<typeof getDayInfo>) => {
-    let baseStyle = "w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer transition-all relative text-sm ";
+    let baseStyle = "aspect-square min-h-11 w-full rounded-lg flex items-center justify-center transition-all relative text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ";
     
-    if (!dayInfo.isCurrentMonth) {
+    if (dayInfo.isSelected && !dayInfo.isToday) {
+      baseStyle += "bg-secondary text-secondary-foreground font-semibold ";
+    } else if (!dayInfo.isCurrentMonth) {
       baseStyle += "text-muted-foreground/40 ";
     } else if (dayInfo.isToday) {
       baseStyle += "bg-primary text-primary-foreground shadow-glow font-bold ";
-    } else if (dayInfo.isSelected) {
-      baseStyle += "bg-secondary text-secondary-foreground font-semibold ";
     } else if (dayInfo.hasTransactions) {
       baseStyle += "bg-accent/20 text-accent-foreground hover:bg-accent/30 font-medium ";
     } else {
@@ -143,26 +120,13 @@ export const Calendar = () => {
   const selectedDateTransactions = transactionsByDate[selectedDateKey] || [];
   const selectedDateTotals = dailyTotals[selectedDateKey] || { income: 0, expenses: 0 };
 
-  // Calculate month totals
+  // Calculate month totals by calendar month key, matching the grid.
   const monthTotals = useMemo(() => {
-    const monthStart = startOfMonth(currentDate);
-    const monthEnd = endOfMonth(currentDate);
-    
-    const monthIncome = data.income
-      .filter(income => {
-        const incomeDate = new Date(income.date);
-        return incomeDate >= monthStart && incomeDate <= monthEnd;
-      })
-      .reduce((sum, income) => sum + income.amount, 0);
-
-    const monthExpenses = data.expenses
-      .filter(expense => {
-        const expenseDate = new Date(expense.date);
-        return expenseDate >= monthStart && expenseDate <= monthEnd;
-      })
-      .reduce((sum, expense) => sum + expense.amount, 0);
-
-    return { income: monthIncome, expenses: monthExpenses };
+    const monthKey = format(currentDate, 'yyyy-MM');
+    const sumForMonth = (entries: any[]) => entries
+      .filter(entry => String(entry.date || '').slice(0, 7) === monthKey)
+      .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+    return { income: sumForMonth(data.income), expenses: sumForMonth(data.expenses) };
   }, [data.income, data.expenses, currentDate]);
 
   return (
@@ -177,10 +141,10 @@ export const Calendar = () => {
           <Button variant="outline" size="sm" onClick={goToToday}>
             Today
           </Button>
-          <Button variant="ghost" size="icon" onClick={goToPreviousMonth}>
+          <Button variant="ghost" size="icon" aria-label="Previous month" onClick={goToPreviousMonth}>
             <ChevronLeft className="w-4 h-4" />
           </Button>
-          <Button variant="ghost" size="icon" onClick={goToNextMonth}>
+          <Button variant="ghost" size="icon" aria-label="Next month" onClick={goToNextMonth}>
             <ChevronRight className="w-4 h-4" />
           </Button>
         </div>
@@ -193,7 +157,7 @@ export const Calendar = () => {
             <TrendingUp className="w-6 h-6 text-emerald-600 mx-auto mb-2" />
             <div className="flex items-center justify-center gap-1 text-emerald-600 font-semibold">
               <IndianRupee className="w-4 h-4" />
-              <span>{monthTotals.income.toLocaleString()}</span>
+              <span>{monthTotals.income.toLocaleString('en-IN')}</span>
             </div>
             <p className="text-sm text-muted-foreground">Month Income</p>
           </CardContent>
@@ -204,7 +168,7 @@ export const Calendar = () => {
             <TrendingDown className="w-6 h-6 text-red-600 mx-auto mb-2" />
             <div className="flex items-center justify-center gap-1 text-red-600 font-semibold">
               <IndianRupee className="w-4 h-4" />
-              <span>{monthTotals.expenses.toLocaleString()}</span>
+              <span>{monthTotals.expenses.toLocaleString('en-IN')}</span>
             </div>
             <p className="text-sm text-muted-foreground">Month Expenses</p>
           </CardContent>
@@ -236,20 +200,28 @@ export const Calendar = () => {
             {calendarDays.map((day) => {
               const dayInfo = getDayInfo(day);
               
+              const transactionCount = transactionsByDate[dayInfo.dateKey]?.length || 0;
               return (
-                <div
+                <button
+                  type="button"
                   key={day.toISOString()}
-                  onClick={() => setSelectedDate(day)}
+                  onClick={() => {
+                    setSelectedDate(day);
+                    if (!dayInfo.isCurrentMonth) setCurrentDate(day);
+                  }}
+                  aria-label={`${format(day, 'd MMMM yyyy')}${transactionCount ? `, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}` : ''}`}
+                  aria-current={dayInfo.isToday ? 'date' : undefined}
+                  aria-pressed={dayInfo.isSelected}
                   className={getDayStyle(dayInfo)}
                 >
                   <span>{format(day, 'd')}</span>
-                  {dayInfo.hasTransactions && dayInfo.isCurrentMonth && (
-                    <div className="absolute bottom-1 left-1/2 transform -translate-x-1/2 flex gap-1">
-                      {dayInfo.income > 0 && <div className="w-1 h-1 bg-emerald-500 rounded-full" />}
-                      {dayInfo.expenses > 0 && <div className="w-1 h-1 bg-red-500 rounded-full" />}
-                    </div>
+                  {dayInfo.hasTransactions && (
+                    <span className="absolute bottom-1 left-1/2 flex -translate-x-1/2 gap-1" aria-hidden="true">
+                      {dayInfo.income > 0 && <span className="h-1 w-1 rounded-full bg-emerald-500" />}
+                      {dayInfo.expenses > 0 && <span className="h-1 w-1 rounded-full bg-red-500" />}
+                    </span>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -288,7 +260,6 @@ export const Calendar = () => {
                     </div>
                     <div>
                       <h3 className="font-medium">{transaction.category}</h3>
-                      <p className="text-sm text-muted-foreground">{transaction.time}</p>
                       {transaction.notes && (
                         <p className="text-xs text-muted-foreground">{transaction.notes}</p>
                       )}
@@ -299,7 +270,7 @@ export const Calendar = () => {
                   }`}>
                     {transaction.type === 'income' ? '+' : '-'}
                     <IndianRupee className="w-4 h-4" />
-                    {transaction.amount.toLocaleString()}
+                    {transaction.amount.toLocaleString('en-IN')}
                   </div>
                 </div>
               ))}
@@ -315,7 +286,7 @@ export const Calendar = () => {
             <TrendingUp className="w-6 h-6 text-emerald-600 mx-auto mb-2" />
             <div className="flex items-center justify-center gap-1 text-emerald-600 font-semibold">
               <IndianRupee className="w-4 h-4" />
-              <span>{selectedDateTotals.income.toLocaleString()}</span>
+              <span>{selectedDateTotals.income.toLocaleString('en-IN')}</span>
             </div>
             <p className="text-sm text-muted-foreground">Day Income</p>
           </CardContent>
@@ -326,7 +297,7 @@ export const Calendar = () => {
             <TrendingDown className="w-6 h-6 text-red-600 mx-auto mb-2" />
             <div className="flex items-center justify-center gap-1 text-red-600 font-semibold">
               <IndianRupee className="w-4 h-4" />
-              <span>{selectedDateTotals.expenses.toLocaleString()}</span>
+              <span>{selectedDateTotals.expenses.toLocaleString('en-IN')}</span>
             </div>
             <p className="text-sm text-muted-foreground">Day Expenses</p>
           </CardContent>

@@ -227,7 +227,7 @@ export const Savings = () => {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const transactions = data.savingsTransactions
-      .filter(transaction => !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes))
+      .filter(transaction => !isBalanceReconciliation(transaction.notes))
       .filter(transaction => transaction.date && transaction.date <= today.toISOString().slice(0, 10))
       .sort((a, b) => a.date.localeCompare(b.date));
     const startDate = new Date(today);
@@ -263,16 +263,9 @@ export const Savings = () => {
     const startDateKey = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-${String(startDate.getDate()).padStart(2, '0')}`;
 
     if (transactions.length === 0) {
-      return data.savings
-        .filter(goal => goal.date >= startDateKey && goal.date <= today.toISOString().slice(0, 10))
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .map(goal => ({
-          date: goal.date,
-          displayDate: new Date(`${goal.date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
-          amount: Number(goal.current || 0),
-          daily: Number(goal.current || 0),
-          change: Number(goal.current || 0),
-        }));
+      // No recorded movements: show the empty state instead of plotting goal
+      // target dates as if money moved on those days.
+      return [];
     }
 
     const baseline = transactions

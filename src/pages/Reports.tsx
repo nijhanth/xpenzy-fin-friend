@@ -277,7 +277,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       case 'income': return [overview[0], { title: 'Income sources', value: String(incomeByCategory.length), detail: 'Categories in this period', icon: Layers3, tone: 'blue' as const }];
       case 'savings':
         return [
-          { title: 'Current savings', value: currency(totals.savings), detail: `${filteredData.savings.length} goals`, icon: IndianRupee, tone: 'green' as const },
+          { title: 'Available savings', value: currency(totals.savings), detail: `${filteredData.savings.length} goals · after goal spending`, icon: IndianRupee, tone: 'green' as const },
           { title: 'Goal progress', value: `${savingsGoalProgress}%`, detail: `Of ${currency(savingsTarget)} total target`, icon: Layers3, tone: 'blue' as const },
         ];
       case 'investments':
@@ -332,7 +332,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     ]),
     [sortedIncome]
   );
-  const savingsRows = filteredData.savings.map(goal => [goal.name, currency(goal.current), currency(goal.target)]);
+  const savingsRows = filteredData.savings.map(goal => [goal.name, currency(goal.current || 0), currency(goal.used_amount || 0), currency(Math.max(0, (goal.current || 0) - (goal.used_amount || 0))), currency(goal.target)]);
   const investmentRows = filteredData.investments.map(item => [
     item.name,
     item.customType || item.type,
@@ -469,8 +469,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       }
 
       if (reportType === 'savings') {
-        csvRows.push([], ['Savings Goals'], ['Goal', 'Current (INR)', 'Target (INR)'],
-          ...filteredData.savings.map(goal => [goal.name, goal.current, goal.target]));
+        csvRows.push([], ['Savings Goals'], ['Goal', 'Saved (INR)', 'Used (INR)', 'Available (INR)', 'Target (INR)'],
+          ...filteredData.savings.map(goal => [goal.name, goal.current || 0, goal.used_amount || 0, Math.max(0, (goal.current || 0) - (goal.used_amount || 0)), goal.target]));
       }
       if (reportType === 'investments') {
         csvRows.push([], ['Investments'], ['Investment', 'Type', 'Invested (INR)', 'Current (INR)'],
@@ -570,7 +570,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           incomeRows);
       }
       if (reportType === 'savings') {
-        addPdfTable('Savings Goals', ['Goal', 'Current (INR)', 'Target (INR)'], savingsRows);
+        addPdfTable('Savings Goals', ['Goal', 'Saved (INR)', 'Used (INR)', 'Available (INR)', 'Target (INR)'], savingsRows);
       }
       if (reportType === 'investments') {
         addPdfTable('Investments', ['Investment', 'Type', 'Invested (INR)', 'Current (INR)'], investmentRows);
@@ -668,7 +668,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           {reportType === 'overview' && (
             <section aria-label="Current balances" className="grid grid-cols-2 gap-3 rounded-xl border border-border/60 bg-card p-3 shadow-sm sm:grid-cols-3">
               {[
-                ['Current savings', currency(totals.savings)],
+                ['Available savings', currency(totals.savings)],
                 ['Current investments', currency(totals.investments)],
                 ['Current wealth', currency(totals.totalWealth)],
               ].map(([label, value]) => (
@@ -757,10 +757,10 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           {reportType === 'savings' && (
             <ReportTable
               title="Savings goals"
-              headers={['Goal', 'Current', 'Target']}
+              headers={['Goal', 'Saved', 'Used', 'Available', 'Target']}
               rows={savingsRows}
-              mobileSubtitleIndices={[2]}
-              mobileValueIndex={1}
+              mobileSubtitleIndices={[1, 2, 4]}
+              mobileValueIndex={3}
             />
           )}
           {reportType === 'investments' && (

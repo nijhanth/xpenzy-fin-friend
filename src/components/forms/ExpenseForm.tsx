@@ -124,16 +124,36 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     ];
   }, [data.budgets, data.expenses, expenseDate, editingId]);
 
-  // Get budget info for the selected category
+  // Budget info for the selected category in the expense date's period only,
+  // so "remaining" is not distorted by spending from other months/years.
   const budgetInfo = useMemo(() => {
-    if (!selectedCategory) return null;
-    
-    const budget = data.budgets.find(b => b.category === selectedCategory);
+    if (!selectedCategory || !expenseDate) return null;
+
+    const dateObj = new Date(`${expenseDate}T00:00:00`);
+    const year = dateObj.getFullYear();
+    const month = dateObj.getMonth();
+    const week = Math.ceil(dateObj.getDate() / 7);
+    const budget = data.budgets.find(b => {
+      if (b.category !== selectedCategory) return false;
+      if (b.linked_type && b.linked_type !== 'expenses') return false;
+      if (!b.year && !b.month && !b.week) return true;
+      if (b.period === 'yearly') return b.year === year;
+      if (b.period === 'weekly') return b.year === year && b.month === month && b.week === week;
+      return b.year === year && b.month === month;
+    });
     if (!budget) return null;
-    
-    // Calculate spent amount from expenses
+
+    const inBudgetPeriod = (date: string) => {
+      if (!date) return false;
+      const d = new Date(`${date.slice(0, 10)}T00:00:00`);
+      if (budget.period === 'yearly') return d.getFullYear() === year;
+      if (budget.period === 'weekly') {
+        return d.getFullYear() === year && d.getMonth() === month && Math.ceil(d.getDate() / 7) === week;
+      }
+      return d.getFullYear() === year && d.getMonth() === month;
+    };
     const spent = data.expenses
-      .filter(expense => expense.category === selectedCategory)
+      .filter(expense => expense.category === selectedCategory && inBudgetPeriod(expense.date))
       .reduce((sum, expense) => sum + expense.amount, 0);
     
     const remaining = budget.limit_amount - spent;
@@ -144,7 +164,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       remaining,
       percentage: (spent / budget.limit_amount) * 100
     };
-  }, [selectedCategory, data.budgets, data.expenses]);
+  }, [selectedCategory, expenseDate, data.budgets, data.expenses]);
 
   // Load existing data when editing
   useEffect(() => {

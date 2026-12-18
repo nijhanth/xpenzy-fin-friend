@@ -126,12 +126,14 @@ function parseAngelOneSummary(rows: string[][]) {
 const INVESTMENT_COLORS: Record<string, string> = {
   'Stocks': 'hsl(142, 76%, 36%)',
   'Mutual Funds': 'hsl(199, 89%, 48%)',
+  'Mutual Fund': 'hsl(199, 89%, 48%)',
   'Bonds': 'hsl(262, 83%, 58%)',
   'Real Estate': 'hsl(25, 95%, 53%)',
   'Crypto': 'hsl(45, 93%, 47%)',
   'Gold': 'hsl(43, 74%, 66%)',
   'Silver': 'hsl(210, 8%, 62%)',
   'Fixed Deposit': 'hsl(340, 82%, 52%)',
+  'FD': 'hsl(340, 82%, 52%)',
   'PPF': 'hsl(173, 80%, 40%)',
   'NPS': 'hsl(221, 83%, 53%)',
   'Other': 'hsl(0, 0%, 45%)',
@@ -140,6 +142,16 @@ const INVESTMENT_COLORS: Record<string, string> = {
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
 }).format(amount);
+
+/** Notes written by imports/encodings are for the app, not for people. */
+const visibleNote = (notes?: string | null) => {
+  if (!notes) return '';
+  if (/kind=|invested=|units=|lifetime gain\/loss|Statement snapshot:|Imported from/i.test(notes)) return '';
+  return notes;
+};
+
+const humanizeEnum = (value?: string | null) =>
+  value ? value.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '';
 
 // Custom Tooltip for Allocation Chart
 const AllocationTooltip = ({ active, payload }: any) => {
@@ -324,7 +336,7 @@ export const Investments = () => {
     
     data.investments.forEach(inv => {
       const type = inv.type === 'Custom' && inv.customType ? inv.customType : inv.type || 'Other';
-      const currentVal = inv.current || inv.invested || 0;
+      const currentVal = Number(inv.current || 0);
       typeMap.set(type, (typeMap.get(type) || 0) + currentVal);
       totalValue += currentVal;
     });
@@ -1091,7 +1103,7 @@ export const Investments = () => {
           <CardContent className="p-4 sm:p-5">
             <p className="text-sm text-muted-foreground">Profit / loss</p>
             <p className={`mt-2 text-xl font-bold tabular-nums ${totalProfitLoss >= 0 ? 'text-success' : 'text-destructive'}`}>{formatCurrency(totalProfitLoss)}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Current value minus invested</p>
+            <p className="mt-1 text-xs text-muted-foreground">Current value minus invested, plus realised gains/losses</p>
           </CardContent>
         </Card>
         <Card className="border-border/80 bg-gradient-card shadow-sm">
@@ -1151,7 +1163,7 @@ export const Investments = () => {
                   <div key={transaction.id} className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3">
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">{investment?.name || 'Investment'}</p>
-                      <p className="text-xs text-muted-foreground">{formatDisplayDate(transaction.date)}{transaction.notes ? ` · ${transaction.notes}` : ''}</p>
+                      <p className="text-xs text-muted-foreground">{formatDisplayDate(transaction.date)}{visibleNote(transaction.notes) ? ` · ${visibleNote(transaction.notes)}` : ''}</p>
                       {transaction.account_id && <p className="text-xs text-muted-foreground">{data.accounts.find(account => account.id === transaction.account_id)?.name || 'Archived account'}</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
@@ -1566,8 +1578,8 @@ export const Investments = () => {
                                     <span className="font-medium">{transaction.notes?.startsWith('Manual redemption:') ? 'Redemption' : transaction.notes?.startsWith(statementSnapshotPrefix) ? 'Statement snapshot' : 'Monthly update'}</span>
                                     <p className="text-muted-foreground">{formatDisplayDate(transaction.date)}</p>
                                     {transaction.account_id && <p className="text-muted-foreground">{data.accounts.find(account => account.id === transaction.account_id)?.name || 'Archived account'}</p>}
-                                    {transaction.notes && (
-                                      <p className="text-muted-foreground text-xs mt-1">{transaction.notes}</p>
+                                    {visibleNote(transaction.notes) && (
+                                      <p className="text-muted-foreground text-xs mt-1">{visibleNote(transaction.notes)}</p>
                                     )}
                                   </div>
                                   <div className="flex items-center gap-2">
@@ -1611,10 +1623,10 @@ export const Investments = () => {
                                       <p className="text-muted-foreground">{formatDisplayDate(assetEvent.date)}</p>
                                       {assetEvent.quantity !== null && <p className="text-muted-foreground">{assetEvent.quantity.toLocaleString()} {assetDetails?.unit_label} × {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
                                       {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'FD' ? 'Value' : 'Price'} per {investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
-                                      {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {assetEvent.compounding_frequency} · matures {assetEvent.maturity_date}</p>}
+                                      {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
                                       {(assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">Fees {formatCurrency(assetEvent.fees)} · taxes {formatCurrency(assetEvent.taxes)}</p>}
                                       {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>Realized P/L {formatCurrency(realizedOnSale)}</p>}
-                                      {assetEvent.notes && <p className="mt-1 text-muted-foreground">{assetEvent.notes}</p>}
+                                      {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
                                     <span className="shrink-0 font-semibold text-investment">{formatCurrency(eventTotal)}</span>
                                   </div>

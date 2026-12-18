@@ -151,6 +151,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Statement snapshot:'))
       .reduce((total, entry) => total + Number(entry.amount || 0), 0);
     const received = monthIncome.reduce((total, entry) => total + Number(entry.amount || 0), 0);
+    const monthSavingsContributions = data.savingsTransactions
+      .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Existing balance adjustment:') && !entry.notes?.startsWith('Existing balance allocation:'))
+      .reduce((total, entry) => total + Number(entry.amount || 0), 0);
     const rangeStartMonth = new Date(`${budgetDateFilter.range.start.slice(0, 7)}-01T00:00:00`);
     const rangeEndMonth = new Date(`${budgetDateFilter.range.end.slice(0, 7)}-01T00:00:00`);
     const monthlyBudgets = data.budgets.filter((budget) => {
@@ -162,7 +165,15 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       }
       return false;
     });
-    const budget = monthlyBudgets.reduce((total, entry) => total + Number(entry.limit_amount || 0), 0);
+    const monthsInBudgetRange = Math.max(1,
+      (rangeEndMonth.getFullYear() - rangeStartMonth.getFullYear()) * 12
+      + (rangeEndMonth.getMonth() - rangeStartMonth.getMonth()) + 1);
+    // A monthly budget with no specific month applies to every month in the
+    // selected range, so its limit counts once per month. A budget tied to a
+    // specific month counts only for that month.
+    const budgetLimitForRange = (entry: typeof monthlyBudgets[number]) =>
+      Number(entry.limit_amount || 0) * (entry.year == null && entry.month == null ? monthsInBudgetRange : 1);
+    const budget = monthlyBudgets.reduce((total, entry) => total + budgetLimitForRange(entry), 0);
     const expenseCategories = categoryExpenses.reduce<Record<string, number>>((totals, entry) => {
       totals[entry.category] = (totals[entry.category] || 0) + Number(entry.amount || 0);
       return totals;
@@ -215,8 +226,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       const type = entry.linked_type || 'expenses';
       const key = `${type}:${entry.linked_id || entry.category}`;
       const existing = budgetGroups.get(key);
-      if (existing) existing.limit += Number(entry.limit_amount || 0);
-      else budgetGroups.set(key, { category: entry.category, type, linkedId: entry.linked_id, limit: Number(entry.limit_amount || 0) });
+      if (existing) existing.limit += budgetLimitForRange(entry);
+      else budgetGroups.set(key, { category: entry.category, type, linkedId: entry.linked_id, limit: budgetLimitForRange(entry) });
     });
     const budgetCategories = Array.from(budgetGroups.values()).map((entry) => {
       let actual = 0;
@@ -309,7 +320,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       budget,
       rangeSpent,
       remaining: budget - rangeSpent,
-      net: received - spent - monthInvestmentContributions,
+      net: received - spent - monthSavingsContributions - monthInvestmentContributions,
+      monthSavingsContributions,
       monthExpenses,
       monthIncome,
       budgetCategories,
@@ -402,17 +414,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </section>
       )}
 
-      <section aria-label="Monthly cash flow">
+      <section aria-label="Money left this month">
         <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-7" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
           <div className="relative flex items-start justify-between gap-4">
             <div>
-              <p className="text-sm font-medium text-white/70">Monthly cash flow</p>
+              <p className="text-sm font-medium text-white/70">Left this month after expenses, savings &amp; investments</p>
               {isLoading ? <Skeleton className="mt-3 h-11 w-44 bg-white/15" /> : (
                 <p className="mt-2 text-4xl font-bold tracking-tight tabular-nums sm:text-5xl">{inr(stats.net)}</p>
               )}
               <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/90">
                 {stats.net >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                {stats.net >= 0 ? 'Income is ahead of spending' : 'Spending is ahead of income'}
+                {stats.net >= 0 ? 'You still have money left this month' : 'You have used more than this month’s income'}
               </div>
             </div>
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 backdrop-blur-sm sm:h-14 sm:w-14">
@@ -421,10 +433,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           </div>
           <div className="relative mt-7 grid grid-cols-2 gap-x-5 gap-y-6 border-t border-white/15 pt-4 sm:mt-8 sm:gap-x-8 sm:gap-y-6">
             {[
-              { label: 'Income received', value: stats.received, detail: `${stats.monthIncome.length} entries`, icon: TrendingUp },
-              { label: 'Expenses recorded', value: stats.spent, detail: `${stats.monthExpenses.length} entries`, icon: TrendingDown },
-              { label: 'Savings balance', value: stats.savings, detail: `${data.savings.length} goals`, icon: PiggyBank },
-              { label: 'Investment value', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month`, icon: CircleDollarSign },
+              { label: 'Income this month', value: stats.received, detail: `${stats.monthIncome.length} entries`, icon: TrendingUp },
+              { label: 'Expenses this month', value: stats.spent, detail: `${stats.monthExpenses.length} entries`, icon: TrendingDown },
+              { label: 'Total savings balance', value: stats.savings, detail: `${inr(stats.monthSavingsContributions)} added this month · ${data.savings.length} goals`, icon: PiggyBank },
+              { label: 'Total investment value', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month`, icon: CircleDollarSign },
             ].map(({ label, value, detail, icon: Icon }) => (
               <div key={label} className="min-w-0">
                 <p className="flex items-start gap-1.5 text-xs leading-5 text-white/70"><Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{label}</span></p>
