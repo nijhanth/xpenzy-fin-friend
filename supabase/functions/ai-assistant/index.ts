@@ -305,7 +305,7 @@ serve(async (req) => {
       const languageName = supportedInsightLanguages[insightLanguage] || "English";
       const chosenVoice = ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon";
       const styleInstruction = ({
-        butler: "Voice style: a calm, refined British butler-style AI assistant — polite, precise, composed, quietly confident, measured pace.",
+        butler: "Voice style: a calm, refined British butler-style AI assistant — soft-spoken, polite and precise, composed and quietly confident, measured unhurried pace, gentle dry warmth, crisp clear diction, like a trusted household assistant who is always one step ahead.",
         leader: "Voice style: an extremely deep bass heroic leader, like a Tamil-dubbed movie commander — very slow and deliberate, each word heavy with long pauses between phrases, commanding and resonant from the chest, slight gravel in the throat, calm authority, never shouting, never fast.",
         "young-male": "Voice style: a friendly young adult man in his twenties — energetic, natural, conversational.",
         "male-calm": "Voice style: a calm, mature man — steady, warm, reassuring.",
