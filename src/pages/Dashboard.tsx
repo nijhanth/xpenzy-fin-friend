@@ -381,6 +381,27 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </header>
 
+      {!isLoading && data.expenses.length === 0 && data.income.length === 0 && (
+        <section aria-label="Get started" className="rounded-2xl border border-primary/25 bg-primary/5 p-5 sm:p-6">
+          <h2 className="text-lg font-semibold text-foreground">Start in under a minute</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Add one expense first. Budgets and reports become useful after that.</p>
+          <ol className="mt-4 space-y-3">
+            <li className="flex items-center justify-between gap-3">
+              <span className="text-sm"><span className="font-semibold">1. Add your first expense</span><span className="block text-xs text-muted-foreground">For example, today’s lunch or travel.</span></span>
+              <Button type="button" className="shrink-0 rounded-xl" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" aria-hidden />Add expense</Button>
+            </li>
+            <li className="flex items-center justify-between gap-3">
+              <span className="text-sm"><span className="font-semibold">2. Add your income</span><span className="block text-xs text-muted-foreground">Salary or any money coming in.</span></span>
+              <Button type="button" variant="outline" className="shrink-0 rounded-xl" onClick={onAddIncome}>Add income</Button>
+            </li>
+            <li className="flex items-center justify-between gap-3">
+              <span className="text-sm"><span className="font-semibold">3. Create a budget</span><span className="block text-xs text-muted-foreground">Set a monthly limit for one category.</span></span>
+              <Button type="button" variant="outline" className="shrink-0 rounded-xl" onClick={() => onNavigate('budget')}>Create budget</Button>
+            </li>
+          </ol>
+        </section>
+      )}
+
       <section aria-label="Monthly cash flow">
         <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-7" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
           <div className="relative flex items-start justify-between gap-4">

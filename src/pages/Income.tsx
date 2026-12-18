@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
@@ -152,6 +153,8 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       });
     }
   };
+
+  if (isFinancialLoading) return <PageSkeleton label="income" />;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 animate-fade-in sm:p-6">

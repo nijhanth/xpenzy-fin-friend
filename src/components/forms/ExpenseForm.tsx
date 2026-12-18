@@ -16,6 +16,7 @@ import { ReminderCompletionField } from '@/components/forms/ReminderCompletionFi
 import { completeLinkedReminder } from '@/lib/reminderCompletion';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { mergeExpenseCategories } from '@/lib/expenseCategories';
 
 const expenseSchema = z.object({
   amount: z.number().min(1, 'Amount must be greater than 0'),
@@ -66,10 +67,11 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const selectedCategory = useWatch({ control: form.control, name: 'category' });
   const expenseDate = useWatch({ control: form.control, name: 'date' });
 
-  // Only show budget categories relevant to the expense date plus "Custom" option
+  // Budget categories for the expense date first, then recent and default
+  // categories (same list as Quick Add), plus "Custom".
   const categoryOptions = useMemo(() => {
     if (!expenseDate) {
-      return ['Custom'];
+      return [...mergeExpenseCategories(data.expenses.map((entry) => entry.category), []), 'Custom'];
     }
 
     const expenseDateObj = new Date(expenseDate);
@@ -109,7 +111,17 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       ? data.expenses.find(entry => entry.id === editingId)?.category
       : undefined;
 
-    return [...new Set([...budgetCategories, ...(existingCategory ? [existingCategory] : []), 'Custom'])];
+    const recentCategories = [...data.expenses]
+      .sort((a, b) => (b.date > a.date ? 1 : -1))
+      .map((entry) => entry.category);
+    return [
+      ...mergeExpenseCategories(
+        [...budgetCategories, ...(existingCategory ? [existingCategory] : []), ...recentCategories],
+        budgetCategories,
+        16,
+      ),
+      'Custom',
+    ];
   }, [data.budgets, data.expenses, expenseDate, editingId]);
 
   // Get budget info for the selected category

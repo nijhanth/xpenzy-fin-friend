@@ -12,10 +12,11 @@ import { ReminderCompletionField } from '@/components/forms/ReminderCompletionFi
 import { completeLinkedReminder } from '@/lib/reminderCompletion';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { mergeExpenseCategories, PAYMENT_MODES, type PaymentMode } from '@/lib/expenseCategories';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
-const DEFAULTS = ['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Education', 'Other'];
 const LAST_CAT_KEY = 'xpenzy:last-category';
+const LAST_PAYMENT_KEY = 'xpenzy:last-payment-mode';
 const toDateInputValue = (date: Date) => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -43,19 +44,22 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
   const saveLock = useRef(false);
   const [relatedReminderId, setRelatedReminderId] = useState('');
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
 
   // Recent categories first, then budgets, then defaults
   const categories = useMemo(() => {
     const recent = [...data.expenses]
       .sort((a: any, b: any) => (b.date > a.date ? 1 : -1))
       .map((e: any) => e.category);
-    return [...new Set([...recent, ...data.budgets.map((b: any) => b.category), ...DEFAULTS])].filter(Boolean).slice(0, 12) as string[];
+    return mergeExpenseCategories(recent, data.budgets.map((b: any) => b.category));
   }, [data.expenses, data.budgets]);
 
   useEffect(() => {
     if (open) {
       setText(''); setAmount(''); setNote(''); setDate(today()); setError(null); setAiNote(null); setRelatedReminderId(''); setAccountId(getDefaultAccountId(data.accounts));
       setCategory(localStorage.getItem(LAST_CAT_KEY) || '');
+      const lastPayment = localStorage.getItem(LAST_PAYMENT_KEY);
+      setPaymentMode((PAYMENT_MODES as readonly string[]).includes(lastPayment || '') ? (lastPayment as PaymentMode) : 'UPI');
     }
   }, [open, data.accounts]);
 
@@ -120,7 +124,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
         date,
         category: category.trim(),
         subcategory: 'General',
-        paymentMode: 'UPI',
+        paymentMode,
         notes: note.trim(),
         accountId,
         linkedNoteId: relatedReminderId || null,
@@ -130,6 +134,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
       }
       if (relatedReminderId) await completeLinkedReminder(relatedReminderId);
       localStorage.setItem(LAST_CAT_KEY, category.trim());
+      localStorage.setItem(LAST_PAYMENT_KEY, paymentMode);
       onOpenChange(false);
       toast.success(`Saved ₹${value.toLocaleString('en-IN')} for ${category}`, {
         duration: 3000,
@@ -143,7 +148,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[100dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add expense</DialogTitle>
           <DialogDescription>Just the amount and a category. Everything else is optional.</DialogDescription>
@@ -173,7 +178,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
             <Label>Category</Label>
             <div className="flex flex-wrap gap-2">
               {categories.map((c) => (
-                <button key={c} type="button" onClick={() => setCategory(c)}
+                <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}
                   className={cn('px-3 py-1.5 rounded-full text-sm border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     category === c ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-secondary')}>
                   {c}
@@ -183,6 +188,18 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
             {category && !categories.includes(category) && (
               <p className="text-xs text-muted-foreground">New category: {category}</p>
             )}
+          </div>
+          <div className="space-y-1.5">
+            <Label>Paid by</Label>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Payment mode">
+              {PAYMENT_MODES.map((mode) => (
+                <button key={mode} type="button" aria-pressed={paymentMode === mode} onClick={() => setPaymentMode(mode)}
+                  className={cn('px-3 py-1.5 rounded-full text-sm border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    paymentMode === mode ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-secondary')}>
+                  {mode}
+                </button>
+              ))}
+            </div>
           </div>
           <AccountPicker id="quick-expense-account" accounts={data.accounts} value={accountId} onChange={setAccountId} />
           <div className="grid grid-cols-2 gap-3">

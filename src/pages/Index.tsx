@@ -82,7 +82,7 @@ const Index = () => {
   };
 
   return (
-    <AppLayout activeTab={currentScreen} onTabChange={setCurrentScreen}>
+    <AppLayout activeTab={currentScreen} onTabChange={setCurrentScreen} onAddExpense={() => setAddOpen(true)} onAddIncome={() => setAddIncomeOpen(true)}>
       {renderScreen()}
       <QuickAddExpense open={addOpen} onOpenChange={setAddOpen} />
       <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />

@@ -58,6 +58,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
@@ -259,6 +260,8 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const handleViewReport = (_reportType: string) => {
     onViewReport?.();
   };
+
+  if (isFinancialLoading) return <PageSkeleton label="transactions" />;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 sm:p-6 animate-fade-in">
