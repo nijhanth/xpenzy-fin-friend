@@ -1601,7 +1601,7 @@ export const Investments = () => {
                         <EditDeleteMenu
                           onEdit={() => handleEdit(investment.id)}
                           onDelete={() => handleDelete(investment.id)}
-                          canEdit={canManageInvestment && !assetDetails}
+                          canEdit={canManageInvestment}
                           itemName="investment entry"
                           deleteTitle="Delete Investment Entry"
                           deleteDescription="Are you sure you want to delete this investment entry? This action cannot be undone."
