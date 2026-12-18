@@ -13,7 +13,7 @@ interface MarketRates {
 const inr = (value: number, digits = 2) =>
   value.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
-function Sparkline({ series, positive }: { series: number[]; positive: boolean }) {
+function Sparkline({ series, positive, active }: { series: number[]; positive: boolean; active: boolean }) {
   if (!series || series.length < 2) return <div className="h-16 w-28 shrink-0 sm:w-36" aria-hidden />;
   const min = Math.min(...series);
   const max = Math.max(...series);
@@ -27,12 +27,12 @@ function Sparkline({ series, positive }: { series: number[]; positive: boolean }
   return (
     <svg viewBox="0 0 100 38" preserveAspectRatio="none" className="h-16 w-28 shrink-0 sm:w-40" style={{ filter: `drop-shadow(0 4px 10px ${positive ? 'rgba(52,211,153,.45)' : 'rgba(248,113,113,.4)'})` }} aria-hidden>
       <polygon points={`0,38 ${points.join(' ')} 100,38`} fill={color} opacity="0.14" />
-      <polyline points={points.join(' ')} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" pathLength={100} strokeDasharray={100} className="market-sparkline" />
+      <polyline points={points.join(' ')} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" pathLength={100} strokeDasharray={100} className={active ? 'market-sparkline' : undefined} key={active ? 'active' : 'idle'} />
     </svg>
   );
 }
 
-function RateCard({ label, value, sub, change, changePercent, series, goldValue }: {
+function RateCard({ label, value, sub, change, changePercent, series, goldValue, active }: {
   label: string;
   value: string;
   sub?: string;
@@ -40,6 +40,7 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue 
   changePercent: number | null;
   series: number[];
   goldValue?: boolean;
+  active: boolean;
 }) {
   const positive = (changePercent ?? 0) >= 0;
   return (
@@ -55,7 +56,7 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue 
         )}
         {sub && <p className="mt-0.5 text-xs tabular-nums text-white/70">{sub}</p>}
       </div>
-      <Sparkline series={series} positive={positive} />
+      <Sparkline series={series} positive={positive} active={active} />
     </article>
   );
 }
@@ -125,17 +126,17 @@ export function MarketRatesStrip() {
             const el = event.currentTarget;
             if (el.clientWidth > 0) setActiveCard(Math.min(3, Math.round(el.scrollLeft / el.clientWidth)));
           }} role="region" aria-label="Sensex, Nifty, gold and silver rates; swipe sideways for more">
-          <RateCard label="Sensex" value={inr(rates.sensex.value)} change={rates.sensex.change} changePercent={rates.sensex.changePercent} series={rates.sensex.series} />
-          <RateCard label="Nifty 50" value={inr(rates.nifty.value)} change={rates.nifty.change} changePercent={rates.nifty.changePercent} series={rates.nifty.series} />
+          <RateCard label="Sensex" value={inr(rates.sensex.value)} change={rates.sensex.change} changePercent={rates.sensex.changePercent} series={rates.sensex.series} active={activeCard === 0} />
+          <RateCard label="Nifty 50" value={inr(rates.nifty.value)} change={rates.nifty.change} changePercent={rates.nifty.changePercent} series={rates.nifty.series} active={activeCard === 1} />
           <RateCard
             label="Gold 24K / gram"
             value={`₹${inr(rates.gold.perGram24k, 0)}`}
             sub={`22K ₹${inr(rates.gold.perGram22k, 0)} · 18K ₹${inr(rates.gold.perGram18k, 0)}`}
             change={null}
             changePercent={rates.gold.changePercent} goldValue
-            series={rates.gold.series}
+            series={rates.gold.series} active={activeCard === 2}
           />
-          <RateCard label="Silver / gram" value={`₹${inr(rates.silver.perGram)}`} change={null} changePercent={rates.silver.changePercent} series={rates.silver.series} />
+          <RateCard label="Silver / gram" value={`₹${inr(rates.silver.perGram)}`} change={null} changePercent={rates.silver.changePercent} series={rates.silver.series} active={activeCard === 3} />
         </div>
       ) : (
         <div className="flex gap-4 px-4 py-5" role="status" aria-label="Loading market rates">
