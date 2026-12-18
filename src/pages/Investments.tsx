@@ -1309,7 +1309,7 @@ export const Investments = () => {
                         </div>
                         <p className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">₹{entry.value.toLocaleString('en-IN')} · {share.toFixed(1)}%</p>
                         <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-[#f3e8cf]">
-                          <div className="allocation-bar allocation-bar-shine h-full rounded-full" style={{ width: `${Math.max(share, 1.5)}%`, background: `linear-gradient(90deg, ${entry.color}99, ${entry.color})` }} />
+                          <div className="allocation-bar allocation-bar-shine h-full rounded-full" style={{ width: `${Math.max(share, 1.5)}%`, background: entry.color }} />
                         </div>
                       </div>
                     );
