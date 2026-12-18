@@ -1240,8 +1240,7 @@ export const Investments = () => {
       {/* Charts Section */}
       <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
         {/* Where your money is Pie Chart - Modern Trade Style */}
-        <Card className="relative overflow-hidden border-[#ecd9ac] shadow-[0_22px_44px_-24px_rgba(146,110,32,0.45)] dark:border-border" style={{ background: 'linear-gradient(145deg, #fffdf7, #fdf6e3 55%, #f7ead0)' }}>
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d9a441] to-transparent" />
+        <Card className="relative overflow-hidden border-border bg-card shadow-card">
           <CardHeader className="flex flex-row items-center justify-between px-4 pb-1 pt-3">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
               <Target className="w-5 h-5 text-investment" />
@@ -1308,7 +1307,7 @@ export const Investments = () => {
                           <span className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: entry.color }} /><span className="truncate font-semibold text-foreground">{entry.name}</span></span>
                         </div>
                         <p className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">₹{entry.value.toLocaleString('en-IN')} · {share.toFixed(1)}%</p>
-                        <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-[#f3e8cf]">
+                        <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-muted">
                           <div className="allocation-bar allocation-bar-shine h-full rounded-full" style={{ width: `${Math.max(share, 1.5)}%`, background: entry.color }} />
                         </div>
                       </div>
