@@ -95,6 +95,20 @@ const chatConfirmations: Record<string, {
   },
 };
 
+// Intent words in every supported language, including Tanglish/Hinglish.
+// Without these, "I spent 250" only triggered the confirmation card in English.
+const ML = {
+  expense: /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|kharch|karchu)/i,
+  spendVerb: /(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|செலவழித்த|வாங்கின|கொடுத்த|खर्च किया|खरीदा|दिया|ఖర్చు చేశ|కొన్న|ఇచ్చ|selavu pannen|selavu senjen|vanginen|kuduthen|kharcha kiya|kharida|konnanu|pettanu|ichanu)/i,
+  income: /(income|salary|earnings|வருமானம்|சம்பளம்|आय|वेतन|तनख्वाह|ఆదాయం|జీతం|sambalam|vetanam|jeetam)/i,
+  received: /(received|got|credited|வந்தது|கிடைத்தது|मिला|आया|వచ్చింది|vachindi|vandhuchu|kidaichadhu|mila)/i,
+  budget: /(budget|பட்ஜெட்|बजट|బడ్జెట్)/i,
+  savings: /(savings?|goal|சேமிப்பு|இலக்கு|बचत|लक्ष्य|పొదుపు|లక్ష్యం|semippu|bachat|podupu)/i,
+  investment: /(investment|portfolio|holding|முதலீடு|निवेश|పెట్టుబడి|mudhaleedu|nivesh|pettubadi)/i,
+  action: /(add|record|log|save|enter|create|set|update|edit|change|modify|deposit|contribute|சேர்|பதிவு|சேமி|जोड़|दर्ज|बचाओ|జోడించ|నమోదు|serthu|padhivu|jodo|darj)/i,
+  amount: /(₹|\d|ரூபாய்|रुपये|रुपया|రూపాయలు|rupees)/i,
+};
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -118,7 +132,7 @@ serve(async (req) => {
     }
     const userId = user.id;
 
-    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent, voice } = await req.json();
+    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent, voice, voiceName } = await req.json();
     const voiceMode = voice === true;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const usageClient = serviceKey ? createClient(Deno.env.get("SUPABASE_URL")!, serviceKey) : null;
@@ -295,10 +309,10 @@ serve(async (req) => {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: `Read the following ${languageName} text aloud exactly as written, in a natural friendly voice. Do not add anything:\n\n${speakText}` }] }],
+          contents: [{ parts: [{ text: `You are a friendly human assistant speaking ${languageName}. Speak naturally and warmly, like a real person in conversation: correct native ${languageName} pronunciation, natural rhythm, gentle pauses between sentences, never robotic or announcer-like. Read the following text exactly as written; do not add, skip, or change any words:\n\n${speakText}` }] }],
           generationConfig: {
             responseModalities: ["AUDIO"],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir"].includes(voiceName) ? voiceName : "Aoede" } } },
           },
         }),
         }),
@@ -454,9 +468,10 @@ Instructions:
       const asksAboutTransactions = /\b(last|latest|recent|find|show|which|edit|update|change|correct|modify|fix|remove|delete)\b/i.test(recentChatIntentText)
         && /\b(income|expense|transaction|record|purchase)\b/i.test(recentChatIntentText);
       const creationOnly = !asksAboutTransactions
-        && !/\b(budget|savings?|goal|investment|portfolio|holding|balance|how much|total)\b/i.test(recentChatIntentText)
-        && ((/\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(recentChatIntentText) && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/.test(recentChatIntentText))
-          || (/\b(add|record|log|save|enter|create)\b/i.test(recentChatIntentText) && /\b(expense|income|salary|spending|purchase)\b/i.test(recentChatIntentText)));
+        && !ML.budget.test(recentChatIntentText) && !ML.savings.test(recentChatIntentText) && !ML.investment.test(recentChatIntentText)
+        && !/\b(balance|how much|total)\b/i.test(recentChatIntentText)
+        && ((ML.spendVerb.test(recentChatIntentText) && ML.amount.test(recentChatIntentText))
+          || (ML.action.test(recentChatIntentText) && (ML.expense.test(recentChatIntentText) || ML.income.test(recentChatIntentText))));
       const emptyFinData = () => {
         const now = new Date();
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
@@ -499,10 +514,10 @@ Instructions:
         memoryCharacterCount += memory.length;
       }
 
-      const asksExpenses = /\b(expense|spending|spent|purchase)\b/i.test(recentChatIntentText);
-      const asksSavings = /\b(savings?|goal|deposit)\b/i.test(recentChatIntentText);
-      const asksInvestments = /\b(invest(?:ment|ments|ing)?|portfolio|holding)\b/i.test(recentChatIntentText);
-      const asksBudgets = /\bbudget\b/i.test(recentChatIntentText);
+      const asksExpenses = ML.expense.test(recentChatIntentText);
+      const asksSavings = ML.savings.test(recentChatIntentText);
+      const asksInvestments = ML.investment.test(recentChatIntentText);
+      const asksBudgets = ML.budget.test(recentChatIntentText);
       const compactFinancialContext = creationOnly ? {} : {
         month: finData.month,
         income: finData.totalIncome,
@@ -1226,25 +1241,26 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
 
     const latestChatText = [...chatMessages].reverse().find((message) => message.role === "user")?.content || input || "";
     const toolIntentText = recentChatIntentText || latestChatText;
-    const toolActionWords = /\b(add|record|log|save|enter|create|set|update|edit|change|modify|correct|fix|deposit|contribute|remember|track|spend|spent|pay|paid|buy|bought|purchase|increase|decrease|raise|lower)\b/i.test(toolIntentText);
+    const toolActionWords = ML.action.test(toolIntentText) || ML.spendVerb.test(toolIntentText)
+      || /\b(remember|track|increase|decrease|raise|lower|correct|fix)\b/i.test(toolIntentText);
     const selectedToolNames = new Set<string>();
-    if (toolActionWords && /\bbudget\b/i.test(toolIntentText)) selectedToolNames.add("propose_budget_change");
-    const explicitExpenseCommand = /\b(add|record|log|save|enter|create)\b/i.test(toolIntentText)
-      && /\b(expense|spending|spent|purchase)\b/i.test(toolIntentText);
-    const spendWithAmount = /\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(toolIntentText)
-      && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/i.test(toolIntentText);
+    if (toolActionWords && ML.budget.test(toolIntentText)) selectedToolNames.add("propose_budget_change");
+    const explicitExpenseCommand = ML.action.test(toolIntentText) && ML.expense.test(toolIntentText);
+    const spendWithAmount = ML.spendVerb.test(toolIntentText) && ML.amount.test(toolIntentText);
     if (explicitExpenseCommand || spendWithAmount) selectedToolNames.add("create_expense");
-    if (toolActionWords && /\b(income|salary|earnings)\b/i.test(toolIntentText)) selectedToolNames.add("create_income");
+    const incomeWithAmount = ML.income.test(toolIntentText) && ML.amount.test(toolIntentText)
+      && (ML.received.test(toolIntentText) || ML.action.test(toolIntentText));
+    if ((toolActionWords && ML.income.test(toolIntentText)) || incomeWithAmount) selectedToolNames.add("create_income");
     if (/\b(edit|update|change|modify|correct|fix|remove|delete)\b/i.test(toolIntentText)
       && /\b(income|expense|transaction|record)\b/i.test(toolIntentText)) selectedToolNames.add("propose_record_edit");
-    if (toolActionWords && /\b(create|start|set up|make)\b/i.test(toolIntentText)
-      && /\b(savings? goal|goal)\b/i.test(toolIntentText)) selectedToolNames.add("create_savings_goal");
-    if (toolActionWords && /\b(savings?|goal|deposit)\b/i.test(toolIntentText)
-      && /\b(deposit|contribute|add|save)\b/i.test(toolIntentText)) selectedToolNames.add("create_savings_contribution");
-    if (toolActionWords && /\b(investment|holding|portfolio)\b/i.test(toolIntentText)
+    if (toolActionWords && ML.savings.test(toolIntentText)
+      && /\b(create|start|set up|make|goal)\b/i.test(toolIntentText)) selectedToolNames.add("create_savings_goal");
+    if (toolActionWords && ML.savings.test(toolIntentText)
+      && /(deposit|contribute|add|save|சேமி|बचाओ)/i.test(toolIntentText)) selectedToolNames.add("create_savings_contribution");
+    if (toolActionWords && ML.investment.test(toolIntentText)
       && /\b(create|add|track|start)\b/i.test(toolIntentText)) selectedToolNames.add("create_investment_holding");
-    if (toolActionWords && /\b(investment|holding|portfolio)\b/i.test(toolIntentText)
-      && /\b(contribute|deposit|add)\b/i.test(toolIntentText)) selectedToolNames.add("create_investment_contribution");
+    if (toolActionWords && ML.investment.test(toolIntentText)
+      && /(contribute|deposit|add|சேர்|जोड़)/i.test(toolIntentText)) selectedToolNames.add("create_investment_contribution");
     if (allowUserMemory && /\b(remember|i prefer|call me|i like)\b/i.test(toolIntentText)) selectedToolNames.add("remember_user_preference");
     const chatTools = allChatTools.filter((tool) => selectedToolNames.has(tool.function.name));
 
@@ -1259,12 +1275,14 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       body.tools = chatTools;
       body.tool_choice = "auto";
       const latestUserMessage = [...chatMessages].reverse().find((message) => message.role === "user")?.content || input || "";
-      const explicitBudgetChange = /\b(budget|budgets)\b/i.test(latestUserMessage)
-        && /\b(create|set|add|make|update|modify|change|switch|convert|allocate|want|need)\b/i.test(latestUserMessage);
+      const explicitBudgetChange = ML.budget.test(latestUserMessage)
+        && (ML.action.test(latestUserMessage) || /\b(want|need|switch|convert|allocate)\b/i.test(latestUserMessage));
       if (explicitBudgetChange) {
         body.tool_choice = { type: "function", function: { name: "propose_budget_change" } };
       } else if (spendWithAmount) {
         body.tool_choice = { type: "function", function: { name: "create_expense" } };
+      } else if (incomeWithAmount) {
+        body.tool_choice = { type: "function", function: { name: "create_income" } };
       }
     } else if (useToolCalling) {
       body.tools = tools;

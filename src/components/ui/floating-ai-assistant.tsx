@@ -73,6 +73,24 @@ const chatWelcome: Record<ChatLanguage, string> = {
   te: "నమస్కారం! నేను **Xpenzy AI** 🤖\n\nఖర్చుల విశ్లేషణ, డబ్బు ఆదా చేసే సూచనలు, ఆర్థిక సమాచారంలో సహాయం చేస్తాను. మీ ఆర్థిక విషయాల గురించి ఏదైనా అడగండి!",
 };
 
+const voiceTypes = [
+  { value: 'Aoede', label: 'Female · Soft' },
+  { value: 'Kore', label: 'Female · Clear' },
+  { value: 'Leda', label: 'Female · Young' },
+  { value: 'Charon', label: 'Male · Calm' },
+  { value: 'Puck', label: 'Male · Friendly' },
+  { value: 'Fenrir', label: 'Male · Deep' },
+] as const;
+type VoiceName = (typeof voiceTypes)[number]['value'];
+const getSavedVoiceName = (): VoiceName => {
+  try {
+    const saved = window.localStorage.getItem('xpenzy-ai-voice-name');
+    return voiceTypes.some((voice) => voice.value === saved) ? saved as VoiceName : 'Aoede';
+  } catch {
+    return 'Aoede';
+  }
+};
+
 const chatLanguageLabel: Record<ChatLanguage, string> = {
   en: 'AI replies in', hi: 'जवाब की भाषा', ta: 'பதில் மொழி', te: 'సమాధానం భాష',
 };
@@ -161,10 +179,10 @@ const getChatHistoryError = (action: 'load' | 'save', error: { message: string }
   new Error(`Could not ${action} chat history: ${error.message}`);
 
 const isExplicitExpenseCreationRequest = (message: string) =>
-  (/\b(add|record|log|save|enter|create)\b/i.test(message)
-    && /\b(expense|spending|spent|purchase)\b/i.test(message))
-  || (/\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(message)
-    && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/i.test(message));
+  (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
+    && /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|karchu)/i.test(message))
+  || (/(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|வாங்கின|खर्च किया|खरीदा|ఖర్చు చేశ|కొన్న|selavu pannen|vanginen|kharcha kiya|konnanu)/i.test(message)
+    && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message));
 
 export const FloatingAIAssistant = () => {
   const {
@@ -198,6 +216,8 @@ export const FloatingAIAssistant = () => {
   });
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [conversationMode, setConversationMode] = useState(false);
+  const [voiceName, setVoiceName] = useState<VoiceName>(getSavedVoiceName);
+  const voiceNameRef = useRef(voiceName);
   const voiceReplyRef = useRef(voiceReply);
   const conversationModeRef = useRef(false);
   const startListeningRef = useRef<() => Promise<void>>(async () => undefined);
@@ -218,6 +238,7 @@ export const FloatingAIAssistant = () => {
   const chatLanguageRef = useRef(chatLanguage);
 
   pendingRecordChangeRef.current = pendingRecordChange;
+  voiceNameRef.current = voiceName;
 
   const stopSpeaking = () => {
     speakSessionRef.current += 1;
@@ -252,7 +273,7 @@ export const FloatingAIAssistant = () => {
         const response = await fetch(CHAT_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current }),
+          body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current, voiceName: voiceNameRef.current }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || typeof result.audio !== 'string' || !result.audio) return null;
@@ -852,10 +873,10 @@ export const FloatingAIAssistant = () => {
       else if (/(tomorrow|நாளை|రేపు)/.test(lower)) { updated.date = localIso(1); changed = true; }
       else if (/(today|இன்று|आज|ఈరోజు)/.test(lower)) { updated.date = localIso(0); changed = true; }
     }
-    const amountMatch = lower.match(/(?:amount|price|make it|change(?: it)? to|set(?: it)? to|தொகை|राशि|మొత్తం)[^0-9]{0,12}(\d+(?:\.\d+)?)/)
-      || (hasModifyWord && !changed ? lower.match(/\b(\d+(?:\.\d+)?)\s*(?:rupees|rs\b|₹)/) : null);
+    const amountMatch = lower.match(/(?:amount|price|make it|change(?: it)? to|set(?: it)? to|தொகை|राशि|మొత్తం)[^0-9]{0,12}(\d[\d,]*(?:\.\d+)?)/)
+      || (hasModifyWord && !changed ? lower.match(/\b(\d[\d,]*(?:\.\d+)?)\s*(?:rupees|rs\b|₹|ரூபாய்|रुपये|रुपया|రూపాయలు|ஆக\s*மாற்ற)/) : null);
     if (amountMatch) {
-      const amount = Number(amountMatch[1]);
+      const amount = Number(amountMatch[1].replace(/,/g, ''));
       if (amount > 0) {
         updated.amount = amount;
         if (updated.mode === 'create_savings_goal') updated.target = amount;
@@ -870,7 +891,7 @@ export const FloatingAIAssistant = () => {
     }
     const categoryMatch = lower.match(/(?:category|name)(?:\s+to|\s+is)?\s+([a-z][a-z ]{1,30})/);
     if (categoryMatch) {
-      const category = categoryMatch[1].replace(/\b(please|now|today)\b/g, '').trim();
+      const category = categoryMatch[1].split(/\b(?:and|amount|date|payment|note|notes)\b/)[0].replace(/\b(please|now|today)\b/g, '').trim();
       if (category) { updated.category = category.replace(/\b\w/g, (letter) => letter.toUpperCase()); changed = true; }
     }
     const notesMatch = text.match(/(?:note|notes)(?:\s+to|\s+is)?\s+(.+)/i);
@@ -1512,6 +1533,31 @@ export const FloatingAIAssistant = () => {
                 <SelectContent>{chatLanguages.map((language) => <SelectItem key={language.value} value={language.value}>{language.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+            {(voiceReply || conversationMode) && (
+              <div className="mt-2 flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">Voice type</span>
+                <Select value={voiceName} onValueChange={(value) => {
+                  setVoiceName(value as VoiceName);
+                  voiceNameRef.current = value as VoiceName;
+                  try { window.localStorage.setItem('xpenzy-ai-voice-name', value); } catch { /* Session only. */ }
+                }}>
+                  <SelectTrigger className="h-9 w-40 shrink-0 rounded-full text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
+                  <SelectContent>{voiceTypes.map((voice) => <SelectItem key={voice.value} value={voice.value}>{voice.label}</SelectItem>)}</SelectContent>
+                </Select>
+                <button
+                  type="button"
+                  onClick={() => void speakReply({
+                    en: 'Hello, I am Xpenzy AI. I will read your expense details before saving.',
+                    ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
+                    hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
+                    te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
+                  }[chatLanguage])}
+                  className="flex h-9 items-center rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground"
+                >
+                  Test voice
+                </button>
+              </div>
+            )}
           </CardHeader>
           
           <>
@@ -1547,10 +1593,10 @@ export const FloatingAIAssistant = () => {
                 {pendingRecordChange && (
                   <section className="space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5" aria-label="Confirm financial record change">
                     <div>
-                      <h3 className="text-sm font-semibold leading-5">Review before saving</h3>
+                      <h3 className="text-sm font-semibold leading-5">{{ en: 'Review before saving', ta: 'சேமிப்பதற்கு முன் சரிபார்க்கவும்', hi: 'सेव करने से पहले देखें', te: 'సేవ్ చేయడానికి ముందు చూడండి' }[chatLanguage]}</h3>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
                         {pendingRecordChange.mode === 'create_expense'
-                          ? 'Nothing is saved until you confirm.'
+                          ? { en: 'Nothing is saved until you confirm.', ta: 'நீங்கள் உறுதி செய்யும் வரை எதுவும் சேமிக்கப்படாது.', hi: 'आपके कन्फर्म करने तक कुछ भी सेव नहीं होगा।', te: 'మీరు కన్ఫర్మ్ చేసే వరకు ఏదీ సేవ్ కాదు.' }[chatLanguage]
                           : pendingRecordChange.mode === 'edit_budget'
                           ? 'Proposed budget update. Nothing will change until you confirm.'
                           : pendingRecordChange.mode.startsWith('edit_')
@@ -1576,14 +1622,14 @@ export const FloatingAIAssistant = () => {
                     <div className="grid grid-cols-2 gap-2">
                       {pendingRecordChange.mode !== 'create_investment_holding' && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : 'Amount (₹)'}
+                        {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : { en: 'Amount (₹)', ta: 'தொகை (₹)', hi: 'राशि (₹)', te: 'మొత్తం (₹)' }[chatLanguage]}
                         <Input type="number" min="0.01" max="1000000000" step="0.01" value={pendingRecordChange.amount}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9" />
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        Date
+                        {{ en: 'Date', ta: 'தேதி', hi: 'तारीख', te: 'తేదీ' }[chatLanguage]}
                         <Input type="date" value={pendingRecordChange.date}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="h-9" />
                       </label>
@@ -1591,7 +1637,7 @@ export const FloatingAIAssistant = () => {
                     </div>
                     <div className={cn(pendingRecordChange.mode === 'create_expense' && financialData.accounts.length > 0 ? 'grid grid-cols-2 items-end gap-2' : 'space-y-1.5')}>
                       <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
-                        {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : 'Category'}
+                        {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : { en: 'Category', ta: 'வகை', hi: 'श्रेणी', te: 'వర్గం' }[chatLanguage]}
                         <Input value={pendingRecordChange.category} maxLength={100}
                           disabled={['create_budget', 'edit_budget'].includes(pendingRecordChange.mode)}
                           onChange={(event) => setPendingRecordChange((current) => current ? {
@@ -1669,7 +1715,7 @@ export const FloatingAIAssistant = () => {
                     <div className="grid grid-cols-2 gap-2">
                       {['create_income', 'create_expense', 'edit_income', 'edit_expense'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        Payment method
+                        {{ en: 'Payment method', ta: 'பணம் செலுத்தும் முறை', hi: 'भुगतान का तरीका', te: 'చెల్లింపు విధానం' }[chatLanguage]}
                         <select value={pendingRecordChange.paymentMode}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, paymentMode: event.target.value } : current)}
                           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
@@ -1679,16 +1725,16 @@ export const FloatingAIAssistant = () => {
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        Notes
+                        {{ en: 'Notes', ta: 'குறிப்பு', hi: 'नोट', te: 'గమనిక' }[chatLanguage]}
                         <Input value={pendingRecordChange.notes} maxLength={500}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, notes: event.target.value } : current)} className="h-9" />
                       </label>
                       )}
                     </div>
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>Cancel</Button>
+                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
                       <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
-                        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Confirm and save
+                        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}
                       </Button>
                     </div>
                   </section>
