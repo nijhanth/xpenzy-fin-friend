@@ -364,7 +364,7 @@
 .market-rate-card:nth-child(3) { animation-delay: .16s; }
 .market-rate-card:nth-child(4) { animation-delay: .24s; }
 .market-sparkline { animation: market-spark-draw 1.2s ease .2s both; }
-.market-sheen { left: 0; animation: market-sheen-move 3.2s ease-in-out .6s 2 both; }
+.market-sheen { left: 0; animation: market-sheen-move 2.4s ease-in-out .25s 1 both; }
 @media (prefers-reduced-motion: reduce) {
   .market-rate-card, .market-sparkline, .market-sheen { animation: none; }
 }

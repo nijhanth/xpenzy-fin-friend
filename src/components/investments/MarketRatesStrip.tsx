@@ -110,7 +110,7 @@ export function MarketRatesStrip() {
   return (
     <section aria-label="Market rates" className="relative isolate overflow-hidden rounded-2xl font-inter text-white antialiased shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #18352e 38%, #214b40 68%, #2da66a 115%)' }}>
       <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-emerald-300/20 blur-3xl" />
-      <div aria-hidden className="market-sheen pointer-events-none absolute inset-y-0 w-20 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+      <div key={activeCard} aria-hidden className="market-sheen pointer-events-none absolute inset-y-0 w-20 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/70 to-transparent" />
       <div className="relative flex flex-wrap items-center gap-x-2 px-4 pt-3 text-xs">
         <span className={`flex items-center gap-1.5 font-extrabold uppercase tracking-wide ${marketOpen ? 'text-emerald-300' : 'text-red-300'}`}>
