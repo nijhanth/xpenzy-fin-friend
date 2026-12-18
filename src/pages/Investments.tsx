@@ -14,6 +14,7 @@ import { InvestmentForm } from '@/components/forms/InvestmentForm';
 import { InvestmentTransactionForm } from '@/components/forms/InvestmentTransactionForm';
 import { InvestmentAssetSetupForm } from '@/components/forms/InvestmentAssetSetupForm';
 import { InvestmentAssetEventForm } from '@/components/forms/InvestmentAssetEventForm';
+import { MarketRatesStrip } from '@/components/investments/MarketRatesStrip';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
@@ -941,9 +942,9 @@ export const Investments = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 sm:space-y-4 animate-fade-in sm:p-6">
       {/* Header */}
-      <div className="relative isolate flex flex-col gap-5 overflow-hidden rounded-2xl border border-investment/15 bg-gradient-to-br from-card via-card to-investment/10 p-5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-7">
+      <div className="relative isolate flex flex-col gap-3 overflow-hidden rounded-2xl border border-investment/15 bg-gradient-to-br from-card via-card to-investment/10 p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-investment/10 blur-3xl" />
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Investments</h1>
@@ -955,6 +956,8 @@ export const Investments = () => {
           </Button>
         </div>
       </div>
+
+      <MarketRatesStrip />
 
       <Dialog open={addInvestmentDialogOpen} onOpenChange={setAddInvestmentDialogOpen}>
         <DialogContent className="sm:max-w-md">
@@ -1079,19 +1082,19 @@ export const Investments = () => {
       {/* Performance Overview */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="pt-6">
+          <CardContent className="p-4 sm:p-5">
             <div className="text-center">
               <p className="text-sm text-muted-foreground mb-1">Total Invested</p>
-              <p className="text-2xl font-bold text-foreground">₹{totalInvested.toLocaleString()}</p>
+              <p className="truncate text-xl font-bold text-foreground sm:text-2xl">₹{totalInvested.toLocaleString()}</p>
             </div>
           </CardContent>
         </Card>
         
         <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="pt-6">
+          <CardContent className="p-4 sm:p-5">
             <div className="text-center">
               <p className="text-sm text-muted-foreground mb-1">Total Current Value</p>
-              <p className="text-2xl font-bold text-foreground">
+              <p className="truncate text-xl font-bold text-foreground sm:text-2xl">
                 ₹{totalCurrent.toLocaleString()}
               </p>
             </div>
@@ -1155,7 +1158,7 @@ export const Investments = () => {
           </div>
           <p className="text-xs text-muted-foreground">Monthly profit/loss is the change for that month. Historical portfolio values are recalculated from dated updates up to the selected month.</p>
           {selectedMonthTransactions.length || selectedMonthAssetEvents.length ? (
-            <div className="max-h-[420px] space-y-2 overflow-y-auto overscroll-contain pr-2" aria-label={`${selectedMonthLabel} investment updates`}>
+            <div className="max-h-[300px] space-y-2 overflow-y-auto overscroll-contain pr-2" aria-label={`${selectedMonthLabel} investment updates`}>
               {selectedMonthTransactions.map(transaction => {
                 const investment = data.investments.find(entry => entry.id === transaction.investment_id);
                 return (
@@ -1224,7 +1227,7 @@ export const Investments = () => {
               })}
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-border p-6 text-center">
+            <div className="rounded-xl border border-dashed border-border p-4 text-center">
               <CalendarDays className="mx-auto h-7 w-7 text-muted-foreground" />
               <p className="mt-2 font-medium text-foreground">No updates for {selectedMonthLabel}</p>
               <p className="mt-1 text-sm text-muted-foreground">Choose another month or use “Monthly update” on an investment to enter this period.</p>
@@ -1234,7 +1237,7 @@ export const Investments = () => {
       </Card>
 
       {/* Charts Section */}
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
         {/* Investment Allocation Pie Chart - Modern Trade Style */}
         <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -1249,7 +1252,7 @@ export const Investments = () => {
           <CardContent>
             {allocationData.length > 0 ? (
               <div className="relative">
-                <div className="h-72">
+                <div className="h-52 sm:h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <defs>
@@ -1297,7 +1300,7 @@ export const Investments = () => {
                 </div>
               </div>
             ) : (
-              <div className="h-72 flex items-center justify-center text-muted-foreground">
+              <div className="h-52 sm:h-64 flex items-center justify-center text-muted-foreground">
                 <div className="text-center">
                   <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-investment/10 flex items-center justify-center">
                     <Target className="w-10 h-10 text-investment/50" />
@@ -1333,7 +1336,7 @@ export const Investments = () => {
           </CardHeader>
           <CardContent className="min-w-0 px-3 pb-4 pt-2 sm:p-6">
             {growthData.length > 0 && growthData.some(d => d.value > 0) ? (
-              <div className="h-60 min-w-0 sm:h-72">
+              <div className="h-48 min-w-0 sm:h-60">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={growthData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                     <defs>
@@ -1401,7 +1404,7 @@ export const Investments = () => {
                 <p className="mt-2 text-center text-[11px] text-muted-foreground">Hover or tap the chart to see portfolio value and change.</p>
               </div>
             ) : (
-              <div className="h-64 flex items-center justify-center text-muted-foreground">
+              <div className="h-48 sm:h-56 flex items-center justify-center text-muted-foreground">
                 <div className="text-center">
                   <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-investment/10 flex items-center justify-center">
                     <TrendingUp className="w-10 h-10 text-investment/50" />
@@ -1434,7 +1437,7 @@ export const Investments = () => {
             <p className="mt-1 text-muted-foreground">Upgrade to Premium to create more investments.</p>
           </div>}
           {data.investments.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {data.investments.map((investment) => {
                 const canManageInvestment = investmentLimitLoaded
                   && (investmentLimit === null || manageableInvestmentIds.has(investment.id));
@@ -1448,7 +1451,7 @@ export const Investments = () => {
                 return (
                   <div 
                     key={investment.id} 
-                    className="space-y-4 rounded-2xl border border-border/70 bg-background/60 p-4 shadow-sm transition-shadow hover:shadow-card"
+                    className="space-y-3 rounded-2xl border border-border/70 bg-background/60 p-3 sm:p-4 shadow-sm transition-shadow hover:shadow-card"
                   >
                     {/* Main Investment Info */}
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

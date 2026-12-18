@@ -53,15 +53,31 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   const [maturityDate, setMaturityDate] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [autoFilledRate, setAutoFilledRate] = useState('');
+  const [rateClearedForPastDate, setRateClearedForPastDate] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setDate(today());
     setQuantity('');
-    setUnitPrice(eventType === 'sale' && metrics?.currentUnitPrice !== null && metrics?.currentUnitPrice !== undefined
+    let prefilledRate = '';
+    if (eventType === 'valuation' && (investment.type === 'Gold' || investment.type === 'Silver')) {
+      try {
+        const cached = JSON.parse(window.sessionStorage.getItem('xpenzy-market-rates') || 'null');
+        const purity = details?.purity || '';
+        const rate = investment.type === 'Silver' ? cached?.silverPerGram
+          : purity === '22K' ? cached?.goldPerGram22k
+          : purity === '18K' ? cached?.goldPerGram18k
+          : cached?.goldPerGram24k;
+        if (typeof rate === 'number' && rate > 0) prefilledRate = String(Math.round(rate));
+      } catch { /* Manual entry still works. */ }
+    }
+    setAutoFilledRate(prefilledRate);
+    setRateClearedForPastDate(false);
+    setUnitPrice(prefilledRate || (eventType === 'sale' && metrics?.currentUnitPrice !== null && metrics?.currentUnitPrice !== undefined
       ? String(metrics.currentUnitPrice)
-      : '');
+      : ''));
     setFees('');
     setTaxes('');
     setPriceMode('total');
@@ -172,7 +188,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
           <DialogTitle>{titles[eventType]} · {investment.name}</DialogTitle>
           <p className="text-sm text-muted-foreground">
             {isValuation
-              ? 'Enter a real market price or value and its effective date. No prices are estimated.'
+              ? isMetal
+                ? "Today's rate is auto-filled when available. You can change it before saving."
+                : 'Enter a real market price or value and its effective date. No prices are estimated.'
               : `Available: ${metrics?.remainingQuantity ?? 0} ${details?.unit_label ?? 'units'}. Fees and taxes use amounts you enter.`}
           </p>
         </DialogHeader>
@@ -180,7 +198,17 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="asset-event-date">{isValuation ? 'Valuation date' : eventType === 'sale' ? 'Sale / withdrawal date' : 'Purchase date'}</Label>
-              <Input id="asset-event-date" type="date" min={investment.date} max={today()} value={date} onChange={event => setDate(event.target.value)} />
+              <Input id="asset-event-date" type="date" min={investment.date} max={today()} value={date} onChange={event => {
+                const nextDate = event.target.value;
+                setDate(nextDate);
+                if (isValuation && isMetal && autoFilledRate && unitPrice === autoFilledRate && nextDate !== today()) {
+                  setUnitPrice('');
+                  setRateClearedForPastDate(true);
+                } else if (isValuation && isMetal && rateClearedForPastDate && nextDate === today() && unitPrice === '') {
+                  setUnitPrice(autoFilledRate);
+                  setRateClearedForPastDate(false);
+                }
+              }} />
             </div>
             {!isValuation && <div className="space-y-2">
               <Label htmlFor="asset-event-quantity">{isFd ? 'Principal amount (₹)' : isMetal ? (eventType === 'sale' ? 'Weight sold (grams)' : 'Weight (grams)') : details?.unit_label ?? 'Quantity'}</Label>
@@ -243,6 +271,12 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               onChange={event => setUnitPrice(event.target.value)}
               disabled={isFd && eventType === 'purchase'}
             />
+            {isMetal && isValuation && autoFilledRate && unitPrice === autoFilledRate && (
+              <p className="text-xs text-muted-foreground">Auto-filled from today's market rate. Tap the field to change it to your jeweller's rate.</p>
+            )}
+            {isMetal && isValuation && rateClearedForPastDate && (
+              <p className="text-xs text-muted-foreground">Today's market rate was removed because you chose an older date. Enter that date's rate manually.</p>
+            )}
             {isMetal && isValuation && (Number(unitPrice) > 0) && (metrics?.remainingQuantity ?? 0) > 0 && (
               <p className="text-xs text-muted-foreground" role="status">Current value: ₹{((metrics?.remainingQuantity ?? 0) * Number(unitPrice)).toLocaleString('en-IN', { maximumFractionDigits: 2 })} for {metrics?.remainingQuantity} g</p>
             )}

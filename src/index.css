@@ -354,3 +354,17 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Market rates strip (Investments page) */
+@keyframes market-card-in { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes market-spark-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes market-sheen-move { from { transform: translateX(-140%) skewX(-18deg); } to { transform: translateX(900%) skewX(-18deg); } }
+.market-rate-card { animation: market-card-in .55s ease both; }
+.market-rate-card:nth-child(2) { animation-delay: .08s; }
+.market-rate-card:nth-child(3) { animation-delay: .16s; }
+.market-rate-card:nth-child(4) { animation-delay: .24s; }
+.market-sparkline { animation: market-spark-draw 1.2s ease .2s both; }
+.market-sheen { left: 0; animation: market-sheen-move 2.4s ease-in-out .25s 1 both; }
+@media (prefers-reduced-motion: reduce) {
+  .market-rate-card, .market-sparkline, .market-sheen { animation: none; }
+}
