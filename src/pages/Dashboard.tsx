@@ -372,54 +372,49 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-6 px-4 pb-8 pt-5 sm:space-y-8 sm:px-6 sm:pt-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-8 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
       <header className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">
             <CalendarDays className="h-3.5 w-3.5" /> {dateLabel}
           </div>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="mt-1 text-xl font-bold tracking-tight text-foreground sm:text-3xl">
             {greeting}{firstName ? `, ${firstName}` : ''}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">Here’s your money snapshot for this month.</p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button type="button" variant="ghost" size="icon" onClick={handleRefresh} disabled={isRefreshing} aria-label="Refresh financial data" title="Refresh data" className="h-10 w-10 rounded-xl">
+          <Button type="button" variant="ghost" size="icon" onClick={handleRefresh} disabled={isRefreshing} aria-label="Refresh financial data" title="Refresh data" className="h-11 w-11 rounded-xl">
             <RefreshCw className={`h-5 w-5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden />
           </Button>
-          <Button type="button" variant="ghost" size="icon" onClick={handleSignOut} aria-label="Log out" title="Log out" className="h-10 w-10 rounded-xl">
+          <Button type="button" variant="ghost" size="icon" onClick={handleSignOut} aria-label="Log out" title="Log out" className="h-11 w-11 rounded-xl">
             <LogOut className="h-5 w-5" aria-hidden />
           </Button>
         </div>
       </header>
 
       <section aria-label="Money left this month">
-        <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-7" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
+        <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-6" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
           <div className="relative flex items-start justify-between gap-4">
             <div>
               <p className="text-sm font-medium text-white/70">Left this month after expenses, savings &amp; investments</p>
               {isLoading ? <Skeleton className="mt-3 h-11 w-44 bg-white/15" /> : (
-                <p className="mt-2 text-4xl font-bold tracking-tight tabular-nums sm:text-5xl">{inr(stats.net)}</p>
+                <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
               )}
-              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/90">
-                {stats.net >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                {stats.net >= 0 ? 'You still have money left this month' : 'You have used more than this month’s income'}
-              </div>
             </div>
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 backdrop-blur-sm sm:h-14 sm:w-14">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 backdrop-blur-sm sm:h-14 sm:w-14">
               <Wallet className="h-6 w-6 sm:h-7 sm:w-7" />
             </div>
           </div>
-          <div className="relative mt-7 grid grid-cols-2 gap-x-5 gap-y-6 border-t border-white/15 pt-4 sm:mt-8 sm:gap-x-8 sm:gap-y-6">
+          <div className="relative mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-white/15 pt-4 sm:gap-x-8">
             {[
-              { label: 'Income this month', value: stats.received, detail: `${stats.monthIncome.length} entries`, icon: TrendingUp },
-              { label: 'Expenses this month', value: stats.spent, detail: `${stats.monthExpenses.length} entries`, icon: TrendingDown },
-              { label: 'Total savings balance', value: stats.savings, detail: `${inr(stats.monthSavingsContributions)} added this month · ${data.savings.length} goals`, icon: PiggyBank },
-              { label: 'Total investment value', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month`, icon: CircleDollarSign },
+              { label: 'Income', value: stats.received, detail: 'This month', icon: TrendingUp },
+              { label: 'Expenses', value: stats.spent, detail: 'This month', icon: TrendingDown },
+              { label: 'Savings total', value: stats.savings, detail: `${inr(stats.monthSavingsContributions)} added this month · ${data.savings.length} goals`, icon: PiggyBank },
+              { label: 'Investments total', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month`, icon: CircleDollarSign },
             ].map(({ label, value, detail, icon: Icon }) => (
               <div key={label} className="min-w-0">
                 <p className="flex items-start gap-1.5 text-xs leading-5 text-white/70"><Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{label}</span></p>
-                <p className="mt-1 text-lg font-semibold tabular-nums sm:text-xl">{isLoading ? '\u2014' : inr(value)}</p>
+                <p className="mt-0.5 truncate text-base font-semibold tabular-nums sm:text-lg">{isLoading ? '\u2014' : inr(value)}</p>
                 <p className="mt-0.5 text-[11px] text-white/60">{isLoading ? ' ' : detail}</p>
               </div>
             ))}
@@ -427,18 +422,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </section>
 
-      <section className="grid min-w-0 gap-5 lg:grid-cols-2" aria-label="Spending charts">
-        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-5 shadow-sm sm:p-6">
+      <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">
+        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div><div className="flex items-center gap-2"><Target className="h-4 w-4 text-primary" /><h2 className="font-semibold text-foreground">Monthly budget</h2></div><p className="mt-1 text-xs text-muted-foreground">Expense, savings, and investment budgets | {budgetDateFilter.label}</p></div>
+            <div><div className="flex items-center gap-2"><Target className="h-4 w-4 text-primary" /><h2 className="font-semibold text-foreground">Monthly budget</h2></div><p className="mt-1 text-xs text-muted-foreground">{budgetDateFilter.label}</p></div>
             <div className="flex flex-wrap items-center gap-2">
               <DateRangeFilterControl filter={budgetDateFilter} widget="Monthly budget" />
               <Button variant="ghost" className="h-11 shrink-0 text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
             </div>
           </div>
-          {isLoading ? <div className="mt-5 grid gap-5 sm:grid-cols-[10rem_minmax(0,1fr)]"><Skeleton className="mx-auto h-36 w-36 rounded-full" /><div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-10 w-full" />)}</div></div> : stats.budget > 0 ? (
+          {isLoading ? <div className="mt-5 grid gap-5 sm:grid-cols-[8rem_minmax(0,1fr)]"><Skeleton className="mx-auto h-28 w-28 rounded-full" /><div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-10 w-full" />)}</div></div> : stats.budget > 0 ? (
             <>
-              <div className="mt-5 grid items-center gap-5 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <div className="mt-4 grid items-center gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
                 <div className="relative mx-auto flex h-36 w-36 items-center justify-center rounded-full bg-muted" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
                   <svg viewBox="0 0 120 120" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden="true">
                     <circle cx="60" cy="60" r="48" fill="none" stroke="hsl(var(--muted))" strokeWidth="11" />
@@ -448,7 +443,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-muted-foreground">Used in selected range</p>
-                  <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">{inr(stats.rangeSpent)}</p>
+                  <p className="mt-1 text-xl font-bold tabular-nums text-foreground">{inr(stats.rangeSpent)}</p>
                   <p className="mt-1 text-sm text-muted-foreground">of {inr(stats.budget)} total budget</p>
                   <div className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${stats.remaining >= 0 ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive'}`}>
                     {stats.remaining >= 0 ? <ArrowDownRight className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
@@ -484,12 +479,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           )}
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-5 shadow-sm sm:p-6">
+        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div><h2 className="font-semibold text-foreground">Spending by category</h2><p className="mt-1 text-xs text-muted-foreground">{categoryType === 'expenses' ? 'Expense' : categoryType === 'savings' ? 'Savings' : 'Investment'} breakdown | {categoryDateFilter.label}</p></div>
             <div className="flex flex-wrap items-center gap-2">
               <DateRangeFilterControl filter={categoryDateFilter} widget="Spending by category" />
-              <button onClick={() => onNavigate(categoryType === 'expenses' ? 'expenses' : categoryType === 'savings' ? 'savings' : 'investments')} className="text-xs font-semibold text-primary hover:underline">View all</button>
+              <button onClick={() => onNavigate(categoryType === 'expenses' ? 'expenses' : categoryType === 'savings' ? 'savings' : 'investments')} className="min-h-11 px-2 text-xs font-semibold text-primary hover:underline">View all</button>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Category type">
@@ -498,14 +493,14 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               { id: 'savings', label: 'Savings' },
               { id: 'investment', label: 'Investment' },
             ] as const).map(({ id, label }) => (
-              <button key={id} type="button" role="tab" aria-selected={categoryType === id} onClick={() => setCategoryType(id)} className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${categoryType === id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}>
+              <button key={id} type="button" role="tab" aria-selected={categoryType === id} onClick={() => setCategoryType(id)} className={`min-h-11 rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${categoryType === id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}>
                 {label}
               </button>
             ))}
           </div>
           {isLoading ? <Skeleton className="mt-5 h-56 w-full" /> : activeCategoryDetails.chart.length ? (
             <div className="mt-3 flex min-w-0 flex-col items-center gap-4 sm:flex-row">
-              <div className="h-52 w-full min-w-0 sm:w-1/2">
+              <div className="h-44 w-full min-w-0 sm:w-1/2">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie data={activeCategoryDetails.chart} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={3} stroke="none">
@@ -531,7 +526,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
 
         <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-6 lg:col-span-2">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0"><h2 className="font-semibold text-foreground">Monthly money breakdown</h2><p className="mt-1 text-xs text-muted-foreground">Compare income, expenses, savings, investments, and withdrawals | {cashFlowDateFilter.preset === 'this_year' ? year : cashFlowDateFilter.label}</p></div>
+            <div className="min-w-0"><h2 className="font-semibold text-foreground">Monthly money breakdown</h2><p className="mt-1 text-xs text-muted-foreground">{cashFlowDateFilter.preset === 'this_year' ? year : cashFlowDateFilter.label}</p></div>
             <DateRangeFilterControl filter={cashFlowDateFilter} widget="Monthly money breakdown" />
           </div>
           {isLoading ? <Skeleton className="mt-5 h-48 w-full" /> : stats.monthlyMoneyBreakdown.some((item) => item.income || item.expenses || item.setAside || item.withdrawals) ? (
@@ -543,7 +538,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground"><span className="h-2 w-2 rounded-full bg-amber-500" />Withdrawals</span>
               </div>
               <div className="-mx-1 min-w-0 max-w-full overflow-x-auto overscroll-x-contain sm:mx-0" role="region" aria-label="Monthly money breakdown chart; scroll horizontally to view all months" tabIndex={0}>
-                <div className="h-64 min-w-0 sm:h-72" style={{ minWidth: stats.monthlyMoneyBreakdown.length > 6 ? 480 : '100%' }}>
+                <div className="h-52 min-w-0 sm:h-64" style={{ minWidth: stats.monthlyMoneyBreakdown.length > 6 ? 480 : '100%' }}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={stats.monthlyMoneyBreakdown} margin={{ top: 12, right: 12, left: 4, bottom: 0 }} barCategoryGap="28%" barGap={4}>
                       <CartesianGrid strokeDasharray="3 5" vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.65} />
@@ -565,7 +560,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 </div>
               </div>
               {stats.monthlyMoneyBreakdown.length > 6 && <p className="mt-2 text-center text-[11px] text-muted-foreground sm:hidden">Swipe the chart sideways to view every month.</p>}
-              <p className="mt-3 text-center text-[11px] text-muted-foreground">Redemptions and savings withdrawals appear as positive withdrawal amounts, keeping the monthly comparison easy to scan.</p>
             </div>
           ) : (
             <div className="mt-5 flex h-48 items-center justify-center rounded-xl bg-muted/40 px-4 text-center text-sm text-muted-foreground">Add income, expenses, savings, or investment records to compare monthly totals.</div>
@@ -573,9 +567,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </section>
 
-      <section className="grid gap-5 lg:grid-cols-2" aria-label="Expense and transaction activity">
+      <section className="grid gap-4 lg:grid-cols-2" aria-label="Expense and transaction activity">
       <section className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-border/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div><h2 className="font-semibold text-foreground">Recent activity</h2><p className="mt-1 text-xs text-muted-foreground">Income and expenses | {activityDateFilter.label}</p></div>
           <div className="flex flex-wrap items-center gap-2">
             <DateRangeFilterControl
@@ -595,7 +589,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <ul className="max-h-[28rem] divide-y divide-border/70 overflow-y-auto overscroll-contain">
             {stats.activity.map((entry) => {
               const isIncome = entry.type === 'income';
-              return <li key={entry.id} className="flex items-center justify-between gap-4 px-5 py-3.5 sm:px-6">
+              return <li key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${isIncome ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}`}>{isIncome ? <TrendingUp className="h-4 w-4" /> : <ReceiptText className="h-4 w-4" />}</span>
                   <div className="min-w-0"><p className="truncate text-sm font-medium text-foreground">{entry.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{entry.detail} · {new Date(`${entry.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p></div>
@@ -605,15 +599,15 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             })}
           </ul>
         ) : (
-          <div className="px-5 py-10 text-center sm:px-6"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No activity in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another date range or add a transaction.</p><Button variant="outline" className="mt-4 rounded-xl" onClick={onAdd}><Plus className="mr-2 h-4 w-4" />Add an expense</Button></div>
+          <div className="px-4 py-8 text-center sm:px-5"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No activity in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another date range or add a transaction.</p><Button variant="outline" className="mt-4 h-11 rounded-xl" onClick={onAdd}><Plus className="mr-2 h-4 w-4" />Add an expense</Button></div>
         )}
         <div className="grid grid-cols-2 border-t border-border/70 bg-muted/20">
-          <button onClick={onAddIncome} className="flex items-center justify-center gap-2 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Add income</button>
-          <button onClick={() => onNavigate('expenses')} className="flex items-center justify-center gap-2 border-l border-border/70 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingDown className="h-3.5 w-3.5 text-rose-600" /> View expenses</button>
+          <button onClick={onAddIncome} className="flex items-center justify-center gap-2 min-h-11 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Add income</button>
+          <button onClick={() => onNavigate('expenses')} className="flex items-center justify-center gap-2 border-l border-border/70 min-h-11 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingDown className="h-3.5 w-3.5 text-rose-600" /> View expenses</button>
         </div>
       </section>
       <section className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-border/70 px-5 py-4 sm:px-6">
+        <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-3 sm:px-5">
           <div><h2 className="font-semibold text-foreground">Top 5 expenses</h2><p className="mt-1 text-xs text-muted-foreground">Largest individual expenses | {topExpensesDateFilter.label}</p></div>
           <DateRangeFilterControl
             filter={topExpensesDateFilter}
@@ -633,7 +627,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         ) : stats.topExpenses.length ? (
           <ol className="divide-y divide-border/70">
             {stats.topExpenses.map((expense, index) => (
-              <li key={expense.id} className="flex items-center justify-between gap-3 px-5 py-3.5 sm:px-6">
+              <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-xs font-semibold tabular-nums text-rose-600 dark:text-rose-400">{String(index + 1).padStart(2, '0')}</span>
                   <div className="min-w-0"><p className="truncate text-sm font-medium text-foreground">{expense.notes?.trim() || expense.category}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{expense.category} · {new Date(`${expense.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p></div>
@@ -643,9 +637,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             ))}
           </ol>
         ) : (
-          <div className="px-5 py-10 text-center sm:px-6"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No expenses in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another period to see your largest expenses.</p></div>
+          <div className="px-4 py-8 text-center sm:px-5"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No expenses in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another period to see your largest expenses.</p></div>
         )}
-        <div className="border-t border-border/70 bg-muted/20 px-5 py-3 sm:px-6"><button onClick={() => onNavigate('expenses')} className="text-xs font-semibold text-primary hover:underline">View all expenses <ArrowRight className="ml-1 inline h-3.5 w-3.5" aria-hidden /></button></div>
+        <div className="border-t border-border/70 bg-muted/20 px-5 py-3 sm:px-6"><button onClick={() => onNavigate('expenses')} className="min-h-11 text-xs font-semibold text-primary hover:underline">View all expenses <ArrowRight className="ml-1 inline h-3.5 w-3.5" aria-hidden /></button></div>
       </section>
       </section>
       <HomeFinancialOutlook isFinancialLoading={isLoading} />
