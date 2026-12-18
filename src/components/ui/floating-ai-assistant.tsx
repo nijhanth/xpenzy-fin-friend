@@ -218,7 +218,16 @@ export const FloatingAIAssistant = () => {
     if (!clean) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(clean.slice(0, 1200));
-    utterance.lang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
+    const speechLang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
+    utterance.lang = speechLang;
+    const voices = window.speechSynthesis.getVoices();
+    const matchingVoice = voices.find((voice) => voice.lang.toLowerCase() === speechLang.toLowerCase())
+      ?? voices.find((voice) => voice.lang.toLowerCase().startsWith(speechLang.slice(0, 2)));
+    if (matchingVoice) {
+      utterance.voice = matchingVoice;
+    } else if (chatLanguageRef.current !== 'en') {
+      toast.error('This device has no voice for the selected language, so the reply may sound wrong. Install the language voice in your device settings, or use Chrome on Android.');
+    }
     utterance.rate = 1;
     utterance.onstart = () => setIsSpeaking(true);
     utterance.onend = () => {
@@ -234,6 +243,13 @@ export const FloatingAIAssistant = () => {
     try { window.localStorage.setItem('xpenzy-ai-voice-reply', voiceReply ? 'on' : 'off'); } catch { /* Session only. */ }
     if (!voiceReply && 'speechSynthesis' in window) { window.speechSynthesis.cancel(); setIsSpeaking(false); }
   }, [voiceReply]);
+
+  useEffect(() => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+  }, []);
 
   useEffect(() => {
     conversationModeRef.current = conversationMode;
