@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square, Volume2, VolumeX } from 'lucide-react';
+import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square, Volume2, VolumeX, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -222,6 +222,8 @@ export const FloatingAIAssistant = () => {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [conversationMode, setConversationMode] = useState(false);
   const [voiceName, setVoiceName] = useState<VoiceName>(getSavedVoiceName);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  const [voiceServerOutdated, setVoiceServerOutdated] = useState(false);
   const voiceNameRef = useRef(voiceName);
   const voiceReplyRef = useRef(voiceReply);
   const conversationModeRef = useRef(false);
@@ -288,9 +290,11 @@ export const FloatingAIAssistant = () => {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || typeof result.audio !== 'string' || !result.audio) return null;
-        if ((result.voiceStyle !== voiceNameRef.current) && !warnedOldVoiceServerRef.current) {
-          warnedOldVoiceServerRef.current = true;
-          toast.error('Voice type needs the updated server. Run: npx supabase functions deploy ai-assistant');
+        if (result.voiceStyle !== voiceNameRef.current) {
+          setVoiceServerOutdated(true);
+          setShowVoiceSettings(true);
+        } else {
+          setVoiceServerOutdated(false);
         }
         const pcm = Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0));
         const sampleRate = Number(result.sampleRate) || 24000;
@@ -1618,41 +1622,60 @@ export const FloatingAIAssistant = () => {
                 <SelectTrigger className="ml-auto h-8 w-24 shrink-0 rounded-full text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
                 <SelectContent>{chatLanguages.map((language) => <SelectItem key={language.value} value={language.value}>{language.label}</SelectItem>)}</SelectContent>
               </Select>
+              <button
+                type="button"
+                aria-label="Voice type settings"
+                aria-expanded={showVoiceSettings}
+                onClick={() => setShowVoiceSettings((value) => !value)}
+                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${showVoiceSettings ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                {voiceServerOutdated && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-500" aria-hidden />}
+              </button>
             </div>
-            {(voiceReply || conversationMode) && (
-              <div className="mt-1.5 flex items-center gap-2">
-                <Select value={voiceName} onValueChange={(value) => {
-                  setVoiceName(value as VoiceName);
-                  voiceNameRef.current = value as VoiceName;
-                  try { window.localStorage.setItem('xpenzy-ai-voice-name', value); } catch { /* Session only. */ }
-                  void (async () => {
-                    if (recorderRef.current) await stopRecordingRef.current(false);
-                    await speakReply({
-                      en: 'Hello, I am Xpenzy AI.',
-                      ta: 'வணக்கம், நான் Xpenzy AI.',
-                      hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
-                      te: 'నమస్తే, నేను Xpenzy AI.',
-                    }[chatLanguage]);
-                  })();
-                }}>
-                  <SelectTrigger className="h-8 min-w-0 flex-1 rounded-full text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
-                  <SelectContent>{voiceTypes.map((voice) => <SelectItem key={voice.value} value={voice.value}>{voice.label}</SelectItem>)}</SelectContent>
-                </Select>
-                <button
-                  type="button"
-                  onClick={() => void (async () => {
-                    if (recorderRef.current) await stopRecordingRef.current(false);
-                    await speakReply({
-                      en: 'Hello, I am Xpenzy AI. I will read your expense details before saving.',
-                      ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
-                      hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
-                      te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
-                    }[chatLanguage]);
-                  })()}
-                  className="flex h-8 shrink-0 items-center rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground"
-                >
-                  Test
-                </button>
+            {showVoiceSettings && (
+              <div className="mt-2 rounded-xl bg-muted/60 p-2">
+                <div className="flex items-center gap-2">
+                  <Select value={voiceName} onValueChange={(value) => {
+                    setVoiceName(value as VoiceName);
+                    voiceNameRef.current = value as VoiceName;
+                    try { window.localStorage.setItem('xpenzy-ai-voice-name', value); } catch { /* Session only. */ }
+                    void (async () => {
+                      if (recorderRef.current) await stopRecordingRef.current(false);
+                      await speakReply({
+                        en: 'Hello, I am Xpenzy AI.',
+                        ta: 'வணக்கம், நான் Xpenzy AI.',
+                        hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
+                        te: 'నమస్తే, నేను Xpenzy AI.',
+                      }[chatLanguage]);
+                    })();
+                  }}>
+                    <SelectTrigger className="h-8 min-w-0 flex-1 rounded-full bg-background text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
+                    <SelectContent>{voiceTypes.map((voice) => <SelectItem key={voice.value} value={voice.value}>{voice.label}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <button
+                    type="button"
+                    onClick={() => void (async () => {
+                      if (recorderRef.current) await stopRecordingRef.current(false);
+                      await speakReply({
+                        en: 'Hello, I am Xpenzy AI. I will read your expense details before saving.',
+                        ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
+                        hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
+                        te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
+                      }[chatLanguage]);
+                    })()}
+                    className="flex h-8 shrink-0 items-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"
+                  >
+                    Test voice
+                  </button>
+                </div>
+                {voiceServerOutdated ? (
+                  <p className="mt-1.5 text-[11px] leading-snug text-amber-600 dark:text-amber-400">
+                    Voice change needs the server update. In your project terminal run: npx supabase functions deploy ai-assistant
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">Pick a voice and tap Test voice — no need to start Talk.</p>
+                )}
               </div>
             )}
           </CardHeader>
