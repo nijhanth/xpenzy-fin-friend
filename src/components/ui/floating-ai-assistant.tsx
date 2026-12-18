@@ -232,6 +232,11 @@ export const FloatingAIAssistant = () => {
   const pendingRecordChangeRef = useRef<PendingRecordChange | null>(null);
   const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const warnedOldVoiceServerRef = useRef(false);
+  const originalPendingRef = useRef<PendingRecordChange | null>(null);
+  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(() => {
+    try { return JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{"payment":{},"account":{},"category":{}}'); }
+    catch { return { payment: {}, account: {}, category: {} }; }
+  });
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -427,6 +432,27 @@ export const FloatingAIAssistant = () => {
     void loadHistory();
     return () => { cancelled = true; };
   }, [authLoading, userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await supabase.from('ai_user_memories').select('memory')
+        .eq('user_id', userId).like('memory', 'LEARNED %').limit(50);
+      if (cancelled || !data) return;
+      const learned = learnedRef.current;
+      for (const row of data) {
+        const payment = row.memory.match(/^LEARNED payment: (.+) = (.+)$/);
+        const account = row.memory.match(/^LEARNED account: (.+) = (.+)$/);
+        const category = row.memory.match(/^LEARNED category: (.+) -> (.+)$/);
+        if (payment) learned.payment[payment[1].trim().toLowerCase()] = payment[2].trim();
+        if (account) learned.account[account[1].trim().toLowerCase()] = account[2].trim();
+        if (category) learned.category[category[1].trim().toLowerCase()] = category[2].trim();
+      }
+      saveLearnedCache();
+    })().catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) {
@@ -783,6 +809,8 @@ export const FloatingAIAssistant = () => {
 
     setIsClearingMemories(true);
     const { error } = await supabase.from('ai_user_memories').delete().eq('user_id', user.id);
+    learnedRef.current = { payment: {}, account: {}, category: {} };
+    saveLearnedCache();
     setIsClearingMemories(false);
     if (error) {
       toast.error(`Could not clear AI memories: ${error.message}`);
@@ -791,6 +819,56 @@ export const FloatingAIAssistant = () => {
     }
   };
 
+
+
+  const saveLearnedCache = () => {
+    try { window.localStorage.setItem('xpenzy-ai-learned', JSON.stringify(learnedRef.current)); } catch { /* Session only. */ }
+  };
+
+  const learnFromConfirmed = (change: PendingRecordChange) => {
+    if (!user || !['create_expense', 'create_income'].includes(change.mode)) return;
+    const category = change.category.trim();
+    if (!category) return;
+    const key = category.toLowerCase();
+    const learned = learnedRef.current;
+    const entries: string[] = [];
+    if (change.paymentMode) {
+      learned.payment[key] = change.paymentMode;
+      entries.push(`LEARNED payment: ${category} = ${change.paymentMode}`);
+    }
+    if (change.accountId) {
+      learned.account[key] = change.accountId;
+      entries.push(`LEARNED account: ${category} = ${change.accountId}`);
+    }
+    const original = originalPendingRef.current;
+    if (original && original.category.trim() && original.category.trim().toLowerCase() !== key) {
+      learned.category[original.category.trim().toLowerCase()] = category;
+      entries.push(`LEARNED category: ${original.category.trim()} -> ${category}`);
+    }
+    saveLearnedCache();
+    // Sync to the account so learning follows the user across devices.
+    void (async () => {
+      for (const entry of entries) {
+        const prefix = entry.slice(0, entry.indexOf('=') > 0 ? entry.indexOf('=') : entry.indexOf('->'));
+        await supabase.from('ai_user_memories').delete().eq('user_id', user.id).like('memory', `${prefix.trim()}%`);
+        await supabase.from('ai_user_memories').insert({ user_id: user.id, memory: entry.slice(0, 200) });
+      }
+    })().catch(() => undefined);
+  };
+
+  const applyLearnedDefaults = (change: PendingRecordChange, userText: string): PendingRecordChange => {
+    const learned = learnedRef.current;
+    const correctedCategory = learned.category[change.category.trim().toLowerCase()];
+    const category = correctedCategory || change.category;
+    const key = category.trim().toLowerCase();
+    const userMentionedPayment = /(cash|upi|card|bank transfer|net banking)/i.test(userText);
+    return {
+      ...change,
+      category,
+      paymentMode: !userMentionedPayment && learned.payment[key] ? learned.payment[key] : change.paymentMode,
+      accountId: change.mode === 'create_expense' && learned.account[key] ? learned.account[key] : change.accountId,
+    };
+  };
 
   const buildConfirmationSpeech = (change: PendingRecordChange, updated = false) => {
     const language = chatLanguageRef.current;
@@ -1059,7 +1137,9 @@ export const FloatingAIAssistant = () => {
               await refreshSavings();
             }
             if (delta?.pendingRecordChange && typeof delta.pendingRecordChange === 'object') {
-              const change = delta.pendingRecordChange as PendingRecordChange;
+              const rawChange = delta.pendingRecordChange as PendingRecordChange;
+              originalPendingRef.current = rawChange;
+              const change = applyLearnedDefaults(rawChange, outgoingText);
               pendingChangeForSpeech = change;
               setPendingRecordChange({
                 ...change,
@@ -1310,6 +1390,7 @@ export const FloatingAIAssistant = () => {
             ? `Created the ${change.investmentType === 'Custom' ? change.customType : change.investmentType} investment holding ${change.name}.`
             : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`;
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
+      learnFromConfirmed(change);
       setPendingRecordChange(null);
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
       if (voiceReplyRef.current || conversationModeRef.current) {

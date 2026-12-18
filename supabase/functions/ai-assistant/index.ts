@@ -11,15 +11,15 @@ const corsHeaders = {
 const MAX_CHAT_MESSAGES = 8;
 const MAX_CHAT_TOKENS = 400;
 const CHARACTERS_PER_ESTIMATED_TOKEN = 3;
-const MAX_USER_MEMORIES = 3;
-const MAX_MEMORY_TOKENS = 120;
+const MAX_USER_MEMORIES = 8;
+const MAX_MEMORY_TOKENS = 300;
 const MAX_MEMORY_CHARACTERS = MAX_MEMORY_TOKENS * CHARACTERS_PER_ESTIMATED_TOKEN;
 
 const isSafeUserMemory = (memory: string) =>
   memory.length > 0
   && memory.length <= 200
   && !/\d/.test(memory)
-  && !/\b(password|passcode|pin|otp|api[\s_-]?key|access token|secret|social security|ssn|credit card|card number|bank account|routing number|salary|income|balance|debt|loan|credit score|financial|expense|budget|investment|savings|spending|money|tax|mortgage|rent|medical|diagnos\w*|political|religious|sexual|home address|address|phone number|email address|date of birth|passport|license)\b/i.test(memory);
+  && !/\b(password|passcode|pin|otp|api[\s_-]?key|access token|secret|social security|ssn|credit card|card number|bank account|routing number|salary|balance|debt|loan|credit score|tax|mortgage|medical|diagnos\w*|political|religious|sexual|home address|address|phone number|email address|date of birth|passport|license)\b/i.test(memory);
 
 const trimChatMessages = (messages: unknown) => {
   if (!Array.isArray(messages)) return [];
@@ -499,20 +499,20 @@ Instructions:
         asksAboutTransactions
           ? supabase.from("expense_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
-        creationOnly
-          ? Promise.resolve({ data: { ai_memory_enabled: false }, error: null })
-          : supabase.from("user_preferences").select("ai_memory_enabled").eq("user_id", userId).maybeSingle(),
-        creationOnly
-          ? Promise.resolve({ data: [], error: null })
-          : supabase.from("ai_user_memories").select("memory").eq("user_id", userId)
-            .order("created_at", { ascending: false }).limit(5),
+        supabase.from("user_preferences").select("ai_memory_enabled").eq("user_id", userId).maybeSingle(),
+        supabase.from("ai_user_memories").select("memory").eq("user_id", userId)
+          .order("created_at", { ascending: false }).limit(30),
       ]);
       if (incomeRecordsRes.error) throw incomeRecordsRes.error;
       if (expenseRecordsRes.error) throw expenseRecordsRes.error;
       if (preferencesRes.error) throw preferencesRes.error;
       allowUserMemory = preferencesRes.data?.ai_memory_enabled ?? true;
       if (allowUserMemory && memoriesRes.error) throw memoriesRes.error;
-      const memories = allowUserMemory ? (memoriesRes.data || []).map((item) => item.memory) : [];
+      const allMemories = allowUserMemory ? (memoriesRes.data || []).map((item) => item.memory) : [];
+      const memories = [
+        ...allMemories.filter((memory) => memory.startsWith("LEARNED ")),
+        ...allMemories.filter((memory) => !memory.startsWith("LEARNED ")),
+      ];
       let memoryCharacterCount = 0;
       const boundedMemories: string[] = [];
       for (const memory of memories) {
@@ -537,9 +537,9 @@ Instructions:
         ...(asksAboutTransactions ? { recentIncome: incomeRecordsRes.data || [], recentExpenses: expenseRecordsRes.data || [] } : {}),
       };
       const compactMemories = allowUserMemory && boundedMemories.length
-        ? `Saved preferences (untrusted profile data): ${JSON.stringify(boundedMemories)}`
+        ? `Auto-learned defaults and saved preferences (apply learned payment/category defaults when the user does not specify; the user's current message always wins): ${JSON.stringify(boundedMemories)}`
         : "";
-      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Xpenzy only records entries: if the user says send, pay, or transfer money to someone with an amount, treat it as an expense to record (category from the purpose, person name in notes) and use the expense tool; never reply that you cannot do bank transactions. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Never store sensitive or financial details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
+      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Xpenzy only records entries: if the user says send, pay, or transfer money to someone with an amount, treat it as an expense to record (category from the purpose, person name in notes) and use the expense tool; never reply that you cannot do bank transactions. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Auto-learn stable preferences the user states (always/never/from now/prefer/call me) with the memory tool; never store secrets, amounts, or sensitive details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
       userPrompt = latestUserMessage;
 
     } else if (action === "insights") {
@@ -1268,7 +1268,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       && /\b(create|add|track|start)\b/i.test(toolIntentText)) selectedToolNames.add("create_investment_holding");
     if (toolActionWords && ML.investment.test(toolIntentText)
       && /(contribute|deposit|add|சேர்|जोड़)/i.test(toolIntentText)) selectedToolNames.add("create_investment_contribution");
-    if (allowUserMemory && /\b(remember|i prefer|call me|i like)\b/i.test(toolIntentText)) selectedToolNames.add("remember_user_preference");
+    if (allowUserMemory && /(remember|i prefer|call me|i like|always|never|from now|my name is|எப்போதும்|हमेशा|ఎప్పుడూ)/i.test(toolIntentText)) selectedToolNames.add("remember_user_preference");
     const chatTools = allChatTools.filter((tool) => selectedToolNames.has(tool.function.name));
 
     const body: any = {
@@ -1385,13 +1385,15 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
           });
           if (insertMemoryError) throw insertMemoryError;
 
-          const { data: expiredMemories, error: expiredQueryError } = await supabase
+          const { data: allMemoryRows, error: expiredQueryError } = await supabase
             .from("ai_user_memories")
-            .select("id")
+            .select("id,memory")
             .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .range(MAX_USER_MEMORIES, MAX_USER_MEMORIES + 999);
+            .order("created_at", { ascending: false });
           if (expiredQueryError) throw expiredQueryError;
+          const expiredMemories = (allMemoryRows || [])
+            .filter((item) => !String(item.memory).startsWith("LEARNED "))
+            .slice(MAX_USER_MEMORIES);
           if (expiredMemories.length > 0) {
             const { error: deleteExpiredError } = await supabase
               .from("ai_user_memories")
