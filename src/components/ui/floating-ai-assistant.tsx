@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Send, Sparkles, Loader2, Trash2, ImagePlus } from 'lucide-react';
+import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -22,6 +22,38 @@ const MAX_RECEIPT_IMAGE_BYTES = 3 * 1024 * 1024;
 const RECEIPT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking'] as const;
 const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Gift', 'Investment', 'Business', 'Custom'] as const;
+
+
+// Encode recorded microphone samples as a 16 kHz mono WAV (base64) for the AI edge function.
+const encodeWavBase64 = (chunks: Float32Array[], sourceRate: number): string => {
+  const targetRate = 16000;
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const merged = new Float32Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.length; }
+  const ratio = sourceRate / targetRate;
+  const outLength = Math.floor(total / ratio);
+  const pcm = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i += 1) {
+    const sample = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+    pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  const buffer = new ArrayBuffer(44 + pcm.length * 2);
+  const view = new DataView(buffer);
+  const writeText = (pos: number, text: string) => { for (let i = 0; i < text.length; i += 1) view.setUint8(pos + i, text.charCodeAt(i)); };
+  writeText(0, 'RIFF'); view.setUint32(4, 36 + pcm.length * 2, true); writeText(8, 'WAVE');
+  writeText(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  writeText(36, 'data'); view.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((value, i) => view.setInt16(44 + i * 2, value, true));
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+};
 
 type TransactionType = 'expense' | 'income' | 'savings' | 'investment' | 'unknown';
 type PaymentMode = (typeof PAYMENT_MODES)[number] | 'Unknown';
@@ -160,6 +192,10 @@ export const FloatingAIAssistant = () => {
   const [isClearingMemories, setIsClearingMemories] = useState(false);
   const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(false);
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
   const [transactionDraft, setTransactionDraft] = useState<TransactionDraft | null>(null);
   const [pendingRecordChange, setPendingRecordChange] = useState<PendingRecordChange | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState('');
@@ -446,6 +482,82 @@ export const FloatingAIAssistant = () => {
       await persistWithNotice(assistantMessage, user.id);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+
+  const stopRecording = async (send: boolean) => {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorderRef.current = null;
+    window.clearInterval(recorder.timer);
+    recorder.processor.disconnect();
+    recorder.stream.getTracks().forEach((track) => track.stop());
+    const sampleRate = recorder.context.sampleRate;
+    await recorder.context.close().catch(() => undefined);
+    setIsRecording(false);
+    setRecordSeconds(0);
+    if (!send) return;
+    if (!recorder.chunks.length) { toast.error('No voice was recorded. Please try again.'); return; }
+    setIsTranscribing(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) throw new Error('Please sign in to use AI assistant');
+      const response = await fetch(CHAT_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          action: 'transcribe_voice',
+          audio: { mimeType: 'audio/wav', data: encodeWavBase64(recorder.chunks, sampleRate) },
+          language: chatLanguageRef.current,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Voice could not be converted to text.');
+      const transcript = typeof result.transcript === 'string' ? result.transcript.trim() : '';
+      if (!transcript) { toast.error('I could not hear that clearly. Please speak again.'); return; }
+      setInputValue((previous) => (previous.trim() ? `${previous.trim()} ${transcript}` : transcript));
+      toast.success('Voice added. Check the text, then tap Send.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Voice could not be converted to text.');
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const toggleRecording = async () => {
+    if (isRecording) { await stopRecording(true); return; }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error('Voice recording is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      const chunks: Float32Array[] = [];
+      processor.onaudioprocess = (event) => {
+        chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+      };
+      source.connect(processor);
+      processor.connect(context.destination);
+      const startedAt = Date.now();
+      const timer = window.setInterval(() => {
+        const seconds = Math.floor((Date.now() - startedAt) / 1000);
+        setRecordSeconds(seconds);
+        if (seconds >= 60) void stopRecording(true);
+      }, 250);
+      recorderRef.current = { stream, context, processor, chunks, timer };
+      setRecordSeconds(0);
+      setIsRecording(true);
+    } catch {
+      toast.error('Microphone permission was not given. Allow microphone access to use voice.');
     }
   };
 
@@ -1014,7 +1126,7 @@ export const FloatingAIAssistant = () => {
                   Allow AI chat and screenshot reading
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  When you ask a question, Xpenzy sends your question, up to 20 recent chat messages (capped at an estimated 6,000 tokens), current-month financial summaries, and up to 40 recent income and expense records to the configured Gemini API. If you attach a payment screenshot, it is sent to Gemini to read and is not stored by Xpenzy; extracted transaction details are only saved after you review and confirm them. Your chat history is saved to your Xpenzy account in Supabase. Xpenzy may also remember stable, non-sensitive preferences and facts you mention to personalize future answers; it does not train Gemini on your chats. Use the trash icon to clear these memories. Every AI-created income, expense, savings, investment, and budget record, plus edits to income or expense records, requires your confirmation before it is saved.
+                  When you ask a question, Xpenzy sends your question, up to 20 recent chat messages (capped at an estimated 6,000 tokens), current-month financial summaries, and up to 40 recent income and expense records to the configured Gemini API. If you attach a payment screenshot or record a voice message, it is sent to Gemini to read/transcribe and is not stored by Xpenzy; extracted transaction details are only saved after you review and confirm them. Your chat history is saved to your Xpenzy account in Supabase. Xpenzy may also remember stable, non-sensitive preferences and facts you mention to personalize future answers; it does not train Gemini on your chats. Use the trash icon to clear these memories. Every AI-created income, expense, savings, investment, and budget record, plus edits to income or expense records, requires your confirmation before it is saved.
                 </p>
                 <Button type="button" size="sm" onClick={() => setHasAcceptedDataUse(true)}>Continue to AI</Button>
               </div>
@@ -1335,9 +1447,15 @@ export const FloatingAIAssistant = () => {
                     </Button>
                   </div>
                 )}
+                {isRecording && (
+                  <div className="mb-2 flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2" role="status">
+                    <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-destructive" aria-hidden />
+                    <span className="flex-1 text-xs font-medium text-foreground">Listening… {recordSeconds}s — tap the square to finish</span>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <Input
-                    placeholder={imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask about your finances...'}
+                    placeholder={isTranscribing ? 'Converting voice to text…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask, or tap the mic to speak…'}
                     aria-label="Ask Xpenzy AI about your finances"
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
@@ -1373,6 +1491,17 @@ export const FloatingAIAssistant = () => {
                   />
                   <Button
                     type="button"
+                    variant={isRecording ? 'destructive' : 'outline'}
+                    size="icon"
+                    aria-label={isRecording ? 'Stop recording and convert voice to text' : 'Speak your question'}
+                    title={isRecording ? 'Stop recording' : 'Speak instead of typing'}
+                    onClick={() => void toggleRecording()}
+                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || isTranscribing || Boolean(pendingRecordChange)}
+                  >
+                    {isTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  </Button>
+                  <Button
+                    type="button"
                     variant="outline"
                     size="icon"
                     aria-label="Upload payment screenshot"
@@ -1393,7 +1522,7 @@ export const FloatingAIAssistant = () => {
                 </div>
                 <p className="mt-2 text-[11px] text-muted-foreground">
                   {hasAcceptedDataUse
-                    ? 'JPEG, PNG, or WebP up to 3 MB. Verify extracted details before saving.'
+                    ? 'Tap the mic to speak (up to 1 minute), or add a JPEG/PNG/WebP screenshot up to 3 MB. Verify details before saving.'
                     : 'Continue to AI above to enable messaging and screenshot upload.'}
                 </p>
               </div>}

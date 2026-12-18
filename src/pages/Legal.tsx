@@ -52,7 +52,7 @@ export const legalPages: Record<LegalPageType, { title: string; intro: string; s
       {
         title: '4. AI features',
         paragraphs: [
-          'When you use the AI assistant, your question, relevant recent chat context, finance summaries, and relevant recent records may be sent to the configured Gemini API to generate a response. If you attach a payment screenshot, it may be sent to Gemini to read it. Xpenzy does not store that screenshot; extracted transaction details are saved only after you review and confirm them.',
+          'When you use the AI assistant, your question, relevant recent chat context, finance summaries, and relevant recent records may be sent to the configured Gemini API to generate a response. If you attach a payment screenshot or record a voice message, it may be sent to Gemini to read or transcribe it. Xpenzy does not store that screenshot or recording; extracted transaction details are saved only after you review and confirm them.',
           'If AI personalisation or memory is enabled, Xpenzy may store a limited number of stable, non-sensitive preferences in your account for future chats. You can turn memory off or clear saved memories in Settings where that option is available. Your chats are not used by Xpenzy to train Gemini.',
           'AI responses can be wrong. Please check amounts, dates, categories, and other details before confirming or acting on them.',
         ],
