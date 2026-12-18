@@ -288,10 +288,10 @@ serve(async (req) => {
           status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      const quotaResponse = await enforceTokenLimit(1000);
-      if (quotaResponse) return quotaResponse;
       const languageName = supportedInsightLanguages[insightLanguage] || "English";
-      const ttsResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+      const [quotaResponse, ttsResponse] = await Promise.all([
+        enforceTokenLimit(1000),
+        fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
         body: JSON.stringify({
@@ -301,7 +301,9 @@ serve(async (req) => {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
           },
         }),
-      });
+        }),
+      ]);
+      if (quotaResponse) return quotaResponse;
       const ttsResult = await ttsResponse.json().catch(() => ({}));
       const audioData = ttsResult?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
       if (!ttsResponse.ok || !audioData) {
@@ -451,17 +453,37 @@ Instructions:
 
       const asksAboutTransactions = /\b(last|latest|recent|find|show|which|edit|update|change|correct|modify|fix|remove|delete)\b/i.test(recentChatIntentText)
         && /\b(income|expense|transaction|record|purchase)\b/i.test(recentChatIntentText);
+      const creationOnly = !asksAboutTransactions
+        && !/\b(budget|savings?|goal|investment|portfolio|holding|balance|how much|total)\b/i.test(recentChatIntentText)
+        && ((/\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(recentChatIntentText) && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/.test(recentChatIntentText))
+          || (/\b(add|record|log|save|enter|create)\b/i.test(recentChatIntentText) && /\b(expense|income|salary|spending|purchase)\b/i.test(recentChatIntentText)));
+      const emptyFinData = () => {
+        const now = new Date();
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+        return {
+          today, periodStart: today,
+          todayLabel: now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: safeTimeZone }),
+          month: now.toLocaleString("en", { month: "long", year: "numeric", timeZone: safeTimeZone }),
+          totalIncome: 0, totalExpenses: 0, balance: 0, expensesByCategory: {}, incomeByCategory: {},
+          incomeCount: 0, expenseCount: 0, savings: [], savingsContributions: [], investments: [],
+          investmentContributions: [], budgets: [], expenses: [],
+        };
+      };
       const [finData, incomeRecordsRes, expenseRecordsRes, preferencesRes, memoriesRes] = await Promise.all([
-        fetchFinancialData(),
+        creationOnly ? Promise.resolve(emptyFinData()) : fetchFinancialData(),
         asksAboutTransactions
           ? supabase.from("income_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
         asksAboutTransactions
           ? supabase.from("expense_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
-        supabase.from("user_preferences").select("ai_memory_enabled").eq("user_id", userId).maybeSingle(),
-        supabase.from("ai_user_memories").select("memory").eq("user_id", userId)
-          .order("created_at", { ascending: false }).limit(5),
+        creationOnly
+          ? Promise.resolve({ data: { ai_memory_enabled: false }, error: null })
+          : supabase.from("user_preferences").select("ai_memory_enabled").eq("user_id", userId).maybeSingle(),
+        creationOnly
+          ? Promise.resolve({ data: [], error: null })
+          : supabase.from("ai_user_memories").select("memory").eq("user_id", userId)
+            .order("created_at", { ascending: false }).limit(5),
       ]);
       if (incomeRecordsRes.error) throw incomeRecordsRes.error;
       if (expenseRecordsRes.error) throw expenseRecordsRes.error;
@@ -481,7 +503,7 @@ Instructions:
       const asksSavings = /\b(savings?|goal|deposit)\b/i.test(recentChatIntentText);
       const asksInvestments = /\b(invest(?:ment|ments|ing)?|portfolio|holding)\b/i.test(recentChatIntentText);
       const asksBudgets = /\bbudget\b/i.test(recentChatIntentText);
-      const compactFinancialContext = {
+      const compactFinancialContext = creationOnly ? {} : {
         month: finData.month,
         income: finData.totalIncome,
         expenses: finData.totalExpenses,
@@ -1231,7 +1253,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       messages: aiMessages,
       stream: false,
       reasoning_effort: "minimal",
-      max_tokens: action === "chat" ? (voiceMode ? 220 : 400) : action === "insights" ? 240 : action === "predict" ? 200 : 400,
+      max_tokens: action === "chat" ? (voiceMode ? 180 : 400) : action === "insights" ? 240 : action === "predict" ? 200 : 400,
     };
     if (action === "chat" && chatTools.length > 0) {
       body.tools = chatTools;
@@ -1249,16 +1271,18 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       body.tool_choice = toolChoice;
     }
 
-    const quotaResponse = await enforceTokenLimit(action === "transcribe_voice" ? 2000 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN));
+    const [quotaResponse, response] = await Promise.all([
+      enforceTokenLimit(action === "transcribe_voice" ? 2000 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN)),
+      fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${GEMINI_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }),
+    ]);
     if (quotaResponse) return quotaResponse;
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${GEMINI_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
 
     if (!response.ok) {
       if (response.status === 429) {

@@ -239,7 +239,7 @@ export const FloatingAIAssistant = () => {
     const sentences = clean.match(/[^.!?\u0964\n]+[.!?\u0964]?/g)?.map((part) => part.trim()).filter(Boolean) ?? [clean];
     const chunks: string[] = [];
     for (const sentence of sentences) {
-      const limit = chunks.length === 0 ? 180 : 320;
+      const limit = chunks.length === 0 ? 90 : 320;
       if (chunks.length && (chunks[chunks.length - 1].length + sentence.length + 1) <= limit) {
         chunks[chunks.length - 1] += ` ${sentence}`;
       } else {
@@ -449,23 +449,20 @@ export const FloatingAIAssistant = () => {
       content: message.content,
     });
     if (insertError) throw getChatHistoryError('save', insertError);
-
-    const { data: expiredMessages, error: queryError } = await supabase
-      .from('ai_chat_messages')
-      .select('id')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .range(MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES + 999);
-    if (queryError) throw getChatHistoryError('save', queryError);
-
-    if (expiredMessages.length > 0) {
-      const { error: deleteError } = await supabase
+    // Prune old history in the background; it must not delay the AI reply.
+    void (async () => {
+      const { data: expiredMessages } = await supabase
         .from('ai_chat_messages')
-        .delete()
+        .select('id')
         .eq('user_id', userId)
-        .in('id', expiredMessages.map((expiredMessage) => expiredMessage.id));
-      if (deleteError) throw getChatHistoryError('save', deleteError);
-    }
+        .order('created_at', { ascending: false })
+        .range(MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES + 999);
+      if (expiredMessages && expiredMessages.length > 0) {
+        await supabase.from('ai_chat_messages').delete()
+          .eq('user_id', userId)
+          .in('id', expiredMessages.map((expiredMessage) => expiredMessage.id));
+      }
+    })().catch(() => undefined);
   };
 
   const persistWithNotice = async (message: Message, userId: string) => {
@@ -702,8 +699,30 @@ export const FloatingAIAssistant = () => {
       const source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(4096, 1, 1);
       const chunks: Float32Array[] = [];
+      let hasSpoken = false;
+      let silenceMs = 0;
+      let autoStopped = false;
+      const recordingStartedAt = Date.now();
       processor.onaudioprocess = (event) => {
-        chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+        const data = event.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(data));
+        if (!conversationModeRef.current || autoStopped) return;
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
+        const rms = Math.sqrt(sum / Math.max(1, data.length / 4));
+        const frameMs = (data.length / context.sampleRate) * 1000;
+        if (rms > 0.025) { hasSpoken = true; silenceMs = 0; }
+        else if (hasSpoken) silenceMs += frameMs;
+        const elapsed = Date.now() - recordingStartedAt;
+        if (hasSpoken && silenceMs >= 1100 && elapsed >= 800) {
+          autoStopped = true;
+          void stopRecording(true);
+        } else if (!hasSpoken && elapsed >= 12000) {
+          autoStopped = true;
+          void stopRecording(false).then(() => {
+            if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+          });
+        }
       };
       source.connect(processor);
       processor.connect(context.destination);
@@ -741,6 +760,128 @@ export const FloatingAIAssistant = () => {
     }
   };
 
+
+  const buildConfirmationSpeech = (change: PendingRecordChange, updated = false) => {
+    const language = chatLanguageRef.current;
+    const labels: Record<ChatLanguage, Record<string, string>> = {
+      en: { expense: 'expense', income: 'income', budget: 'budget', savings: 'savings', investment: 'investment', entry: 'entry' },
+      ta: { expense: 'செலவு', income: 'வருமானம்', budget: 'பட்ஜெட்', savings: 'சேமிப்பு', investment: 'முதலீடு', entry: 'பதிவு' },
+      hi: { expense: 'खर्च', income: 'आय', budget: 'बजट', savings: 'बचत', investment: 'निवेश', entry: 'एंट्री' },
+      te: { expense: 'ఖర్చు', income: 'ఆదాయం', budget: 'బడ్జెట్', savings: 'పొదుపు', investment: 'పెట్టుబడి', entry: 'ఎంట్రీ' },
+    };
+    const kind = change.mode.includes('expense') ? 'expense'
+      : change.mode.includes('income') ? 'income'
+      : change.mode.includes('budget') ? 'budget'
+      : change.mode.includes('savings') ? 'savings'
+      : change.mode.includes('investment') ? 'investment' : 'entry';
+    const name = change.category || change.name || change.targetName || '';
+    const amount = Number(change.amount || change.target || 0);
+    const localIso = (offsetDays: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offsetDays);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const dayWords: Record<ChatLanguage, [string, string, string]> = {
+      en: ['today', 'yesterday', 'tomorrow'],
+      ta: ['இன்று', 'நேற்று', 'நாளை'],
+      hi: ['आज', 'कल', 'कल'],
+      te: ['ఈరోజు', 'నిన్న', 'రేపు'],
+    };
+    let dateText = '';
+    if (change.date) {
+      const [todayWord, yesterdayWord, tomorrowWord] = dayWords[language];
+      const readable = new Date(`${change.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+      dateText = change.date === localIso(0) ? `${todayWord}, ${readable}`
+        : change.date === localIso(-1) ? `${yesterdayWord}, ${readable}`
+        : change.date === localIso(1) ? `${tomorrowWord}, ${readable}` : readable;
+    }
+    const accountName = change.accountId
+      ? (financialData.accounts as Array<{ id: string; name?: string }>).find((account) => account.id === change.accountId)?.name
+      : undefined;
+    const parts: string[] = [];
+    const updatedWord = { en: 'Updated.', ta: 'மாற்றப்பட்டது.', hi: 'बदल दिया।', te: 'మార్చాను.' }[language];
+    if (updated) parts.push(updatedWord);
+    parts.push(`${name} ${labels[language][kind]}.`.trim());
+    if (amount > 0) {
+      parts.push({ en: `Amount ${amount.toLocaleString('en-IN')} rupees.`, ta: `தொகை ${amount.toLocaleString('en-IN')} ரூபாய்.`, hi: `राशि ${amount.toLocaleString('en-IN')} रुपये।`, te: `మొత్తం ${amount.toLocaleString('en-IN')} రూపాయలు.` }[language]);
+    }
+    if (change.mode.includes('budget') && change.budgetPeriod) parts.push(`${change.budgetPeriod} budget.`);
+    if (dateText) parts.push({ en: `Date ${dateText}.`, ta: `தேதி ${dateText}.`, hi: `तारीख ${dateText}।`, te: `తేదీ ${dateText}.` }[language]);
+    if (change.paymentMode && ['create_expense', 'create_income', 'edit_expense', 'edit_income'].includes(change.mode)) {
+      parts.push({ en: `Payment ${change.paymentMode}.`, ta: `பணம் செலுத்தும் முறை ${change.paymentMode}.`, hi: `भुगतान ${change.paymentMode}।`, te: `చెల్లింపు ${change.paymentMode}.` }[language]);
+    }
+    if (accountName) parts.push({ en: `Account ${accountName}.`, ta: `கணக்கு ${accountName}.`, hi: `खाता ${accountName}।`, te: `ఖాతా ${accountName}.` }[language]);
+    if (change.targetName && !name.includes(change.targetName)) parts.push(`To ${change.targetName}.`);
+    if (change.notes?.trim()) parts.push({ en: `Notes ${change.notes.trim()}.`, ta: `குறிப்பு ${change.notes.trim()}.`, hi: `नोट ${change.notes.trim()}।`, te: `గమనిక ${change.notes.trim()}.` }[language]);
+    parts.push({
+      en: 'Say confirm to save, modify to change, or cancel.',
+      ta: 'சேமிக்க confirm என்று சொல்லுங்கள். மாற்ற modify என்று சொல்லுங்கள். அல்லது cancel சொல்லுங்கள்.',
+      hi: 'सेव करने के लिए confirm कहें, बदलने के लिए modify कहें, या cancel कहें।',
+      te: 'సేవ్ చేయడానికి confirm అని చెప్పండి, మార్చడానికి modify అని చెప్పండి, లేదా cancel అని చెప్పండి.',
+    }[language]);
+    return parts.join(' ');
+  };
+
+  const parseVoiceModify = (text: string, change: PendingRecordChange): PendingRecordChange | 'unparsed' | null => {
+    const lower = text.toLowerCase().trim();
+    const hasModifyWord = /(change|modify|edit|update|make it|set it|மாற்ற|बदल|మార్చ)/.test(lower);
+    const updated: PendingRecordChange = { ...change };
+    let changed = false;
+    const localIso = (offsetDays: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offsetDays);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    // Date first, so its numbers are not read as an amount.
+    const isoDate = lower.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    const monthNames = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const dayMonth = lower.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames.join('|')})\\b`))
+      || lower.match(new RegExp(`\\b(${monthNames.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`));
+    if (/(date|today|yesterday|tomorrow|இன்று|நேற்று|நாளை|आज|ఈరోజు|నిన్న|రేపు)/.test(lower) || isoDate || dayMonth) {
+      if (isoDate) { updated.date = isoDate[0]; changed = true; }
+      else if (dayMonth) {
+        const day = Number(dayMonth[1].length <= 2 && !monthNames.includes(dayMonth[1]) ? dayMonth[1] : dayMonth[2]);
+        const monthName = monthNames.includes(dayMonth[1]) ? dayMonth[1] : dayMonth[2];
+        const month = monthNames.indexOf(monthName) + 1;
+        if (day >= 1 && day <= 31) {
+          updated.date = `${new Date().getFullYear()}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          changed = true;
+        }
+      }
+      else if (/(yesterday|நேற்று|నిన్న)/.test(lower)) { updated.date = localIso(-1); changed = true; }
+      else if (/(tomorrow|நாளை|రేపు)/.test(lower)) { updated.date = localIso(1); changed = true; }
+      else if (/(today|இன்று|आज|ఈరోజు)/.test(lower)) { updated.date = localIso(0); changed = true; }
+    }
+    const amountMatch = lower.match(/(?:amount|price|make it|change(?: it)? to|set(?: it)? to|தொகை|राशि|మొత్తం)[^0-9]{0,12}(\d+(?:\.\d+)?)/)
+      || (hasModifyWord && !changed ? lower.match(/\b(\d+(?:\.\d+)?)\s*(?:rupees|rs\b|₹)/) : null);
+    if (amountMatch) {
+      const amount = Number(amountMatch[1]);
+      if (amount > 0) {
+        updated.amount = amount;
+        if (updated.mode === 'create_savings_goal') updated.target = amount;
+        changed = true;
+      }
+    }
+    const paymentMatch = lower.match(/\b(cash|upi|card|bank transfer|net banking)\b/);
+    if (paymentMatch && (/(payment|paid|pay|mode|change|modify|make)/.test(lower) || lower.split(/\s+/).length <= 2)) {
+      updated.paymentMode = paymentMatch[1] === 'upi' ? 'UPI'
+        : paymentMatch[1].replace(/\b\w/g, (letter) => letter.toUpperCase());
+      changed = true;
+    }
+    const categoryMatch = lower.match(/(?:category|name)(?:\s+to|\s+is)?\s+([a-z][a-z ]{1,30})/);
+    if (categoryMatch) {
+      const category = categoryMatch[1].replace(/\b(please|now|today)\b/g, '').trim();
+      if (category) { updated.category = category.replace(/\b\w/g, (letter) => letter.toUpperCase()); changed = true; }
+    }
+    const notesMatch = text.match(/(?:note|notes)(?:\s+to|\s+is)?\s+(.+)/i);
+    if (notesMatch && hasModifyWord) { updated.notes = notesMatch[1].trim().slice(0, 500); changed = true; }
+    const account = (financialData.accounts as Array<{ id: string; name?: string }>)
+      .find((item) => item.name && lower.includes(item.name.toLowerCase()));
+    if (account && hasModifyWord) { updated.accountId = account.id; changed = true; }
+    if (changed) return updated;
+    return hasModifyWord ? 'unparsed' : null;
+  };
+
   const handleSendMessage = async (textOverride?: string) => {
     if (imageDataUrl) {
       await extractImageTransaction();
@@ -757,8 +898,28 @@ export const FloatingAIAssistant = () => {
       // "Confirm and save" spoken aloud must confirm the card, not go to the AI
       // as a new request (that created the same entry again and looped).
       if (isCancelPhrase) { setInputValue(''); void cancelPendingRecordChange(); return; }
+      const modified = parseVoiceModify(outgoingText, pendingRecordChangeRef.current);
+      if (modified === 'unparsed') {
+        setInputValue('');
+        toast.error('I could not understand that change. Try: change amount to 300.');
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply('I could not understand that change. Say, for example, change amount to 300, or change date to yesterday.');
+        }
+        return;
+      }
+      if (modified) {
+        setInputValue('');
+        setPendingRecordChange(modified);
+        pendingRecordChangeRef.current = modified;
+        toast.success('Updated. Please confirm.');
+        if (voiceReplyRef.current || conversationModeRef.current) void speakReply(buildConfirmationSpeech(modified, true));
+        return;
+      }
       if (isConfirmPhrase) { setInputValue(''); void confirmPendingRecordChange(); return; }
-      toast.error('Please confirm or cancel the entry above first.');
+      toast.error('Please say confirm, modify, or cancel first.');
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
+      }
       return;
     }
     const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
@@ -779,18 +940,19 @@ export const FloatingAIAssistant = () => {
     let assistantContent = '';
 
     try {
-      await persistWithNotice(userMsg, user.id);
+      void persistWithNotice(userMsg, user.id);
       if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
         throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
       }
-      if (isExplicitExpenseCreationRequest(userMsg.content)) {
-        const expenseLimit = await getMonthlyExpenseLimitReached();
-        if (expenseLimit !== null) {
-          await appendExpenseLimitMessage(expenseLimit, user.id);
-          return;
-        }
+      const [expenseLimit, sessionResult] = await Promise.all([
+        isExplicitExpenseCreationRequest(userMsg.content) ? getMonthlyExpenseLimitReached() : Promise.resolve(null),
+        supabase.auth.getSession(),
+      ]);
+      if (expenseLimit !== null) {
+        await appendExpenseLimitMessage(expenseLimit, user.id);
+        return;
       }
-      const { data: sessionData } = await supabase.auth.getSession();
+      const { data: sessionData } = sessionResult;
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 
@@ -893,21 +1055,7 @@ export const FloatingAIAssistant = () => {
       if (assistantContent) {
         if (voiceReplyRef.current || conversationModeRef.current) {
           if (pendingChangeForSpeech) {
-            const change = pendingChangeForSpeech;
-            const label = change.mode === 'create_expense' ? 'expense'
-              : change.mode === 'create_income' ? 'income'
-              : change.mode.includes('budget') ? 'budget'
-              : change.mode.includes('savings') ? 'savings'
-              : change.mode.includes('investment') ? 'investment' : 'entry';
-            const name = change.category || change.name || change.targetName || '';
-            const amount = Number(change.amount || change.target || 0).toLocaleString('en-IN');
-            const promptByLanguage: Record<ChatLanguage, string> = {
-              en: `${name} ${label}, ${amount} rupees. Say confirm to save, or tap Confirm and save.`,
-              ta: `${name} ${label}, ${amount} ரூபாய். சேமிக்க confirm என்று சொல்லுங்கள், அல்லது Confirm and save ஐத் தட்டுங்கள்.`,
-              hi: `${name} ${label}, ${amount} रुपये। सेव करने के लिए confirm कहें, या Confirm and save दबाएँ।`,
-              te: `${name} ${label}, ${amount} రూపాయలు. సేవ్ చేయడానికి confirm అని చెప్పండి, లేదా Confirm and save నొక్కండి.`,
-            };
-            void speakReply(promptByLanguage[chatLanguageRef.current]);
+            void speakReply(buildConfirmationSpeech(pendingChangeForSpeech));
           } else {
             void speakReply(assistantContent);
           }
