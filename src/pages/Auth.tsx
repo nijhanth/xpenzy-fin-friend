@@ -9,7 +9,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 import { useToast } from '@/hooks/use-toast';
 import { FinanceLogo } from '@/components/ui/finance-logo';
-import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import {
   Eye,
   EyeOff,
@@ -37,7 +36,6 @@ const nameSchema = z
 type View =
   | 'entry'
   | 'signin'
-  | 'signup-plan'
   | 'signup'
   | 'signup-otp'
   | 'forgot-email'
@@ -104,7 +102,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
   const requestedView = searchParams.get('mode');
   const [view, setView] = useState<View>(() => getPendingSignupEmail()
     ? 'signup-otp'
-    : requestedView === 'signup' ? 'signup-plan' : requestedView === 'signin' ? 'signin' : 'entry');
+    : requestedView === 'signup' ? 'signup' : requestedView === 'signin' ? 'signin' : 'entry');
 
   // Sign in / sign up fields
   const [email, setEmail] = useState(getPendingSignupEmail);
@@ -496,7 +494,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <Button
             variant="outline"
             className="w-full"
-            onClick={() => goTo('signup-plan')}
+            onClick={() => goTo('signup')}
           >
             Sign Up
           </Button>
@@ -579,7 +577,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             Don't have an account?{' '}
             <button
               type="button"
-              onClick={() => goTo('signup-plan')}
+              onClick={() => goTo('signup')}
               className="text-primary hover:underline font-medium"
             >
               Sign up
@@ -590,42 +588,15 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     );
   }
 
-  if (view === 'signup-plan') {
-    return (
-      <AuthShell onHome={() => navigate('/')} wide>
-        <BackButton to="entry" />
-        <h2 className="mb-2 text-2xl font-semibold text-foreground">Choose your plan</h2>
-        <p className="mb-6 text-sm text-muted-foreground">
-          Select a plan to continue to account details.
-        </p>
-        <PlanComparison
-          compact
-          signupMode
-          onChooseFree={() => goTo('signup')}
-        />
-      </AuthShell>
-    );
-  }
-
   if (view === 'signup') {
     return (
       <AuthShell onHome={() => navigate('/')}>
-        <BackButton to="signup-plan" />
+        <BackButton to="entry" />
         <h2 className="text-2xl font-semibold text-foreground mb-2">Create your free account</h2>
         <p className="text-sm text-muted-foreground mb-6">Start organizing your finances in just a minute.</p>
-        <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-600/25 bg-emerald-500/[0.06] p-3">
-          <div>
-            <p className="text-xs text-muted-foreground">Selected plan</p>
-            <p className="text-sm font-semibold text-foreground">Free · ₹0/month</p>
-          </div>
-          <button
-            type="button"
-            className="text-sm font-medium text-primary hover:underline"
-            onClick={() => goTo('signup-plan')}
-          >
-            Change
-          </button>
-        </div>
+        <p className="mb-5 rounded-xl border border-emerald-600/25 bg-emerald-500/[0.06] p-3 text-sm text-foreground">
+          You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Paid plans are coming soon.
+        </p>
         <form onSubmit={handleSignUp} className="space-y-4" noValidate>
           <div className="space-y-2">
             <Label htmlFor="signup-name">Full Name</Label>

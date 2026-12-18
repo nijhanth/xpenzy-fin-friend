@@ -71,7 +71,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [isResettingData, setIsResettingData] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
-  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -742,13 +741,24 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             Export Data
           </Button>
           
-          <Button 
-            variant="outline" 
-            className="w-full justify-start h-12"
-            onClick={() => setShowPrivacyPolicy(true)}
-          >
-            <FileText className="w-4 h-4 mr-3" />
-            Privacy Policy
+          {[
+            ['Privacy Policy', '/privacy'],
+            ['Terms of Service', '/terms'],
+            ['Refund & Cancellation Policy', '/refund'],
+          ].map(([label, href]) => (
+            <Button key={href} variant="outline" className="w-full justify-start h-12" asChild>
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                <FileText className="w-4 h-4 mr-3" />
+                {label}
+              </a>
+            </Button>
+          ))}
+
+          <Button variant="outline" className="w-full justify-start h-12" asChild>
+            <a href="mailto:support@xpenzy.in?subject=Xpenzy%20support">
+              <FileText className="w-4 h-4 mr-3" />
+              Contact support
+            </a>
           </Button>
           
           <Button 
@@ -759,6 +769,21 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             <Trash2 className="w-4 h-4 mr-3" />
             Reset Financial Data
           </Button>
+
+          <div className="rounded-xl border border-destructive/30 p-4">
+            <p className="font-medium text-foreground">Delete account</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Deleting your account removes your login and all your Xpenzy data. This cannot be undone.
+              Export your data first if you want a copy. To confirm it is really you, send the request
+              from your account email and we will complete the deletion.
+            </p>
+            <Button variant="destructive" className="mt-3 w-full justify-start h-12" asChild>
+              <a href={`mailto:support@xpenzy.in?subject=${encodeURIComponent('Delete my Xpenzy account')}&body=${encodeURIComponent(`Please delete my Xpenzy account (${user?.email || 'my account email'}) and all my data. I understand this cannot be undone.`)}`}>
+                <Trash2 className="w-4 h-4 mr-3" />
+                Request account deletion
+              </a>
+            </Button>
+          </div>
         </CardContent>
       </Card>
 
@@ -1070,69 +1095,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Privacy Policy Dialog */}
-      <Dialog open={showPrivacyPolicy} onOpenChange={setShowPrivacyPolicy}>
-        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Privacy Policy</DialogTitle>
-            <DialogDescription>
-              Last updated: {formatDisplayDate(new Date())}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 text-sm">
-            <section>
-              <h3 className="font-semibold mb-2">1. Data Collection</h3>
-              <p className="text-muted-foreground">
-                Xpenzy collects and stores your financial data including expenses, income, 
-                investments, savings goals, and budgets. All data is stored securely and 
-                encrypted.
-              </p>
-            </section>
-            
-            <section>
-              <h3 className="font-semibold mb-2">2. Data Usage</h3>
-              <p className="text-muted-foreground">
-                Your data is used solely for providing personal finance management services. 
-                We do not sell your financial information. When you use AI features, the relevant
-                chat context and financial summaries are sent to the configured Gemini API to
-                generate a response.
-              </p>
-              <p className="mt-2 text-muted-foreground">
-                If AI personalization is enabled, Xpenzy stores a limited number of stable,
-                non-sensitive preferences in your account for future chats. This does not train
-                Gemini. You can turn memory off or clear saved memories in Settings.
-              </p>
-            </section>
-            
-            <section>
-              <h3 className="font-semibold mb-2">3. Data Security</h3>
-              <p className="text-muted-foreground">
-                We implement industry-standard security measures including encryption, secure 
-                authentication, and row-level security policies to protect your data.
-              </p>
-            </section>
-            
-            <section>
-              <h3 className="font-semibold mb-2">4. Data Export & Deletion</h3>
-              <p className="text-muted-foreground">
-                You have the right to export all your data at any time using the Export Data 
-                feature. You can also delete your financial data using the Reset Financial Data feature.
-              </p>
-            </section>
-            
-            <section>
-              <h3 className="font-semibold mb-2">5. Contact</h3>
-              <p className="text-muted-foreground">
-                If you have any questions about this Privacy Policy, please contact us through 
-                the app's support channels.
-              </p>
-            </section>
-          </div>
-          <DialogFooter>
-            <Button onClick={() => setShowPrivacyPolicy(false)}>Close</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };
