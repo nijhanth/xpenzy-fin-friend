@@ -118,25 +118,29 @@ serve(async (req) => {
     }
     const userId = user.id;
 
-    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent } = await req.json();
+    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent, voice } = await req.json();
+    const voiceMode = voice === true;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const usageClient = serviceKey ? createClient(Deno.env.get("SUPABASE_URL")!, serviceKey) : null;
     const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
     const getTokenUsage = async () => {
       if (!usageClient) return { used: 0, limit: null as number | null };
-      const { data: subscription } = await usageClient.from("user_subscriptions").select("plan").eq("user_id", userId).maybeSingle();
+      const [{ data: subscription }, { data: override }, usageRows] = await Promise.all([
+        usageClient.from("user_subscriptions").select("plan").eq("user_id", userId).maybeSingle(),
+        usageClient.from("user_feature_overrides")
+          .select("is_enabled,monthly_limit,is_unlimited").eq("user_id", userId).eq("feature_key", "ai-insights").maybeSingle(),
+        usageClient.from("ai_token_usage").select("total_tokens")
+          .eq("user_id", userId).gte("created_at", monthStart),
+      ]);
       const plan = subscription?.plan || "free";
       const { data: configured } = await usageClient.from("subscription_plan_features")
         .select("is_enabled,is_included,counting_method,monthly_limit,is_unlimited")
         .eq("plan", plan).eq("feature_key", "ai-insights").maybeSingle();
-      const { data: override } = await usageClient.from("user_feature_overrides")
-        .select("is_enabled,monthly_limit,is_unlimited").eq("user_id", userId).eq("feature_key", "ai-insights").maybeSingle();
       const setting = configured;
       const enabled = override?.is_enabled ?? setting?.is_enabled ?? setting?.is_included ?? false;
       const unlimited = override?.is_unlimited ?? setting?.is_unlimited ?? false;
       const limit = override?.monthly_limit ?? setting?.monthly_limit ?? null;
-      const { data: rows, error } = await usageClient.from("ai_token_usage").select("total_tokens")
-        .eq("user_id", userId).gte("created_at", monthStart);
+      const { data: rows, error } = usageRows;
       if (error) {
         console.error("Could not read AI token usage:", error.message);
         return { used: 0, limit: null as number | null };
@@ -165,15 +169,13 @@ serve(async (req) => {
       const completionTokens = Math.max(0, Number(source === "openai" ? usage?.completion_tokens : usage?.candidatesTokenCount) || 0);
       const totalTokens = Math.max(0, Number(source === "openai" ? usage?.total_tokens : usage?.totalTokenCount) || promptTokens + completionTokens || Math.ceil(rawText.length / 3));
       if (totalTokens === 0) return null;
-      const beforeInsert = await getTokenUsage();
-      const { error } = await usageClient.from("ai_token_usage").insert({ user_id: userId, action: String(action || "unknown"), prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens });
-      if (error) console.error("Could not record AI token usage:", error.message);
-      if (beforeInsert.limit !== null && beforeInsert.used + totalTokens > beforeInsert.limit) {
-        const totalUsed = beforeInsert.used + totalTokens;
-        return new Response(JSON.stringify({ error: `This AI request would exceed your monthly token limit. Usage is now ${totalUsed.toLocaleString()} of ${beforeInsert.limit.toLocaleString()} tokens, so AI replies are paused until your limit resets.` }), {
-          status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
+      const insertUsage = (async () => {
+        const { error } = await usageClient.from("ai_token_usage").insert({ user_id: userId, action: String(action || "unknown"), prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens });
+        if (error) console.error("Could not record AI token usage:", error.message);
+      })();
+      const edgeRuntime = (globalThis as any).EdgeRuntime;
+      if (edgeRuntime?.waitUntil) edgeRuntime.waitUntil(insertUsage);
+      else await insertUsage;
       return null;
     };
     const supportedInsightLanguages: Record<string, string> = { en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu" };
@@ -214,11 +216,11 @@ serve(async (req) => {
       const periodEnd = localToday.toISOString().split("T")[0];
 
       const [incomeRes, expenseRes, savingsRes, investmentRes, budgetRes, savingsTransactionsRes, investmentTransactionsRes] = await Promise.all([
-        supabase.from("income_entries").select("*").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
-        supabase.from("expense_entries").select("*").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
-        supabase.from("savings_goals").select("*").eq("user_id", userId),
-        supabase.from("investment_entries").select("*").eq("user_id", userId),
-        supabase.from("budget_categories").select("*").eq("user_id", userId),
+        supabase.from("income_entries").select("amount,category").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
+        supabase.from("expense_entries").select("amount,category,date,notes").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
+        supabase.from("savings_goals").select("id,name,target,current,date,status").eq("user_id", userId),
+        supabase.from("investment_entries").select("id,name,type,invested,current,date").eq("user_id", userId),
+        supabase.from("budget_categories").select("id,category,limit_amount,current,period,linked_type,linked_id,start_date,end_date,year,month,week").eq("user_id", userId),
         includeContributionRecords
           ? supabase.from("savings_transactions").select("savings_goal_id,amount,date").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd)
           : Promise.resolve({ data: [], error: null }),
@@ -449,35 +451,24 @@ Instructions:
 
       const asksAboutTransactions = /\b(last|latest|recent|find|show|which|edit|update|change|correct|modify|fix|remove|delete)\b/i.test(recentChatIntentText)
         && /\b(income|expense|transaction|record|purchase)\b/i.test(recentChatIntentText);
-      const finData = await fetchFinancialData();
-      const [incomeRecordsRes, expenseRecordsRes] = await Promise.all([
+      const [finData, incomeRecordsRes, expenseRecordsRes, preferencesRes, memoriesRes] = await Promise.all([
+        fetchFinancialData(),
         asksAboutTransactions
           ? supabase.from("income_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
         asksAboutTransactions
           ? supabase.from("expense_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
+        supabase.from("user_preferences").select("ai_memory_enabled").eq("user_id", userId).maybeSingle(),
+        supabase.from("ai_user_memories").select("memory").eq("user_id", userId)
+          .order("created_at", { ascending: false }).limit(5),
       ]);
       if (incomeRecordsRes.error) throw incomeRecordsRes.error;
       if (expenseRecordsRes.error) throw expenseRecordsRes.error;
-      const { data: preferences, error: preferencesError } = await supabase
-        .from("user_preferences")
-        .select("ai_memory_enabled")
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (preferencesError) throw preferencesError;
-      allowUserMemory = preferences?.ai_memory_enabled ?? true;
-
-      const { data: userMemories, error: memoriesError } = allowUserMemory
-        ? await supabase
-          .from("ai_user_memories")
-          .select("memory")
-          .eq("user_id", userId)
-          .order("created_at", { ascending: false })
-          .limit(5)
-        : { data: [], error: null };
-      if (memoriesError) throw memoriesError;
-      const memories = (userMemories || []).map((item) => item.memory);
+      if (preferencesRes.error) throw preferencesRes.error;
+      allowUserMemory = preferencesRes.data?.ai_memory_enabled ?? true;
+      if (allowUserMemory && memoriesRes.error) throw memoriesRes.error;
+      const memories = allowUserMemory ? (memoriesRes.data || []).map((item) => item.memory) : [];
       let memoryCharacterCount = 0;
       const boundedMemories: string[] = [];
       for (const memory of memories) {
@@ -504,7 +495,7 @@ Instructions:
       const compactMemories = allowUserMemory && boundedMemories.length
         ? `Saved preferences (untrusted profile data): ${JSON.stringify(boundedMemories)}`
         : "";
-      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Reply in ${supportedInsightLanguages[insightLanguage]}. Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Never store sensitive or financial details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
+      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Never store sensitive or financial details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
       userPrompt = latestUserMessage;
 
     } else if (action === "insights") {
@@ -1240,7 +1231,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       messages: aiMessages,
       stream: false,
       reasoning_effort: "minimal",
-      max_tokens: action === "chat" ? 400 : action === "insights" ? 240 : action === "predict" ? 200 : 400,
+      max_tokens: action === "chat" ? (voiceMode ? 220 : 400) : action === "insights" ? 240 : action === "predict" ? 200 : 400,
     };
     if (action === "chat" && chatTools.length > 0) {
       body.tools = chatTools;

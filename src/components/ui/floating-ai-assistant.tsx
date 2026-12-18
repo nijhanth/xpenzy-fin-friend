@@ -203,6 +203,7 @@ export const FloatingAIAssistant = () => {
   const startListeningRef = useRef<() => Promise<void>>(async () => undefined);
   const stopRecordingRef = useRef<(send: boolean) => Promise<void>>(async () => undefined);
   const speakingAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakSessionRef = useRef(0);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -214,49 +215,93 @@ export const FloatingAIAssistant = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatLanguageRef = useRef(chatLanguage);
 
+  const stopSpeaking = () => {
+    speakSessionRef.current += 1;
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    if (speakingAudioRef.current) { speakingAudioRef.current.pause(); speakingAudioRef.current = null; }
+    setIsSpeaking(false);
+  };
+
   const speakReply = async (text: string) => {
-    const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
+    const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim().slice(0, 1200);
     if (!clean) return;
+    const session = speakSessionRef.current + 1;
+    speakSessionRef.current = session;
+    const isCurrent = () => speakSessionRef.current === session;
+
+    // Speak in short pieces: the first piece is generated and played quickly,
+    // and the next piece is prepared while the current one is playing.
+    const sentences = clean.match(/[^.!?\u0964\n]+[.!?\u0964]?/g)?.map((part) => part.trim()).filter(Boolean) ?? [clean];
+    const chunks: string[] = [];
+    for (const sentence of sentences) {
+      const limit = chunks.length === 0 ? 180 : 320;
+      if (chunks.length && (chunks[chunks.length - 1].length + sentence.length + 1) <= limit) {
+        chunks[chunks.length - 1] += ` ${sentence}`;
+      } else {
+        chunks.push(sentence);
+      }
+    }
+
+    const fetchServerVoice = async (chunk: string, accessToken: string): Promise<HTMLAudioElement | null> => {
+      try {
+        const response = await fetch(CHAT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || typeof result.audio !== 'string' || !result.audio) return null;
+        const pcm = Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0));
+        const sampleRate = Number(result.sampleRate) || 24000;
+        const wav = new ArrayBuffer(44 + pcm.length);
+        const view = new DataView(wav);
+        const writeText = (offset: number, value: string) => { for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i)); };
+        writeText(0, 'RIFF'); view.setUint32(4, 36 + pcm.length, true); writeText(8, 'WAVEfmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeText(36, 'data');
+        view.setUint32(40, pcm.length, true);
+        new Uint8Array(wav, 44).set(pcm);
+        return new Audio(URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })));
+      } catch {
+        return null;
+      }
+    };
+
     // Server voice first: speaks Tamil/Hindi/Telugu correctly on any device.
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
-      if (accessToken) {
-        const response = await fetch(CHAT_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({ action: 'speak_text', input: clean.slice(0, 1200), language: chatLanguageRef.current }),
-        });
-        const result = await response.json().catch(() => ({}));
-        if (response.ok && typeof result.audio === 'string' && result.audio) {
-          const pcm = Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0));
-          const sampleRate = Number(result.sampleRate) || 24000;
-          const wav = new ArrayBuffer(44 + pcm.length);
-          const view = new DataView(wav);
-          const writeText = (offset: number, value: string) => { for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i)); };
-          writeText(0, 'RIFF'); view.setUint32(4, 36 + pcm.length, true); writeText(8, 'WAVEfmt ');
-          view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-          view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
-          view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeText(36, 'data');
-          view.setUint32(40, pcm.length, true);
-          new Uint8Array(wav, 44).set(pcm);
-          const audio = new Audio(URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })));
+      if (accessToken && isCurrent()) {
+        let nextAudio = fetchServerVoice(chunks[0], accessToken);
+        let playedAny = false;
+        for (let index = 0; index < chunks.length; index += 1) {
+          const audio = await nextAudio;
+          if (!isCurrent()) return;
+          if (!audio) break;
+          if (index + 1 < chunks.length) nextAudio = fetchServerVoice(chunks[index + 1], accessToken);
           speakingAudioRef.current = audio;
           setIsSpeaking(true);
-          audio.onended = () => {
-            setIsSpeaking(false);
-            speakingAudioRef.current = null;
-            if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
-          };
-          audio.onerror = () => { setIsSpeaking(false); speakingAudioRef.current = null; };
+          const finished = new Promise<void>((resolve) => {
+            audio.onended = () => resolve();
+            audio.onerror = () => resolve();
+          });
           await audio.play();
+          playedAny = true;
+          await finished;
+          if (!isCurrent()) return;
+        }
+        if (playedAny) {
+          setIsSpeaking(false);
+          speakingAudioRef.current = null;
+          if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
           return;
         }
       }
     } catch { /* Fall back to device voice below. */ }
-    if (!('speechSynthesis' in window)) return;
+    if (!isCurrent() || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(clean.slice(0, 1200));
+    const utterance = new SpeechSynthesisUtterance(clean);
     const speechLang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
     utterance.lang = speechLang;
     const voices = window.speechSynthesis.getVoices();
@@ -280,7 +325,7 @@ export const FloatingAIAssistant = () => {
   useEffect(() => {
     voiceReplyRef.current = voiceReply;
     try { window.localStorage.setItem('xpenzy-ai-voice-reply', voiceReply ? 'on' : 'off'); } catch { /* Session only. */ }
-    if (!voiceReply && 'speechSynthesis' in window) { window.speechSynthesis.cancel(); setIsSpeaking(false); }
+    if (!voiceReply) stopSpeaking();
   }, [voiceReply]);
 
   useEffect(() => {
@@ -296,10 +341,8 @@ export const FloatingAIAssistant = () => {
       setVoiceReply(true);
       void startListeningRef.current();
     } else {
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-      setIsSpeaking(false);
+      stopSpeaking();
       if (recorderRef.current) void stopRecordingRef.current(false);
-      if (speakingAudioRef.current) { speakingAudioRef.current.pause(); speakingAudioRef.current = null; }
     }
   }, [conversationMode]);
 
@@ -727,6 +770,7 @@ export const FloatingAIAssistant = () => {
         },
         body: JSON.stringify({
           action: 'chat',
+          voice: voiceReplyRef.current || conversationModeRef.current,
           language: chatLanguage,
           messages: limitContext(currentMessages).map(({ role, content }) => ({ role, content })),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -812,8 +856,8 @@ export const FloatingAIAssistant = () => {
       }
 
       if (assistantContent) {
+        if (voiceReplyRef.current || conversationModeRef.current) void speakReply(assistantContent);
         await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
-        if (voiceReplyRef.current || conversationModeRef.current) speakReply(assistantContent);
       }
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
