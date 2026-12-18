@@ -305,19 +305,19 @@ serve(async (req) => {
       const languageName = supportedInsightLanguages[insightLanguage] || "English";
       const chosenVoice = ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon";
       const styleInstruction = ({
-        butler: "Voice style: a calm, refined British butler-style AI assistant — soft-spoken, polite and precise, composed and quietly confident, measured unhurried pace, gentle dry warmth, crisp clear diction, like a trusted household assistant who is always one step ahead.",
-        leader: "Voice style: an extremely deep bass heroic leader, like a Tamil-dubbed movie commander — very slow and deliberate, each word heavy with long pauses between phrases, commanding and resonant from the chest, slight gravel in the throat, calm authority, never shouting, never fast.",
-        "young-male": "Voice style: a friendly young adult man in his twenties — energetic, natural, conversational.",
-        "male-calm": "Voice style: a calm, mature man — steady, warm, reassuring.",
-        "female-soft": "Voice style: a soft, warm woman — gentle and friendly.",
-        "female-clear": "Voice style: a clear, friendly woman — bright and natural.",
-      } as Record<string, string>)[voiceStyle] || "";
+        butler: "calm, polite, refined butler delivery, measured pace",
+        leader: "extremely deep, resonant, commanding, steady pace",
+        "young-male": "energetic, friendly, brisk pace",
+        "male-calm": "calm, warm, steady pace",
+        "female-soft": "soft, warm, friendly",
+        "female-clear": "clear, bright, friendly",
+      } as Record<string, string>)[voiceStyle] || "natural, friendly";
       const attemptTts = async (voice: string, model = "gemini-3.8-flash-lite-tts") => {
         const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: `Speak in ${languageName}. ${styleInstruction} Natural human delivery, correct native pronunciation, never robotic. Read exactly:\n\n#### TRANSCRIPT\n${speakText}` }] }],
+            contents: [{ role: "user", parts: [{ text: speakText, speechMetadata: { style: `${languageName} language, ${styleInstruction}, natural human delivery` } }] }],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
@@ -347,7 +347,9 @@ serve(async (req) => {
           status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      await recordTokenUsage(attempt.result.usageMetadata, "gemini", speakText);
+      const usagePromise = recordTokenUsage(attempt.result.usageMetadata, "gemini", speakText).catch(() => undefined);
+      const edgeRuntime = (globalThis as any).EdgeRuntime;
+      if (edgeRuntime?.waitUntil) edgeRuntime.waitUntil(usagePromise);
       return new Response(JSON.stringify({ audio: attempt.audio, sampleRate: 24000, voiceName: usedVoice, voiceStyle: typeof voiceStyle === "string" ? voiceStyle : "butler" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
