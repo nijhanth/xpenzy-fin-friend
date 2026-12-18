@@ -312,12 +312,12 @@ serve(async (req) => {
         "female-soft": "soft, warm, friendly",
         "female-clear": "clear, bright, friendly",
       } as Record<string, string>)[voiceStyle] || "natural, friendly";
-      const attemptTts = async (voice: string, model = "gemini-3.8-flash-lite-tts") => {
+      const attemptTts = async (voice: string, model = "gemini-3.8-flash-lite-tts", withStyle = true) => {
         const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: speakText, speechMetadata: { style: `${languageName} language, ${styleInstruction}, natural human delivery` } }] }],
+            contents: [{ role: "user", parts: [withStyle ? { text: speakText, speechMetadata: { style: `${languageName} language, ${styleInstruction}, natural human delivery` } } : { text: speakText }] }],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
@@ -328,17 +328,17 @@ serve(async (req) => {
         const audio = result?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
         return { response, result, audio };
       };
-      const [quotaResponse, firstAttempt] = await Promise.all([enforceTokenLimit(1000), attemptTts(chosenVoice)]);
+      const [quotaResponse, firstAttempt] = await Promise.all([enforceTokenLimit(1000), attemptTts(chosenVoice, "gemini-3.8-flash-lite-tts", false)]);
       if (quotaResponse) return quotaResponse;
       let attempt = firstAttempt;
       let usedVoice = chosenVoice;
       if (!attempt.response.ok || !attempt.audio) {
         console.error("Gemini TTS lite failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
-        attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-tts");
+        attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-tts", false);
       }
       if ((!attempt.response.ok || !attempt.audio) && chosenVoice !== "Charon") {
         console.error("Gemini TTS failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
-        attempt = await attemptTts("Charon", "gemini-3.8-flash-tts");
+        attempt = await attemptTts("Charon", "gemini-3.8-flash-tts", false);
         usedVoice = "Charon";
       }
       if (!attempt.response.ok || !attempt.audio) {
