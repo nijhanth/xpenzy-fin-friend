@@ -132,7 +132,7 @@ serve(async (req) => {
     }
     const userId = user.id;
 
-    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent, voice, voiceName } = await req.json();
+    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent, voice, voiceName, voiceStyle } = await req.json();
     const voiceMode = voice === true;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const usageClient = serviceKey ? createClient(Deno.env.get("SUPABASE_URL")!, serviceKey) : null;
@@ -309,10 +309,17 @@ serve(async (req) => {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: `You are a friendly human assistant speaking ${languageName}. Speak naturally and warmly, like a real person in conversation: correct native ${languageName} pronunciation, natural rhythm, gentle pauses between sentences, never robotic or announcer-like. Read the following text exactly as written; do not add, skip, or change any words:\n\n${speakText}` }] }],
+          contents: [{ parts: [{ text: `You are a friendly human assistant speaking ${languageName}. ${({
+            butler: "Voice style: a calm, refined British butler-style AI assistant — polite, precise, composed, quietly confident, measured pace.",
+            leader: "Voice style: a deep, powerful, resonant heroic leader — slow, weighty delivery with a strong chest voice, inspiring but never shouting.",
+            "young-male": "Voice style: a friendly young adult man in his twenties — energetic, natural, conversational.",
+            "male-calm": "Voice style: a calm, mature man — steady, warm, reassuring.",
+            "female-soft": "Voice style: a soft, warm woman — gentle and friendly.",
+            "female-clear": "Voice style: a clear, friendly woman — bright and natural.",
+          } as Record<string, string>)[voiceStyle] || ""} Speak naturally like a real person in conversation: correct native ${languageName} pronunciation, natural rhythm, gentle pauses between sentences, never robotic or announcer-like. Read the following text exactly as written; do not add, skip, or change any words:\n\n${speakText}` }] }],
           generationConfig: {
             responseModalities: ["AUDIO"],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir"].includes(voiceName) ? voiceName : "Aoede" } } },
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon" } } },
           },
         }),
         }),
@@ -327,7 +334,7 @@ serve(async (req) => {
         });
       }
       await recordTokenUsage(ttsResult.usageMetadata, "gemini", speakText);
-      return new Response(JSON.stringify({ audio: audioData, sampleRate: 24000, voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir"].includes(voiceName) ? voiceName : "Aoede" }), {
+      return new Response(JSON.stringify({ audio: audioData, sampleRate: 24000, voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon", voiceStyle: typeof voiceStyle === "string" ? voiceStyle : "butler" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

@@ -74,20 +74,25 @@ const chatWelcome: Record<ChatLanguage, string> = {
 };
 
 const voiceTypes = [
-  { value: 'Aoede', label: 'Female · Soft' },
-  { value: 'Kore', label: 'Female · Clear' },
-  { value: 'Leda', label: 'Female · Young' },
-  { value: 'Charon', label: 'Male · Calm' },
-  { value: 'Puck', label: 'Male · Friendly' },
-  { value: 'Fenrir', label: 'Male · Deep' },
+  { value: 'butler', label: 'Assistant · Jarvis style', gemini: 'Charon' },
+  { value: 'leader', label: 'Deep Leader · Optimus style', gemini: 'Algenib' },
+  { value: 'young-male', label: 'Young Male', gemini: 'Puck' },
+  { value: 'male-calm', label: 'Male · Calm', gemini: 'Orus' },
+  { value: 'female-soft', label: 'Female · Soft', gemini: 'Aoede' },
+  { value: 'female-clear', label: 'Female · Clear', gemini: 'Kore' },
 ] as const;
 type VoiceName = (typeof voiceTypes)[number]['value'];
 const getSavedVoiceName = (): VoiceName => {
   try {
     const saved = window.localStorage.getItem('xpenzy-ai-voice-name');
-    return voiceTypes.some((voice) => voice.value === saved) ? saved as VoiceName : 'Aoede';
+    if (voiceTypes.some((voice) => voice.value === saved)) return saved as VoiceName;
+    const legacy: Record<string, VoiceName> = {
+      Aoede: 'female-soft', Kore: 'female-clear', Leda: 'female-soft',
+      Charon: 'butler', Puck: 'young-male', Fenrir: 'leader',
+    };
+    return (saved && legacy[saved]) || 'butler';
   } catch {
-    return 'Aoede';
+    return 'butler';
   }
 };
 
@@ -274,11 +279,11 @@ export const FloatingAIAssistant = () => {
         const response = await fetch(CHAT_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current, voiceName: voiceNameRef.current }),
+          body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current, voiceName: voiceTypes.find((voice) => voice.value === voiceNameRef.current)?.gemini, voiceStyle: voiceNameRef.current }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || typeof result.audio !== 'string' || !result.audio) return null;
-        if (result.voiceName !== voiceNameRef.current && !warnedOldVoiceServerRef.current) {
+        if ((result.voiceStyle !== voiceNameRef.current) && !warnedOldVoiceServerRef.current) {
           warnedOldVoiceServerRef.current = true;
           toast.error('Voice type needs the updated server. Run: npx supabase functions deploy ai-assistant');
         }
