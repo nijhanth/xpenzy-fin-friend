@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
+import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { formatDisplayDate } from '@/lib/dateFormat';
@@ -19,6 +20,7 @@ export const Subscription = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -152,10 +154,10 @@ export const Subscription = () => {
               )}
 
               <nav aria-label="Plan policies" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                {[['Refund & Cancellation Policy', '/refund'], ['Terms of Service', '/terms'], ['Privacy Policy', '/privacy']].map(([label, href]) => (
-                  <a key={href} href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                {([['Refund & Cancellation Policy', 'refund'], ['Terms of Service', 'terms'], ['Privacy Policy', 'privacy']] as [string, LegalPageType][]).map(([label, type]) => (
+                  <button key={type} type="button" onClick={() => setLegalDialog(type)} className="inline-flex min-h-11 items-center gap-1 text-primary hover:underline">
                     <FileText className="h-3.5 w-3.5" aria-hidden />{label}
-                  </a>
+                  </button>
                 ))}
               </nav>
             </CardContent>
@@ -164,6 +166,7 @@ export const Subscription = () => {
       })()}
 
       <PlanComparison currentPlan={subscription?.plan} compact />
+      <LegalDialog type={legalDialog} onClose={() => setLegalDialog(null)} />
     </main>
   );
 };

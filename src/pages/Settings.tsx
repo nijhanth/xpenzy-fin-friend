@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -69,6 +70,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
+  const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
   const [isResettingData, setIsResettingData] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -741,18 +743,17 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             Export Data
           </Button>
           
-          {[
-            ['Privacy Policy', '/privacy'],
-            ['Terms of Service', '/terms'],
-            ['Refund & Cancellation Policy', '/refund'],
-          ].map(([label, href]) => (
-            <Button key={href} variant="outline" className="w-full justify-start h-12" asChild>
-              <a href={href} target="_blank" rel="noopener noreferrer">
-                <FileText className="w-4 h-4 mr-3" />
-                {label}
-              </a>
+          {([
+            ['Privacy Policy', 'privacy'],
+            ['Terms of Service', 'terms'],
+            ['Refund & Cancellation Policy', 'refund'],
+          ] as [string, LegalPageType][]).map(([label, type]) => (
+            <Button key={type} variant="outline" className="w-full justify-start h-12" onClick={() => setLegalDialog(type)}>
+              <FileText className="w-4 h-4 mr-3" />
+              {label}
             </Button>
           ))}
+          <LegalDialog type={legalDialog} onClose={() => setLegalDialog(null)} />
 
           <Button variant="outline" className="w-full justify-start h-12" asChild>
             <a href="mailto:support@xpenzy.in?subject=Xpenzy%20support">

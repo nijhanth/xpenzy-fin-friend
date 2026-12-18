@@ -4,10 +4,10 @@ import { Button } from '@/components/ui/button';
 import { FinanceLogo } from '@/components/ui/finance-logo';
 
 // TODO: Confirm this mailbox is active before publishing to production.
-const CONTACT_EMAIL = 'support@xpenzy.in';
-const LAST_UPDATED = '18 December 2026';
+export const LEGAL_CONTACT_EMAIL = 'support@xpenzy.in';
+export const LEGAL_LAST_UPDATED = '18 December 2026';
 
-type LegalPageType = 'privacy' | 'terms' | 'refund';
+export type LegalPageType = 'privacy' | 'terms' | 'refund';
 
 type Section = {
   title: string;
@@ -15,7 +15,7 @@ type Section = {
   bullets?: string[];
 };
 
-const pages: Record<LegalPageType, { title: string; intro: string; sections: Section[] }> = {
+export const legalPages: Record<LegalPageType, { title: string; intro: string; sections: Section[] }> = {
   privacy: {
     title: 'Privacy Policy',
     intro:
@@ -111,7 +111,7 @@ const pages: Record<LegalPageType, { title: string; intro: string; sections: Sec
       {
         title: '12. Contact and grievances',
         paragraphs: [
-          `For privacy questions, correction or deletion requests, or grievances, contact Xpenzy at ${CONTACT_EMAIL}. Please include the email address linked to your account so we can identify and respond to your request.`,
+          `For privacy questions, correction or deletion requests, or grievances, contact Xpenzy at ${LEGAL_CONTACT_EMAIL}. Please include the email address linked to your account so we can identify and respond to your request.`,
         ],
       },
     ],
@@ -203,7 +203,7 @@ const pages: Record<LegalPageType, { title: string; intro: string; sections: Sec
       {
         title: '12. Governing law and contact',
         paragraphs: [
-          `These terms are governed by the laws of India. For questions or grievances about these terms, contact Xpenzy at ${CONTACT_EMAIL}.`,
+          `These terms are governed by the laws of India. For questions or grievances about these terms, contact Xpenzy at ${LEGAL_CONTACT_EMAIL}.`,
         ],
       },
     ],
@@ -257,7 +257,7 @@ const pages: Record<LegalPageType, { title: string; intro: string; sections: Sec
       {
         title: '7. Contact',
         paragraphs: [
-          `For payment, cancellation, expiry, or exception requests, contact Xpenzy at ${CONTACT_EMAIL}. Please use the email address linked to your Xpenzy account and include your transaction reference where available. Do not send card numbers, PINs, passwords, or one-time codes.`,
+          `For payment, cancellation, expiry, or exception requests, contact Xpenzy at ${LEGAL_CONTACT_EMAIL}. Please use the email address linked to your Xpenzy account and include your transaction reference where available. Do not send card numbers, PINs, passwords, or one-time codes.`,
         ],
       },
     ],
@@ -271,7 +271,7 @@ const legalLinks: { type: LegalPageType; label: string; path: string }[] = [
 ];
 
 const LegalPage = ({ type }: { type: LegalPageType }) => {
-  const page = pages[type];
+  const page = legalPages[type];
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -293,7 +293,7 @@ const LegalPage = ({ type }: { type: LegalPageType }) => {
       <main className="container mx-auto max-w-3xl px-6 py-12">
         <p className="text-sm font-medium text-primary">Legal</p>
         <h1 className="mt-2 text-4xl font-bold font-poppins">{page.title}</h1>
-        <p className="mt-3 text-sm text-muted-foreground">Last updated: {LAST_UPDATED}</p>
+        <p className="mt-3 text-sm text-muted-foreground">Last updated: {LEGAL_LAST_UPDATED}</p>
         <p className="mt-6 leading-relaxed text-muted-foreground">{page.intro}</p>
 
         <nav aria-label="Legal pages" className="mt-8 flex flex-wrap gap-2">
@@ -331,8 +331,8 @@ const LegalPage = ({ type }: { type: LegalPageType }) => {
 
         <div className="mt-12 rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
           Questions? Contact Xpenzy at{' '}
-          <a className="font-medium text-primary hover:underline" href={`mailto:${CONTACT_EMAIL}`}>
-            {CONTACT_EMAIL}
+          <a className="font-medium text-primary hover:underline" href={`mailto:${LEGAL_CONTACT_EMAIL}`}>
+            {LEGAL_CONTACT_EMAIL}
           </a>
           .
         </div>

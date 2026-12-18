@@ -9,6 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 import { useToast } from '@/hooks/use-toast';
 import { FinanceLogo } from '@/components/ui/finance-logo';
+import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import {
   Eye,
   EyeOff,
@@ -111,6 +112,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
   const [signupOtp, setSignupOtp] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [acceptTerms, setAcceptTerms] = useState(false);
+  const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
 
   // Inline errors
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -694,28 +696,25 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             />
             <Label htmlFor="terms" className="text-sm text-muted-foreground cursor-pointer leading-tight">
               I agree to the{' '}
-              <a
-                href="/terms"
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
                 className="font-medium text-primary hover:underline"
-                onClick={(event) => event.stopPropagation()}
+                onClick={(event) => { event.preventDefault(); event.stopPropagation(); setLegalDialog('terms'); }}
               >
                 Terms & Conditions
-              </a>{' '}
+              </button>{' '}
               and{' '}
-              <a
-                href="/privacy"
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
                 className="font-medium text-primary hover:underline"
-                onClick={(event) => event.stopPropagation()}
+                onClick={(event) => { event.preventDefault(); event.stopPropagation(); setLegalDialog('privacy'); }}
               >
                 Privacy Policy
-              </a>
+              </button>
             </Label>
           </div>
           {errors.terms && <p className="text-sm text-destructive">{errors.terms}</p>}
+          <LegalDialog type={legalDialog} onClose={() => setLegalDialog(null)} />
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}
 
           <Button type="submit" className="w-full" disabled={isLoading}>
