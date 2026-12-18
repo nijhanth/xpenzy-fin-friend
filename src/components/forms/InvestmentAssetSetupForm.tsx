@@ -48,8 +48,10 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
   const [unitPrice, setUnitPrice] = useState('');
   const [basis, setBasis] = useState('');
   const [currentValue, setCurrentValue] = useState('');
-  const [fees, setFees] = useState('0');
-  const [taxes, setTaxes] = useState('0');
+  const [fees, setFees] = useState('');
+  const [priceMode, setPriceMode] = useState<'total' | 'perGram'>('total');
+  const [totalAmount, setTotalAmount] = useState('');
+  const [taxes, setTaxes] = useState('');
   const [annualRate, setAnnualRate] = useState('');
   const [frequency, setFrequency] = useState<InvestmentCompoundingFrequency>('quarterly');
   const [maturityDate, setMaturityDate] = useState('');
@@ -90,8 +92,10 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     setUnitPrice('');
     setBasis(existingId ? String(existingInvested || 0) : '');
     setCurrentValue(existingId ? String(existingCurrent || 0) : '');
-    setFees('0');
-    setTaxes('0');
+    setFees('');
+    setTaxes('');
+    setPriceMode('total');
+    setTotalAmount('');
     setAnnualRate('');
     setFrequency('quarterly');
     setMaturityDate('');
@@ -116,10 +120,15 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     const enteredBasis = toNumber(basis);
     const enteredCurrent = toNumber(currentValue);
     const enteredRate = annualRate.trim() === '' ? NaN : Number(annualRate);
-    const enteredFees = toNumber(fees);
-    const enteredTaxes = toNumber(taxes);
+    const enteredFees = fees.trim() === '' ? 0 : toNumber(fees);
+    const enteredTaxes = taxes.trim() === '' ? 0 : toNumber(taxes);
     const enteredUnitPrice = toNumber(unitPrice);
-    const effectiveUnitPrice = category === 'FD' ? 1 : enteredUnitPrice;
+    const isMetal = category === 'Gold' || category === 'Silver';
+    const enteredTotal = toNumber(totalAmount);
+    const metalUnitPrice = isMetal && priceMode === 'total' && enteredQuantity > 0
+      ? (enteredTotal - enteredFees - enteredTaxes) / enteredQuantity
+      : enteredUnitPrice;
+    const effectiveUnitPrice = category === 'FD' ? 1 : metalUnitPrice;
     if ((!isLegacySetup && !name.trim()) || !date || !unitLabel.trim()) {
       setErrorMessage('Enter the investment name, date, and unit.');
       return;
@@ -147,11 +156,17 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
         setErrorMessage('Enter the opening cost basis and current value from your records.');
         return;
       }
-    } else if (!Number.isFinite(effectiveUnitPrice) || effectiveUnitPrice <= 0) {
-      setErrorMessage('Purchase price per unit must be greater than zero.');
-      return;
     } else if (!Number.isFinite(enteredFees) || enteredFees < 0 || !Number.isFinite(enteredTaxes) || enteredTaxes < 0) {
-      setErrorMessage('Fees and taxes must be valid non-negative amounts.');
+      setErrorMessage('Making charges and GST must be valid amounts, or left blank.');
+      return;
+    } else if (isMetal && priceMode === 'total' && (!Number.isFinite(enteredTotal) || enteredTotal <= 0)) {
+      setErrorMessage('Enter the total amount you paid (full bill amount).');
+      return;
+    } else if (isMetal && priceMode === 'total' && enteredFees + enteredTaxes >= enteredTotal) {
+      setErrorMessage('Making charges + GST cannot be more than the total amount paid.');
+      return;
+    } else if (!Number.isFinite(effectiveUnitPrice) || effectiveUnitPrice <= 0) {
+      setErrorMessage(isMetal ? 'Enter the price per gram.' : 'Purchase price per unit must be greater than zero.');
       return;
     }
     if (category === 'Silver' && purity.trim() !== '') {
@@ -289,7 +304,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             </div>
             <div className="space-y-2">
               <Label htmlFor="asset-name">Investment name</Label>
-              <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder="e.g. ACME shares or home property" maxLength={120} />
+              <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : 'e.g. ACME shares or home property'} maxLength={120} />
             </div>
             {type === 'Custom' && <div className="space-y-2">
               <Label htmlFor="asset-custom-type">Custom category label</Label>
@@ -325,9 +340,49 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             <Input id="silver-purity" value={purity} onChange={event => setPurity(event.target.value)} placeholder="999, 925, or another purity" inputMode="decimal" />
           </div>}
 
+          {(category === 'Gold' || category === 'Silver') && !isLegacySetup ? <>
+            <div className="space-y-2">
+              <Label htmlFor="asset-quantity">Weight (grams)</Label>
+              <Input id="asset-quantity" className="h-12 text-base" type="number" min="0.001" step="any" inputMode="decimal" placeholder={category === 'Gold' ? 'e.g. 8' : 'e.g. 100'} value={quantity} onChange={event => setQuantity(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Weight printed on your bill. 1 sovereign / 1 pavan = 8 grams.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="How do you want to enter the price?">
+              <Button type="button" variant={priceMode === 'total' ? 'default' : 'outline'} className="h-11" aria-pressed={priceMode === 'total'} onClick={() => setPriceMode('total')}>Total bill amount</Button>
+              <Button type="button" variant={priceMode === 'perGram' ? 'default' : 'outline'} className="h-11" aria-pressed={priceMode === 'perGram'} onClick={() => setPriceMode('perGram')}>Price per gram</Button>
+            </div>
+            {priceMode === 'total' ? <div className="space-y-2">
+              <Label htmlFor="asset-total">Total amount paid (₹)</Label>
+              <Input id="asset-total" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 65000" value={totalAmount} onChange={event => setTotalAmount(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Full amount on your bill — including making charges and GST. We calculate the per-gram rate for you.</p>
+            </div> : <div className="space-y-2">
+              <Label htmlFor="asset-unit-price">{category} rate per gram (₹/g)</Label>
+              <Input id="asset-unit-price" className="h-12 text-base" type="number" min="0.01" step="any" inputMode="decimal" placeholder={category === 'Gold' ? 'e.g. 7500' : 'e.g. 95'} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Rate for 1 gram on the day you bought it (shown on your bill).</p>
+            </div>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="asset-fees">Making charges (₹) — optional</Label>
+                <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={fees} onChange={event => setFees(event.target.value)} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="asset-taxes">GST / tax (₹) — optional</Label>
+                <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={taxes} onChange={event => setTaxes(event.target.value)} />
+              </div>
+            </div>
+            {(() => {
+              const weight = Number(quantity) || 0;
+              const charges = (Number(fees) || 0) + (Number(taxes) || 0);
+              const total = priceMode === 'total' ? (Number(totalAmount) || 0) : weight * (Number(unitPrice) || 0) + charges;
+              if (!(weight > 0 && total > 0)) return null;
+              return <div className="rounded-xl bg-muted/60 p-3 text-sm" role="status">
+                <p className="font-medium text-foreground">Total invested: ₹{total.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{weight} g · effective ₹{(total / weight).toLocaleString('en-IN', { maximumFractionDigits: 2 })} per gram including charges</p>
+              </div>;
+            })()}
+          </> : <>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="asset-quantity">{isLegacySetup ? 'Opening quantity' : category === 'Gold' || category === 'Silver' ? 'Weight' : category === 'FD' ? 'Principal (₹)' : 'Quantity'}</Label>
+              <Label htmlFor="asset-quantity">{isLegacySetup ? 'Opening quantity' : category === 'FD' ? 'Principal (₹)' : 'Quantity'}</Label>
               <Input id="asset-quantity" type="number" min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
             </div>
             {isLegacySetup ? <div className="space-y-2">
@@ -338,20 +393,20 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
               <Input id="asset-unit-price" type="number" min="0.01" step="any" value={category === 'FD' ? '1' : unitPrice} onChange={event => setUnitPrice(event.target.value)} disabled={category === 'FD'} />
             </div>}
           </div>
-
           {isLegacySetup ? <div className="space-y-2">
             <Label htmlFor="asset-current-value">Current value (₹)</Label>
             <Input id="asset-current-value" type="number" min="0" step="0.01" value={currentValue} onChange={event => setCurrentValue(event.target.value)} />
           </div> : <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="asset-fees">Purchase fees / charges (₹)</Label>
-              <Input id="asset-fees" type="number" min="0" step="0.01" value={fees} onChange={event => setFees(event.target.value)} />
+              <Label htmlFor="asset-fees">Purchase fees / charges (₹) — optional</Label>
+              <Input id="asset-fees" type="number" min="0" step="0.01" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="asset-taxes">Purchase taxes (₹)</Label>
-              <Input id="asset-taxes" type="number" min="0" step="0.01" value={taxes} onChange={event => setTaxes(event.target.value)} />
+              <Label htmlFor="asset-taxes">Purchase taxes (₹) — optional</Label>
+              <Input id="asset-taxes" type="number" min="0" step="0.01" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
             </div>
           </div>}
+          </>}
 
           {category === 'FD' && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
