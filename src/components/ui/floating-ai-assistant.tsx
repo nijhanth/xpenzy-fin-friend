@@ -680,7 +680,9 @@ export const FloatingAIAssistant = () => {
               const change = delta.pendingRecordChange as PendingRecordChange;
               setPendingRecordChange({
                 ...change,
-                ...(change.mode === 'create_expense' ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
+                ...(['create_income', 'create_expense'].includes(change.mode)
+                  ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) }
+                  : {}),
               });
             }
             if (content) {
@@ -812,6 +814,7 @@ export const FloatingAIAssistant = () => {
           category,
           custom_category: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? null : category,
           date: change.date,
+          account_id: change.accountId ?? null,
           payment_mode: change.paymentMode,
           notes: change.notes.trim(),
           user_id: user.id,
@@ -1193,7 +1196,11 @@ export const FloatingAIAssistant = () => {
                       </label>
                       )}
                     </div>
-                    <div className={cn(pendingRecordChange.mode === 'create_expense' && financialData.accounts.length > 0 ? 'grid grid-cols-2 items-end gap-2' : 'space-y-1.5')}>
+                    <div className={cn(
+                      ['create_income', 'create_expense'].includes(pendingRecordChange.mode) && financialData.accounts.length > 0
+                        ? 'grid grid-cols-2 items-end gap-2'
+                        : 'space-y-1.5',
+                    )}>
                       <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : 'Category'}
                         <Input value={pendingRecordChange.category} maxLength={100}
@@ -1204,9 +1211,9 @@ export const FloatingAIAssistant = () => {
                             ...(current.mode === 'create_savings_goal' || current.mode === 'create_investment_holding' ? { name: event.target.value } : {}),
                           } : current)} className="h-9 min-w-0 text-sm" />
                       </label>
-                      {pendingRecordChange.mode === 'create_expense' && (
+                      {['create_income', 'create_expense'].includes(pendingRecordChange.mode) && (
                         <AccountPicker
-                          id="ai-expense-account"
+                          id={`ai-${pendingRecordChange.mode === 'create_income' ? 'income' : 'expense'}-account`}
                           accounts={financialData.accounts}
                           value={pendingRecordChange.accountId}
                           onChange={(accountId) => setPendingRecordChange((current) => current ? { ...current, accountId } : current)}
