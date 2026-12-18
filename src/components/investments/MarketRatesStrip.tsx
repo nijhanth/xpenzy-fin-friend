@@ -45,10 +45,10 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue 
   return (
     <article className="market-rate-card flex w-full shrink-0 snap-center items-end justify-between gap-3 border-r border-white/15 px-4 py-4 last:border-r-0 ">
       <div className="min-w-0">
-        <p className="text-xs font-bold uppercase tracking-wide text-white/70">{label}</p>
-        <p className="mt-1 truncate text-[2rem] font-extrabold leading-none tabular-nums tracking-tight drop-shadow-sm ${goldValue ? 'text-amber-300' : 'text-white'} sm:text-[1.7rem]">{value}</p>
+        <p className="text-xs font-bold uppercase tracking-[0.09em] text-white/70">{label}</p>
+        <p className="mt-1 truncate text-[2.1rem] font-extrabold leading-[1.05] tabular-nums tracking-tight drop-shadow-sm ${goldValue ? 'text-amber-300' : 'text-white'} sm:text-[1.7rem]">{value}</p>
         {changePercent !== null && (
-          <p className={`mt-0.5 flex items-center gap-0.5 text-sm font-medium tabular-nums ${positive ? 'text-emerald-300' : 'text-red-300'}`}>
+          <p className={`mt-0.5 flex items-center gap-0.5 text-sm font-bold tabular-nums ${positive ? 'text-emerald-300' : 'text-red-300'}`}>
             {positive ? <ArrowUp className="h-3.5 w-3.5" aria-hidden /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden />}
             {change !== null ? `${inr(Math.abs(change))} ` : ''}({Math.abs(changePercent).toFixed(2)}%)
           </p>
@@ -107,7 +107,7 @@ export function MarketRatesStrip() {
     : '';
 
   return (
-    <section aria-label="Market rates" className="relative isolate overflow-hidden rounded-2xl text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #18352e 38%, #214b40 68%, #2da66a 115%)' }}>
+    <section aria-label="Market rates" className="relative isolate overflow-hidden rounded-2xl font-inter text-white antialiased shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #18352e 38%, #214b40 68%, #2da66a 115%)' }}>
       <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-emerald-300/20 blur-3xl" />
       <div aria-hidden className="market-sheen pointer-events-none absolute inset-y-0 w-20 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/70 to-transparent" />
