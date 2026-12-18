@@ -279,6 +279,41 @@ serve(async (req) => {
     let receiptImage: { mimeType: string; data: string } | undefined;
     let voiceAudio: { mimeType: string; data: string } | undefined;
 
+    if (action === "speak_text") {
+      const speakText = typeof input === "string" ? input.trim().slice(0, 1200) : "";
+      if (!speakText) {
+        return new Response(JSON.stringify({ error: "No text to speak." }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const quotaResponse = await enforceTokenLimit(1000);
+      if (quotaResponse) return quotaResponse;
+      const languageName = supportedInsightLanguages[insightLanguage] || "English";
+      const ttsResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `Read the following ${languageName} text aloud exactly as written, in a natural friendly voice. Do not add anything:\n\n${speakText}` }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+          },
+        }),
+      });
+      const ttsResult = await ttsResponse.json().catch(() => ({}));
+      const audioData = ttsResult?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
+      if (!ttsResponse.ok || !audioData) {
+        console.error("Gemini TTS failed:", ttsResponse.status, JSON.stringify(ttsResult).slice(0, 500));
+        return new Response(JSON.stringify({ error: "Voice generation is temporarily unavailable." }), {
+          status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      await recordTokenUsage(ttsResult.usageMetadata, "gemini", speakText);
+      return new Response(JSON.stringify({ audio: audioData, sampleRate: 24000 }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     if (action === "translate_insights") {
       if (insightLanguage === "en" || typeof sourceContent !== "string" || !sourceContent.trim() || sourceContent.length > 8000) {
         return new Response(JSON.stringify({ error: "Provide AI tips and a supported target language." }), {

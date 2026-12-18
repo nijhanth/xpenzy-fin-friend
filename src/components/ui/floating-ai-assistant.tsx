@@ -201,6 +201,8 @@ export const FloatingAIAssistant = () => {
   const voiceReplyRef = useRef(voiceReply);
   const conversationModeRef = useRef(false);
   const startListeningRef = useRef<() => Promise<void>>(async () => undefined);
+  const stopRecordingRef = useRef<(send: boolean) => Promise<void>>(async () => undefined);
+  const speakingAudioRef = useRef<HTMLAudioElement | null>(null);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -212,10 +214,47 @@ export const FloatingAIAssistant = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatLanguageRef = useRef(chatLanguage);
 
-  const speakReply = (text: string) => {
-    if (!('speechSynthesis' in window)) return;
+  const speakReply = async (text: string) => {
     const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
     if (!clean) return;
+    // Server voice first: speaks Tamil/Hindi/Telugu correctly on any device.
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (accessToken) {
+        const response = await fetch(CHAT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({ action: 'speak_text', input: clean.slice(0, 1200), language: chatLanguageRef.current }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (response.ok && typeof result.audio === 'string' && result.audio) {
+          const pcm = Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0));
+          const sampleRate = Number(result.sampleRate) || 24000;
+          const wav = new ArrayBuffer(44 + pcm.length);
+          const view = new DataView(wav);
+          const writeText = (offset: number, value: string) => { for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i)); };
+          writeText(0, 'RIFF'); view.setUint32(4, 36 + pcm.length, true); writeText(8, 'WAVEfmt ');
+          view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+          view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+          view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeText(36, 'data');
+          view.setUint32(40, pcm.length, true);
+          new Uint8Array(wav, 44).set(pcm);
+          const audio = new Audio(URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })));
+          speakingAudioRef.current = audio;
+          setIsSpeaking(true);
+          audio.onended = () => {
+            setIsSpeaking(false);
+            speakingAudioRef.current = null;
+            if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+          };
+          audio.onerror = () => { setIsSpeaking(false); speakingAudioRef.current = null; };
+          await audio.play();
+          return;
+        }
+      }
+    } catch { /* Fall back to device voice below. */ }
+    if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(clean.slice(0, 1200));
     const speechLang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
@@ -256,9 +295,11 @@ export const FloatingAIAssistant = () => {
     if (conversationMode) {
       setVoiceReply(true);
       void startListeningRef.current();
-    } else if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    } else {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
       setIsSpeaking(false);
+      if (recorderRef.current) void stopRecordingRef.current(false);
+      if (speakingAudioRef.current) { speakingAudioRef.current.pause(); speakingAudioRef.current = null; }
     }
   }, [conversationMode]);
 
@@ -624,6 +665,7 @@ export const FloatingAIAssistant = () => {
     }
   };
 
+  stopRecordingRef.current = stopRecording;
   startListeningRef.current = async () => {
     if (!conversationModeRef.current || isRecording || isTranscribing || isLoading) return;
     await toggleRecording();
