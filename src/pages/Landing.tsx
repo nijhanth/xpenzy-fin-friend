@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { FinanceLogo } from '@/components/ui/finance-logo';
@@ -241,7 +241,7 @@ const Landing = () => {
       </Dialog>
 
       {/* Features Section */}
-      <section className="py-24 bg-card/30">
+      <section id="features" className="py-24 bg-card/30">
         <div className="container mx-auto px-6">
           <div className="text-center mb-16">
             <Badge variant="secondary" className="mb-4">
@@ -361,36 +361,37 @@ const Landing = () => {
             <div>
               <h4 className="font-semibold mb-4">Product</h4>
               <ul className="space-y-2 text-muted-foreground">
-                <li><a href="#" className="hover:text-foreground transition-colors">Features</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Free to use</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Security</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Integrations</a></li>
+                <li><a href="#features" className="hover:text-foreground transition-colors">Features</a></li>
+                <li><a href="#plans" className="hover:text-foreground transition-colors">Plans & pricing</a></li>
+                <li><Link to="/auth?mode=signup" className="hover:text-foreground transition-colors">Get started free</Link></li>
+                <li><Link to="/auth?mode=signin" className="hover:text-foreground transition-colors">Sign in</Link></li>
               </ul>
             </div>
 
             <div>
-              <h4 className="font-semibold mb-4">Company</h4>
+              <h4 className="font-semibold mb-4">Legal</h4>
               <ul className="space-y-2 text-muted-foreground">
-                <li><a href="#" className="hover:text-foreground transition-colors">About</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Blog</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Careers</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Contact</a></li>
+                <li><Link to="/privacy" className="hover:text-foreground transition-colors">Privacy Policy</Link></li>
+                <li><Link to="/terms" className="hover:text-foreground transition-colors">Terms & Conditions</Link></li>
+                <li><Link to="/refund" className="hover:text-foreground transition-colors">Refund & Cancellation</Link></li>
               </ul>
             </div>
 
             <div>
               <h4 className="font-semibold mb-4">Support</h4>
               <ul className="space-y-2 text-muted-foreground">
-                <li><a href="#" className="hover:text-foreground transition-colors">Help Center</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Documentation</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">API Reference</a></li>
-                <li><a href="#" className="hover:text-foreground transition-colors">Status</a></li>
+                <li>
+                  {/* TODO: Confirm this mailbox is active before publishing to production. */}
+                  <a href="mailto:support@xpenzy.in" className="hover:text-foreground transition-colors">support@xpenzy.in</a>
+                </li>
+                <li><Link to="/privacy" className="hover:text-foreground transition-colors">Privacy questions</Link></li>
+                <li><Link to="/refund" className="hover:text-foreground transition-colors">Payment & expiry help</Link></li>
               </ul>
             </div>
           </div>
 
           <div className="border-t border-border mt-12 pt-8 text-center text-muted-foreground">
-            <p>&copy; 2024 Xpenzy. All rights reserved.</p>
+            <p>&copy; {new Date().getFullYear()} Xpenzy. All rights reserved.</p>
           </div>
         </div>
       </footer>

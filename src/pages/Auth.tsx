@@ -734,7 +734,26 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
               onCheckedChange={(c) => setAcceptTerms(!!c)}
             />
             <Label htmlFor="terms" className="text-sm text-muted-foreground cursor-pointer leading-tight">
-              I agree to the Terms & Conditions and Privacy Policy
+              I agree to the{' '}
+              <a
+                href="/terms"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-primary hover:underline"
+                onClick={(event) => event.stopPropagation()}
+              >
+                Terms & Conditions
+              </a>{' '}
+              and{' '}
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-primary hover:underline"
+                onClick={(event) => event.stopPropagation()}
+              >
+                Privacy Policy
+              </a>
             </Label>
           </div>
           {errors.terms && <p className="text-sm text-destructive">{errors.terms}</p>}
