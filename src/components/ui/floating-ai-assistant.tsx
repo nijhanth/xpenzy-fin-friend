@@ -1672,10 +1672,10 @@ export const FloatingAIAssistant = () => {
                     onClick={() => void (async () => {
                       if (recorderRef.current) await stopRecordingRef.current(false);
                       await speakReply({
-                        en: 'Hello, I am Xpenzy AI. I will read your expense details before saving.',
-                        ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
-                        hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
-                        te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
+                        en: 'Hello, I am Xpenzy AI. Say confirm to save.',
+                        ta: 'வணக்கம், நான் Xpenzy AI. சேமிக்க உறுதி சொல்லுங்கள்.',
+                        hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने के लिए कन्फर्म कहें।',
+                        te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి కన్ఫర్మ్ చెప్పండి.',
                       }[chatLanguage], { test: true });
                     })()}
                     className="flex h-8 shrink-0 items-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"
