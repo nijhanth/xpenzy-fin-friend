@@ -1086,7 +1086,7 @@ export const Investments = () => {
           <CardContent className="p-4 sm:p-5">
             <div className="text-center">
               <p className="text-sm text-muted-foreground mb-1">Total Invested</p>
-              <p className="truncate text-xl font-bold text-foreground sm:text-2xl">₹{totalInvested.toLocaleString()}</p>
+              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">₹{totalInvested.toLocaleString()}</p>
             </div>
           </CardContent>
         </Card>
@@ -1095,7 +1095,7 @@ export const Investments = () => {
           <CardContent className="p-4 sm:p-5">
             <div className="text-center">
               <p className="text-sm text-muted-foreground mb-1">Total Current Value</p>
-              <p className="truncate text-xl font-bold text-foreground sm:text-2xl">
+              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">
                 ₹{totalCurrent.toLocaleString()}
               </p>
             </div>
@@ -1242,7 +1242,7 @@ export const Investments = () => {
         {/* Where your money is Pie Chart - Modern Trade Style */}
         <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-lg font-semibold flex items-center gap-2">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
               <Target className="w-5 h-5 text-investment" />
               Where your money is
             </CardTitle>
@@ -1332,9 +1332,9 @@ export const Investments = () => {
         {/* How your money grew Area Chart - Modern Trade Style */}
         <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
           <CardHeader className="space-y-3 pb-2 sm:flex sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
-            <CardTitle className="flex items-center gap-2 text-lg font-semibold">
+            <CardTitle className="flex items-center gap-2 text-base font-semibold">
               <TrendingUp className="w-5 h-5 text-investment" />
-              Portfolio Growth
+              How your money grew
             </CardTitle>
             <div className="grid w-full grid-cols-5 gap-1 sm:flex sm:w-auto sm:gap-2" role="group" aria-label="Portfolio growth date range">
               {([
@@ -1386,7 +1386,8 @@ export const Investments = () => {
                       tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 9 }}
                       interval="preserveStartEnd"
                     />
-                    <YAxis 
+                    <YAxis
+                      domain={[(dataMin: number) => Math.max(0, Math.floor(dataMin * 0.92)), (dataMax: number) => Math.ceil(dataMax * 1.03)]}
                       axisLine={false} 
                       tickLine={false}
                       tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 9 }}
@@ -1449,7 +1450,7 @@ export const Investments = () => {
       {/* Investment Holdings */}
       <Card className="border-border/80 bg-gradient-card shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
+          <CardTitle className="text-base font-semibold flex items-center gap-2">
             <DollarSign className="w-5 h-5" />
             Investment Holdings
           </CardTitle>
@@ -1482,7 +1483,7 @@ export const Investments = () => {
                     className="space-y-3 rounded-2xl border border-border/70 bg-background/60 p-3 sm:p-4 shadow-sm transition-shadow hover:shadow-card"
                   >
                     {/* Main Investment Info */}
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex flex-col gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 mb-2">
                           <Badge variant="outline" className="text-xs">
@@ -1494,19 +1495,22 @@ export const Investments = () => {
                           {!canManageInvestment && investmentLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
                         </div>
-                        <div className="mb-1 flex flex-wrap items-center gap-2">
-                          <p className={`font-medium text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
+                        <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
+                        <div className="grid grid-cols-3 gap-2 text-sm">
+                          <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">Invested</p>
+                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.invested.toLocaleString('en-IN')}</p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">Current</p>
+                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">{assetDetails ? 'Unrealized P/L' : 'Profit / Loss'}</p>
+                            <p className={`truncate font-semibold tabular-nums ${investment.current >= investment.invested ? 'text-success' : 'text-destructive'}`}>{formatCurrency(investment.current - investment.invested)}</p>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                          <span className="text-muted-foreground">
-                            Invested: ₹{investment.invested.toLocaleString()}
-                          </span>
-                          <span className="text-foreground">
-                            Current: ₹{investment.current.toLocaleString()}
-                          </span>
-                          <span className={investment.current >= investment.invested ? 'text-success' : 'text-destructive'}>
-                            {assetDetails ? 'Unrealized P/L: ' : 'P/L: '}{formatCurrency(investment.current - investment.invested)}
-                          </span>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                           {assetMetrics && <span className={assetMetrics.realizedProfitLoss >= 0 ? 'text-success' : 'text-destructive'}>
                             Realized P/L: {formatCurrency(assetMetrics.realizedProfitLoss)}
                           </span>}
@@ -1519,7 +1523,7 @@ export const Investments = () => {
                         </p>}
                         {assetMetrics && <p className="mt-1 text-xs text-muted-foreground">Total return: {assetMetrics.returnPercentage.toFixed(2)}%</p>}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                         {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
                             <Wallet className="mr-1 h-3 w-3" /> Add purchase
