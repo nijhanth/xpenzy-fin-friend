@@ -235,6 +235,7 @@ export const FloatingAIAssistant = () => {
   const pendingRecordChangeRef = useRef<PendingRecordChange | null>(null);
   const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const warnedOldVoiceServerRef = useRef(false);
+  const voiceAudioCacheRef = useRef(new Map<string, string>());
   const originalPendingRef = useRef<PendingRecordChange | null>(null);
   const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(() => {
     try { return JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{"payment":{},"account":{},"category":{}}'); }
@@ -283,6 +284,12 @@ export const FloatingAIAssistant = () => {
     }
 
     const fetchServerVoice = async (chunk: string, accessToken: string): Promise<HTMLAudioElement | null> => {
+      const cacheKey = `${voiceNameRef.current}|${chatLanguageRef.current}|${chunk}`;
+      const cachedUrl = voiceAudioCacheRef.current.get(cacheKey);
+      if (cachedUrl) {
+        setVoiceStatus(`Playing server voice: ${voiceTypes.find((voice) => voice.value === voiceNameRef.current)?.gemini || ''} (${voiceNameRef.current})`);
+        return new Audio(cachedUrl);
+      }
       try {
         const response = await fetch(CHAT_URL, {
           method: 'POST',
@@ -312,7 +319,10 @@ export const FloatingAIAssistant = () => {
         view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeText(36, 'data');
         view.setUint32(40, pcm.length, true);
         new Uint8Array(wav, 44).set(pcm);
-        return new Audio(URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })));
+        const audioUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+        if (voiceAudioCacheRef.current.size > 24) voiceAudioCacheRef.current.clear();
+        voiceAudioCacheRef.current.set(cacheKey, audioUrl);
+        return new Audio(audioUrl);
       } catch {
         return null;
       }
@@ -330,7 +340,7 @@ export const FloatingAIAssistant = () => {
           if (!isCurrent()) return;
           if (!audio) break;
           if (index + 1 < chunks.length) nextAudio = fetchServerVoice(chunks[index + 1], accessToken);
-          const rateByVoice: Record<string, number> = { leader: 0.88, butler: 0.97, 'young-male': 1.05 };
+          const rateByVoice: Record<string, number> = { leader: 0.94, butler: 1, 'young-male': 1.05 };
           audio.playbackRate = rateByVoice[voiceNameRef.current] ?? 1;
           (audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = false;
           (audio as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = false;
@@ -1672,10 +1682,10 @@ export const FloatingAIAssistant = () => {
                     onClick={() => void (async () => {
                       if (recorderRef.current) await stopRecordingRef.current(false);
                       await speakReply({
-                        en: 'Hello, I am Xpenzy AI. Say confirm to save.',
-                        ta: 'வணக்கம், நான் Xpenzy AI. சேமிக்க உறுதி சொல்லுங்கள்.',
-                        hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने के लिए कन्फर्म कहें।',
-                        te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి కన్ఫర్మ్ చెప్పండి.',
+                        en: 'Hello, I am Xpenzy AI.',
+                        ta: 'வணக்கம், நான் Xpenzy AI.',
+                        hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
+                        te: 'నమస్తే, నేను Xpenzy AI.',
                       }[chatLanguage], { test: true });
                     })()}
                     className="flex h-8 shrink-0 items-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"

@@ -317,7 +317,7 @@ serve(async (req) => {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: `You are a friendly human assistant speaking ${languageName}. ${styleInstruction} Speak naturally like a real person in conversation: correct native ${languageName} pronunciation, natural rhythm, gentle pauses between sentences, never robotic or announcer-like. Read the following text exactly as written; do not add, skip, or change any words:\n\n#### TRANSCRIPT\n${speakText}` }] }],
+            contents: [{ parts: [{ text: `Speak in ${languageName}. ${styleInstruction} Natural human delivery, correct native pronunciation, never robotic. Read exactly:\n\n#### TRANSCRIPT\n${speakText}` }] }],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
