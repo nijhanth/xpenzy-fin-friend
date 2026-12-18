@@ -66,7 +66,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     ? data.investmentAssetDetails.find(item => item.investment_id === existingInvestment.id)
     : undefined;
   const hasExistingDetails = existingDetails !== undefined;
-  const existingUnitLabel = existingDetails?.unit_label ?? unitForType(existingType ?? 'Stocks');
+  const existingUnitLabel = existingDetails?.unit_label ?? unitForType(existingType ?? initialType);
   const existingPurity = existingDetails?.purity ?? '';
   const existingName = existingInvestment?.name ?? '';
   const existingDate = existingInvestment?.date ?? today();
@@ -199,7 +199,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       if (!investmentId) throw new Error('Investment could not be created.');
       const details: Omit<InvestmentAssetDetails, 'user_id'> = {
         investment_id: investmentId,
-        unit_label: unitLabel.trim(),
+        unit_label: category === 'Gold' || category === 'Silver' ? 'g' : unitLabel.trim(),
         purity: purity.trim() || null,
         is_legacy_tracking: isLegacySetup,
       };
@@ -317,10 +317,10 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
               <Label htmlFor="asset-date">{isLegacySetup ? 'Opening balance date' : 'Purchase date'}</Label>
               <Input id="asset-date" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="asset-unit">{category === 'Gold' || category === 'Silver' ? 'Weight unit' : 'Quantity unit'}</Label>
+            {category !== 'Gold' && category !== 'Silver' && <div className="space-y-2">
+              <Label htmlFor="asset-unit">Quantity unit</Label>
               <Input id="asset-unit" value={unitLabel} onChange={event => setUnitLabel(event.target.value)} maxLength={40} />
-            </div>
+            </div>}
           </div>
 
           {category === 'Gold' && <div className="space-y-2">
