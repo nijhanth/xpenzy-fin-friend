@@ -162,7 +162,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       <div className="relative isolate flex flex-col gap-5 overflow-hidden rounded-2xl border border-income/15 bg-gradient-to-br from-card via-card to-income/10 p-5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-income/10 blur-3xl" />
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Income</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Income</h1>
           <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Money coming in, by source.</p>
         </div>
         <Button size="lg" className="relative h-12 w-full shrink-0 bg-gradient-income text-base shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)}>

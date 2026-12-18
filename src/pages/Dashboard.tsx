@@ -378,7 +378,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">
             <CalendarDays className="h-3.5 w-3.5" /> {dateLabel}
           </div>
-          <h1 className="mt-1 text-xl font-bold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="mt-1 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
             {greeting}{firstName ? `, ${firstName}` : ''}
           </h1>
         </div>

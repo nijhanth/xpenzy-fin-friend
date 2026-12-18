@@ -76,7 +76,7 @@ export const Security = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Security</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground">Security</h1>
           <p className="text-muted-foreground">Protect your financial data</p>
         </div>
         <div className="text-center">

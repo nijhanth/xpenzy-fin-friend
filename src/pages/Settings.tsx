@@ -482,9 +482,9 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-foreground mb-2">Settings</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground mb-2">Settings</h1>
           
         </div>
         <UserMenu />
@@ -493,7 +493,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       <AccountManagement />
 
       {/* Profile Section */}
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <User className="w-5 h-5" />
@@ -543,7 +543,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
                   ? user?.user_metadata?.display_name || 'User'
                   : maskName(user?.user_metadata?.display_name || 'User')}
               </p>
-              <p className="text-sm text-muted-foreground">
+              <p className="break-all text-sm text-muted-foreground">
                 {user?.email
                   ? preferences.showFullEmail ? user.email : maskEmail(user.email)
                   : ''}
@@ -563,7 +563,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <LockKeyhole className="w-5 h-5" />
@@ -586,7 +586,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* Appearance */}
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold">Appearance</CardTitle>
         </CardHeader>
@@ -621,7 +621,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* Notifications */}
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Bell className="w-5 h-5" />
@@ -672,7 +672,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* AI Personalization */}
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Sparkles className="w-5 h-5" />
@@ -703,7 +703,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
               {aiMemories.length > 0 ? (
                 <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
                   {aiMemories.map(({ id, memory }) => (
-                    <li key={id} className="rounded-md bg-muted px-3 py-2">{memory}</li>
+                    <li key={id} className="break-words rounded-md bg-muted px-3 py-2">{memory}</li>
                   ))}
                 </ul>
               ) : (
@@ -724,7 +724,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* Data & Privacy */}
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Shield className="w-5 h-5" />
@@ -787,7 +787,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <RefreshCw className="w-5 h-5" />
@@ -880,7 +880,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* App Info */}
-      <Card className="bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
         <CardContent className="pt-6 text-center space-y-2">
           <div className="flex items-center gap-3">
             <FinanceLogo className="w-8 h-8 shrink-0" />

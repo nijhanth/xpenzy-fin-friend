@@ -341,7 +341,7 @@ export const Budget = () => {
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-primary/10 blur-3xl" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="truncate text-xl font-bold sm:text-2xl tracking-tight text-foreground sm:text-3xl">Budgets</h1>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl text-foreground">Budgets</h1>
             <p className="mt-1 text-sm text-muted-foreground">See what’s left to spend in each category.</p>
           </div>
           <div className="flex shrink-0 items-center gap-3 rounded-xl border border-border/70 bg-background/70 px-4 py-3 backdrop-blur-sm">

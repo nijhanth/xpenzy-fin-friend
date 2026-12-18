@@ -12,8 +12,8 @@ interface AppLayoutProps {
 }
 
 export const AppLayout = ({ children, className, activeTab, onTabChange, onAddExpense, onAddIncome }: AppLayoutProps) => (
-  <div className="min-h-screen bg-background relative font-xpenzy">
-    <main className={cn('pt-[env(safe-area-inset-top)] pb-28 min-h-screen', className)}>{children}</main>
+  <div className="relative min-h-screen overflow-x-clip bg-background font-xpenzy">
+    <main className={cn('min-h-screen min-w-0 pb-28 pt-[env(safe-area-inset-top)]', className)}>{children}</main>
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAddExpense={onAddExpense} onAddIncome={onAddIncome} />
     <FloatingAIAssistant />
   </div>

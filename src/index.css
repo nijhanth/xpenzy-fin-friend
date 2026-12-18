@@ -26,6 +26,7 @@
 /* Xpenzy Design System - Finance App Colors & Styles */
 
 @layer base {
+  html, body { overflow-x: clip; max-width: 100%; }
   :root {
     /* Background & Base */
     --background: 80 14% 97%;

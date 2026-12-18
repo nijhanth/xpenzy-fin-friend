@@ -72,7 +72,7 @@ export const Subscription = () => {
           <CreditCard className="h-3.5 w-3.5" aria-hidden />
           Membership
         </Badge>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Subscription</h1>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Subscription</h1>
         <p className="text-sm text-muted-foreground">
           Your plan and usage.
         </p>

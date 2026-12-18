@@ -269,7 +269,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-expense/10 blur-3xl" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Expenses</h1>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Expenses</h1>
             <p className="mt-1 text-sm text-muted-foreground">All your spending in one place.</p>
           </div>
           <Button size="lg" className="h-12 w-full shrink-0 bg-gradient-expense text-base shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)}>

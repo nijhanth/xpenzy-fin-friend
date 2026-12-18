@@ -134,7 +134,7 @@ export const Calendar = () => {
       {/* Header with Navigation */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Calendar</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground">Calendar</h1>
           <p className="text-muted-foreground">{format(currentDate, 'MMMM yyyy')}</p>
         </div>
         <div className="flex items-center gap-2">

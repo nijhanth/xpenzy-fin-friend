@@ -433,7 +433,7 @@ export const Savings = () => {
       <div className="relative isolate flex flex-col gap-4 overflow-hidden rounded-2xl border border-savings/15 bg-gradient-to-br from-card via-card to-savings/10 p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-savings/10 blur-3xl" />
         <div className="relative min-w-0 flex-1">
-          <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-3xl">Savings</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Savings</h1>
           <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Your bank balance and savings goals.</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <Badge variant="outline" className="gap-1.5 bg-background/70"><Target className="h-3.5 w-3.5 text-savings" />{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'}</Badge>

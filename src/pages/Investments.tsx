@@ -946,7 +946,7 @@ export const Investments = () => {
       <div className="relative isolate flex flex-col gap-5 overflow-hidden rounded-2xl border border-investment/15 bg-gradient-to-br from-card via-card to-investment/10 p-5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-investment/10 blur-3xl" />
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Investments</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Investments</h1>
           <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">What you invested and what it is worth now.</p>
         </div>
         <div className="relative flex flex-wrap gap-2">

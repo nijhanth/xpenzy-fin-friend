@@ -588,7 +588,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="flex items-center gap-3 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
             <div className="rounded-2xl bg-primary p-2.5 shadow-lg shadow-primary/20">
               <FileText className="h-6 w-6 text-primary-foreground" />
             </div>

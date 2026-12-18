@@ -347,7 +347,7 @@ export const Notes = () => {
     <div className="mx-auto w-full max-w-6xl space-y-4 px-4 pb-8 pt-4 sm:space-y-6 sm:px-6 sm:pt-8">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Notes & Reminders</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Notes & Reminders</h1>
           <p className="mt-1 text-sm text-muted-foreground">Bills and payments you don’t want to miss.</p>
         </div>
         <Button onClick={() => setShowAddDialog(true)} className="h-12 w-full rounded-xl text-base sm:w-auto">
