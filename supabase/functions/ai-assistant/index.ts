@@ -332,6 +332,11 @@ serve(async (req) => {
       if (quotaResponse) return quotaResponse;
       let attempt = firstAttempt;
       let usedVoice = chosenVoice;
+      if (attempt.response.status === 429) {
+        return new Response(JSON.stringify({ error: "Voice limit reached. Please wait a minute and try again.", ttsStatus: 429 }), {
+          status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
       if (!attempt.response.ok || !attempt.audio) {
         console.error("Gemini TTS new-shape failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
         attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-lite-tts", "prebuilt");

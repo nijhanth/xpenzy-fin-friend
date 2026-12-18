@@ -307,7 +307,7 @@ export const FloatingAIAssistant = () => {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || typeof result.audio !== 'string' || !result.audio) {
-          setVoiceStatus(`Server voice failed (${response.status}${result.ttsStatus ? `, voice model ${result.ttsStatus}` : ''}). Device voice would be used instead.`);
+          setVoiceStatus(result.ttsStatus === 429 ? 'Voice limit reached for now. Wait a minute, then tap Test voice again.' : `Server voice failed (${response.status}${result.ttsStatus ? `, voice model ${result.ttsStatus}` : ''}). Device voice would be used instead.`);
           return null;
         }
         setVoiceStatus(`Playing server voice: ${result.voiceName || 'unknown'} (${result.voiceStyle || 'default'})`);
