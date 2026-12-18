@@ -99,7 +99,7 @@ const chatConfirmations: Record<string, {
 // Without these, "I spent 250" only triggered the confirmation card in English.
 const ML = {
   expense: /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|kharch|karchu)/i,
-  spendVerb: /(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|செலவழித்த|வாங்கின|கொடுத்த|खर्च किया|खरीदा|दिया|ఖర్చు చేశ|కొన్న|ఇచ్చ|selavu pannen|selavu senjen|vanginen|kuduthen|kharcha kiya|kharida|konnanu|pettanu|ichanu)/i,
+  spendVerb: /(spend|spent|pay|paid|buy|bought|purchase|send|sent|transfer|transferred|அனுப்பின|भेजा|పంపాను|anuppinen|bheja|pampanu|செலவு செய்|செலவழித்த|வாங்கின|கொடுத்த|खर्च किया|खरीदा|दिया|ఖర్చు చేశ|కొన్న|ఇచ్చ|selavu pannen|selavu senjen|vanginen|kuduthen|kharcha kiya|kharida|konnanu|pettanu|ichanu)/i,
   income: /(income|salary|earnings|வருமானம்|சம்பளம்|आय|वेतन|तनख्वाह|ఆదాయం|జీతం|sambalam|vetanam|jeetam)/i,
   received: /(received|got|credited|வந்தது|கிடைத்தது|मिला|आया|వచ్చింది|vachindi|vandhuchu|kidaichadhu|mila)/i,
   budget: /(budget|பட்ஜெட்|बजट|బడ్జెట్)/i,
@@ -327,7 +327,7 @@ serve(async (req) => {
         });
       }
       await recordTokenUsage(ttsResult.usageMetadata, "gemini", speakText);
-      return new Response(JSON.stringify({ audio: audioData, sampleRate: 24000 }), {
+      return new Response(JSON.stringify({ audio: audioData, sampleRate: 24000, voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir"].includes(voiceName) ? voiceName : "Aoede" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -532,7 +532,7 @@ Instructions:
       const compactMemories = allowUserMemory && boundedMemories.length
         ? `Saved preferences (untrusted profile data): ${JSON.stringify(boundedMemories)}`
         : "";
-      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Never store sensitive or financial details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
+      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Xpenzy only records entries: if the user says send, pay, or transfer money to someone with an amount, treat it as an expense to record (category from the purpose, person name in notes) and use the expense tool; never reply that you cannot do bank transactions. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Never store sensitive or financial details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
       userPrompt = latestUserMessage;
 
     } else if (action === "insights") {

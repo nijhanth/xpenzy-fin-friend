@@ -226,6 +226,7 @@ export const FloatingAIAssistant = () => {
   const speakSessionRef = useRef(0);
   const pendingRecordChangeRef = useRef<PendingRecordChange | null>(null);
   const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const warnedOldVoiceServerRef = useRef(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -277,6 +278,10 @@ export const FloatingAIAssistant = () => {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || typeof result.audio !== 'string' || !result.audio) return null;
+        if (result.voiceName !== voiceNameRef.current && !warnedOldVoiceServerRef.current) {
+          warnedOldVoiceServerRef.current = true;
+          toast.error('Voice type needs the updated server. Run: npx supabase functions deploy ai-assistant');
+        }
         const pcm = Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0));
         const sampleRate = Number(result.sampleRate) || 24000;
         const wav = new ArrayBuffer(44 + pcm.length);
@@ -1469,13 +1474,18 @@ export const FloatingAIAssistant = () => {
 
       {isOpen && (
         <Card className="fixed bottom-24 right-4 z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
-          <CardHeader className="pb-3 border-b border-border">
+          <CardHeader className="space-y-0 p-3 pb-2 border-b border-border">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-gradient-primary flex items-center justify-center">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-gradient-primary flex items-center justify-center">
                   <Sparkles className="w-4 h-4 text-white" />
                 </div>
                 Xpenzy AI
+                {user && (
+                  <span className={cn('text-[11px] font-normal tabular-nums text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')} title="AI token usage this month">
+                    {tokenUsage.used.toLocaleString()}{tokenUsage.limit !== null ? ` / ${tokenUsage.limit.toLocaleString()}` : ' used'}
+                  </span>
+                )}
               </CardTitle>
               <div className="flex items-center gap-1">
                 {user && (
@@ -1496,25 +1506,15 @@ export const FloatingAIAssistant = () => {
                 </Button>
               </div>
             </div>
-            {user && (
-              <div className="mt-1.5" aria-label="AI token usage this month">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className={cn('font-medium text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')}>
-                    {tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit ? 'Monthly limit reached' : 'AI token usage'}
-                  </span>
-                  <span className="tabular-nums text-foreground">
-                    {tokenUsage.used.toLocaleString()}{tokenUsage.limit !== null ? ` / ${tokenUsage.limit.toLocaleString()}` : ' used'}
-                  </span>
-                </div>
-                {tokenUsage.limit !== null && <Progress className={cn('mt-1 h-2', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />}
-              </div>
+            {user && tokenUsage.limit !== null && (
+              <Progress className={cn('mt-1.5 h-1.5', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />
             )}
             <div className="mt-2 flex items-center gap-2">
               <button
                 type="button"
                 aria-pressed={voiceReply}
                 onClick={() => setVoiceReply((value) => !value)}
-                className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+                className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
               >
                 {voiceReply ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
                 {isSpeaking ? 'Speaking…' : 'Voice'}
@@ -1523,38 +1523,49 @@ export const FloatingAIAssistant = () => {
                 type="button"
                 aria-pressed={conversationMode}
                 onClick={() => setConversationMode((value) => !value)}
-                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground'}`}
+                className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground'}`}
               >
                 <Mic className="h-4 w-4" aria-hidden />
                 {conversationMode ? (isRecording ? 'Listening…' : isSpeaking ? 'Speaking…' : 'Talking') : 'Talk'}
               </button>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
-                <SelectTrigger className="ml-auto h-9 w-24 shrink-0 rounded-full text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
+                <SelectTrigger className="ml-auto h-8 w-24 shrink-0 rounded-full text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
                 <SelectContent>{chatLanguages.map((language) => <SelectItem key={language.value} value={language.value}>{language.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             {(voiceReply || conversationMode) && (
-              <div className="mt-2 flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">Voice type</span>
+              <div className="mt-1.5 flex items-center gap-2">
                 <Select value={voiceName} onValueChange={(value) => {
                   setVoiceName(value as VoiceName);
                   voiceNameRef.current = value as VoiceName;
                   try { window.localStorage.setItem('xpenzy-ai-voice-name', value); } catch { /* Session only. */ }
+                  void (async () => {
+                    if (recorderRef.current) await stopRecordingRef.current(false);
+                    await speakReply({
+                      en: 'Hello, I am Xpenzy AI.',
+                      ta: 'வணக்கம், நான் Xpenzy AI.',
+                      hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
+                      te: 'నమస్తే, నేను Xpenzy AI.',
+                    }[chatLanguage]);
+                  })();
                 }}>
-                  <SelectTrigger className="h-9 w-40 shrink-0 rounded-full text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-8 min-w-0 flex-1 rounded-full text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
                   <SelectContent>{voiceTypes.map((voice) => <SelectItem key={voice.value} value={voice.value}>{voice.label}</SelectItem>)}</SelectContent>
                 </Select>
                 <button
                   type="button"
-                  onClick={() => void speakReply({
-                    en: 'Hello, I am Xpenzy AI. I will read your expense details before saving.',
-                    ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
-                    hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
-                    te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
-                  }[chatLanguage])}
-                  className="flex h-9 items-center rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground"
+                  onClick={() => void (async () => {
+                    if (recorderRef.current) await stopRecordingRef.current(false);
+                    await speakReply({
+                      en: 'Hello, I am Xpenzy AI. I will read your expense details before saving.',
+                      ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
+                      hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
+                      te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
+                    }[chatLanguage]);
+                  })()}
+                  className="flex h-8 shrink-0 items-center rounded-full border border-border bg-background px-3 text-xs font-medium text-muted-foreground"
                 >
-                  Test voice
+                  Test
                 </button>
               </div>
             )}
