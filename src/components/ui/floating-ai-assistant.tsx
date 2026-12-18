@@ -74,12 +74,12 @@ const chatWelcome: Record<ChatLanguage, string> = {
 };
 
 const voiceTypes = [
-  { value: 'butler', label: 'Assistant · Jarvis style', gemini: 'Charon' },
-  { value: 'leader', label: 'Deep Leader · Optimus style', gemini: 'Algenib' },
+  { value: 'butler', label: 'Smart Assistant', gemini: 'Charon' },
+  { value: 'leader', label: 'Deep Leader', gemini: 'Algenib' },
   { value: 'young-male', label: 'Young Male', gemini: 'Puck' },
-  { value: 'male-calm', label: 'Male · Calm', gemini: 'Orus' },
-  { value: 'female-soft', label: 'Female · Soft', gemini: 'Aoede' },
-  { value: 'female-clear', label: 'Female · Clear', gemini: 'Kore' },
+  { value: 'male-calm', label: 'Male Calm', gemini: 'Orus' },
+  { value: 'female-soft', label: 'Female Soft', gemini: 'Aoede' },
+  { value: 'female-clear', label: 'Female Clear', gemini: 'Kore' },
 ] as const;
 type VoiceName = (typeof voiceTypes)[number]['value'];
 const getSavedVoiceName = (): VoiceName => {
