@@ -303,38 +303,48 @@ serve(async (req) => {
         });
       }
       const languageName = supportedInsightLanguages[insightLanguage] || "English";
-      const [quotaResponse, ttsResponse] = await Promise.all([
-        enforceTokenLimit(1000),
-        fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `You are a friendly human assistant speaking ${languageName}. ${({
-            butler: "Voice style: a calm, refined British butler-style AI assistant — polite, precise, composed, quietly confident, measured pace.",
-            leader: "Voice style: a deep, powerful, resonant heroic leader — slow, weighty delivery with a strong chest voice, inspiring but never shouting.",
-            "young-male": "Voice style: a friendly young adult man in his twenties — energetic, natural, conversational.",
-            "male-calm": "Voice style: a calm, mature man — steady, warm, reassuring.",
-            "female-soft": "Voice style: a soft, warm woman — gentle and friendly.",
-            "female-clear": "Voice style: a clear, friendly woman — bright and natural.",
-          } as Record<string, string>)[voiceStyle] || ""} Speak naturally like a real person in conversation: correct native ${languageName} pronunciation, natural rhythm, gentle pauses between sentences, never robotic or announcer-like. Read the following text exactly as written; do not add, skip, or change any words:\n\n${speakText}` }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon" } } },
-          },
-        }),
-        }),
-      ]);
+      const chosenVoice = ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon";
+      const styleInstruction = ({
+        butler: "Voice style: a calm, refined British butler-style AI assistant — polite, precise, composed, quietly confident, measured pace.",
+        leader: "Voice style: a deep, powerful, resonant heroic leader — slow, weighty delivery with a strong chest voice, inspiring but never shouting.",
+        "young-male": "Voice style: a friendly young adult man in his twenties — energetic, natural, conversational.",
+        "male-calm": "Voice style: a calm, mature man — steady, warm, reassuring.",
+        "female-soft": "Voice style: a soft, warm woman — gentle and friendly.",
+        "female-clear": "Voice style: a clear, friendly woman — bright and natural.",
+      } as Record<string, string>)[voiceStyle] || "";
+      const attemptTts = async (voice: string) => {
+        const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: `You are a friendly human assistant speaking ${languageName}. ${styleInstruction} Speak naturally like a real person in conversation: correct native ${languageName} pronunciation, natural rhythm, gentle pauses between sentences, never robotic or announcer-like. Read the following text exactly as written; do not add, skip, or change any words:\n\n#### TRANSCRIPT\n${speakText}` }] }],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+            },
+          }),
+        });
+        const result = await response.json().catch(() => ({}));
+        const audio = result?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
+        return { response, result, audio };
+      };
+      const [quotaResponse, firstAttempt] = await Promise.all([enforceTokenLimit(1000), attemptTts(chosenVoice)]);
       if (quotaResponse) return quotaResponse;
-      const ttsResult = await ttsResponse.json().catch(() => ({}));
-      const audioData = ttsResult?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
-      if (!ttsResponse.ok || !audioData) {
-        console.error("Gemini TTS failed:", ttsResponse.status, JSON.stringify(ttsResult).slice(0, 500));
-        return new Response(JSON.stringify({ error: "Voice generation is temporarily unavailable." }), {
+      let attempt = firstAttempt;
+      let usedVoice = chosenVoice;
+      if ((!attempt.response.ok || !attempt.audio) && chosenVoice !== "Charon") {
+        console.error("Gemini TTS failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
+        attempt = await attemptTts("Charon");
+        usedVoice = "Charon";
+      }
+      if (!attempt.response.ok || !attempt.audio) {
+        console.error("Gemini TTS failed:", attempt.response.status, JSON.stringify(attempt.result).slice(0, 500));
+        return new Response(JSON.stringify({ error: "Voice generation is temporarily unavailable.", ttsStatus: attempt.response.status }), {
           status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      await recordTokenUsage(ttsResult.usageMetadata, "gemini", speakText);
-      return new Response(JSON.stringify({ audio: audioData, sampleRate: 24000, voiceName: ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon", voiceStyle: typeof voiceStyle === "string" ? voiceStyle : "butler" }), {
+      await recordTokenUsage(attempt.result.usageMetadata, "gemini", speakText);
+      return new Response(JSON.stringify({ audio: attempt.audio, sampleRate: 24000, voiceName: usedVoice, voiceStyle: typeof voiceStyle === "string" ? voiceStyle : "butler" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

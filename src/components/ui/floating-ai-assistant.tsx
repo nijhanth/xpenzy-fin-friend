@@ -224,6 +224,7 @@ export const FloatingAIAssistant = () => {
   const [voiceName, setVoiceName] = useState<VoiceName>(getSavedVoiceName);
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
   const [voiceServerOutdated, setVoiceServerOutdated] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState('');
   const voiceNameRef = useRef(voiceName);
   const voiceReplyRef = useRef(voiceReply);
   const conversationModeRef = useRef(false);
@@ -260,7 +261,7 @@ export const FloatingAIAssistant = () => {
     setIsSpeaking(false);
   };
 
-  const speakReply = async (text: string) => {
+  const speakReply = async (text: string, options?: { test?: boolean }) => {
     const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim().slice(0, 1200);
     if (!clean) return;
     lastSpokenRef.current = { text: clean, at: Date.now() };
@@ -289,7 +290,11 @@ export const FloatingAIAssistant = () => {
           body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current, voiceName: voiceTypes.find((voice) => voice.value === voiceNameRef.current)?.gemini, voiceStyle: voiceNameRef.current }),
         });
         const result = await response.json().catch(() => ({}));
-        if (!response.ok || typeof result.audio !== 'string' || !result.audio) return null;
+        if (!response.ok || typeof result.audio !== 'string' || !result.audio) {
+          setVoiceStatus(`Server voice failed (${response.status}). Device voice would be used instead.`);
+          return null;
+        }
+        setVoiceStatus(`Playing server voice: ${result.voiceName || 'unknown'} (${result.voiceStyle || 'default'})`);
         if (result.voiceStyle !== voiceNameRef.current) {
           setVoiceServerOutdated(true);
           setShowVoiceSettings(true);
@@ -344,6 +349,11 @@ export const FloatingAIAssistant = () => {
         }
       }
     } catch { /* Fall back to device voice below. */ }
+    if (options?.test) {
+      toast.error('Server voice failed, so the test did not use your device voice. Check the note in voice settings.');
+      setShowVoiceSettings(true);
+      return;
+    }
     if (!isCurrent() || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(clean);
@@ -1647,7 +1657,7 @@ export const FloatingAIAssistant = () => {
                         ta: 'வணக்கம், நான் Xpenzy AI.',
                         hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
                         te: 'నమస్తే, నేను Xpenzy AI.',
-                      }[chatLanguage]);
+                      }[chatLanguage], { test: true });
                     })();
                   }}>
                     <SelectTrigger className="h-8 min-w-0 flex-1 rounded-full bg-background text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
@@ -1662,7 +1672,7 @@ export const FloatingAIAssistant = () => {
                         ta: 'வணக்கம், நான் Xpenzy AI. சேமிப்பதற்கு முன் உங்கள் செலவு விவரங்களைச் சொல்வேன்.',
                         hi: 'नमस्ते, मैं Xpenzy AI हूँ। सेव करने से पहले मैं आपके खर्च की जानकारी बताऊँगा।',
                         te: 'నమస్తే, నేను Xpenzy AI. సేవ్ చేయడానికి ముందు మీ ఖర్చు వివరాలు చెబుతాను.',
-                      }[chatLanguage]);
+                      }[chatLanguage], { test: true });
                     })()}
                     className="flex h-8 shrink-0 items-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"
                   >
@@ -1676,6 +1686,7 @@ export const FloatingAIAssistant = () => {
                 ) : (
                   <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">Pick a voice and tap Test voice — no need to start Talk.</p>
                 )}
+                {voiceStatus && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{voiceStatus}</p>}
               </div>
             )}
           </CardHeader>
