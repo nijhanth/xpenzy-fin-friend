@@ -330,6 +330,10 @@ export const FloatingAIAssistant = () => {
           if (!isCurrent()) return;
           if (!audio) break;
           if (index + 1 < chunks.length) nextAudio = fetchServerVoice(chunks[index + 1], accessToken);
+          const rateByVoice: Record<string, number> = { leader: 0.88, butler: 0.97, 'young-male': 1.05 };
+          audio.playbackRate = rateByVoice[voiceNameRef.current] ?? 1;
+          (audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = false;
+          (audio as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = false;
           speakingAudioRef.current = audio;
           setIsSpeaking(true);
           const finished = new Promise<void>((resolve) => {
