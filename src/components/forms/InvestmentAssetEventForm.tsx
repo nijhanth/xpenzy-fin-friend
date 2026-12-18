@@ -59,9 +59,21 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     if (!open) return;
     setDate(today());
     setQuantity('');
-    setUnitPrice(eventType === 'sale' && metrics?.currentUnitPrice !== null && metrics?.currentUnitPrice !== undefined
+    let prefilledRate = '';
+    if (eventType === 'valuation' && (investment.type === 'Gold' || investment.type === 'Silver')) {
+      try {
+        const cached = JSON.parse(window.sessionStorage.getItem('xpenzy-market-rates') || 'null');
+        const purity = details?.purity || '';
+        const rate = investment.type === 'Silver' ? cached?.silverPerGram
+          : purity === '22K' ? cached?.goldPerGram22k
+          : purity === '18K' ? cached?.goldPerGram18k
+          : cached?.goldPerGram24k;
+        if (typeof rate === 'number' && rate > 0) prefilledRate = String(Math.round(rate));
+      } catch { /* Manual entry still works. */ }
+    }
+    setUnitPrice(prefilledRate || (eventType === 'sale' && metrics?.currentUnitPrice !== null && metrics?.currentUnitPrice !== undefined
       ? String(metrics.currentUnitPrice)
-      : '');
+      : ''));
     setFees('');
     setTaxes('');
     setPriceMode('total');
