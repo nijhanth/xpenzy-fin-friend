@@ -480,7 +480,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   };
 
   return (
-    <div className="p-4 space-y-6 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 animate-fade-in sm:p-6">
       {/* Header */}
       <div className="flex items-center justify-between mb-8">
         <div>

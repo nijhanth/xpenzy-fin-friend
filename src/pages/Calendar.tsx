@@ -130,7 +130,7 @@ export const Calendar = () => {
   }, [data.income, data.expenses, currentDate]);
 
   return (
-    <div className="min-h-screen bg-background p-4 space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 sm:p-6">
       {/* Header with Navigation */}
       <div className="flex items-center justify-between">
         <div>
@@ -175,6 +175,7 @@ export const Calendar = () => {
         </Card>
       </div>
 
+      <div className="grid items-start gap-6 lg:grid-cols-2">
       {/* Calendar Grid */}
       <Card>
         <CardContent className="p-4">
@@ -278,6 +279,8 @@ export const Calendar = () => {
           )}
         </CardContent>
       </Card>
+
+      </div>
 
       {/* Selected Date Summary */}
       <div className="grid grid-cols-2 gap-4">

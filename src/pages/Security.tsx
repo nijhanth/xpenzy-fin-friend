@@ -72,7 +72,7 @@ export const Security = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background p-4 space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6 p-4 pb-8 sm:p-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
