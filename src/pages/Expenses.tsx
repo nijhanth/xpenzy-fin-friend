@@ -62,6 +62,7 @@ import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
+import { EntryDetailsDialog } from '@/components/ui/entry-details-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { format, startOfWeek, endOfWeek, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
 import { formatCompactDisplayDate, formatDisplayDate } from '@/lib/dateFormat';
@@ -70,6 +71,7 @@ import { database } from '@/lib/database';
 export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [viewingEntry, setViewingEntry] = useState<(typeof data.expenses)[number] | null>(null);
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
   const { deleteExpense } = useFinancial();
   const { toast } = useToast();
@@ -327,7 +329,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </summary>
       <Card className="mt-3 bg-gradient-card border-border shadow-card">
         <CardHeader>
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
+          <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
             <Filter className="w-5 h-5" />
             Filter by Period
           </CardTitle>
@@ -623,8 +625,8 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
       {/* Expense Entries List */}
       <Card className="bg-gradient-card border-border shadow-card">
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
             <CreditCard className="w-5 h-5" />
             {hasActiveFilters ? `${filteredExpenses.length} matching expenses` : `All expenses (${filteredExpenses.length})`}
           </CardTitle>
@@ -641,11 +643,11 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                   key={entry.id} 
                   className="flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-all duration-200 hover:shadow-card sm:p-4"
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-foreground">
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${entry.notes?.trim() || entry.category}`}>
+                    <p className="break-words font-medium text-foreground">
                       {entry.notes?.trim() || entry.category}
                     </p>
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                    <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
                       {entry.category}{entry.subcategory ? ` · ${entry.subcategory}` : ''} · {entry.paymentMode} · {formatDisplayDate(entry.date)}
                     </p>
                     {entry.linkedNoteId && (
@@ -654,10 +656,11 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                         {reminderTitles[entry.linkedNoteId] || 'Linked reminder'}
                       </p>
                     )}
-                  </div>
+                  </button>
                   <div className="flex shrink-0 items-center gap-1">
                     <p className="font-semibold tabular-nums text-foreground">₹{entry.amount.toLocaleString('en-IN')}</p>
                     <EditDeleteMenu
+                      onView={() => setViewingEntry(entry)}
                       onEdit={() => handleEdit(entry.id)}
                       onDelete={() => handleDelete(entry.id)}
                       itemName="expense entry"
@@ -695,6 +698,22 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           )}
         </CardContent>
       </Card>
+
+
+      <EntryDetailsDialog
+        title={viewingEntry ? (viewingEntry.notes?.trim() || viewingEntry.category) : null}
+        amount={viewingEntry ? `₹${viewingEntry.amount.toLocaleString('en-IN')}` : undefined}
+        rows={viewingEntry ? [
+          { label: 'Category', value: viewingEntry.category },
+          ...(viewingEntry.subcategory ? [{ label: 'Subcategory', value: viewingEntry.subcategory }] : []),
+          { label: 'Date', value: formatDisplayDate(viewingEntry.date) },
+          { label: 'Paid by', value: viewingEntry.paymentMode },
+          { label: 'Notes', value: viewingEntry.notes?.trim() || '' },
+          ...(viewingEntry.linkedNoteId ? [{ label: 'Reminder', value: reminderTitles[viewingEntry.linkedNoteId] || 'Linked reminder' }] : []),
+        ] : []}
+        onClose={() => setViewingEntry(null)}
+        onEdit={viewingEntry ? () => { const id = viewingEntry.id; setViewingEntry(null); handleEdit(id); } : undefined}
+      />
 
       <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
       
