@@ -197,7 +197,10 @@ export const FloatingAIAssistant = () => {
     try { return window.localStorage.getItem('xpenzy-ai-voice-reply') === 'on'; } catch { return false; }
   });
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [conversationMode, setConversationMode] = useState(false);
   const voiceReplyRef = useRef(voiceReply);
+  const conversationModeRef = useRef(false);
+  const startListeningRef = useRef<() => Promise<void>>(async () => undefined);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -218,7 +221,10 @@ export const FloatingAIAssistant = () => {
     utterance.lang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
     utterance.rate = 1;
     utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
+    utterance.onend = () => {
+      setIsSpeaking(false);
+      if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+    };
     utterance.onerror = () => setIsSpeaking(false);
     window.speechSynthesis.speak(utterance);
   };
@@ -228,6 +234,17 @@ export const FloatingAIAssistant = () => {
     try { window.localStorage.setItem('xpenzy-ai-voice-reply', voiceReply ? 'on' : 'off'); } catch { /* Session only. */ }
     if (!voiceReply && 'speechSynthesis' in window) { window.speechSynthesis.cancel(); setIsSpeaking(false); }
   }, [voiceReply]);
+
+  useEffect(() => {
+    conversationModeRef.current = conversationMode;
+    if (conversationMode) {
+      setVoiceReply(true);
+      void startListeningRef.current();
+    } else if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+    }
+  }, [conversationMode]);
 
   useEffect(() => {
     chatLanguageRef.current = chatLanguage;
@@ -546,8 +563,13 @@ export const FloatingAIAssistant = () => {
       if (!response.ok) throw new Error(result.error || 'Voice could not be converted to text.');
       const transcript = typeof result.transcript === 'string' ? result.transcript.trim() : '';
       if (!transcript) { toast.error('I could not hear that clearly. Please speak again.'); return; }
-      setInputValue((previous) => (previous.trim() ? `${previous.trim()} ${transcript}` : transcript));
-      toast.success('Voice added. Check the text, then tap Send.');
+      if (conversationModeRef.current) {
+        setInputValue('');
+        window.setTimeout(() => { void handleSendMessage(transcript); }, 50);
+      } else {
+        setInputValue((previous) => (previous.trim() ? `${previous.trim()} ${transcript}` : transcript));
+        toast.success('Voice added. Check the text, then tap Send.');
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Voice could not be converted to text.');
     } finally {
@@ -586,6 +608,11 @@ export const FloatingAIAssistant = () => {
     }
   };
 
+  startListeningRef.current = async () => {
+    if (!conversationModeRef.current || isRecording || isTranscribing || isLoading) return;
+    await toggleRecording();
+  };
+
   const clearMemories = async () => {
     if (!user || isClearingMemories) return;
     if (!window.confirm('Clear the preferences and non-sensitive details Xpenzy AI remembers? Your chat history and financial records will not be deleted.')) return;
@@ -600,14 +627,15 @@ export const FloatingAIAssistant = () => {
     }
   };
 
-  const handleSendMessage = async () => {
+  const handleSendMessage = async (textOverride?: string) => {
     if (imageDataUrl) {
       await extractImageTransaction();
       return;
     }
-    if (!inputValue.trim() || isLoading || isHistoryLoading || !user || pendingRecordChange) return;
+    const outgoingText = (textOverride ?? inputValue).trim();
+    if (!outgoingText || isLoading || isHistoryLoading || !user || pendingRecordChange) return;
 
-    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: inputValue };
+    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
     const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
       .slice(-MAX_HISTORY_MESSAGES);
     setMessages(currentMessages);
@@ -727,7 +755,7 @@ export const FloatingAIAssistant = () => {
 
       if (assistantContent) {
         await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
-        if (voiceReplyRef.current) speakReply(assistantContent);
+        if (voiceReplyRef.current || conversationModeRef.current) speakReply(assistantContent);
       }
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
@@ -1145,6 +1173,15 @@ export const FloatingAIAssistant = () => {
                 {voiceReply ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
                 {isSpeaking ? 'Speaking…' : 'Voice reply'}
               </button>
+              <button
+                type="button"
+                aria-pressed={conversationMode}
+                onClick={() => setConversationMode((value) => !value)}
+                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground'}`}
+              >
+                <Mic className="h-4 w-4" aria-hidden />
+                {conversationMode ? (isRecording ? 'Listening… tap mic to finish' : isSpeaking ? 'AI speaking…' : 'Conversation on') : 'Conversation'}
+              </button>
               <span className="text-xs font-medium text-muted-foreground">{chatLanguageLabel[chatLanguage]}</span>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
                 <SelectTrigger className="h-8 w-32 text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
@@ -1547,7 +1584,7 @@ export const FloatingAIAssistant = () => {
                     <ImagePlus className="h-4 w-4" />
                   </Button>
                   <Button
-                    onClick={handleSendMessage}
+                    onClick={() => { void handleSendMessage(); }}
                     size="icon"
                     aria-label={imageDataUrl ? 'Read screenshot' : 'Send question'}
                     disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || (!inputValue.trim() && !imageDataUrl)}
