@@ -258,7 +258,16 @@ export const FloatingAIAssistant = () => {
   const stopSpeaking = () => {
     speakSessionRef.current += 1;
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    if (speakingAudioRef.current) { speakingAudioRef.current.pause(); speakingAudioRef.current = null; }
+    const playing = speakingAudioRef.current;
+    speakingAudioRef.current = null;
+    if (playing) {
+      // Fade out quickly so stopping does not click/glitch.
+      const fade = window.setInterval(() => {
+        playing.volume = Math.max(0, playing.volume - 0.25);
+        if (playing.volume <= 0) { window.clearInterval(fade); playing.pause(); }
+      }, 20);
+      window.setTimeout(() => { window.clearInterval(fade); playing.pause(); }, 120);
+    }
     setIsSpeaking(false);
   };
 
@@ -349,6 +358,7 @@ export const FloatingAIAssistant = () => {
           const finished = new Promise<void>((resolve) => {
             audio.onended = () => resolve();
             audio.onerror = () => resolve();
+            audio.onpause = () => resolve();
           });
           await audio.play();
           playedAny = true;
