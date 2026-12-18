@@ -211,7 +211,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               }} />
             </div>
             {!isValuation && <div className="space-y-2">
-              <Label htmlFor="asset-event-quantity">{isFd ? 'Principal amount (₹)' : isMetal ? (eventType === 'sale' ? 'Weight sold (grams)' : 'Weight (grams)') : details?.unit_label ?? 'Quantity'}</Label>
+              <Label htmlFor="asset-event-quantity">{isFd ? 'Deposit amount (₹)' : isMetal ? (eventType === 'sale' ? 'Weight sold (grams)' : 'Weight (grams)') : investment.type === 'Crypto' ? 'How many coins?' : investment.type === 'Stocks' ? 'How many shares?' : details?.unit_label ?? 'Quantity'}</Label>
               <Input id="asset-event-quantity" type="number" min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
             </div>}
           </div>
@@ -254,10 +254,10 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
           <div className="space-y-2">
             <Label htmlFor="asset-event-price">
               {isValuation
-                ? isFd ? 'Current value per ₹1 principal' : isMetal ? `Today's ${investment.type.toLowerCase()} rate per gram (₹/g)` : `Current market price per ${details?.unit_label ?? 'unit'} (₹)`
+                ? isFd ? 'Value for every ₹1 deposited (e.g. 1.05 = 5% growth)' : isMetal ? `Today's ${investment.type.toLowerCase()} rate per gram (₹/g)` : investment.type === 'Real Estate' ? 'Current property value (₹)' : investment.type === 'Crypto' ? "Today's price per coin (₹)" : investment.type === 'Stocks' ? "Today's price per share (₹)" : `Current price per ${details?.unit_label ?? 'unit'} (₹)`
                 : isFd && eventType === 'purchase'
-                  ? 'Purchase price per ₹1 principal'
-                  : isFd ? 'Proceeds per ₹1 principal' : eventType === 'sale' ? 'Sale price per unit (₹)' : 'Purchase price per unit (₹)'}
+                  ? 'Deposit value per ₹1'
+                  : isFd ? 'Amount received per ₹1 deposited' : investment.type === 'Real Estate' ? (eventType === 'sale' ? 'Sale price of property (₹)' : 'Property price (₹)') : investment.type === 'Crypto' ? (eventType === 'sale' ? 'Sale price per coin (₹)' : 'Price per coin (₹)') : eventType === 'sale' ? 'Sale price per unit (₹)' : 'Purchase price per unit (₹)'}
             </Label>
             <Input
               id="asset-event-price"

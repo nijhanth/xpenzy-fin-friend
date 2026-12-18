@@ -47,7 +47,7 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue,
     <article className="market-rate-card flex w-full shrink-0 snap-center items-end justify-between gap-3 border-r border-white/15 px-4 py-4 last:border-r-0 ">
       <div className="min-w-0">
         <p className="text-xs font-bold uppercase tracking-[0.09em] text-white/70">{label}</p>
-        <p className={`mt-1 truncate text-[2.1rem] font-extrabold leading-[1.05] tabular-nums tracking-tight drop-shadow-sm ${goldValue ? 'text-amber-300' : 'text-white'} sm:text-[1.7rem]`}>{value}</p>
+        <p className={`mt-1 truncate text-[2.1rem] font-extrabold leading-[1.05] tabular-nums tracking-tight drop-shadow-sm sm:text-[1.7rem] ${goldValue ? 'text-amber-300' : 'text-white'}`}>{value}</p>
         {changePercent !== null && (
           <p className={`mt-0.5 flex items-center gap-0.5 text-sm font-bold tabular-nums ${positive ? 'text-emerald-300' : 'text-red-300'}`}>
             {positive ? <ArrowUp className="h-3.5 w-3.5" aria-hidden /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden />}
@@ -153,7 +153,7 @@ export function MarketRatesStrip() {
         {[0, 1, 2, 3].map((dot) => <span key={dot} className={`h-1.5 rounded-full transition-all duration-300 ${dot === activeCard ? 'w-5 bg-amber-300' : 'w-1.5 bg-white/40'}`} />)}
       </div>
       <p className="relative border-t border-white/15 px-4 py-2 text-[11px] text-white/65">
-        Indicative rates · may be delayed by a few minutes · gold/silver converted from international prices, may differ from local jeweller rates · not for trading
+        Indicative rates · may be delayed by a few minutes · India gold/silver rate incl. duty & premium, excl. GST/making charges, may differ from your jeweller · not for trading
       </p>
     </section>
   );

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square } from 'lucide-react';
+import { X, Send, Sparkles, Loader2, Trash2, ImagePlus, Mic, Square, Volume2, VolumeX, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -71,6 +71,29 @@ const chatWelcome: Record<ChatLanguage, string> = {
   hi: "नमस्ते! मैं **Xpenzy AI** हूँ 🤖\n\nमैं खर्च का विश्लेषण, पैसे बचाने के सुझाव और वित्तीय जानकारी देने में मदद कर सकता हूँ। अपने पैसों के बारे में कुछ भी पूछें!",
   ta: "வணக்கம்! நான் **Xpenzy AI** 🤖\n\nசெலவு பகுப்பாய்வு, பணத்தைச் சேமிக்கும் வழிகள் மற்றும் நிதித் தகவல்களில் உதவுவேன். உங்கள் பணம் குறித்து எதையும் கேளுங்கள்!",
   te: "నమస్కారం! నేను **Xpenzy AI** 🤖\n\nఖర్చుల విశ్లేషణ, డబ్బు ఆదా చేసే సూచనలు, ఆర్థిక సమాచారంలో సహాయం చేస్తాను. మీ ఆర్థిక విషయాల గురించి ఏదైనా అడగండి!",
+};
+
+const voiceTypes = [
+  { value: 'butler', label: 'Smart Assistant', gemini: 'Charon' },
+  { value: 'leader', label: 'Deep Leader', gemini: 'Algenib' },
+  { value: 'young-male', label: 'Young Male', gemini: 'Puck' },
+  { value: 'male-calm', label: 'Male Calm', gemini: 'Orus' },
+  { value: 'female-soft', label: 'Female Soft', gemini: 'Aoede' },
+  { value: 'female-clear', label: 'Female Clear', gemini: 'Kore' },
+] as const;
+type VoiceName = (typeof voiceTypes)[number]['value'];
+const getSavedVoiceName = (): VoiceName => {
+  try {
+    const saved = window.localStorage.getItem('xpenzy-ai-voice-name');
+    if (voiceTypes.some((voice) => voice.value === saved)) return saved as VoiceName;
+    const legacy: Record<string, VoiceName> = {
+      Aoede: 'female-soft', Kore: 'female-clear', Leda: 'female-soft',
+      Charon: 'butler', Puck: 'young-male', Fenrir: 'leader',
+    };
+    return (saved && legacy[saved]) || 'butler';
+  } catch {
+    return 'butler';
+  }
 };
 
 const chatLanguageLabel: Record<ChatLanguage, string> = {
@@ -161,10 +184,10 @@ const getChatHistoryError = (action: 'load' | 'save', error: { message: string }
   new Error(`Could not ${action} chat history: ${error.message}`);
 
 const isExplicitExpenseCreationRequest = (message: string) =>
-  (/\b(add|record|log|save|enter|create)\b/i.test(message)
-    && /\b(expense|spending|spent|purchase)\b/i.test(message))
-  || (/\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(message)
-    && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/i.test(message));
+  (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
+    && /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|karchu)/i.test(message))
+  || (/(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|வாங்கின|खर्च किया|खरीदा|ఖర్చు చేశ|కొన్న|selavu pannen|vanginen|kharcha kiya|konnanu)/i.test(message)
+    && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message));
 
 export const FloatingAIAssistant = () => {
   const {
@@ -193,6 +216,31 @@ export const FloatingAIAssistant = () => {
   const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(false);
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [voiceReply, setVoiceReply] = useState(() => {
+    try { return window.localStorage.getItem('xpenzy-ai-voice-reply') === 'on'; } catch { return false; }
+  });
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [conversationMode, setConversationMode] = useState(false);
+  const [voiceName, setVoiceName] = useState<VoiceName>(getSavedVoiceName);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  const [voiceServerOutdated, setVoiceServerOutdated] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState('');
+  const voiceNameRef = useRef(voiceName);
+  const voiceReplyRef = useRef(voiceReply);
+  const conversationModeRef = useRef(false);
+  const startListeningRef = useRef<() => Promise<void>>(async () => undefined);
+  const stopRecordingRef = useRef<(send: boolean) => Promise<void>>(async () => undefined);
+  const speakingAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakSessionRef = useRef(0);
+  const pendingRecordChangeRef = useRef<PendingRecordChange | null>(null);
+  const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const warnedOldVoiceServerRef = useRef(false);
+  const voiceAudioCacheRef = useRef(new Map<string, string>());
+  const originalPendingRef = useRef<PendingRecordChange | null>(null);
+  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(() => {
+    try { return JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{"payment":{},"account":{},"category":{}}'); }
+    catch { return { payment: {}, account: {}, category: {} }; }
+  });
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -203,6 +251,199 @@ export const FloatingAIAssistant = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatLanguageRef = useRef(chatLanguage);
+
+  pendingRecordChangeRef.current = pendingRecordChange;
+  voiceNameRef.current = voiceName;
+
+  const stopSpeaking = () => {
+    speakSessionRef.current += 1;
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    const playing = speakingAudioRef.current;
+    speakingAudioRef.current = null;
+    if (playing) {
+      // Fade out quickly so stopping does not click/glitch.
+      const fade = window.setInterval(() => {
+        playing.volume = Math.max(0, playing.volume - 0.25);
+        if (playing.volume <= 0) { window.clearInterval(fade); playing.pause(); }
+      }, 20);
+      window.setTimeout(() => { window.clearInterval(fade); playing.pause(); }, 120);
+    }
+    setIsSpeaking(false);
+  };
+
+  const speakReply = async (text: string, options?: { test?: boolean }) => {
+    const clean = text.replace(/[*_`#>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim().slice(0, 1200);
+    if (!clean) return;
+    lastSpokenRef.current = { text: clean, at: Date.now() };
+    const session = speakSessionRef.current + 1;
+    speakSessionRef.current = session;
+    const isCurrent = () => speakSessionRef.current === session;
+
+    // Speak in short pieces: the first piece is generated and played quickly,
+    // and the next piece is prepared while the current one is playing.
+    const sentences = clean.match(/[^.!?\u0964\n]+[.!?\u0964]?/g)?.map((part) => part.trim()).filter(Boolean) ?? [clean];
+    const chunks: string[] = [];
+    for (const sentence of sentences) {
+      const limit = chunks.length === 0 ? 90 : 320;
+      if (chunks.length && (chunks[chunks.length - 1].length + sentence.length + 1) <= limit) {
+        chunks[chunks.length - 1] += ` ${sentence}`;
+      } else {
+        chunks.push(sentence);
+      }
+    }
+
+    const fetchServerVoice = async (chunk: string, accessToken: string): Promise<HTMLAudioElement | null> => {
+      const cacheKey = `${voiceNameRef.current}|${chatLanguageRef.current}|${chunk}`;
+      let cachedUrl = voiceAudioCacheRef.current.get(cacheKey);
+      if (!cachedUrl) {
+        try {
+          const saved = window.localStorage.getItem(`xpenzy-voice-cache:${cacheKey}`);
+          if (saved) {
+            const pcmSaved = Uint8Array.from(atob(saved), (char) => char.charCodeAt(0));
+            const wavSaved = new ArrayBuffer(44 + pcmSaved.length);
+            const viewSaved = new DataView(wavSaved);
+            const writeSaved = (offset: number, value: string) => { for (let i = 0; i < value.length; i += 1) viewSaved.setUint8(offset + i, value.charCodeAt(i)); };
+            writeSaved(0, 'RIFF'); viewSaved.setUint32(4, 36 + pcmSaved.length, true); writeSaved(8, 'WAVEfmt ');
+            viewSaved.setUint32(16, 16, true); viewSaved.setUint16(20, 1, true); viewSaved.setUint16(22, 1, true);
+            viewSaved.setUint32(24, 24000, true); viewSaved.setUint32(28, 48000, true);
+            viewSaved.setUint16(32, 2, true); viewSaved.setUint16(34, 16, true); writeSaved(36, 'data');
+            viewSaved.setUint32(40, pcmSaved.length, true);
+            new Uint8Array(wavSaved, 44).set(pcmSaved);
+            cachedUrl = URL.createObjectURL(new Blob([wavSaved], { type: 'audio/wav' }));
+            voiceAudioCacheRef.current.set(cacheKey, cachedUrl);
+          }
+        } catch { /* ignore saved cache errors */ }
+      }
+      if (cachedUrl) {
+        setVoiceStatus(`Playing server voice: ${voiceTypes.find((voice) => voice.value === voiceNameRef.current)?.gemini || ''} (${voiceNameRef.current})`);
+        return new Audio(cachedUrl);
+      }
+      try {
+        const response = await fetch(CHAT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({ action: 'speak_text', input: chunk, language: chatLanguageRef.current, voiceName: voiceTypes.find((voice) => voice.value === voiceNameRef.current)?.gemini, voiceStyle: voiceNameRef.current }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || typeof result.audio !== 'string' || !result.audio) {
+          setVoiceStatus(result.ttsStatus === 429 ? `Voice limit reached. ${result.quotaInfo ? `Google says: ${String(result.quotaInfo).slice(0, 220)}` : 'Wait a minute, then tap Test voice again.'}` : `Server voice failed (${response.status}${result.ttsStatus ? `, voice model ${result.ttsStatus}` : ''}). Device voice would be used instead.`);
+          return null;
+        }
+        setVoiceStatus(`Playing server voice: ${result.voiceName || 'unknown'} (${result.voiceStyle || 'default'})`);
+        if (result.voiceStyle !== voiceNameRef.current) {
+          setVoiceServerOutdated(true);
+          setShowVoiceSettings(true);
+        } else {
+          setVoiceServerOutdated(false);
+        }
+        const pcm = Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0));
+        const sampleRate = Number(result.sampleRate) || 24000;
+        const wav = new ArrayBuffer(44 + pcm.length);
+        const view = new DataView(wav);
+        const writeText = (offset: number, value: string) => { for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i)); };
+        writeText(0, 'RIFF'); view.setUint32(4, 36 + pcm.length, true); writeText(8, 'WAVEfmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeText(36, 'data');
+        view.setUint32(40, pcm.length, true);
+        new Uint8Array(wav, 44).set(pcm);
+        const audioUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+        if (voiceAudioCacheRef.current.size > 24) voiceAudioCacheRef.current.clear();
+        voiceAudioCacheRef.current.set(cacheKey, audioUrl);
+        try { window.localStorage.setItem(`xpenzy-voice-cache:${cacheKey}`, result.audio); } catch { /* storage full: skip */ }
+        return new Audio(audioUrl);
+      } catch {
+        return null;
+      }
+    };
+
+    // Server voice first: speaks Tamil/Hindi/Telugu correctly on any device.
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (accessToken && isCurrent()) {
+        let nextAudio = fetchServerVoice(chunks[0], accessToken);
+        let playedAny = false;
+        for (let index = 0; index < chunks.length; index += 1) {
+          const audio = await nextAudio;
+          if (!isCurrent()) return;
+          if (!audio) break;
+          if (index + 1 < chunks.length) nextAudio = fetchServerVoice(chunks[index + 1], accessToken);
+          const rateByVoice: Record<string, number> = { leader: 0.94, butler: 1, 'young-male': 1.05 };
+          audio.playbackRate = rateByVoice[voiceNameRef.current] ?? 1;
+          (audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = false;
+          (audio as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = false;
+          speakingAudioRef.current = audio;
+          setIsSpeaking(true);
+          const finished = new Promise<void>((resolve) => {
+            audio.onended = () => resolve();
+            audio.onerror = () => resolve();
+            audio.onpause = () => resolve();
+          });
+          await audio.play();
+          playedAny = true;
+          await finished;
+          if (!isCurrent()) return;
+        }
+        if (playedAny) {
+          setIsSpeaking(false);
+          speakingAudioRef.current = null;
+          if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+          return;
+        }
+      }
+    } catch { /* Fall back to device voice below. */ }
+    if (options?.test) {
+      toast.error('Server voice failed, so the test did not use your device voice. Check the note in voice settings.');
+      setShowVoiceSettings(true);
+      return;
+    }
+    if (!isCurrent() || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(clean);
+    const speechLang = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[chatLanguageRef.current];
+    utterance.lang = speechLang;
+    const voices = window.speechSynthesis.getVoices();
+    const matchingVoice = voices.find((voice) => voice.lang.toLowerCase() === speechLang.toLowerCase())
+      ?? voices.find((voice) => voice.lang.toLowerCase().startsWith(speechLang.slice(0, 2)));
+    if (matchingVoice) {
+      utterance.voice = matchingVoice;
+    } else if (chatLanguageRef.current !== 'en') {
+      toast.error('This device has no voice for the selected language, so the reply may sound wrong. Install the language voice in your device settings, or use Chrome on Android.');
+    }
+    utterance.rate = 1;
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => {
+      setIsSpeaking(false);
+      if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+    };
+    utterance.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    voiceReplyRef.current = voiceReply;
+    try { window.localStorage.setItem('xpenzy-ai-voice-reply', voiceReply ? 'on' : 'off'); } catch { /* Session only. */ }
+    if (!voiceReply) stopSpeaking();
+  }, [voiceReply]);
+
+  useEffect(() => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+  }, []);
+
+  useEffect(() => {
+    conversationModeRef.current = conversationMode;
+    if (conversationMode) {
+      setVoiceReply(true);
+      void startListeningRef.current();
+    } else {
+      stopSpeaking();
+      if (recorderRef.current) void stopRecordingRef.current(false);
+    }
+  }, [conversationMode]);
 
   useEffect(() => {
     chatLanguageRef.current = chatLanguage;
@@ -249,6 +490,27 @@ export const FloatingAIAssistant = () => {
     void loadHistory();
     return () => { cancelled = true; };
   }, [authLoading, userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await supabase.from('ai_user_memories').select('memory')
+        .eq('user_id', userId).like('memory', 'LEARNED %').limit(50);
+      if (cancelled || !data) return;
+      const learned = learnedRef.current;
+      for (const row of data) {
+        const payment = row.memory.match(/^LEARNED payment: (.+) = (.+)$/);
+        const account = row.memory.match(/^LEARNED account: (.+) = (.+)$/);
+        const category = row.memory.match(/^LEARNED category: (.+) -> (.+)$/);
+        if (payment) learned.payment[payment[1].trim().toLowerCase()] = payment[2].trim();
+        if (account) learned.account[account[1].trim().toLowerCase()] = account[2].trim();
+        if (category) learned.category[category[1].trim().toLowerCase()] = category[2].trim();
+      }
+      saveLearnedCache();
+    })().catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) {
@@ -302,23 +564,20 @@ export const FloatingAIAssistant = () => {
       content: message.content,
     });
     if (insertError) throw getChatHistoryError('save', insertError);
-
-    const { data: expiredMessages, error: queryError } = await supabase
-      .from('ai_chat_messages')
-      .select('id')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .range(MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES + 999);
-    if (queryError) throw getChatHistoryError('save', queryError);
-
-    if (expiredMessages.length > 0) {
-      const { error: deleteError } = await supabase
+    // Prune old history in the background; it must not delay the AI reply.
+    void (async () => {
+      const { data: expiredMessages } = await supabase
         .from('ai_chat_messages')
-        .delete()
+        .select('id')
         .eq('user_id', userId)
-        .in('id', expiredMessages.map((expiredMessage) => expiredMessage.id));
-      if (deleteError) throw getChatHistoryError('save', deleteError);
-    }
+        .order('created_at', { ascending: false })
+        .range(MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES + 999);
+      if (expiredMessages && expiredMessages.length > 0) {
+        await supabase.from('ai_chat_messages').delete()
+          .eq('user_id', userId)
+          .in('id', expiredMessages.map((expiredMessage) => expiredMessage.id));
+      }
+    })().catch(() => undefined);
   };
 
   const persistWithNotice = async (message: Message, userId: string) => {
@@ -521,8 +780,21 @@ export const FloatingAIAssistant = () => {
       if (!response.ok) throw new Error(result.error || 'Voice could not be converted to text.');
       const transcript = typeof result.transcript === 'string' ? result.transcript.trim() : '';
       if (!transcript) { toast.error('I could not hear that clearly. Please speak again.'); return; }
-      setInputValue((previous) => (previous.trim() ? `${previous.trim()} ${transcript}` : transcript));
-      toast.success('Voice added. Check the text, then tap Send.');
+      const spokenWords = new Set(lastSpokenRef.current.text.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean));
+      const heardWords = transcript.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
+      const isEcho = heardWords.length > 6 && Date.now() - lastSpokenRef.current.at < 30000
+        && heardWords.filter((word) => spokenWords.has(word)).length / heardWords.length >= 0.7;
+      if (isEcho) {
+        if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+        return;
+      }
+      if (conversationModeRef.current || pendingRecordChangeRef.current) {
+        setInputValue('');
+        window.setTimeout(() => { void handleSendMessage(transcript); }, 50);
+      } else {
+        setInputValue((previous) => (previous.trim() ? `${previous.trim()} ${transcript}` : transcript));
+        toast.success('Voice added. Check the text, then tap Send.');
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Voice could not be converted to text.');
     } finally {
@@ -542,8 +814,30 @@ export const FloatingAIAssistant = () => {
       const source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(4096, 1, 1);
       const chunks: Float32Array[] = [];
+      let hasSpoken = false;
+      let silenceMs = 0;
+      let autoStopped = false;
+      const recordingStartedAt = Date.now();
       processor.onaudioprocess = (event) => {
-        chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+        const data = event.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(data));
+        if (!conversationModeRef.current || autoStopped) return;
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
+        const rms = Math.sqrt(sum / Math.max(1, data.length / 4));
+        const frameMs = (data.length / context.sampleRate) * 1000;
+        if (rms > 0.025) { hasSpoken = true; silenceMs = 0; }
+        else if (hasSpoken) silenceMs += frameMs;
+        const elapsed = Date.now() - recordingStartedAt;
+        if (hasSpoken && silenceMs >= 1100 && elapsed >= 800) {
+          autoStopped = true;
+          void stopRecording(true);
+        } else if (!hasSpoken && elapsed >= 12000) {
+          autoStopped = true;
+          void stopRecording(false).then(() => {
+            if (conversationModeRef.current) window.setTimeout(() => { void startListeningRef.current(); }, 350);
+          });
+        }
       };
       source.connect(processor);
       processor.connect(context.destination);
@@ -561,12 +855,20 @@ export const FloatingAIAssistant = () => {
     }
   };
 
+  stopRecordingRef.current = stopRecording;
+  startListeningRef.current = async () => {
+    if (!conversationModeRef.current || isRecording || isTranscribing || isLoading) return;
+    await toggleRecording();
+  };
+
   const clearMemories = async () => {
     if (!user || isClearingMemories) return;
     if (!window.confirm('Clear the preferences and non-sensitive details Xpenzy AI remembers? Your chat history and financial records will not be deleted.')) return;
 
     setIsClearingMemories(true);
     const { error } = await supabase.from('ai_user_memories').delete().eq('user_id', user.id);
+    learnedRef.current = { payment: {}, account: {}, category: {} };
+    saveLearnedCache();
     setIsClearingMemories(false);
     if (error) {
       toast.error(`Could not clear AI memories: ${error.message}`);
@@ -575,14 +877,227 @@ export const FloatingAIAssistant = () => {
     }
   };
 
-  const handleSendMessage = async () => {
+
+
+  const saveLearnedCache = () => {
+    try { window.localStorage.setItem('xpenzy-ai-learned', JSON.stringify(learnedRef.current)); } catch { /* Session only. */ }
+  };
+
+  const learnFromConfirmed = (change: PendingRecordChange) => {
+    if (!user || !['create_expense', 'create_income'].includes(change.mode)) return;
+    const category = change.category.trim();
+    if (!category) return;
+    const key = category.toLowerCase();
+    const learned = learnedRef.current;
+    const entries: string[] = [];
+    if (change.paymentMode) {
+      learned.payment[key] = change.paymentMode;
+      entries.push(`LEARNED payment: ${category} = ${change.paymentMode}`);
+    }
+    if (change.accountId) {
+      learned.account[key] = change.accountId;
+      entries.push(`LEARNED account: ${category} = ${change.accountId}`);
+    }
+    const original = originalPendingRef.current;
+    if (original && original.category.trim() && original.category.trim().toLowerCase() !== key) {
+      learned.category[original.category.trim().toLowerCase()] = category;
+      entries.push(`LEARNED category: ${original.category.trim()} -> ${category}`);
+    }
+    saveLearnedCache();
+    // Sync to the account so learning follows the user across devices.
+    void (async () => {
+      for (const entry of entries) {
+        const prefix = entry.slice(0, entry.indexOf('=') > 0 ? entry.indexOf('=') : entry.indexOf('->'));
+        await supabase.from('ai_user_memories').delete().eq('user_id', user.id).like('memory', `${prefix.trim()}%`);
+        await supabase.from('ai_user_memories').insert({ user_id: user.id, memory: entry.slice(0, 200) });
+      }
+    })().catch(() => undefined);
+  };
+
+  const applyLearnedDefaults = (change: PendingRecordChange, userText: string): PendingRecordChange => {
+    const learned = learnedRef.current;
+    const correctedCategory = learned.category[change.category.trim().toLowerCase()];
+    const category = correctedCategory || change.category;
+    const key = category.trim().toLowerCase();
+    const userMentionedPayment = /(cash|upi|card|bank transfer|net banking)/i.test(userText);
+    return {
+      ...change,
+      category,
+      paymentMode: !userMentionedPayment && learned.payment[key] ? learned.payment[key] : change.paymentMode,
+      accountId: change.mode === 'create_expense' && learned.account[key] ? learned.account[key] : change.accountId,
+    };
+  };
+
+  const buildConfirmationSpeech = (change: PendingRecordChange, updated = false) => {
+    const language = chatLanguageRef.current;
+    const labels: Record<ChatLanguage, Record<string, string>> = {
+      en: { expense: 'expense', income: 'income', budget: 'budget', savings: 'savings', investment: 'investment', entry: 'entry' },
+      ta: { expense: 'செலவு', income: 'வருமானம்', budget: 'பட்ஜெட்', savings: 'சேமிப்பு', investment: 'முதலீடு', entry: 'பதிவு' },
+      hi: { expense: 'खर्च', income: 'आय', budget: 'बजट', savings: 'बचत', investment: 'निवेश', entry: 'एंट्री' },
+      te: { expense: 'ఖర్చు', income: 'ఆదాయం', budget: 'బడ్జెట్', savings: 'పొదుపు', investment: 'పెట్టుబడి', entry: 'ఎంట్రీ' },
+    };
+    const kind = change.mode.includes('expense') ? 'expense'
+      : change.mode.includes('income') ? 'income'
+      : change.mode.includes('budget') ? 'budget'
+      : change.mode.includes('savings') ? 'savings'
+      : change.mode.includes('investment') ? 'investment' : 'entry';
+    const name = change.category || change.name || change.targetName || '';
+    const amount = Number(change.amount || change.target || 0);
+    const localIso = (offsetDays: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offsetDays);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const dayWords: Record<ChatLanguage, [string, string, string]> = {
+      en: ['today', 'yesterday', 'tomorrow'],
+      ta: ['இன்று', 'நேற்று', 'நாளை'],
+      hi: ['आज', 'कल', 'कल'],
+      te: ['ఈరోజు', 'నిన్న', 'రేపు'],
+    };
+    let dateText = '';
+    if (change.date) {
+      const [todayWord, yesterdayWord, tomorrowWord] = dayWords[language];
+      const readable = new Date(`${change.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+      dateText = change.date === localIso(0) ? `${todayWord}, ${readable}`
+        : change.date === localIso(-1) ? `${yesterdayWord}, ${readable}`
+        : change.date === localIso(1) ? `${tomorrowWord}, ${readable}` : readable;
+    }
+    const accountName = change.accountId
+      ? (financialData.accounts as Array<{ id: string; name?: string }>).find((account) => account.id === change.accountId)?.name
+      : undefined;
+    const parts: string[] = [];
+    const updatedWord = { en: 'Updated.', ta: 'மாற்றப்பட்டது.', hi: 'बदल दिया।', te: 'మార్చాను.' }[language];
+    if (updated) parts.push(updatedWord);
+    parts.push(`${name} ${labels[language][kind]}.`.trim());
+    if (amount > 0) {
+      parts.push({ en: `Amount ${amount.toLocaleString('en-IN')} rupees.`, ta: `தொகை ${amount.toLocaleString('en-IN')} ரூபாய்.`, hi: `राशि ${amount.toLocaleString('en-IN')} रुपये।`, te: `మొత్తం ${amount.toLocaleString('en-IN')} రూపాయలు.` }[language]);
+    }
+    if (change.mode.includes('budget') && change.budgetPeriod) parts.push(`${change.budgetPeriod} budget.`);
+    if (dateText) parts.push({ en: `Date ${dateText}.`, ta: `தேதி ${dateText}.`, hi: `तारीख ${dateText}।`, te: `తేదీ ${dateText}.` }[language]);
+    if (change.paymentMode && ['create_expense', 'create_income', 'edit_expense', 'edit_income'].includes(change.mode)) {
+      parts.push({ en: `Payment ${change.paymentMode}.`, ta: `பணம் செலுத்தும் முறை ${change.paymentMode}.`, hi: `भुगतान ${change.paymentMode}।`, te: `చెల్లింపు ${change.paymentMode}.` }[language]);
+    }
+    if (accountName) parts.push({ en: `Account ${accountName}.`, ta: `கணக்கு ${accountName}.`, hi: `खाता ${accountName}।`, te: `ఖాతా ${accountName}.` }[language]);
+    if (change.targetName && !name.includes(change.targetName)) parts.push(`To ${change.targetName}.`);
+    if (change.notes?.trim()) parts.push({ en: `Notes ${change.notes.trim()}.`, ta: `குறிப்பு ${change.notes.trim()}.`, hi: `नोट ${change.notes.trim()}।`, te: `గమనిక ${change.notes.trim()}.` }[language]);
+    parts.push({
+      en: 'Say confirm to save, modify to change, or cancel.',
+      ta: 'சேமிக்க confirm என்று சொல்லுங்கள். மாற்ற modify என்று சொல்லுங்கள். அல்லது cancel சொல்லுங்கள்.',
+      hi: 'सेव करने के लिए confirm कहें, बदलने के लिए modify कहें, या cancel कहें।',
+      te: 'సేవ్ చేయడానికి confirm అని చెప్పండి, మార్చడానికి modify అని చెప్పండి, లేదా cancel అని చెప్పండి.',
+    }[language]);
+    return parts.join(' ');
+  };
+
+  const parseVoiceModify = (text: string, change: PendingRecordChange): PendingRecordChange | 'unparsed' | null => {
+    const lower = text.toLowerCase().trim();
+    const hasModifyWord = /(change|modify|edit|update|make it|set it|மாற்ற|बदल|మార్చ)/.test(lower);
+    const updated: PendingRecordChange = { ...change };
+    let changed = false;
+    const localIso = (offsetDays: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offsetDays);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    // Date first, so its numbers are not read as an amount.
+    const isoDate = lower.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    const monthNames = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const dayMonth = lower.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames.join('|')})\\b`))
+      || lower.match(new RegExp(`\\b(${monthNames.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`));
+    if (/(date|today|yesterday|tomorrow|இன்று|நேற்று|நாளை|आज|ఈరోజు|నిన్న|రేపు)/.test(lower) || isoDate || dayMonth) {
+      if (isoDate) { updated.date = isoDate[0]; changed = true; }
+      else if (dayMonth) {
+        const day = Number(dayMonth[1].length <= 2 && !monthNames.includes(dayMonth[1]) ? dayMonth[1] : dayMonth[2]);
+        const monthName = monthNames.includes(dayMonth[1]) ? dayMonth[1] : dayMonth[2];
+        const month = monthNames.indexOf(monthName) + 1;
+        if (day >= 1 && day <= 31) {
+          updated.date = `${new Date().getFullYear()}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          changed = true;
+        }
+      }
+      else if (/(yesterday|நேற்று|నిన్న)/.test(lower)) { updated.date = localIso(-1); changed = true; }
+      else if (/(tomorrow|நாளை|రేపు)/.test(lower)) { updated.date = localIso(1); changed = true; }
+      else if (/(today|இன்று|आज|ఈరోజు)/.test(lower)) { updated.date = localIso(0); changed = true; }
+    }
+    const amountMatch = lower.match(/(?:amount|price|make it|change(?: it)? to|set(?: it)? to|தொகை|राशि|మొత్తం)[^0-9]{0,12}(\d[\d,]*(?:\.\d+)?)/)
+      || (hasModifyWord && !changed ? lower.match(/\b(\d[\d,]*(?:\.\d+)?)\s*(?:rupees|rs\b|₹|ரூபாய்|रुपये|रुपया|రూపాయలు|ஆக\s*மாற்ற)/) : null);
+    if (amountMatch) {
+      const amount = Number(amountMatch[1].replace(/,/g, ''));
+      if (amount > 0) {
+        updated.amount = amount;
+        if (updated.mode === 'create_savings_goal') updated.target = amount;
+        changed = true;
+      }
+    }
+    const paymentMatch = lower.match(/\b(cash|upi|card|bank transfer|net banking)\b/);
+    if (paymentMatch && (/(payment|paid|pay|mode|change|modify|make)/.test(lower) || lower.split(/\s+/).length <= 2)) {
+      updated.paymentMode = paymentMatch[1] === 'upi' ? 'UPI'
+        : paymentMatch[1].replace(/\b\w/g, (letter) => letter.toUpperCase());
+      changed = true;
+    }
+    const categoryMatch = lower.match(/(?:category|name)(?:\s+to|\s+is)?\s+([a-z][a-z ]{1,30})/);
+    if (categoryMatch) {
+      const category = categoryMatch[1].split(/\b(?:and|amount|date|payment|note|notes)\b/)[0].replace(/\b(please|now|today)\b/g, '').trim();
+      if (category) { updated.category = category.replace(/\b\w/g, (letter) => letter.toUpperCase()); changed = true; }
+    }
+    const notesMatch = text.match(/(?:note|notes)(?:\s+to|\s+is)?\s+(.+)/i);
+    if (notesMatch && hasModifyWord) { updated.notes = notesMatch[1].trim().slice(0, 500); changed = true; }
+    const account = (financialData.accounts as Array<{ id: string; name?: string }>)
+      .find((item) => item.name && lower.includes(item.name.toLowerCase()));
+    if (account && hasModifyWord) { updated.accountId = account.id; changed = true; }
+    if (changed) return updated;
+    return hasModifyWord ? 'unparsed' : null;
+  };
+
+  const handleSendMessage = async (textOverride?: string) => {
     if (imageDataUrl) {
       await extractImageTransaction();
       return;
     }
-    if (!inputValue.trim() || isLoading || isHistoryLoading || !user || pendingRecordChange) return;
+    const outgoingText = (textOverride ?? inputValue).trim();
+    if (!outgoingText || isLoading || isHistoryLoading || !user) return;
+    const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
+    const isShortPhrase = phraseWords.length <= 5;
+    const isCancelPhrase = isShortPhrase && /(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)/.test(phraseWords.join(' '));
+    const isConfirmPhrase = isShortPhrase && !isCancelPhrase
+      && /(confirm|confirmed|save|unsaved|yes|yeah|okay|ok|ஆம்|சரி|हाँ|हां|అవును|సరే)/.test(phraseWords.join(' '));
+    if (pendingRecordChangeRef.current) {
+      // "Confirm and save" spoken aloud must confirm the card, not go to the AI
+      // as a new request (that created the same entry again and looped).
+      if (isCancelPhrase) { setInputValue(''); void cancelPendingRecordChange(); return; }
+      const modified = parseVoiceModify(outgoingText, pendingRecordChangeRef.current);
+      if (modified === 'unparsed') {
+        setInputValue('');
+        toast.error('I could not understand that change. Try: change amount to 300.');
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply('I could not understand that change. Say, for example, change amount to 300, or change date to yesterday.');
+        }
+        return;
+      }
+      if (modified) {
+        setInputValue('');
+        setPendingRecordChange(modified);
+        pendingRecordChangeRef.current = modified;
+        toast.success('Updated. Please confirm.');
+        if (voiceReplyRef.current || conversationModeRef.current) void speakReply(buildConfirmationSpeech(modified, true));
+        return;
+      }
+      if (isConfirmPhrase) { setInputValue(''); void confirmPendingRecordChange(); return; }
+      toast.error('Please say confirm, modify, or cancel first.');
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
+      }
+      return;
+    }
+    const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
+    if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
+      setInputValue('');
+      toast.success('Already saved.');
+      if (voiceReplyRef.current || conversationModeRef.current) void speakReply('Already saved.');
+      return;
+    }
 
-    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: inputValue };
+    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
     const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
       .slice(-MAX_HISTORY_MESSAGES);
     setMessages(currentMessages);
@@ -592,18 +1107,19 @@ export const FloatingAIAssistant = () => {
     let assistantContent = '';
 
     try {
-      await persistWithNotice(userMsg, user.id);
+      void persistWithNotice(userMsg, user.id);
       if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
         throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
       }
-      if (isExplicitExpenseCreationRequest(userMsg.content)) {
-        const expenseLimit = await getMonthlyExpenseLimitReached();
-        if (expenseLimit !== null) {
-          await appendExpenseLimitMessage(expenseLimit, user.id);
-          return;
-        }
+      const [expenseLimit, sessionResult] = await Promise.all([
+        isExplicitExpenseCreationRequest(userMsg.content) ? getMonthlyExpenseLimitReached() : Promise.resolve(null),
+        supabase.auth.getSession(),
+      ]);
+      if (expenseLimit !== null) {
+        await appendExpenseLimitMessage(expenseLimit, user.id);
+        return;
       }
-      const { data: sessionData } = await supabase.auth.getSession();
+      const { data: sessionData } = sessionResult;
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 
@@ -616,6 +1132,7 @@ export const FloatingAIAssistant = () => {
         },
         body: JSON.stringify({
           action: 'chat',
+          voice: voiceReplyRef.current || conversationModeRef.current,
           language: chatLanguage,
           messages: limitContext(currentMessages).map(({ role, content }) => ({ role, content })),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -645,6 +1162,7 @@ export const FloatingAIAssistant = () => {
 
       const decoder = new TextDecoder();
       let buffer = '';
+      let pendingChangeForSpeech: PendingRecordChange | null = null;
       const assistantId = crypto.randomUUID();
 
       while (true) {
@@ -677,7 +1195,10 @@ export const FloatingAIAssistant = () => {
               await refreshSavings();
             }
             if (delta?.pendingRecordChange && typeof delta.pendingRecordChange === 'object') {
-              const change = delta.pendingRecordChange as PendingRecordChange;
+              const rawChange = delta.pendingRecordChange as PendingRecordChange;
+              originalPendingRef.current = rawChange;
+              const change = applyLearnedDefaults(rawChange, outgoingText);
+              pendingChangeForSpeech = change;
               setPendingRecordChange({
                 ...change,
                 ...(['create_income', 'create_expense'].includes(change.mode)
@@ -703,6 +1224,13 @@ export const FloatingAIAssistant = () => {
       }
 
       if (assistantContent) {
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          if (pendingChangeForSpeech) {
+            void speakReply(buildConfirmationSpeech(pendingChangeForSpeech));
+          } else {
+            void speakReply(assistantContent);
+          }
+        }
         await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
       }
     } catch (e) {
@@ -725,8 +1253,9 @@ export const FloatingAIAssistant = () => {
   };
 
   const confirmPendingRecordChange = async () => {
-    if (!pendingRecordChange || !user || isLoading) return;
-    const change = pendingRecordChange;
+    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    stopSpeaking();
+    const change = pendingRecordChangeRef.current;
     const supportedModes: PendingRecordChange['mode'][] = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_savings_goal', 'create_savings_contribution', 'create_investment_holding', 'create_investment_contribution', 'create_budget', 'edit_budget'];
     if (!supportedModes.includes(change.mode)) {
       toast.error('This change request is invalid. No record was changed.');
@@ -922,8 +1451,18 @@ export const FloatingAIAssistant = () => {
             ? `Created the ${change.investmentType === 'Custom' ? change.customType : change.investmentType} investment holding ${change.name}.`
             : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`;
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
+      learnFromConfirmed(change);
       setPendingRecordChange(null);
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        const spokenByLanguage: Record<ChatLanguage, string> = {
+          en: `Saved. ${change.category || change.name || changeLabels[change.mode]} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} rupees.`,
+          ta: `சேமிக்கப்பட்டது. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} ரூபாய்.`,
+          hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।`,
+          te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.`,
+        };
+        void speakReply(spokenByLanguage[chatLanguageRef.current]);
+      }
       await persistWithNotice(confirmation, user.id);
       toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`);
     } catch (error) {
@@ -934,10 +1473,20 @@ export const FloatingAIAssistant = () => {
   };
 
   const cancelPendingRecordChange = async () => {
-    if (!pendingRecordChange || !user || isLoading) return;
+    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    stopSpeaking();
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
+    if (voiceReplyRef.current || conversationModeRef.current) {
+      const canceledByLanguage: Record<ChatLanguage, string> = {
+        en: 'Canceled. Nothing was saved.',
+        ta: 'ரத்து செய்யப்பட்டது. எதுவும் சேமிக்கப்படவில்லை.',
+        hi: 'रद्द कर दिया। कुछ भी सेव नहीं हुआ।',
+        te: 'రద్దు చేశాను. ఏదీ సేవ్ కాలేదు.',
+      };
+      void speakReply(canceledByLanguage[chatLanguageRef.current]);
+    }
     await persistWithNotice(message, user.id);
   };
 
@@ -1072,13 +1621,18 @@ export const FloatingAIAssistant = () => {
 
       {isOpen && (
         <Card className="fixed bottom-24 right-4 z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
-          <CardHeader className="pb-3 border-b border-border">
+          <CardHeader className="space-y-0 p-3 pb-2 border-b border-border">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-gradient-primary flex items-center justify-center">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-gradient-primary flex items-center justify-center">
                   <Sparkles className="w-4 h-4 text-white" />
                 </div>
                 Xpenzy AI
+                {user && (
+                  <span className={cn('text-[11px] font-normal tabular-nums text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')} title="AI token usage this month">
+                    {tokenUsage.used.toLocaleString()}{tokenUsage.limit !== null ? ` / ${tokenUsage.limit.toLocaleString()}` : ' used'}
+                  </span>
+                )}
               </CardTitle>
               <div className="flex items-center gap-1">
                 {user && (
@@ -1099,26 +1653,89 @@ export const FloatingAIAssistant = () => {
                 </Button>
               </div>
             </div>
-            {user && (
-              <div className="mt-2 rounded-md border border-border/70 bg-muted/30 px-2.5 py-1.5" aria-label="AI token usage this month">
-                <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
-                  <span className={cn('font-medium text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')}>
-                    {tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit ? 'Monthly limit reached' : 'AI token usage'}
-                  </span>
-                  <span className="tabular-nums text-foreground">
-                    {tokenUsage.used.toLocaleString()}{tokenUsage.limit !== null ? ` / ${tokenUsage.limit.toLocaleString()}` : ' used'}
-                  </span>
-                </div>
-                {tokenUsage.limit !== null && <Progress className={cn('mt-1 h-2', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />}
-              </div>
+            {user && tokenUsage.limit !== null && (
+              <Progress className={cn('mt-1.5 h-1.5', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />
             )}
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-muted-foreground">{chatLanguageLabel[chatLanguage]}</span>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={voiceReply}
+                onClick={() => setVoiceReply((value) => !value)}
+                className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+              >
+                {voiceReply ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
+                {isSpeaking ? 'Speaking…' : 'Voice'}
+              </button>
+              <button
+                type="button"
+                aria-pressed={conversationMode}
+                onClick={() => setConversationMode((value) => !value)}
+                className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground'}`}
+              >
+                <Mic className="h-4 w-4" aria-hidden />
+                {conversationMode ? (isRecording ? 'Listening…' : isSpeaking ? 'Speaking…' : 'Talking') : 'Talk'}
+              </button>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
-                <SelectTrigger className="h-8 w-32 text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
+                <SelectTrigger className="ml-auto h-8 w-24 shrink-0 rounded-full text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
                 <SelectContent>{chatLanguages.map((language) => <SelectItem key={language.value} value={language.value}>{language.label}</SelectItem>)}</SelectContent>
               </Select>
+              <button
+                type="button"
+                aria-label="Voice type settings"
+                aria-expanded={showVoiceSettings}
+                onClick={() => setShowVoiceSettings((value) => !value)}
+                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${showVoiceSettings ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                {voiceServerOutdated && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-500" aria-hidden />}
+              </button>
             </div>
+            {showVoiceSettings && (
+              <div className="mt-2 rounded-xl bg-muted/60 p-2">
+                <div className="flex items-center gap-2">
+                  <Select value={voiceName} onValueChange={(value) => {
+                    setVoiceName(value as VoiceName);
+                    voiceNameRef.current = value as VoiceName;
+                    try { window.localStorage.setItem('xpenzy-ai-voice-name', value); } catch { /* Session only. */ }
+                    void (async () => {
+                      if (recorderRef.current) await stopRecordingRef.current(false);
+                      await speakReply({
+                        en: 'Hello, I am Xpenzy AI.',
+                        ta: 'வணக்கம், நான் Xpenzy AI.',
+                        hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
+                        te: 'నమస్తే, నేను Xpenzy AI.',
+                      }[chatLanguage], { test: true });
+                    })();
+                  }}>
+                    <SelectTrigger className="h-8 min-w-0 flex-1 rounded-full bg-background text-xs" aria-label="Voice type"><SelectValue /></SelectTrigger>
+                    <SelectContent>{voiceTypes.map((voice) => <SelectItem key={voice.value} value={voice.value}>{voice.label}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <button
+                    type="button"
+                    onClick={() => void (async () => {
+                      if (recorderRef.current) await stopRecordingRef.current(false);
+                      await speakReply({
+                        en: 'Hello, I am Xpenzy AI.',
+                        ta: 'வணக்கம், நான் Xpenzy AI.',
+                        hi: 'नमस्ते, मैं Xpenzy AI हूँ।',
+                        te: 'నమస్తే, నేను Xpenzy AI.',
+                      }[chatLanguage], { test: true });
+                    })()}
+                    className="flex h-8 shrink-0 items-center rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"
+                  >
+                    Test voice
+                  </button>
+                </div>
+                {voiceServerOutdated ? (
+                  <p className="mt-1.5 text-[11px] leading-snug text-amber-600 dark:text-amber-400">
+                    Voice change needs the server update. In your project terminal run: npx supabase functions deploy ai-assistant
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">Pick a voice and tap Test voice — no need to start Talk.</p>
+                )}
+                {voiceStatus && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{voiceStatus}</p>}
+              </div>
+            )}
           </CardHeader>
           
           <>
@@ -1154,10 +1771,10 @@ export const FloatingAIAssistant = () => {
                 {pendingRecordChange && (
                   <section className="space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5" aria-label="Confirm financial record change">
                     <div>
-                      <h3 className="text-sm font-semibold leading-5">Review before saving</h3>
+                      <h3 className="text-sm font-semibold leading-5">{{ en: 'Review before saving', ta: 'சேமிப்பதற்கு முன் சரிபார்க்கவும்', hi: 'सेव करने से पहले देखें', te: 'సేవ్ చేయడానికి ముందు చూడండి' }[chatLanguage]}</h3>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
                         {pendingRecordChange.mode === 'create_expense'
-                          ? 'Nothing is saved until you confirm.'
+                          ? { en: 'Nothing is saved until you confirm.', ta: 'நீங்கள் உறுதி செய்யும் வரை எதுவும் சேமிக்கப்படாது.', hi: 'आपके कन्फर्म करने तक कुछ भी सेव नहीं होगा।', te: 'మీరు కన్ఫర్మ్ చేసే వరకు ఏదీ సేవ్ కాదు.' }[chatLanguage]
                           : pendingRecordChange.mode === 'edit_budget'
                           ? 'Proposed budget update. Nothing will change until you confirm.'
                           : pendingRecordChange.mode.startsWith('edit_')
@@ -1183,14 +1800,14 @@ export const FloatingAIAssistant = () => {
                     <div className="grid grid-cols-2 gap-2">
                       {pendingRecordChange.mode !== 'create_investment_holding' && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : 'Amount (₹)'}
+                        {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : { en: 'Amount (₹)', ta: 'தொகை (₹)', hi: 'राशि (₹)', te: 'మొత్తం (₹)' }[chatLanguage]}
                         <Input type="number" min="0.01" max="1000000000" step="0.01" value={pendingRecordChange.amount}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9" />
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        Date
+                        {{ en: 'Date', ta: 'தேதி', hi: 'तारीख', te: 'తేదీ' }[chatLanguage]}
                         <Input type="date" value={pendingRecordChange.date}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="h-9" />
                       </label>
@@ -1202,7 +1819,7 @@ export const FloatingAIAssistant = () => {
                         : 'space-y-1.5',
                     )}>
                       <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
-                        {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : 'Category'}
+                        {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : { en: 'Category', ta: 'வகை', hi: 'श्रेणी', te: 'వర్గం' }[chatLanguage]}
                         <Input value={pendingRecordChange.category} maxLength={100}
                           disabled={['create_budget', 'edit_budget'].includes(pendingRecordChange.mode)}
                           onChange={(event) => setPendingRecordChange((current) => current ? {
@@ -1280,7 +1897,7 @@ export const FloatingAIAssistant = () => {
                     <div className="grid grid-cols-2 gap-2">
                       {['create_income', 'create_expense', 'edit_income', 'edit_expense'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        Payment method
+                        {{ en: 'Payment method', ta: 'பணம் செலுத்தும் முறை', hi: 'भुगतान का तरीका', te: 'చెల్లింపు విధానం' }[chatLanguage]}
                         <select value={pendingRecordChange.paymentMode}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, paymentMode: event.target.value } : current)}
                           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
@@ -1290,16 +1907,16 @@ export const FloatingAIAssistant = () => {
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
-                        Notes
+                        {{ en: 'Notes', ta: 'குறிப்பு', hi: 'नोट', te: 'గమనిక' }[chatLanguage]}
                         <Input value={pendingRecordChange.notes} maxLength={500}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, notes: event.target.value } : current)} className="h-9" />
                       </label>
                       )}
                     </div>
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>Cancel</Button>
+                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
                       <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
-                        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Confirm and save
+                        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}
                       </Button>
                     </div>
                   </section>
@@ -1462,7 +2079,7 @@ export const FloatingAIAssistant = () => {
                 )}
                 <div className="flex gap-2">
                   <Input
-                    placeholder={isTranscribing ? 'Converting voice to text…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask, or tap the mic to speak…'}
+                    placeholder={isTranscribing ? 'Converting voice to text…' : pendingRecordChange ? 'Say or type "confirm" to save…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask anything…'}
                     aria-label="Ask Xpenzy AI about your finances"
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
@@ -1481,7 +2098,7 @@ export const FloatingAIAssistant = () => {
                       }
                     }}
                     className="min-w-0 flex-1"
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || Boolean(pendingRecordChange)}
+                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading}
                   />
                   <input
                     ref={fileInputRef}
@@ -1503,7 +2120,7 @@ export const FloatingAIAssistant = () => {
                     aria-label={isRecording ? 'Stop recording and convert voice to text' : 'Speak your question'}
                     title={isRecording ? 'Stop recording' : 'Speak instead of typing'}
                     onClick={() => void toggleRecording()}
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || isTranscribing || Boolean(pendingRecordChange)}
+                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || isTranscribing}
                   >
                     {isTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </Button>
@@ -1519,7 +2136,7 @@ export const FloatingAIAssistant = () => {
                     <ImagePlus className="h-4 w-4" />
                   </Button>
                   <Button
-                    onClick={handleSendMessage}
+                    onClick={() => { void handleSendMessage(); }}
                     size="icon"
                     aria-label={imageDataUrl ? 'Read screenshot' : 'Send question'}
                     disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || (!inputValue.trim() && !imageDataUrl)}
@@ -1527,11 +2144,9 @@ export const FloatingAIAssistant = () => {
                     {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                   </Button>
                 </div>
-                <p className="mt-2 text-[11px] text-muted-foreground">
-                  {hasAcceptedDataUse
-                    ? 'Tap the mic to speak (up to 1 minute), or add a JPEG/PNG/WebP screenshot up to 3 MB. Verify details before saving.'
-                    : 'Continue to AI above to enable messaging and screenshot upload.'}
-                </p>
+                {!hasAcceptedDataUse && (
+                  <p className="mt-2 text-[11px] text-muted-foreground">Continue to AI above to enable messaging.</p>
+                )}
               </div>}
           </>
         </Card>

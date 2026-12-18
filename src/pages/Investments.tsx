@@ -346,6 +346,7 @@ export const Investments = () => {
     
     // Convert to chart data format
     return Array.from(typeMap.entries())
+      .filter(([, value]) => value > 0)
       .map(([name, value]) => ({
         name,
         value,
@@ -942,7 +943,7 @@ export const Investments = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 sm:space-y-4 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 sm:space-y-3 sm:p-4 animate-fade-in sm:p-6">
       {/* Header */}
       <div className="relative isolate flex flex-col gap-3 overflow-hidden rounded-2xl border border-investment/15 bg-gradient-to-br from-card via-card to-investment/10 p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-investment/10 blur-3xl" />
@@ -1082,19 +1083,19 @@ export const Investments = () => {
       {/* Performance Overview */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="p-4 sm:p-5">
+          <CardContent className="p-3 sm:p-4">
             <div className="text-center">
               <p className="text-sm text-muted-foreground mb-1">Total Invested</p>
-              <p className="truncate text-xl font-bold text-foreground sm:text-2xl">₹{totalInvested.toLocaleString()}</p>
+              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">₹{totalInvested.toLocaleString()}</p>
             </div>
           </CardContent>
         </Card>
         
         <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="p-4 sm:p-5">
+          <CardContent className="p-3 sm:p-4">
             <div className="text-center">
               <p className="text-sm text-muted-foreground mb-1">Total Current Value</p>
-              <p className="truncate text-xl font-bold text-foreground sm:text-2xl">
+              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">
                 ₹{totalCurrent.toLocaleString()}
               </p>
             </div>
@@ -1102,14 +1103,14 @@ export const Investments = () => {
         </Card>
 
         <Card className="border-border/80 bg-gradient-card shadow-sm">
-          <CardContent className="p-4 sm:p-5">
+          <CardContent className="p-3 sm:p-4">
             <p className="text-sm text-muted-foreground">Profit / loss</p>
             <p className={`mt-2 text-xl font-bold tabular-nums ${totalProfitLoss >= 0 ? 'text-success' : 'text-destructive'}`}>{formatCurrency(totalProfitLoss)}</p>
             <p className="mt-1 text-xs text-muted-foreground">Current value minus invested, plus realised gains/losses</p>
           </CardContent>
         </Card>
         <Card className="border-border/80 bg-gradient-card shadow-sm">
-          <CardContent className="p-4 sm:p-5">
+          <CardContent className="p-3 sm:p-4">
             <p className="text-sm text-muted-foreground">Total return</p>
             <p className={`mt-2 text-xl font-bold tabular-nums ${returnPercentage >= 0 ? 'text-success' : 'text-destructive'}`}>{returnPercentage.toFixed(2)}%</p>
             <p className="mt-1 text-xs text-muted-foreground">Since the first investment</p>
@@ -1118,10 +1119,10 @@ export const Investments = () => {
       </div>
 
       <Card className="border-border/80 bg-gradient-card shadow-sm">
-        <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <CardHeader className="gap-3 px-4 pb-1 pt-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-investment" />Monthly performance history</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">Review and edit contributions and profit/loss for any month.</p>
+            <CardTitle className="flex items-center gap-2 text-base font-semibold"><CalendarDays className="h-4 w-4 shrink-0 text-investment" />Monthly history</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">Contributions and profit/loss by month.</p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:w-64">
             <div>
@@ -1158,7 +1159,7 @@ export const Investments = () => {
           </div>
           <p className="text-xs text-muted-foreground">Monthly profit/loss is the change for that month. Historical portfolio values are recalculated from dated updates up to the selected month.</p>
           {selectedMonthTransactions.length || selectedMonthAssetEvents.length ? (
-            <div className="max-h-[300px] space-y-2 overflow-y-auto overscroll-contain pr-2" aria-label={`${selectedMonthLabel} investment updates`}>
+            <div className="max-h-[220px] space-y-2 overflow-y-auto overscroll-contain pr-2" aria-label={`${selectedMonthLabel} investment updates`}>
               {selectedMonthTransactions.map(transaction => {
                 const investment = data.investments.find(entry => entry.id === transaction.investment_id);
                 return (
@@ -1238,12 +1239,12 @@ export const Investments = () => {
 
       {/* Charts Section */}
       <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
-        {/* Investment Allocation Pie Chart - Modern Trade Style */}
-        <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-lg font-semibold flex items-center gap-2">
+        {/* Where your money is Pie Chart - Modern Trade Style */}
+        <Card className="relative overflow-hidden border-border bg-card shadow-card">
+          <CardHeader className="flex flex-row items-center justify-between px-4 pb-1 pt-3">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
               <Target className="w-5 h-5 text-investment" />
-              Investment Allocation
+              Where your money is
             </CardTitle>
             <Badge variant="outline" className="text-xs">
               {allocationData.length} Types
@@ -1251,8 +1252,8 @@ export const Investments = () => {
           </CardHeader>
           <CardContent>
             {allocationData.length > 0 ? (
-              <div className="relative">
-                <div className="h-52 sm:h-64">
+              <div className="relative flex items-center gap-4">
+                <div className="relative h-40 w-40 shrink-0 sm:h-44 sm:w-44">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <defs>
@@ -1270,10 +1271,12 @@ export const Investments = () => {
                         data={allocationData}
                         cx="50%"
                         cy="50%"
-                        innerRadius={60}
-                        outerRadius={100}
+                        innerRadius={48}
+                        outerRadius={74}
                         paddingAngle={3}
                         dataKey="value"
+                        animationDuration={900}
+                        animationEasing="ease-out"
                         stroke="hsl(var(--background))"
                         strokeWidth={2}
                         filter="url(#allocationShadow)"
@@ -1287,20 +1290,33 @@ export const Investments = () => {
                         ))}
                       </Pie>
                       <Tooltip content={<AllocationTooltip />} />
-                      <Legend content={<AllocationLegend />} />
                     </PieChart>
                   </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <p className="text-xs text-muted-foreground">Total value</p>
+                    <p className="text-lg font-bold tabular-nums text-foreground">₹{allocationData.reduce((sum, d) => sum + d.value, 0).toLocaleString('en-IN')}</p>
+                  </div>
                 </div>
-                {/* Center Label */}
-                <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none" style={{ marginTop: '-40px' }}>
-                  <p className="text-xs text-muted-foreground">Total Value</p>
-                  <p className="text-lg font-bold text-foreground">
-                    ₹{allocationData.reduce((sum, d) => sum + d.value, 0).toLocaleString()}
-                  </p>
+                <div className="min-w-0 flex-1 space-y-3" aria-label="Share of each investment type">
+                  {[...allocationData].sort((a, b) => b.value - a.value).map((entry) => {
+                    const total = allocationData.reduce((sum, d) => sum + d.value, 0) || 1;
+                    const share = (entry.value / total) * 100;
+                    return (
+                      <div key={entry.name}>
+                        <div className="flex items-center justify-between gap-3 text-sm">
+                          <span className="flex min-w-0 items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: entry.color }} /><span className="truncate font-semibold text-foreground">{entry.name}</span></span>
+                        </div>
+                        <p className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">₹{entry.value.toLocaleString('en-IN')} · {share.toFixed(1)}%</p>
+                        <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-muted">
+                          <div className="allocation-bar allocation-bar-shine h-full rounded-full" style={{ width: `${Math.max(share, 1.5)}%`, background: entry.color }} />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
-              <div className="h-52 sm:h-64 flex items-center justify-center text-muted-foreground">
+              <div className="h-40 sm:h-48 flex items-center justify-center text-muted-foreground">
                 <div className="text-center">
                   <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-investment/10 flex items-center justify-center">
                     <Target className="w-10 h-10 text-investment/50" />
@@ -1313,12 +1329,12 @@ export const Investments = () => {
           </CardContent>
         </Card>
 
-        {/* Portfolio Growth Area Chart - Modern Trade Style */}
+        {/* How your money grew Area Chart - Modern Trade Style */}
         <Card className="bg-gradient-card border-border shadow-card overflow-hidden">
-          <CardHeader className="space-y-3 pb-2 sm:flex sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
-            <CardTitle className="flex items-center gap-2 text-lg font-semibold">
+          <CardHeader className="space-y-2 px-4 pb-1 pt-3 sm:flex sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
+            <CardTitle className="flex items-center gap-2 text-base font-semibold">
               <TrendingUp className="w-5 h-5 text-investment" />
-              Portfolio Growth
+              How your money grew
             </CardTitle>
             <div className="grid w-full grid-cols-5 gap-1 sm:flex sm:w-auto sm:gap-2" role="group" aria-label="Portfolio growth date range">
               {([
@@ -1334,9 +1350,21 @@ export const Investments = () => {
               ))}
             </div>
           </CardHeader>
-          <CardContent className="min-w-0 px-3 pb-4 pt-2 sm:p-6">
-            {growthData.length > 0 && growthData.some(d => d.value > 0) ? (
-              <div className="h-48 min-w-0 sm:h-60">
+          <CardContent className="min-w-0 px-3 pb-3 pt-1 sm:px-4">
+            {growthData.length > 0 && growthData.some(d => d.value > 0) ? (<>
+              {(() => {
+                const first = growthData.find(d => d.value > 0)?.value ?? 0;
+                const last = growthData[growthData.length - 1]?.value ?? 0;
+                const change = last - first;
+                const pct = first > 0 ? (change / first) * 100 : 0;
+                return (
+                  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-sm" role="status">
+                    <span className="font-semibold tabular-nums text-foreground">Now ₹{last.toLocaleString('en-IN')}</span>
+                    <span className={`font-medium tabular-nums ${change >= 0 ? 'text-success' : 'text-destructive'}`}>{change >= 0 ? '▲' : '▼'} ₹{Math.abs(change).toLocaleString('en-IN')} ({Math.abs(pct).toFixed(1)}%) in this period</span>
+                  </div>
+                );
+              })()}
+              <div className="h-40 min-w-0 sm:h-48">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={growthData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                     <defs>
@@ -1358,7 +1386,8 @@ export const Investments = () => {
                       tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 9 }}
                       interval="preserveStartEnd"
                     />
-                    <YAxis 
+                    <YAxis
+                      domain={[(dataMin: number) => Math.max(0, Math.floor(dataMin * 0.92)), (dataMax: number) => Math.ceil(dataMax * 1.03)]}
                       axisLine={false} 
                       tickLine={false}
                       tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 9 }}
@@ -1401,10 +1430,10 @@ export const Investments = () => {
                     <span>Avg: {formatCurrency(avgPortfolioValue)}</span>
                   </div>
                 </div>
-                <p className="mt-2 text-center text-[11px] text-muted-foreground">Hover or tap the chart to see portfolio value and change.</p>
+                <p className="mt-2 text-center text-[11px] text-muted-foreground">Tap the chart to see value on any date. Dashed line = average.</p>
               </div>
-            ) : (
-              <div className="h-48 sm:h-56 flex items-center justify-center text-muted-foreground">
+              </>) : (
+              <div className="h-40 sm:h-48 flex items-center justify-center text-muted-foreground">
                 <div className="text-center">
                   <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-investment/10 flex items-center justify-center">
                     <TrendingUp className="w-10 h-10 text-investment/50" />
@@ -1418,10 +1447,10 @@ export const Investments = () => {
         </Card>
       </div>
 
-      {/* Investment Holdings */}
+      {/* Your holdings */}
       <Card className="border-border/80 bg-gradient-card shadow-sm">
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
+        <CardHeader className="flex flex-row items-center justify-between px-4 pb-1 pt-3">
+          <CardTitle className="text-base font-semibold flex items-center gap-2">
             <DollarSign className="w-5 h-5" />
             Investment Holdings
           </CardTitle>
@@ -1451,10 +1480,10 @@ export const Investments = () => {
                 return (
                   <div 
                     key={investment.id} 
-                    className="space-y-3 rounded-2xl border border-border/70 bg-background/60 p-3 sm:p-4 shadow-sm transition-shadow hover:shadow-card"
+                    className="space-y-2 rounded-2xl border border-border/70 bg-background/60 p-3 shadow-sm transition-shadow hover:shadow-card"
                   >
                     {/* Main Investment Info */}
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex flex-col gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 mb-2">
                           <Badge variant="outline" className="text-xs">
@@ -1466,32 +1495,61 @@ export const Investments = () => {
                           {!canManageInvestment && investmentLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
                         </div>
-                        <div className="mb-1 flex flex-wrap items-center gap-2">
-                          <p className={`font-medium text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
+                        <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
+                        <div className="grid grid-cols-3 gap-2 text-sm">
+                          <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">Invested</p>
+                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.invested.toLocaleString('en-IN')}</p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">Current</p>
+                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs text-muted-foreground">{assetDetails ? 'Unrealized P/L' : 'Profit / Loss'}</p>
+                            <p className={`truncate font-semibold tabular-nums ${investment.current >= investment.invested ? 'text-success' : 'text-destructive'}`}>{formatCurrency(investment.current - investment.invested)}</p>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                          <span className="text-muted-foreground">
-                            Invested: ₹{investment.invested.toLocaleString()}
-                          </span>
-                          <span className="text-foreground">
-                            Current: ₹{investment.current.toLocaleString()}
-                          </span>
-                          <span className={investment.current >= investment.invested ? 'text-success' : 'text-destructive'}>
-                            {assetDetails ? 'Unrealized P/L: ' : 'P/L: '}{formatCurrency(investment.current - investment.invested)}
-                          </span>
-                          {assetMetrics && <span className={assetMetrics.realizedProfitLoss >= 0 ? 'text-success' : 'text-destructive'}>
-                            Realized P/L: {formatCurrency(assetMetrics.realizedProfitLoss)}
-                          </span>}
-                        </div>
-                        {assetDetails && assetMetrics && <p className="mt-2 text-xs text-muted-foreground">
-                          {assetMetrics.remainingQuantity.toLocaleString()} {assetDetails.unit_label}
-                          {investment.type === 'FD'
-                            ? ` · Current value per ₹1 principal ${formatCurrency(assetMetrics.currentUnitPrice ?? 0)} · ${assetMetrics.valuationDate ? `manual value as of ${formatDisplayDate(assetMetrics.valuationDate)}` : 'interest calculated from recorded rate and terms'}`
-                            : `${assetMetrics.currentUnitPrice !== null ? ` · Last recorded price ${formatCurrency(assetMetrics.currentUnitPrice)}` : ''}${assetMetrics.valuationDate ? ` · Valued ${formatDisplayDate(assetMetrics.valuationDate)}` : ' · Using recorded transaction price until valued'}`}
-                        </p>}
-                        {assetMetrics && <p className="mt-1 text-xs text-muted-foreground">Total return: {assetMetrics.returnPercentage.toFixed(2)}%</p>}
+                        {assetDetails && assetMetrics && (() => {
+                          const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
+                          const qty = assetMetrics.remainingQuantity;
+                          const price = assetMetrics.currentUnitPrice;
+                          const chips: { label: string; value: string }[] =
+                            investment.type === 'Gold' || investment.type === 'Silver' ? [
+                              { label: 'Weight', value: `${qty.toLocaleString('en-IN')} grams` },
+                              ...(assetDetails.purity ? [{ label: 'Purity', value: assetDetails.purity }] : []),
+                              ...(price !== null ? [{ label: 'Rate used', value: `₹${price.toLocaleString('en-IN')}/g` }] : []),
+                            ] : investment.type === 'Crypto' ? [
+                              { label: 'Coins', value: qty.toLocaleString('en-IN') },
+                              ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
+                            ] : investment.type === 'Stocks' ? [
+                              { label: 'Shares', value: qty.toLocaleString('en-IN') },
+                              ...(price !== null ? [{ label: 'Price per share', value: formatCurrency(price) }] : []),
+                            ] : investment.type === 'FD' ? [
+                              { label: 'Deposit', value: formatCurrency(qty) },
+                              ...(fdEvent?.annual_interest_rate ? [{ label: 'Interest', value: `${fdEvent.annual_interest_rate}% / year` }] : []),
+                              ...(fdEvent?.maturity_date ? [{ label: 'Maturity', value: formatDisplayDate(fdEvent.maturity_date) }] : []),
+                            ] : investment.type === 'Real Estate' ? [
+                              { label: 'Property value', value: formatCurrency(investment.current) },
+                            ] : [
+                              { label: `Quantity (${assetDetails.unit_label})`, value: qty.toLocaleString('en-IN') },
+                              ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
+                            ];
+                          if (assetMetrics.realizedProfitLoss !== 0) chips.push({ label: 'Realized P/L', value: formatCurrency(assetMetrics.realizedProfitLoss) });
+                          if (assetMetrics.returnPercentage !== 0) chips.push({ label: 'Total return', value: `${assetMetrics.returnPercentage.toFixed(2)}%` });
+                          return (
+                            <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label={`${investment.type} details`}>
+                              {chips.map(chip => (
+                                <span key={chip.label} className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                                  {chip.label}: <span className="font-semibold tabular-nums text-foreground">{chip.value}</span>
+                                </span>
+                              ))}
+                              {assetMetrics.valuationDate && <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">Valued: <span className="font-semibold text-foreground">{formatDisplayDate(assetMetrics.valuationDate)}</span></span>}
+                            </div>
+                          );
+                        })()}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                         {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
                             <Wallet className="mr-1 h-3 w-3" /> Add purchase
@@ -1543,7 +1601,7 @@ export const Investments = () => {
                         <EditDeleteMenu
                           onEdit={() => handleEdit(investment.id)}
                           onDelete={() => handleDelete(investment.id)}
-                          canEdit={canManageInvestment && !assetDetails}
+                          canEdit={canManageInvestment}
                           itemName="investment entry"
                           deleteTitle="Delete Investment Entry"
                           deleteDescription="Are you sure you want to delete this investment entry? This action cannot be undone."

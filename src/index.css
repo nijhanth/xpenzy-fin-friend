@@ -368,3 +368,12 @@
 @media (prefers-reduced-motion: reduce) {
   .market-rate-card, .market-sparkline, .market-sheen { animation: none; }
 }
+
+@keyframes allocation-bar-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.allocation-bar { transform-origin: left; animation: allocation-bar-grow .9s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .allocation-bar { animation: none; } }
+
+.allocation-bar-shine { position: relative; overflow: hidden; }
+.allocation-bar-shine::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.45) 50%, transparent 80%); transform: translateX(-100%); animation: allocation-shine 2.2s ease-in-out .5s 2; }
+@keyframes allocation-shine { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .allocation-bar-shine::after { animation: none; } }

@@ -63,8 +63,16 @@ serve(async (req) => {
       fetchQuote(SYMBOLS.usdInr),
     ]);
 
-    const goldPerGram24k = (gold.price * usdInr.price) / TROY_OUNCE_GRAMS;
-    const silverPerGram = (silver.price * usdInr.price) / TROY_OUNCE_GRAMS;
+    // Xpenzy is India-only: international spot converted to INR sits well below
+    // Indian jeweller/MCX rates because import duty, cess and local premium are
+    // added in India. These factors bring the indicative rate close to the
+    // Indian board rate (excl. GST and making charges). Calibrated Dec 2026:
+    // gold spot ~Rs10,826/g vs India 24K ~Rs12,737/g; silver spot ~Rs126/g vs
+    // MCX/national ~Rs151/g.
+    const INDIA_GOLD_FACTOR = 1.176;
+    const INDIA_SILVER_FACTOR = 1.2;
+    const goldPerGram24k = ((gold.price * usdInr.price) / TROY_OUNCE_GRAMS) * INDIA_GOLD_FACTOR;
+    const silverPerGram = ((silver.price * usdInr.price) / TROY_OUNCE_GRAMS) * INDIA_SILVER_FACTOR;
 
     const body = JSON.stringify({
       nifty: { value: nifty.price, change: nifty.change, changePercent: nifty.changePercent, series: nifty.series },
@@ -74,17 +82,17 @@ serve(async (req) => {
         perGram22k: goldPerGram24k * (22 / 24),
         perGram18k: goldPerGram24k * (18 / 24),
         changePercent: gold.changePercent,
-        series: gold.series.map((value: number) => (value * usdInr.price) / TROY_OUNCE_GRAMS),
+        series: gold.series.map((value: number) => ((value * usdInr.price) / TROY_OUNCE_GRAMS) * INDIA_GOLD_FACTOR),
       },
       silver: {
         perGram: silverPerGram,
         changePercent: silver.changePercent,
-        series: silver.series.map((value: number) => (value * usdInr.price) / TROY_OUNCE_GRAMS),
+        series: silver.series.map((value: number) => ((value * usdInr.price) / TROY_OUNCE_GRAMS) * INDIA_SILVER_FACTOR),
       },
       usdInr: usdInr.price,
       asOf: new Date(Math.max(nifty.marketTime ?? 0, gold.marketTime ?? 0) || Date.now()).toISOString(),
       delayed: true,
-      note: "Indicative rates converted from international prices. May be delayed by a few minutes and differ from local jeweller rates. Not for trading.",
+      note: "Indicative India rates including import duty and local premium, excluding GST and making charges. May be delayed by a few minutes and differ from local jeweller rates. Not for trading.",
     });
     cache = { at: Date.now(), body };
     return new Response(body, {

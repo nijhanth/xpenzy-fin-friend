@@ -11,15 +11,15 @@ const corsHeaders = {
 const MAX_CHAT_MESSAGES = 8;
 const MAX_CHAT_TOKENS = 400;
 const CHARACTERS_PER_ESTIMATED_TOKEN = 3;
-const MAX_USER_MEMORIES = 3;
-const MAX_MEMORY_TOKENS = 120;
+const MAX_USER_MEMORIES = 8;
+const MAX_MEMORY_TOKENS = 300;
 const MAX_MEMORY_CHARACTERS = MAX_MEMORY_TOKENS * CHARACTERS_PER_ESTIMATED_TOKEN;
 
 const isSafeUserMemory = (memory: string) =>
   memory.length > 0
   && memory.length <= 200
   && !/\d/.test(memory)
-  && !/\b(password|passcode|pin|otp|api[\s_-]?key|access token|secret|social security|ssn|credit card|card number|bank account|routing number|salary|income|balance|debt|loan|credit score|financial|expense|budget|investment|savings|spending|money|tax|mortgage|rent|medical|diagnos\w*|political|religious|sexual|home address|address|phone number|email address|date of birth|passport|license)\b/i.test(memory);
+  && !/\b(password|passcode|pin|otp|api[\s_-]?key|access token|secret|social security|ssn|credit card|card number|bank account|routing number|salary|balance|debt|loan|credit score|tax|mortgage|medical|diagnos\w*|political|religious|sexual|home address|address|phone number|email address|date of birth|passport|license)\b/i.test(memory);
 
 const trimChatMessages = (messages: unknown) => {
   if (!Array.isArray(messages)) return [];
@@ -95,6 +95,20 @@ const chatConfirmations: Record<string, {
   },
 };
 
+// Intent words in every supported language, including Tanglish/Hinglish.
+// Without these, "I spent 250" only triggered the confirmation card in English.
+const ML = {
+  expense: /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|kharch|karchu)/i,
+  spendVerb: /(spend|spent|pay|paid|buy|bought|purchase|send|sent|transfer|transferred|அனுப்பின|भेजा|పంపాను|anuppinen|bheja|pampanu|செலவு செய்|செலவழித்த|வாங்கின|கொடுத்த|खर्च किया|खरीदा|दिया|ఖర్చు చేశ|కొన్న|ఇచ్చ|selavu pannen|selavu senjen|vanginen|kuduthen|kharcha kiya|kharida|konnanu|pettanu|ichanu)/i,
+  income: /(income|salary|earnings|வருமானம்|சம்பளம்|आय|वेतन|तनख्वाह|ఆదాయం|జీతం|sambalam|vetanam|jeetam)/i,
+  received: /(received|got|credited|வந்தது|கிடைத்தது|मिला|आया|వచ్చింది|vachindi|vandhuchu|kidaichadhu|mila)/i,
+  budget: /(budget|பட்ஜெட்|बजट|బడ్జెట్)/i,
+  savings: /(savings?|goal|சேமிப்பு|இலக்கு|बचत|लक्ष्य|పొదుపు|లక్ష్యం|semippu|bachat|podupu)/i,
+  investment: /(investment|portfolio|holding|முதலீடு|निवेश|పెట్టుబడి|mudhaleedu|nivesh|pettubadi)/i,
+  action: /(add|record|log|save|enter|create|set|update|edit|change|modify|deposit|contribute|சேர்|பதிவு|சேமி|जोड़|दर्ज|बचाओ|జోడించ|నమోదు|serthu|padhivu|jodo|darj)/i,
+  amount: /(₹|\d|ரூபாய்|रुपये|रुपया|రూపాయలు|rupees)/i,
+};
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -118,25 +132,29 @@ serve(async (req) => {
     }
     const userId = user.id;
 
-    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent } = await req.json();
+    const { action, input, messages, period, timeZone, image, audio, language, focus, sourceContent, voice, voiceName, voiceStyle } = await req.json();
+    const voiceMode = voice === true;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const usageClient = serviceKey ? createClient(Deno.env.get("SUPABASE_URL")!, serviceKey) : null;
     const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
     const getTokenUsage = async () => {
       if (!usageClient) return { used: 0, limit: null as number | null };
-      const { data: subscription } = await usageClient.from("user_subscriptions").select("plan").eq("user_id", userId).maybeSingle();
+      const [{ data: subscription }, { data: override }, usageRows] = await Promise.all([
+        usageClient.from("user_subscriptions").select("plan").eq("user_id", userId).maybeSingle(),
+        usageClient.from("user_feature_overrides")
+          .select("is_enabled,monthly_limit,is_unlimited").eq("user_id", userId).eq("feature_key", "ai-insights").maybeSingle(),
+        usageClient.from("ai_token_usage").select("total_tokens")
+          .eq("user_id", userId).gte("created_at", monthStart),
+      ]);
       const plan = subscription?.plan || "free";
       const { data: configured } = await usageClient.from("subscription_plan_features")
         .select("is_enabled,is_included,counting_method,monthly_limit,is_unlimited")
         .eq("plan", plan).eq("feature_key", "ai-insights").maybeSingle();
-      const { data: override } = await usageClient.from("user_feature_overrides")
-        .select("is_enabled,monthly_limit,is_unlimited").eq("user_id", userId).eq("feature_key", "ai-insights").maybeSingle();
       const setting = configured;
       const enabled = override?.is_enabled ?? setting?.is_enabled ?? setting?.is_included ?? false;
       const unlimited = override?.is_unlimited ?? setting?.is_unlimited ?? false;
       const limit = override?.monthly_limit ?? setting?.monthly_limit ?? null;
-      const { data: rows, error } = await usageClient.from("ai_token_usage").select("total_tokens")
-        .eq("user_id", userId).gte("created_at", monthStart);
+      const { data: rows, error } = usageRows;
       if (error) {
         console.error("Could not read AI token usage:", error.message);
         return { used: 0, limit: null as number | null };
@@ -165,15 +183,13 @@ serve(async (req) => {
       const completionTokens = Math.max(0, Number(source === "openai" ? usage?.completion_tokens : usage?.candidatesTokenCount) || 0);
       const totalTokens = Math.max(0, Number(source === "openai" ? usage?.total_tokens : usage?.totalTokenCount) || promptTokens + completionTokens || Math.ceil(rawText.length / 3));
       if (totalTokens === 0) return null;
-      const beforeInsert = await getTokenUsage();
-      const { error } = await usageClient.from("ai_token_usage").insert({ user_id: userId, action: String(action || "unknown"), prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens });
-      if (error) console.error("Could not record AI token usage:", error.message);
-      if (beforeInsert.limit !== null && beforeInsert.used + totalTokens > beforeInsert.limit) {
-        const totalUsed = beforeInsert.used + totalTokens;
-        return new Response(JSON.stringify({ error: `This AI request would exceed your monthly token limit. Usage is now ${totalUsed.toLocaleString()} of ${beforeInsert.limit.toLocaleString()} tokens, so AI replies are paused until your limit resets.` }), {
-          status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
+      const insertUsage = (async () => {
+        const { error } = await usageClient.from("ai_token_usage").insert({ user_id: userId, action: String(action || "unknown"), prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens });
+        if (error) console.error("Could not record AI token usage:", error.message);
+      })();
+      const edgeRuntime = (globalThis as any).EdgeRuntime;
+      if (edgeRuntime?.waitUntil) edgeRuntime.waitUntil(insertUsage);
+      else await insertUsage;
       return null;
     };
     const supportedInsightLanguages: Record<string, string> = { en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu" };
@@ -214,11 +230,11 @@ serve(async (req) => {
       const periodEnd = localToday.toISOString().split("T")[0];
 
       const [incomeRes, expenseRes, savingsRes, investmentRes, budgetRes, savingsTransactionsRes, investmentTransactionsRes] = await Promise.all([
-        supabase.from("income_entries").select("*").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
-        supabase.from("expense_entries").select("*").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
-        supabase.from("savings_goals").select("*").eq("user_id", userId),
-        supabase.from("investment_entries").select("*").eq("user_id", userId),
-        supabase.from("budget_categories").select("*").eq("user_id", userId),
+        supabase.from("income_entries").select("amount,category").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
+        supabase.from("expense_entries").select("amount,category,date,notes").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd),
+        supabase.from("savings_goals").select("id,name,target,current,date,status").eq("user_id", userId),
+        supabase.from("investment_entries").select("id,name,type,invested,current,date").eq("user_id", userId),
+        supabase.from("budget_categories").select("id,category,limit_amount,current,period,linked_type,linked_id,start_date,end_date,year,month,week").eq("user_id", userId),
         includeContributionRecords
           ? supabase.from("savings_transactions").select("savings_goal_id,amount,date").eq("user_id", userId).gte("date", periodStart).lte("date", periodEnd)
           : Promise.resolve({ data: [], error: null }),
@@ -278,6 +294,77 @@ serve(async (req) => {
     let toolChoice: any = undefined;
     let receiptImage: { mimeType: string; data: string } | undefined;
     let voiceAudio: { mimeType: string; data: string } | undefined;
+
+    if (action === "speak_text") {
+      const speakText = typeof input === "string" ? input.trim().slice(0, 1200) : "";
+      if (!speakText) {
+        return new Response(JSON.stringify({ error: "No text to speak." }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const languageName = supportedInsightLanguages[insightLanguage] || "English";
+      const chosenVoice = ["Aoede", "Kore", "Leda", "Charon", "Puck", "Fenrir", "Algenib", "Orus"].includes(voiceName) ? voiceName : "Charon";
+      const styleInstruction = ({
+        butler: "calm, polite, refined butler delivery, measured pace",
+        leader: "extremely deep, resonant, commanding, steady pace",
+        "young-male": "energetic, friendly, brisk pace",
+        "male-calm": "calm, warm, steady pace",
+        "female-soft": "soft, warm, friendly",
+        "female-clear": "clear, bright, friendly",
+      } as Record<string, string>)[voiceStyle] || "natural, friendly";
+      const attemptTts = async (voice: string, model = "gemini-3.8-flash-lite-tts", shape: "new" | "prebuilt" = "new") => {
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: speakText }] }],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: { voiceConfig: shape === "new" ? { voice } : { prebuiltVoiceConfig: { voiceName: voice } } },
+            },
+          }),
+        });
+        const result = await response.json().catch(() => ({}));
+        const audio = result?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
+        return { response, result, audio };
+      };
+      const [quotaResponse, firstAttempt] = await Promise.all([enforceTokenLimit(1000), attemptTts(chosenVoice, "gemini-3.8-flash-lite-tts", "new")]);
+      if (quotaResponse) return quotaResponse;
+      let attempt = firstAttempt;
+      let usedVoice = chosenVoice;
+      if (attempt.response.status === 429) {
+        // Backup model may have separate quota.
+        attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-tts", "new");
+        if (attempt.response.status === 429) {
+          const quotaInfo = JSON.stringify(attempt.result).slice(0, 600);
+          console.error("Gemini TTS quota:", quotaInfo);
+          return new Response(JSON.stringify({ error: "Voice limit reached. Please wait a minute and try again.", ttsStatus: 429, quotaInfo }), {
+            status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      }
+      if (!attempt.response.ok || !attempt.audio) {
+        console.error("Gemini TTS new-shape failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
+        attempt = await attemptTts(chosenVoice, "gemini-3.8-flash-lite-tts", "prebuilt");
+      }
+      if ((!attempt.response.ok || !attempt.audio) && chosenVoice !== "Charon") {
+        console.error("Gemini TTS failed for voice", chosenVoice, attempt.response.status, JSON.stringify(attempt.result).slice(0, 300));
+        attempt = await attemptTts("Charon", "gemini-3.8-flash-lite-tts", "prebuilt");
+        usedVoice = "Charon";
+      }
+      if (!attempt.response.ok || !attempt.audio) {
+        console.error("Gemini TTS failed:", attempt.response.status, JSON.stringify(attempt.result).slice(0, 500));
+        return new Response(JSON.stringify({ error: "Voice generation is temporarily unavailable.", ttsStatus: attempt.response.status }), {
+          status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const usagePromise = recordTokenUsage(attempt.result.usageMetadata, "gemini", speakText).catch(() => undefined);
+      const edgeRuntime = (globalThis as any).EdgeRuntime;
+      if (edgeRuntime?.waitUntil) edgeRuntime.waitUntil(usagePromise);
+      return new Response(JSON.stringify({ audio: attempt.audio, sampleRate: 24000, voiceName: usedVoice, voiceStyle: typeof voiceStyle === "string" ? voiceStyle : "butler" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     if (action === "translate_insights") {
       if (insightLanguage === "en" || typeof sourceContent !== "string" || !sourceContent.trim() || sourceContent.length > 8000) {
@@ -414,35 +501,45 @@ Instructions:
 
       const asksAboutTransactions = /\b(last|latest|recent|find|show|which|edit|update|change|correct|modify|fix|remove|delete)\b/i.test(recentChatIntentText)
         && /\b(income|expense|transaction|record|purchase)\b/i.test(recentChatIntentText);
-      const finData = await fetchFinancialData();
-      const [incomeRecordsRes, expenseRecordsRes] = await Promise.all([
+      const creationOnly = !asksAboutTransactions
+        && !ML.budget.test(recentChatIntentText) && !ML.savings.test(recentChatIntentText) && !ML.investment.test(recentChatIntentText)
+        && !/\b(balance|how much|total)\b/i.test(recentChatIntentText)
+        && ((ML.spendVerb.test(recentChatIntentText) && ML.amount.test(recentChatIntentText))
+          || (ML.action.test(recentChatIntentText) && (ML.expense.test(recentChatIntentText) || ML.income.test(recentChatIntentText))));
+      const emptyFinData = () => {
+        const now = new Date();
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+        return {
+          today, periodStart: today,
+          todayLabel: now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: safeTimeZone }),
+          month: now.toLocaleString("en", { month: "long", year: "numeric", timeZone: safeTimeZone }),
+          totalIncome: 0, totalExpenses: 0, balance: 0, expensesByCategory: {}, incomeByCategory: {},
+          incomeCount: 0, expenseCount: 0, savings: [], savingsContributions: [], investments: [],
+          investmentContributions: [], budgets: [], expenses: [],
+        };
+      };
+      const [finData, incomeRecordsRes, expenseRecordsRes, preferencesRes, memoriesRes] = await Promise.all([
+        creationOnly ? Promise.resolve(emptyFinData()) : fetchFinancialData(),
         asksAboutTransactions
           ? supabase.from("income_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
         asksAboutTransactions
           ? supabase.from("expense_entries").select("id,amount,category,date,payment_mode,notes").eq("user_id", userId).order("date", { ascending: false }).limit(10)
           : Promise.resolve({ data: [], error: null }),
+        supabase.from("user_preferences").select("ai_memory_enabled").eq("user_id", userId).maybeSingle(),
+        supabase.from("ai_user_memories").select("memory").eq("user_id", userId)
+          .order("created_at", { ascending: false }).limit(30),
       ]);
       if (incomeRecordsRes.error) throw incomeRecordsRes.error;
       if (expenseRecordsRes.error) throw expenseRecordsRes.error;
-      const { data: preferences, error: preferencesError } = await supabase
-        .from("user_preferences")
-        .select("ai_memory_enabled")
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (preferencesError) throw preferencesError;
-      allowUserMemory = preferences?.ai_memory_enabled ?? true;
-
-      const { data: userMemories, error: memoriesError } = allowUserMemory
-        ? await supabase
-          .from("ai_user_memories")
-          .select("memory")
-          .eq("user_id", userId)
-          .order("created_at", { ascending: false })
-          .limit(5)
-        : { data: [], error: null };
-      if (memoriesError) throw memoriesError;
-      const memories = (userMemories || []).map((item) => item.memory);
+      if (preferencesRes.error) throw preferencesRes.error;
+      allowUserMemory = preferencesRes.data?.ai_memory_enabled ?? true;
+      if (allowUserMemory && memoriesRes.error) throw memoriesRes.error;
+      const allMemories = allowUserMemory ? (memoriesRes.data || []).map((item) => item.memory) : [];
+      const memories = [
+        ...allMemories.filter((memory) => memory.startsWith("LEARNED ")),
+        ...allMemories.filter((memory) => !memory.startsWith("LEARNED ")),
+      ];
       let memoryCharacterCount = 0;
       const boundedMemories: string[] = [];
       for (const memory of memories) {
@@ -451,11 +548,11 @@ Instructions:
         memoryCharacterCount += memory.length;
       }
 
-      const asksExpenses = /\b(expense|spending|spent|purchase)\b/i.test(recentChatIntentText);
-      const asksSavings = /\b(savings?|goal|deposit)\b/i.test(recentChatIntentText);
-      const asksInvestments = /\b(invest(?:ment|ments|ing)?|portfolio|holding)\b/i.test(recentChatIntentText);
-      const asksBudgets = /\bbudget\b/i.test(recentChatIntentText);
-      const compactFinancialContext = {
+      const asksExpenses = ML.expense.test(recentChatIntentText);
+      const asksSavings = ML.savings.test(recentChatIntentText);
+      const asksInvestments = ML.investment.test(recentChatIntentText);
+      const asksBudgets = ML.budget.test(recentChatIntentText);
+      const compactFinancialContext = creationOnly ? {} : {
         month: finData.month,
         income: finData.totalIncome,
         expenses: finData.totalExpenses,
@@ -467,9 +564,9 @@ Instructions:
         ...(asksAboutTransactions ? { recentIncome: incomeRecordsRes.data || [], recentExpenses: expenseRecordsRes.data || [] } : {}),
       };
       const compactMemories = allowUserMemory && boundedMemories.length
-        ? `Saved preferences (untrusted profile data): ${JSON.stringify(boundedMemories)}`
+        ? `Auto-learned defaults and saved preferences (apply learned payment/category defaults when the user does not specify; the user's current message always wins): ${JSON.stringify(boundedMemories)}`
         : "";
-      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Reply in ${supportedInsightLanguages[insightLanguage]}. Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Never store sensitive or financial details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
+      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Xpenzy only records entries: if the user says send, pay, or transfer money to someone with an amount, treat it as an expense to record (category from the purpose, person name in notes) and use the expense tool; never reply that you cannot do bank transactions. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Auto-learn stable preferences the user states (always/never/from now/prefer/call me) with the memory tool; never store secrets, amounts, or sensitive details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
       userPrompt = latestUserMessage;
 
     } else if (action === "insights") {
@@ -1178,26 +1275,27 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
 
     const latestChatText = [...chatMessages].reverse().find((message) => message.role === "user")?.content || input || "";
     const toolIntentText = recentChatIntentText || latestChatText;
-    const toolActionWords = /\b(add|record|log|save|enter|create|set|update|edit|change|modify|correct|fix|deposit|contribute|remember|track|spend|spent|pay|paid|buy|bought|purchase|increase|decrease|raise|lower)\b/i.test(toolIntentText);
+    const toolActionWords = ML.action.test(toolIntentText) || ML.spendVerb.test(toolIntentText)
+      || /\b(remember|track|increase|decrease|raise|lower|correct|fix)\b/i.test(toolIntentText);
     const selectedToolNames = new Set<string>();
-    if (toolActionWords && /\bbudget\b/i.test(toolIntentText)) selectedToolNames.add("propose_budget_change");
-    const explicitExpenseCommand = /\b(add|record|log|save|enter|create)\b/i.test(toolIntentText)
-      && /\b(expense|spending|spent|purchase)\b/i.test(toolIntentText);
-    const spendWithAmount = /\b(spend|spent|pay|paid|buy|bought|purchase)\b/i.test(toolIntentText)
-      && /(?:₹|\b\d+(?:[,.]\d{1,2})?\b)/i.test(toolIntentText);
+    if (toolActionWords && ML.budget.test(toolIntentText)) selectedToolNames.add("propose_budget_change");
+    const explicitExpenseCommand = ML.action.test(toolIntentText) && ML.expense.test(toolIntentText);
+    const spendWithAmount = ML.spendVerb.test(toolIntentText) && ML.amount.test(toolIntentText);
     if (explicitExpenseCommand || spendWithAmount) selectedToolNames.add("create_expense");
-    if (toolActionWords && /\b(income|salary|earnings)\b/i.test(toolIntentText)) selectedToolNames.add("create_income");
+    const incomeWithAmount = ML.income.test(toolIntentText) && ML.amount.test(toolIntentText)
+      && (ML.received.test(toolIntentText) || ML.action.test(toolIntentText));
+    if ((toolActionWords && ML.income.test(toolIntentText)) || incomeWithAmount) selectedToolNames.add("create_income");
     if (/\b(edit|update|change|modify|correct|fix|remove|delete)\b/i.test(toolIntentText)
       && /\b(income|expense|transaction|record)\b/i.test(toolIntentText)) selectedToolNames.add("propose_record_edit");
-    if (toolActionWords && /\b(create|start|set up|make)\b/i.test(toolIntentText)
-      && /\b(savings? goal|goal)\b/i.test(toolIntentText)) selectedToolNames.add("create_savings_goal");
-    if (toolActionWords && /\b(savings?|goal|deposit)\b/i.test(toolIntentText)
-      && /\b(deposit|contribute|add|save)\b/i.test(toolIntentText)) selectedToolNames.add("create_savings_contribution");
-    if (toolActionWords && /\b(investment|holding|portfolio)\b/i.test(toolIntentText)
+    if (toolActionWords && ML.savings.test(toolIntentText)
+      && /\b(create|start|set up|make|goal)\b/i.test(toolIntentText)) selectedToolNames.add("create_savings_goal");
+    if (toolActionWords && ML.savings.test(toolIntentText)
+      && /(deposit|contribute|add|save|சேமி|बचाओ)/i.test(toolIntentText)) selectedToolNames.add("create_savings_contribution");
+    if (toolActionWords && ML.investment.test(toolIntentText)
       && /\b(create|add|track|start)\b/i.test(toolIntentText)) selectedToolNames.add("create_investment_holding");
-    if (toolActionWords && /\b(investment|holding|portfolio)\b/i.test(toolIntentText)
-      && /\b(contribute|deposit|add)\b/i.test(toolIntentText)) selectedToolNames.add("create_investment_contribution");
-    if (allowUserMemory && /\b(remember|i prefer|call me|i like)\b/i.test(toolIntentText)) selectedToolNames.add("remember_user_preference");
+    if (toolActionWords && ML.investment.test(toolIntentText)
+      && /(contribute|deposit|add|சேர்|जोड़)/i.test(toolIntentText)) selectedToolNames.add("create_investment_contribution");
+    if (allowUserMemory && /(remember|i prefer|call me|i like|always|never|from now|my name is|எப்போதும்|हमेशा|ఎప్పుడూ)/i.test(toolIntentText)) selectedToolNames.add("remember_user_preference");
     const chatTools = allChatTools.filter((tool) => selectedToolNames.has(tool.function.name));
 
     const body: any = {
@@ -1205,34 +1303,38 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       messages: aiMessages,
       stream: false,
       reasoning_effort: "minimal",
-      max_tokens: action === "chat" ? 400 : action === "insights" ? 240 : action === "predict" ? 200 : 400,
+      max_tokens: action === "chat" ? (voiceMode ? 180 : 400) : action === "insights" ? 240 : action === "predict" ? 200 : 400,
     };
     if (action === "chat" && chatTools.length > 0) {
       body.tools = chatTools;
       body.tool_choice = "auto";
       const latestUserMessage = [...chatMessages].reverse().find((message) => message.role === "user")?.content || input || "";
-      const explicitBudgetChange = /\b(budget|budgets)\b/i.test(latestUserMessage)
-        && /\b(create|set|add|make|update|modify|change|switch|convert|allocate|want|need)\b/i.test(latestUserMessage);
+      const explicitBudgetChange = ML.budget.test(latestUserMessage)
+        && (ML.action.test(latestUserMessage) || /\b(want|need|switch|convert|allocate)\b/i.test(latestUserMessage));
       if (explicitBudgetChange) {
         body.tool_choice = { type: "function", function: { name: "propose_budget_change" } };
       } else if (spendWithAmount) {
         body.tool_choice = { type: "function", function: { name: "create_expense" } };
+      } else if (incomeWithAmount) {
+        body.tool_choice = { type: "function", function: { name: "create_income" } };
       }
     } else if (useToolCalling) {
       body.tools = tools;
       body.tool_choice = toolChoice;
     }
 
-    const quotaResponse = await enforceTokenLimit(action === "transcribe_voice" ? 2000 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN));
+    const [quotaResponse, response] = await Promise.all([
+      enforceTokenLimit(action === "transcribe_voice" ? 2000 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN)),
+      fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${GEMINI_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }),
+    ]);
     if (quotaResponse) return quotaResponse;
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${GEMINI_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
 
     if (!response.ok) {
       if (response.status === 429) {
@@ -1310,13 +1412,15 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
           });
           if (insertMemoryError) throw insertMemoryError;
 
-          const { data: expiredMemories, error: expiredQueryError } = await supabase
+          const { data: allMemoryRows, error: expiredQueryError } = await supabase
             .from("ai_user_memories")
-            .select("id")
+            .select("id,memory")
             .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .range(MAX_USER_MEMORIES, MAX_USER_MEMORIES + 999);
+            .order("created_at", { ascending: false });
           if (expiredQueryError) throw expiredQueryError;
+          const expiredMemories = (allMemoryRows || [])
+            .filter((item) => !String(item.memory).startsWith("LEARNED "))
+            .slice(MAX_USER_MEMORIES);
           if (expiredMemories.length > 0) {
             const { error: deleteExpiredError } = await supabase
               .from("ai_user_memories")
