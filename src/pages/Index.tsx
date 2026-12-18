@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useLayoutEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { Auth } from './Auth';
@@ -26,6 +26,11 @@ const Index = () => {
   const [reportType, setReportType] = useState<'overview' | 'expenses' | 'income'>('overview');
   const { user, loading } = useAuth();
   const appUpdate = useAppUpdate();
+
+  // Every page opens from the top when switching screens.
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, [currentScreen]);
 
   useEffect(() => {
     if (!loading && !user) {
