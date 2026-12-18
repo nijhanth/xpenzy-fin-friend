@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 const leftItems = [
   { id: 'dashboard', label: 'Home', icon: Home },
-  { id: 'expenses', label: 'Transactions', icon: List },
+  { id: 'expenses', label: 'Expenses', icon: List },
 ];
 
 const rightItems = [
