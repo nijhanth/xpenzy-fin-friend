@@ -275,7 +275,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </div>
         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
-        <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} entries · Avg {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
+        <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} entries · Avg/entry {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
       </section>
       <BulkAccountMap type="expense" />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
