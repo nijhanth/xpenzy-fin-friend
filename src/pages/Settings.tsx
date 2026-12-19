@@ -509,9 +509,11 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     if (!restorePreview) return;
     setIsRestoring(true);
     try {
-      await database.dataExport.restoreBackup(restorePreview);
+      const result: any = await database.dataExport.restoreBackup(restorePreview);
       setRestorePreview(null);
-      toast({ title: 'Backup restored', description: 'Close and reopen the app to see restored data.' });
+      const failed = Object.entries(result).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0);
+      toast({ title: failed ? 'Backup restored with some skipped rows' : 'Backup restored',
+        description: failed ? `${failed} rows skipped. ${result._firstError || ''} Close and reopen app.` : 'Close and reopen the app to see restored data.' });
     } catch (error) {
       toast({ title: 'Restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
     } finally { setIsRestoring(false); }
