@@ -1800,7 +1800,7 @@ export const FloatingAIAssistant = () => {
                 <Button type="button" size="sm" onClick={() => setHasAcceptedDataUse(true)}>Continue to AI</Button>
               </div>
             )}
-              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
+              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 sm:space-y-3 sm:p-4" ref={scrollRef} aria-live="polite">
                 {messages.map((message) => (
                   <div key={message.id} className={cn("flex", message.role === 'user' ? "justify-end" : "justify-start")}>
                     <div className={cn(
@@ -1818,7 +1818,7 @@ export const FloatingAIAssistant = () => {
                   </div>
                 ))}
                 {pendingRecordChange && (
-                  <section className="space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5" aria-label="Confirm financial record change">
+                  <section className="min-w-0 space-y-2 rounded-xl border border-amber-500/40 bg-background p-2" aria-label="Confirm financial record change">
                     <div>
                       <h3 className="text-sm font-semibold leading-5">{{ en: 'Review before saving', ta: 'சேமிப்பதற்கு முன் சரிபார்க்கவும்', hi: 'सेव करने से पहले देखें', te: 'సేవ్ చేయడానికి ముందు చూడండి' }[chatLanguage]}</h3>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
@@ -1846,25 +1846,25 @@ export const FloatingAIAssistant = () => {
                         Current: ₹{pendingRecordChange.before.amount.toLocaleString('en-IN')} · {pendingRecordChange.before.category} · {pendingRecordChange.before.date}
                       </div>
                     )}
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="grid min-w-0 grid-cols-2 gap-2">
                       {pendingRecordChange.mode !== 'create_investment_holding' && (
                       <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : { en: 'Amount (₹)', ta: 'தொகை (₹)', hi: 'राशि (₹)', te: 'మొత్తం (₹)' }[chatLanguage]}
                         <Input type="number" min="0.01" max="1000000000" step="0.01" value={pendingRecordChange.amount}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9 min-w-0 w-full" />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-8 min-w-0 w-full text-sm" />
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Date', ta: 'தேதி', hi: 'तारीख', te: 'తేదీ' }[chatLanguage]}
                         <Input type="date" value={pendingRecordChange.date}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="h-9 min-w-0 w-full" />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="block box-border h-8 w-full min-w-0 max-w-full text-sm" style={{ width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }} />
                       </label>
                       )}
                     </div>
                     <div className={cn(
                       ['create_income', 'create_expense'].includes(pendingRecordChange.mode) && financialData.accounts.length > 0
-                        ? 'grid grid-cols-1 items-end gap-2 sm:grid-cols-2'
+                        ? 'grid min-w-0 grid-cols-2 items-end gap-2'
                         : 'space-y-1.5',
                     )}>
                       <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
@@ -1875,7 +1875,7 @@ export const FloatingAIAssistant = () => {
                             ...current,
                             category: event.target.value,
                             ...(current.mode === 'create_savings_goal' || current.mode === 'create_investment_holding' ? { name: event.target.value } : {}),
-                          } : current)} className="h-9 min-w-0 w-full text-sm" />
+                          } : current)} className="h-8 min-w-0 w-full text-sm" />
                       </label>
                       {['create_income', 'create_expense'].includes(pendingRecordChange.mode) && (
                         <AccountPicker
@@ -1943,13 +1943,13 @@ export const FloatingAIAssistant = () => {
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, customType: event.target.value } : current)} className="h-9" />
                       </label>
                     )}
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="grid min-w-0 grid-cols-2 gap-2">
                       {['create_income', 'create_expense', 'edit_income', 'edit_expense'].includes(pendingRecordChange.mode) && (
                       <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Payment method', ta: 'பணம் செலுத்தும் முறை', hi: 'भुगतान का तरीका', te: 'చెల్లింపు విధానం' }[chatLanguage]}
                         <select value={pendingRecordChange.paymentMode}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, paymentMode: event.target.value } : current)}
-                          className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                          className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground">
                           {PAYMENT_MODES.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
                         </select>
                       </label>
@@ -1958,7 +1958,7 @@ export const FloatingAIAssistant = () => {
                       <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Notes', ta: 'குறிப்பு', hi: 'नोट', te: 'గమనిక' }[chatLanguage]}
                         <Input value={pendingRecordChange.notes} maxLength={500}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, notes: event.target.value } : current)} className="h-9" />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, notes: event.target.value } : current)} className="h-8 min-w-0 w-full text-sm" />
                       </label>
                       )}
                     </div>
@@ -1971,12 +1971,12 @@ export const FloatingAIAssistant = () => {
                   </section>
                 )}
                 {transactionDraft && (
-                  <section className="rounded-xl border border-primary/25 bg-background p-3" aria-label="Review transaction draft">
-                    <div className="mb-3 flex items-center justify-between gap-2">
+                  <section className="min-w-0 w-full rounded-xl border border-primary/25 bg-background p-2" aria-label="Review transaction draft">
+                    <div className="mb-2 flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold">Review transaction</h3>
                       <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setTransactionDraft(null); setSelectedTargetId(''); }}>Discard</Button>
                     </div>
-                    <div className="space-y-2.5">
+                    <div className="min-w-0 space-y-2">
                       <label className="block space-y-1 text-xs font-medium text-muted-foreground">
                         Save to section
                         <select
@@ -1992,7 +1992,7 @@ export const FloatingAIAssistant = () => {
                             } : draft);
                             setSelectedTargetId('');
                           }}
-                          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                          className="w-full min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground"
                         >
                           <option value="unknown">Choose a section</option>
                           <option value="expense">Expense</option>
@@ -2001,7 +2001,7 @@ export const FloatingAIAssistant = () => {
                           <option value="investment">Investment contribution</option>
                         </select>
                       </label>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="grid min-w-0 grid-cols-2 gap-2">
                         <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                           Amount (₹)
                           <Input
@@ -2012,7 +2012,7 @@ export const FloatingAIAssistant = () => {
                             value={transactionDraft.amount || ''}
                             onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, amount: Number(event.target.value) } : draft)}
                             aria-label="Transaction amount"
-                            className="h-9 min-w-0 w-full"
+                            className="h-8 min-w-0 w-full text-sm"
                           />
                         </label>
                         <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
@@ -2022,13 +2022,14 @@ export const FloatingAIAssistant = () => {
                             value={transactionDraft.date}
                             onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, date: event.target.value } : draft)}
                             aria-label="Transaction date"
-                            className="h-9 min-w-0 w-full"
+                            className="block box-border h-8 w-full min-w-0 max-w-full text-sm"
+                            style={{ width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }}
                           />
                         </label>
                       </div>
                       {(transactionDraft.transactionType === 'expense' || transactionDraft.transactionType === 'income') && (
-                        <>
-                          <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+                        <div className="grid min-w-0 grid-cols-2 gap-2">
+                          <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                             {transactionDraft.transactionType === 'expense' ? 'Expense category' : 'Income category'}
                             <Input
                               value={transactionDraft.category}
@@ -2036,28 +2037,41 @@ export const FloatingAIAssistant = () => {
                               onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, category: event.target.value } : draft)}
                               placeholder={transactionDraft.transactionType === 'expense' ? 'e.g. Food, Travel' : INCOME_CATEGORIES.join(', ')}
                               aria-label="Transaction category"
-                              className="h-9 min-w-0 w-full"
+                              className="h-8 min-w-0 w-full text-sm"
                             />
                           </label>
-                          <AccountPicker
-                            id="ai-receipt-account"
-                            accounts={financialData.accounts}
-                            value={transactionDraft.accountId}
-                            onChange={(accountId) => setTransactionDraft((draft) => draft ? { ...draft, accountId } : draft)}
-                            compact
-                          />
-                          <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+                          <div className="min-w-0">
+                            <AccountPicker
+                              id="ai-receipt-account"
+                              accounts={financialData.accounts}
+                              value={transactionDraft.accountId}
+                              onChange={(accountId) => setTransactionDraft((draft) => draft ? { ...draft, accountId } : draft)}
+                              compact
+                            />
+                          </div>
+                          <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                             Payment method
                             <select
                               value={transactionDraft.paymentMode}
                               onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, paymentMode: event.target.value as PaymentMode } : draft)}
-                              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                              className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground"
                             >
                               <option value="Unknown">Choose payment method</option>
                               {PAYMENT_MODES.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
                             </select>
                           </label>
-                        </>
+                          <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
+                            Description
+                            <Input
+                              value={transactionDraft.description}
+                              maxLength={500}
+                              onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, description: event.target.value } : draft)}
+                              placeholder="Merchant or transaction details"
+                              aria-label="Transaction description"
+                              className="h-8 min-w-0 w-full text-sm"
+                            />
+                          </label>
+                        </div>
                       )}
                       {(transactionDraft.transactionType === 'savings' || transactionDraft.transactionType === 'investment') && (
                         <label className="block space-y-1 text-xs font-medium text-muted-foreground">
@@ -2065,7 +2079,7 @@ export const FloatingAIAssistant = () => {
                           <select
                             value={selectedTargetId}
                             onChange={(event) => setSelectedTargetId(event.target.value)}
-                            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                            className="w-full min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground"
                           >
                             <option value="">Choose {transactionDraft.transactionType === 'savings' ? 'a savings goal' : 'an investment'}</option>
                             {transactionDraft.transactionType === 'savings'
@@ -2084,18 +2098,20 @@ export const FloatingAIAssistant = () => {
                           )}
                         </label>
                       )}
-                      <label className="block space-y-1 text-xs font-medium text-muted-foreground">
-                        Description
-                        <Input
-                          value={transactionDraft.description}
-                          maxLength={500}
-                          onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, description: event.target.value } : draft)}
-                          placeholder="Merchant or transaction details"
-                          aria-label="Transaction description"
-                          className="h-9"
-                        />
-                      </label>
-                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || transactionDraft.transactionType === 'unknown'}>
+                      {!['expense', 'income'].includes(transactionDraft.transactionType) && (
+                        <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
+                          Description
+                          <Input
+                            value={transactionDraft.description}
+                            maxLength={500}
+                            onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, description: event.target.value } : draft)}
+                            placeholder="Merchant or transaction details"
+                            aria-label="Transaction description"
+                            className="h-8 min-w-0 w-full text-sm"
+                          />
+                        </label>
+                      )}
+                      <Button type="button" className="h-9 w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || transactionDraft.transactionType === 'unknown'}>
                         Confirm and save
                       </Button>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">Check the amount, section, and date. Savings and investment deposits require an existing goal or holding.</p>
