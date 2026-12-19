@@ -86,6 +86,22 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [displayName, setDisplayName] = useState('');
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const cropCanvasRef = useRef<HTMLCanvasElement>(null);
+  const cropDragRef = useRef<{ x: number; y: number; cropX: number; cropY: number } | null>(null);
+  useEffect(() => {
+    if (!cropSrc || !cropCanvasRef.current) return;
+    const img = new Image();
+    img.onload = () => {
+      const canvas = cropCanvasRef.current; if (!canvas) return;
+      const ctx = canvas.getContext('2d'); if (!ctx) return;
+      const side = Math.min(img.naturalWidth, img.naturalHeight) / cropZoom;
+      const sx = (cropX / 100) * Math.max(0, img.naturalWidth - side);
+      const sy = (cropY / 100) * Math.max(0, img.naturalHeight - side);
+      ctx.clearRect(0, 0, 448, 448);
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, 448, 448);
+    };
+    img.src = cropSrc;
+  }, [cropSrc, cropZoom, cropX, cropY]);
   const { status: updateStatus, history, historyError, checkForUpdates, applyUpdate } = appUpdate;
 
   // Load user preferences
@@ -813,16 +829,19 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       <Dialog open={Boolean(cropSrc)} onOpenChange={(open) => { if (!open && cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Crop profile photo</DialogTitle>
-          <DialogDescription>Move sliders to position your face in the circle.</DialogDescription></DialogHeader>
+          <DialogDescription>Drag photo to position your face in the circle, zoom if needed.</DialogDescription></DialogHeader>
           {cropSrc && (
             <div className="space-y-4">
-              <div className="relative mx-auto h-56 w-56 overflow-hidden rounded-full border-4 border-primary/20">
-                <img src={cropSrc} alt="Crop preview" className="absolute max-w-none object-cover"
-                  style={{
-                    width: `${cropZoom * 100}%`, height: `${cropZoom * 100}%`,
-                    left: `${-(cropZoom - 1) * cropX}%`, top: `${-(cropZoom - 1) * cropY}%`,
-                  }} />
+              <div className="relative mx-auto h-56 w-56 touch-none overflow-hidden rounded-full border-4 border-primary/20"
+                onPointerDown={(e) => { cropDragRef.current = { x: e.clientX, y: e.clientY, cropX, cropY }; (e.target as HTMLElement).setPointerCapture(e.pointerId); }}
+                onPointerMove={(e) => { const d = cropDragRef.current; if (!d) return;
+                  setCropX(Math.max(0, Math.min(100, d.cropX - ((e.clientX - d.x) / 224) * 100)));
+                  setCropY(Math.max(0, Math.min(100, d.cropY - ((e.clientY - d.y) / 224) * 100))); }}
+                onPointerUp={() => { cropDragRef.current = null; }}
+                onPointerCancel={() => { cropDragRef.current = null; }}>
+                <canvas ref={cropCanvasRef} width={448} height={448} className="h-full w-full cursor-move" aria-label="Drag photo to adjust" />
               </div>
+              <p className="text-center text-xs text-muted-foreground">Drag photo with finger to adjust. Preview is exact final photo.</p>
               <div><Label>Zoom</Label>
                 <input type="range" min="1" max="3" step="0.05" value={cropZoom} onChange={(e) => setCropZoom(Number(e.target.value))} className="w-full" aria-label="Zoom" /></div>
               <div><Label>Move left / right</Label>
