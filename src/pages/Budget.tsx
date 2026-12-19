@@ -355,14 +355,6 @@ export const Budget = () => {
       return;
     }
 
-    if (savingsLimitExceedsGoal && savingsGoalRemainingTarget !== undefined) {
-      toast({
-        title: "Budget exceeds the goal target",
-        description: `This goal has ${formatCurrency(savingsGoalRemainingTarget)} left to reach its target. Set the period limit to that amount or less.`,
-        variant: "destructive"
-      });
-      return;
-    }
 
     // Additional validation for savings/investment budgets
     if ((newBudget.type === 'savings' || newBudget.type === 'investment') && !newBudget.linkedId) {
@@ -867,11 +859,10 @@ export const Budget = () => {
                   onChange={(e) => setNewBudget({...newBudget, limit: e.target.value})}
                   placeholder="5000"
                   min="1"
-                  max={savingsGoalRemainingTarget}
                 />
-                {savingsGoalRemainingTarget !== undefined && (
-                  <p className={`mt-1 text-xs ${savingsLimitExceedsGoal ? 'text-destructive' : 'text-muted-foreground'}`}>
-                    This goal has {formatCurrency(savingsGoalRemainingTarget)} left to reach its target. The budget limit for this period cannot exceed that amount.
+                {savingsGoalRemainingTarget !== undefined && selectedSavingsGoal && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Already saved {formatCurrency(Math.max(0, Number(selectedSavingsGoal.current || 0) - selectedGoalUsedAmount))} of {formatCurrency(Number(selectedSavingsGoal.target || 0))} · {formatCurrency(savingsGoalRemainingTarget)} left. Deposits in this period count toward the budget.
                   </p>
                 )}
                 {newBudget.type === 'investment' && (
