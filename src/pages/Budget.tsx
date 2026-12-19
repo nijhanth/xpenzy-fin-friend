@@ -83,6 +83,7 @@ export const Budget = () => {
   const [isUnbudgetedSheetOpen, setIsUnbudgetedSheetOpen] = useState(false);
   const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
   const [mappingBusyKey, setMappingBusyKey] = useState<string | null>(null);
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly' | 'monthly' | 'yearly'>('all');
 
   // Date selection state
   const currentDate = new Date();
@@ -196,7 +197,7 @@ export const Budget = () => {
         const filteredExpenses = getFilteredExpenses(budget.period);
         const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
         spent = filteredExpenses
-          .filter(expense => norm(expense.category) === norm(budget.category) || norm(expense.customCategory) === norm(budget.category))
+          .filter(expense => norm(expense.category) === norm(budget.category) || norm((expense as any).customCategory) === norm(budget.category))
           .reduce((sum, expense) => sum + expense.amount, 0);
       }
       
@@ -218,7 +219,7 @@ export const Budget = () => {
     const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
     const budgetNorms = budgetCategoryNames.map(norm);
     return uniqueExpenses
-      .filter(expense => !budgetNorms.includes(norm(expense.category)) && !budgetNorms.includes(norm(expense.customCategory)))
+      .filter(expense => !budgetNorms.includes(norm(expense.category)) && !budgetNorms.includes(norm((expense as any).customCategory)))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredBudgets, data.expenses, selectedYear, selectedMonth, selectedWeek]);
 
@@ -436,11 +437,12 @@ export const Budget = () => {
     }
   };
 
-  const totalBudget = budgetsWithRealSpent.reduce((sum, budget) => sum + budget.limit_amount, 0);
-  const totalSpent = budgetsWithRealSpent.reduce((sum, budget) => sum + budget.spent, 0);
+  const shownBudgets = periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter);
+  const totalBudget = shownBudgets.reduce((sum, budget) => sum + budget.limit_amount, 0);
+  const totalSpent = shownBudgets.reduce((sum, budget) => sum + budget.spent, 0);
   const remainingBudget = totalBudget - totalSpent;
   const budgetUsage = totalBudget > 0 ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
-  const overBudgetCount = budgetsWithRealSpent.filter(budget => budget.spent > budget.limit_amount).length;
+  const overBudgetCount = shownBudgets.filter(budget => budget.spent > budget.limit_amount).length;
   const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
     style: 'currency', currency: 'INR', maximumFractionDigits: 0,
   }).format(amount);
@@ -608,7 +610,7 @@ export const Budget = () => {
           </div>
           <Progress value={budgetUsage} className="h-2.5" />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><WalletCards className="h-3.5 w-3.5" />{budgetsWithRealSpent.length} tracked {budgetsWithRealSpent.length === 1 ? 'budget' : 'budgets'}</span>
+            <span className="inline-flex items-center gap-1.5"><WalletCards className="h-3.5 w-3.5" />{shownBudgets.length} tracked {budgetsWithRealSpent.length === 1 ? 'budget' : 'budgets'}</span>
             <span className="inline-flex items-center gap-1.5"><PiggyBank className="h-3.5 w-3.5" />{remainingBudget >= 0 ? `${formatCurrency(remainingBudget)} available` : `${formatCurrency(Math.abs(remainingBudget))} over planned`}</span>
           </div>
         </CardContent>
@@ -923,9 +925,18 @@ export const Budget = () => {
         </Dialog>
       </div>
 
+      <div className="flex flex-wrap gap-2">
+        {(['all', 'weekly', 'monthly', 'yearly'] as const).map((period) => (
+          <Button key={period} size="sm" variant={periodFilter === period ? 'default' : 'outline'} className="h-10 capitalize"
+            onClick={() => setPeriodFilter(period)}>
+            {period === 'all' ? 'All' : period} ({period === 'all' ? budgetsWithRealSpent.length : budgetsWithRealSpent.filter((b) => b.period === period).length})
+          </Button>
+        ))}
+      </div>
+
       {/* Budget Categories */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {budgetsWithRealSpent.length === 0 ? (
+        {shownBudgets.length === 0 ? (
           <Card>
             <CardContent className="p-8 text-center">
               <div className="text-muted-foreground">
@@ -936,7 +947,7 @@ export const Budget = () => {
             </CardContent>
           </Card>
         ) : (
-          budgetsWithRealSpent.map((budget) => {
+          shownBudgets.map((budget) => {
             const progressPercentage = getProgressPercentage(budget.spent, budget.limit_amount);
             const remaining = budget.limit_amount - budget.spent;
             
@@ -952,7 +963,7 @@ export const Budget = () => {
                           <p className="text-sm text-muted-foreground">
                             ₹{budget.spent.toLocaleString('en-IN')} of ₹{budget.limit_amount.toLocaleString('en-IN')}
                           </p>
-                          <p className="text-xs capitalize text-muted-foreground">{budget.period}</p>
+                          <p className="text-xs capitalize text-muted-foreground">{budget.period}{budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">

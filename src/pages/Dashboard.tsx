@@ -272,12 +272,34 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       } else if (entry.type === 'expenses') {
         const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
         actual = budgetExpenses
-          .filter((expense) => norm(expense.category) === norm(entry.category) || norm(expense.customCategory) === norm(entry.category))
+          .filter((expense) => norm(expense.category) === norm(entry.category) || norm((expense as any).customCategory) === norm(entry.category))
           .reduce((total, expense) => total + Number(expense.amount || 0), 0);
       }
       return { ...entry, spent: actual };
     })
       .sort((a, b) => (b.limit > 0 ? b.spent / b.limit : 0) - (a.limit > 0 ? a.spent / a.limit : 0))
+
+    const periodBudgetRows = (period: 'weekly' | 'yearly') => {
+      const today = new Date();
+      const start = period === 'yearly' ? `${year}-01-01`
+        : new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7)).toISOString().slice(0, 10);
+      const end = period === 'yearly' ? `${year}-12-31`
+        : new Date(new Date(`${start}T00:00:00`).getTime() + 6 * 86400000).toISOString().slice(0, 10);
+      const range = { start, end };
+      return data.budgets.filter((b) => b.period === period
+        && (period === 'yearly' ? (b.year == null || b.year === year)
+          : (b.year == null || b.year === year) && (b.month == null || b.month === today.getMonth())))
+        .map((b) => {
+          const type = b.linked_type || 'expenses'; let spent = 0;
+          if (type === 'savings' && b.linked_id) spent = data.savingsTransactions.filter((t) => t.savings_goal_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0);
+          else if (type === 'investment' && b.linked_id) spent = data.investmentTransactions.filter((t) => t.investment_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0)
+            + (data.investmentAssetEvents || []).filter((e) => e.investment_id === b.linked_id && inRange(e.date, range) && (e.event_type === 'purchase' || e.event_type === 'opening')).reduce((sum, e) => sum + Math.max(0, Number(e.quantity || 0) * Number(e.unit_price || 0) + Number(e.fees || 0) + Number(e.taxes || 0)), 0);
+          else { const norm = (v?: string) => (v || '').trim().toLowerCase().replace(/s$/, ''); spent = data.expenses.filter((e) => inRange(e.date, range) && (norm(e.category) === norm(b.category) || norm((e as any).customCategory) === norm(b.category))).reduce((sum, e) => sum + Number(e.amount || 0), 0); }
+          return { id: b.id, category: b.category, type, limit: Number(b.limit_amount || 0), spent };
+        });
+    };
+    const weeklyBudgets = periodBudgetRows('weekly');
+    const yearlyBudgets = periodBudgetRows('yearly');
     const rangeSpent = budgetExpenses.reduce((total, entry) => total + Number(entry.amount || 0), 0)
       + budgetCategories.filter((entry) => entry.type !== 'expenses').reduce((total, entry) => total + entry.spent, 0);
     const rangeStartDate = new Date(`${cashFlowRange.start}T00:00:00`);
@@ -358,6 +380,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       monthExpenses,
       monthIncome,
       budgetCategories,
+      weeklyBudgets,
+      yearlyBudgets,
       monthlyMoneyBreakdown,
       categoryDetails,
       topExpenses,
@@ -515,6 +539,19 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               <Button variant="outline" className="h-11 mt-3 rounded-lg" onClick={() => onNavigate('budget')}>Create a budget</Button>
             </div>
           )}
+          {([['This week budget', stats.weeklyBudgets], ['Yearly budget', stats.yearlyBudgets]] as const).map(([label, rows]) => rows.length > 0 && (
+            <div key={label} className="mt-5 border-t border-border/70 pt-4">
+              <div className="mb-2 text-xs font-semibold text-muted-foreground">{label.toUpperCase()}</div>
+              {rows.map((item) => { const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0; return (
+                <div key={item.id} className="flex h-12 flex-col justify-center gap-1.5">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="truncate font-medium text-foreground">{item.category} <span className="text-muted-foreground">· {item.type === 'savings' ? 'Savings' : item.type === 'investment' ? 'Investment' : 'Expense'}{label === 'Yearly budget' ? ` · ≈ ${inr(item.limit / 12)}/month` : ''}</span></span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{inr(item.spent)} <span className="text-muted-foreground/60">/ {inr(item.limit)}</span></span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all ${percent >= 100 ? 'bg-destructive' : percent >= 80 ? 'bg-warning' : 'bg-primary'}`} style={{ width: `${percent}%` }} /></div>
+                </div>); })}
+            </div>
+          ))}
         </div>
 
         <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
