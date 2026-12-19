@@ -465,7 +465,8 @@ export const Budget = () => {
     }
   };
 
-  const shownBudgets = periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter);
+  const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
+    .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
   const totalBudget = shownBudgets.reduce((sum, budget) => sum + budget.limit_amount, 0);
   const totalSpent = shownBudgets.reduce((sum, budget) => sum + budget.spent, 0);
   const remainingBudget = totalBudget - totalSpent;
@@ -489,7 +490,7 @@ export const Budget = () => {
   if (isFinancialLoading) return <PageSkeleton label="budgets" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-6 sm:space-y-5 sm:p-6 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-6 sm:p-4 animate-fade-in">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -505,7 +506,11 @@ export const Budget = () => {
         <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
-        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+        <p className="mt-2 text-[13px] text-white/85">
+          Safe to spend <b>₹{Math.max(0, Math.round(remainingBudget / Math.max(1, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate() + 1))).toLocaleString('en-IN')} / day</b>
+          {' · '}{shownBudgets.filter((b) => b.spent > b.limit_amount).length} over · {shownBudgets.filter((b) => b.spent <= b.limit_amount && b.spent >= b.limit_amount * 0.8).length} near limit · {shownBudgets.filter((b) => b.spent < b.limit_amount * 0.8).length} safe
+        </p>
+        <div className="mt-3 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-white/10 px-2 py-2.5">
             <p className="text-[11px] text-white/60">Budget</p>
             <p className="truncate text-sm font-bold tabular-nums">₹{totalBudget.toLocaleString('en-IN')}</p>
@@ -876,7 +881,7 @@ export const Budget = () => {
       </div>
 
       {/* Budget Categories */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
         {shownBudgets.length === 0 ? (
           <Card>
             <CardContent className="p-8 text-center">
@@ -893,12 +898,12 @@ export const Budget = () => {
             const remaining = budget.limit_amount - budget.spent;
             
             return (
-              <Card key={budget.id} className="rounded-[20px] border-border/80 bg-card shadow-sm">
-                <CardContent className="p-4">
-                  <div className="space-y-3">
+              <Card key={budget.id} className="rounded-[20px] border-border/70 bg-card shadow-sm">
+                <CardContent className="p-3">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-muted/70 text-2xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
                         <div>
                           <h3 className="font-medium">{budget.category}</h3>
                           <p className="text-sm text-muted-foreground">
