@@ -58,9 +58,6 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   const legacyAreaScale = isRealEstate && propertyDetails.area && originalQuantity > 0
     ? propertyDetails.area / originalQuantity : 1;
   const remainingAreaDisplay = metrics ? metrics.remainingQuantity * legacyAreaScale : 0;
-  const enteredUnit = selectedAreaUnit || areaUnit;
-  const enteredToPropertyUnit = areaUnit && enteredUnit && AREA_UNIT_TO_SQFT[areaUnit] && AREA_UNIT_TO_SQFT[enteredUnit]
-    ? AREA_UNIT_TO_SQFT[enteredUnit] / AREA_UNIT_TO_SQFT[areaUnit] : 1;
   const eventTitle = isRealEstate
     ? eventType === 'purchase' ? 'Add area'
       : eventType === 'sale' ? 'Record property sale' : 'Update property value'
@@ -82,6 +79,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   const [autoFilledRate, setAutoFilledRate] = useState('');
   const [rateClearedForPastDate, setRateClearedForPastDate] = useState(false);
   const [saving, setSaving] = useState(false);
+  const enteredUnit = selectedAreaUnit || areaUnit;
+  const enteredToPropertyUnit = areaUnit && enteredUnit && AREA_UNIT_TO_SQFT[areaUnit] && AREA_UNIT_TO_SQFT[enteredUnit]
+    ? AREA_UNIT_TO_SQFT[enteredUnit] / AREA_UNIT_TO_SQFT[areaUnit] : 1;
 
   useEffect(() => {
     if (!open) return;
