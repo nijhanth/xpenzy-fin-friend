@@ -37,6 +37,7 @@ import { Label } from '@/components/ui/label';
 import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
+import { Security } from './Security';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -57,6 +58,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { resetFinancialData, data: financialData } = useFinancial();
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
   const userId = user?.id;
   const { toast } = useToast();
   const { requestPermission } = useNotifications();
@@ -607,13 +609,16 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         {accountsOpen && <div className="mt-2"><AccountManagement /></div>}
       </div>
 
-      <button type="button" onClick={() => onNavigate?.('security')} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-5 w-5" /></span>
-          <div><p className="font-medium">Security</p><p className="text-sm text-muted-foreground">App Lock, password, sign out devices</p></div>
-        </div>
-        <span className="text-muted-foreground">›</span>
-      </button>
+      <div>
+        <button type="button" onClick={() => setSecurityOpen(!securityOpen)} aria-expanded={securityOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-5 w-5" /></span>
+            <div><p className="font-medium">Security</p><p className="text-sm text-muted-foreground">App Lock, change password, sign out devices</p></div>
+          </div>
+          <span className="text-lg text-muted-foreground">{securityOpen ? '⌃' : '›'}</span>
+        </button>
+        {securityOpen && <div className="mt-2"><Security embedded onChangePassword={() => setShowChangePassword(true)} /></div>}
+      </div>
       <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
           {theme === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}

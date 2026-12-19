@@ -78,7 +78,7 @@ const Index = () => {
       case 'notes':
         return <Notes />;
       case 'security':
-        return <Security onNavigate={setCurrentScreen} />;
+        return <Settings appUpdate={appUpdate} onNavigate={setCurrentScreen} />;
       case 'settings':
         return <Settings appUpdate={appUpdate} onNavigate={setCurrentScreen} />;
       default:
