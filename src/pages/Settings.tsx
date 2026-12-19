@@ -6,7 +6,7 @@ import {
   Moon, 
   Sun, 
   Bell, 
-  Download, 
+  Download, Upload, 
   Languages, 
   Trash2, 
   Shield,
@@ -59,6 +59,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<any>(null);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
   const userId = user?.id;
   const { toast } = useToast();
   const { requestPermission } = useNotifications();
@@ -473,20 +476,45 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `xpenzy-data-export-${new Date().toISOString().split('T')[0]}.json`;
+      a.download = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
       a.click();
       toast({
         title: "Success",
-        description: "Data exported successfully",
+        description: "Backup downloaded. Keep this file safe.",
       });
     } catch (error) {
       console.error('Error exporting data:', error);
       toast({
         title: "Error",
-        description: "Failed to export data",
+        description: "Failed to download backup",
         variant: "destructive",
       });
     }
+  };
+
+
+  const handleRestoreFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!parsed || (!Array.isArray(parsed.expenses) && !Array.isArray(parsed.income))) throw new Error('Not an Xpenzy backup file');
+      setRestorePreview(parsed);
+    } catch {
+      toast({ title: 'Invalid backup file', description: 'Choose the JSON file downloaded from Xpenzy backup.', variant: 'destructive' });
+    }
+  };
+  const confirmRestore = async () => {
+    if (!restorePreview) return;
+    setIsRestoring(true);
+    try {
+      await database.dataExport.restoreBackup(restorePreview);
+      setRestorePreview(null);
+      toast({ title: 'Backup restored', description: 'Close and reopen the app to see restored data.' });
+    } catch (error) {
+      toast({ title: 'Restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    } finally { setIsRestoring(false); }
   };
 
   const handleResetAllData = async () => {
@@ -715,7 +743,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             onClick={handleExportData}
           >
             <Download className="w-4 h-4 mr-3" />
-            Export Data
+            Download backup
+          </Button>
+          <input ref={restoreInputRef} type="file" accept="application/json,.json" className="hidden" onChange={handleRestoreFile} aria-label="Choose backup file" />
+          <Button variant="outline" className="w-full justify-start h-12" onClick={() => restoreInputRef.current?.click()}>
+            <Upload className="w-4 h-4 mr-3" />
+            Restore backup
           </Button>
           
           {([
@@ -825,6 +858,24 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       </Card>
 
       <p className="pt-2 text-center text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
+
+      <Dialog open={Boolean(restorePreview)} onOpenChange={(open) => { if (!open) setRestorePreview(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Restore this backup?</DialogTitle>
+          <DialogDescription>Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.</DialogDescription></DialogHeader>
+          {restorePreview && (
+            <div className="space-y-3 text-sm">
+              <p>Expenses: <strong>{restorePreview.expenses?.length || 0}</strong> · Income: <strong>{restorePreview.income?.length || 0}</strong></p>
+              <p>Budgets: <strong>{restorePreview.budgets?.length || 0}</strong> · Savings goals: <strong>{restorePreview.savings?.length || 0}</strong> · Investments: <strong>{restorePreview.investments?.length || 0}</strong></p>
+              <p>Accounts: <strong>{restorePreview.accounts?.length || 0}</strong> · Notes: <strong>{restorePreview.notes?.length || 0}</strong></p>
+              {restorePreview.exportedAt && <p className="text-muted-foreground">Backup date: {new Date(restorePreview.exportedAt).toLocaleDateString('en-IN')}</p>}
+              <Button className="h-12 w-full" disabled={isRestoring} onClick={() => void confirmRestore()}>
+                {isRestoring ? 'Restoring…' : 'Yes, restore backup'}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(cropSrc)} onOpenChange={(open) => { if (!open && cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}>
         <DialogContent>

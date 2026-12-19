@@ -907,17 +907,9 @@ export const accountTransferService = {
   },
 };
 
-export interface NoteEntry {
-  id: string;
-  title: string;
-  amount: number | string | null;
-  due_date: string | null;
-  is_completed: boolean;
-}
-
 // Notes Service
 const notesService = {
-  async getAll(): Promise<NoteEntry[]> {
+  async getAll(): Promise<any[]> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
@@ -1097,6 +1089,46 @@ const dataExportService = {
       transfers: transfers.data || [],
       exportedAt: new Date().toISOString(),
     };
+  },
+
+  async restoreBackup(backup: any): Promise<Record<string, number>> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('User not authenticated');
+    if (!backup || typeof backup !== 'object') throw new Error('Invalid backup file');
+    const idMap = new Map<string, string>();
+    const counts: Record<string, number> = {};
+    const clean = (row: any) => {
+      const { id, user_id, created_at, updated_at, ...rest } = row || {};
+      for (const key of Object.keys(rest)) {
+        if (typeof rest[key] === 'string' && idMap.has(rest[key])) rest[key] = idMap.get(rest[key]);
+      }
+      return { ...rest, user_id: user.id };
+    };
+    const insertRows = async (table: string, rows: any[], mapIds = false) => {
+      const list = Array.isArray(rows) ? rows : [];
+      let done = 0;
+      for (const row of list) {
+        const payload = clean(row);
+        const { data, error } = await (supabase.from(table as any) as any).insert(payload).select('id').single();
+        if (error) throw new Error(`${table}: ${error.message}`);
+        if (mapIds && row?.id && data?.id) idMap.set(row.id, data.id);
+        done += 1;
+      }
+      counts[table] = done;
+    };
+    await insertRows('financial_accounts', backup.accounts, true);
+    await insertRows('savings_goals', backup.savings, true);
+    await insertRows('investment_entries', backup.investments, true);
+    await insertRows('notes', backup.notes, true);
+    await insertRows('expense_entries', backup.expenses);
+    await insertRows('income_entries', backup.income);
+    await insertRows('budget_categories', backup.budgets);
+    await insertRows('savings_transactions', backup.savingsTransactions);
+    await insertRows('investment_transactions', backup.investmentTransactions);
+    await insertRows('investment_asset_details', backup.investmentAssetDetails);
+    await insertRows('investment_asset_events', backup.investmentAssetEvents);
+    await insertRows('account_transfers', backup.transfers);
+    return counts;
   },
 
   async resetAllData(): Promise<void> {
