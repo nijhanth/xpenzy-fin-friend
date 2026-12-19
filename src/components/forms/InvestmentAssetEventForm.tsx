@@ -64,9 +64,12 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     let prefilledRate = '';
     if (eventType === 'valuation' && (investment.type === 'Gold' || investment.type === 'Silver')) {
       try {
-        const cached = JSON.parse(window.sessionStorage.getItem('xpenzy-market-rates') || 'null');
+        const cached = JSON.parse(window.sessionStorage.getItem('xpenzy-market-rates-v2') || 'null');
+        const cacheIsFresh = typeof cached?.cachedAt === 'number'
+          && Date.now() - cached.cachedAt < 15 * 60 * 1000;
         const purity = details?.purity || '';
-        const rate = investment.type === 'Silver' ? cached?.silverPerGram
+        const rate = !cacheIsFresh ? null
+          : investment.type === 'Silver' ? cached?.silverPerGram
           : purity === '22K' ? cached?.goldPerGram22k
           : purity === '18K' ? cached?.goldPerGram18k
           : cached?.goldPerGram24k;

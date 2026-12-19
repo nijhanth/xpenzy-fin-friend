@@ -79,12 +79,13 @@ export function MarketRatesStrip() {
         setRates(data);
         setFailed(false);
         try {
-          window.sessionStorage.setItem('xpenzy-market-rates', JSON.stringify({
+          window.sessionStorage.setItem('xpenzy-market-rates-v2', JSON.stringify({
             goldPerGram24k: data.gold.perGram24k,
             goldPerGram22k: data.gold.perGram22k,
             goldPerGram18k: data.gold.perGram18k,
             silverPerGram: data.silver.perGram,
             asOf: data.asOf,
+            cachedAt: Date.now(),
           }));
         } catch { /* Prefill is optional. */ }
       } catch {
