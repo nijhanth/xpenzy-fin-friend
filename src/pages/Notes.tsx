@@ -349,7 +349,7 @@ export const Notes = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-8 pt-4 sm:px-6">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }} aria-label="Reminder summary">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient} aria-label="Reminder summary">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Notes & Reminders</h1>

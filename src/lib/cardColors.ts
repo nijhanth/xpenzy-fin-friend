@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 export const CARD_COLORS = [
-  { id: 'green', label: 'Green', gradient: 'linear-gradient(135deg,#0f2a23,#18352e 45%,#214b40)' },
-  { id: 'blue', label: 'Blue', gradient: 'linear-gradient(135deg,#0f2438,#173653 45%,#1d4a6b)' },
-  { id: 'purple', label: 'Purple', gradient: 'linear-gradient(135deg,#241538,#34204f 45%,#452a66)' },
-  { id: 'red', label: 'Red', gradient: 'linear-gradient(135deg,#2a1215,#3a1a1e 45%,#4a2226)' },
-  { id: 'charcoal', label: 'Charcoal gold', gradient: 'linear-gradient(135deg,#171717,#26221c 45%,#3a3226)' },
-  { id: 'teal', label: 'Teal', gradient: 'linear-gradient(135deg,#062a2a,#0b3d3d 45%,#115e59)' },
-  { id: 'burgundy', label: 'Burgundy', gradient: 'linear-gradient(135deg,#2b0f1c,#45172c 45%,#5f1f3a)' },
-  { id: 'slate', label: 'Slate', gradient: 'linear-gradient(135deg,#111827,#1f2937 45%,#334155)' },
+  { id: 'green', label: 'Green', hex: '#18352e', gradient: 'linear-gradient(135deg,#0f2a23,#18352e 45%,#214b40)' },
+  { id: 'blue', label: 'Blue', hex: '#173653', gradient: 'linear-gradient(135deg,#0f2438,#173653 45%,#1d4a6b)' },
+  { id: 'purple', label: 'Purple', hex: '#34204f', gradient: 'linear-gradient(135deg,#241538,#34204f 45%,#452a66)' },
+  { id: 'red', label: 'Red', hex: '#3a1a1e', gradient: 'linear-gradient(135deg,#2a1215,#3a1a1e 45%,#4a2226)' },
+  { id: 'charcoal', label: 'Charcoal gold', hex: '#26221c', gradient: 'linear-gradient(135deg,#171717,#26221c 45%,#3a3226)' },
+  { id: 'teal', label: 'Teal', hex: '#0b3d3d', gradient: 'linear-gradient(135deg,#062a2a,#0b3d3d 45%,#115e59)' },
+  { id: 'burgundy', label: 'Burgundy', hex: '#45172c', gradient: 'linear-gradient(135deg,#2b0f1c,#45172c 45%,#5f1f3a)' },
+  { id: 'slate', label: 'Slate', hex: '#1f2937', gradient: 'linear-gradient(135deg,#111827,#1f2937 45%,#334155)' },
 ] as const;
 
 export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | 'investments' | 'reports' | 'notes' | 'calendar';
@@ -23,23 +23,82 @@ const DEFAULTS: Record<CardPage, string> = {
   savings: 'blue', investments: 'purple', reports: 'charcoal', notes: 'teal', calendar: 'green',
 };
 
-export const getCardColor = (page: CardPage) =>
-  localStorage.getItem(`xpenzy-card-color-${page}`) || DEFAULTS[page];
+export interface CardStyleConfig {
+  colorId: string; customHex: string; gradient: boolean;
+  border: boolean; borderHex: string; borderWidth: number;
+  font: 'auto' | 'white' | 'black';
+}
 
-export const setCardColor = (page: CardPage, colorId: string) => {
-  localStorage.setItem(`xpenzy-card-color-${page}`, colorId);
-  window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: { page, colorId } }));
+export const defaultCardConfig = (page: CardPage): CardStyleConfig => ({
+  colorId: DEFAULTS[page], customHex: '#18352e', gradient: true,
+  border: false, borderHex: '#f59e0b', borderWidth: 2, font: 'auto',
+});
+
+export const getCardConfig = (page: CardPage): CardStyleConfig => {
+  try {
+    const raw = localStorage.getItem(`xpenzy-card-style-${page}`);
+    if (raw) return { ...defaultCardConfig(page), ...JSON.parse(raw) };
+    const old = localStorage.getItem(`xpenzy-card-color-${page}`);
+    if (old) return { ...defaultCardConfig(page), colorId: old };
+  } catch { /* ignore */ }
+  return defaultCardConfig(page);
 };
 
-export const useCardGradient = (page: CardPage) => {
-  const [colorId, setColorId] = useState(() => getCardColor(page));
+export const setCardConfig = (page: CardPage, config: CardStyleConfig) => {
+  localStorage.setItem(`xpenzy-card-style-${page}`, JSON.stringify(config));
+  window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: { page } }));
+};
+
+export const resetCardConfig = (page: CardPage) => {
+  localStorage.removeItem(`xpenzy-card-style-${page}`);
+  localStorage.removeItem(`xpenzy-card-color-${page}`);
+  window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: { page } }));
+};
+
+const shade = (hex: string, percent: number) => {
+  const num = parseInt(hex.replace('#', ''), 16);
+  const amt = Math.round(2.55 * percent);
+  const r = Math.min(255, Math.max(0, (num >> 16) + amt));
+  const g = Math.min(255, Math.max(0, ((num >> 8) & 0xff) + amt));
+  const b = Math.min(255, Math.max(0, (num & 0xff) + amt));
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+};
+
+export const cardBackground = (config: CardStyleConfig) => {
+  if (config.colorId === 'custom') {
+    return config.gradient
+      ? `linear-gradient(135deg, ${shade(config.customHex, -18)}, ${config.customHex} 45%, ${shade(config.customHex, 18)})`
+      : config.customHex;
+  }
+  const preset = CARD_COLORS.find((c) => c.id === config.colorId) || CARD_COLORS[0];
+  return config.gradient ? preset.gradient : preset.hex;
+};
+
+export const cardFontColor = (config: CardStyleConfig) => {
+  if (config.font === 'white') return '#ffffff';
+  if (config.font === 'black') return '#111111';
+  const hex = config.colorId === 'custom' ? config.customHex
+    : (CARD_COLORS.find((c) => c.id === config.colorId)?.hex || '#18352e');
+  const num = parseInt(hex.replace('#', ''), 16);
+  const luminance = (0.299 * (num >> 16) + 0.587 * ((num >> 8) & 0xff) + 0.114 * (num & 0xff)) / 255;
+  return luminance > 0.6 ? '#111111' : '#ffffff';
+};
+
+export const cardStyleFromConfig = (config: CardStyleConfig): CSSProperties => ({
+  background: cardBackground(config),
+  color: cardFontColor(config),
+  border: config.border ? `${config.borderWidth}px solid ${config.borderHex}` : undefined,
+});
+
+export const useCardGradient = (page: CardPage): CSSProperties => {
+  const [config, setConfig] = useState(() => getCardConfig(page));
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (detail?.page === page) setColorId(detail.colorId);
+      if (!detail?.page || detail.page === page) setConfig(getCardConfig(page));
     };
     window.addEventListener('xpenzy-card-color', handler);
     return () => window.removeEventListener('xpenzy-card-color', handler);
   }, [page]);
-  return CARD_COLORS.find((c) => c.id === colorId)?.gradient || CARD_COLORS[0].gradient;
+  return cardStyleFromConfig(config);
 };

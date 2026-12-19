@@ -198,7 +198,7 @@ export const Calendar = () => {
       </div>
 
       {/* Premium month summary */}
-      <section className="relative overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }}>
+      <section className="relative overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Money left this month</p>
         <p className={`mt-0.5 text-[28px] leading-8 font-extrabold sm:text-3xl tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>

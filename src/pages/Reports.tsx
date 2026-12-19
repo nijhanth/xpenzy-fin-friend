@@ -589,7 +589,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
   return (
     <div className="mx-auto min-h-screen max-w-7xl space-y-3 bg-background px-4 pb-28 pt-4 sm:px-6 md:pb-8 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }}>
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
         <p className="mt-0.5 text-[13px] text-white/70">{isSnapshotReport ? 'Current balances' : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`}</p>
         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Money left in period</p>
