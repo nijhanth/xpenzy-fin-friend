@@ -64,6 +64,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [dataOpen, setDataOpen] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
   const [, setColorTick] = useState(0);
+  const [cardDrafts, setCardDrafts] = useState<Record<string, ReturnType<typeof getCardConfig>>>({});
   const [drivePeriod, setDrivePeriod] = useState(() => localStorage.getItem('xpenzy-drive-backup-period') || 'weekly');
   const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
   const [driveAccount, setDriveAccount] = useState(() => localStorage.getItem('xpenzy-drive-account'));
@@ -713,8 +714,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               <Button variant="outline" className="h-11 flex-1" onClick={() => { (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach(resetCardConfig); setColorTick((t) => t + 1); }}>Reset all</Button>
             </div>
             {(Object.keys(CARD_PAGE_LABELS) as CardPage[]).map((page) => {
-              const config = getCardConfig(page);
-              const update = (patch: Partial<typeof config>) => { setCardConfig(page, { ...config, ...patch }); setColorTick((t) => t + 1); };
+              const config = cardDrafts[page] || getCardConfig(page);
+              const update = (patch: Partial<typeof config>) => setCardDrafts((drafts) => ({ ...drafts, [page]: { ...config, ...patch } }));
+              const dirty = Boolean(cardDrafts[page]);
               return (
                 <div key={page} className="space-y-2 border-b border-border/60 pb-4 last:border-0 last:pb-0">
                   <div className="overflow-hidden rounded-2xl p-3" style={cardStyleFromConfig(config)}>
@@ -767,8 +769,14 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                       <button key={font} type="button" onClick={() => update({ font })}
                         className={`h-9 rounded-full px-3 capitalize ${config.font === font ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>{font}</button>
                     ))}
-                    <button type="button" className="ml-auto h-9 rounded-full bg-muted px-3" onClick={() => { resetCardConfig(page); setColorTick((t) => t + 1); }}>Reset</button>
+                    <button type="button" className="ml-auto h-9 rounded-full bg-muted px-3" onClick={() => { resetCardConfig(page); setCardDrafts((drafts) => { const next = { ...drafts }; delete next[page]; return next; }); setColorTick((t) => t + 1); }}>Reset</button>
                   </div>
+                  {dirty && (
+                    <div className="flex gap-2">
+                      <Button className="h-11 flex-1" onClick={() => { setCardConfig(page, config); setCardDrafts((drafts) => { const next = { ...drafts }; delete next[page]; return next; }); setColorTick((t) => t + 1); }}>Save {CARD_PAGE_LABELS[page]}</Button>
+                      <Button variant="outline" className="h-11 flex-1" onClick={() => setCardDrafts((drafts) => { const next = { ...drafts }; delete next[page]; return next; })}>Cancel</Button>
+                    </div>
+                  )}
                 </div>
               );
             })}
