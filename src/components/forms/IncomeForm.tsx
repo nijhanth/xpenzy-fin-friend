@@ -125,7 +125,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[425px]">
+      <DialogContent className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>{isEditing ? 'Edit Income' : 'Add Income'}</DialogTitle>
         </DialogHeader>

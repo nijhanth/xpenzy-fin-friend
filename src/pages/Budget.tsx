@@ -19,6 +19,46 @@ import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, getWeeksInMonth, getYear, getMonth } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
+const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
+  { emoji: '🍽️', label: 'Food' }, { emoji: '🍔', label: 'Fast food' }, { emoji: '☕', label: 'Coffee' },
+  { emoji: '🛒', label: 'Groceries' }, { emoji: '🥦', label: 'Vegetables' }, { emoji: '🍎', label: 'Fruits' },
+  { emoji: '🏠', label: 'Rent / Home' }, { emoji: '🛋️', label: 'Furniture' }, { emoji: '🧹', label: 'Home care' },
+  { emoji: '🚗', label: 'Transport' }, { emoji: '⛽', label: 'Petrol' }, { emoji: '🚌', label: 'Bus' },
+  { emoji: '🚆', label: 'Train' }, { emoji: '✈️', label: 'Travel' }, { emoji: '🏨', label: 'Hotel' },
+  { emoji: '📱', label: 'Recharge / Mobile' }, { emoji: '🌐', label: 'Web / Internet' }, { emoji: '💻', label: 'Computer' },
+  { emoji: '⚡', label: 'Electricity' }, { emoji: '💡', label: 'Bills' }, { emoji: '💧', label: 'Water' },
+  { emoji: '🛍️', label: 'Shopping' }, { emoji: '👕', label: 'Clothes' }, { emoji: '👟', label: 'Shoes' },
+  { emoji: '🎬', label: 'Entertainment' }, { emoji: '🎮', label: 'Games' }, { emoji: '🎵', label: 'Music' },
+  { emoji: '🏥', label: 'Healthcare' }, { emoji: '💊', label: 'Medicine' }, { emoji: '🏋️', label: 'Fitness' },
+  { emoji: '🎓', label: 'Education' }, { emoji: '📚', label: 'Books' }, { emoji: '✏️', label: 'Stationery' },
+  { emoji: '👶', label: 'Children' }, { emoji: '🐶', label: 'Pets' }, { emoji: '🎁', label: 'Gifts' },
+  { emoji: '💄', label: 'Beauty' }, { emoji: '💇', label: 'Salon' }, { emoji: '🧴', label: 'Personal care' },
+  { emoji: '🔧', label: 'Repair' }, { emoji: '🧾', label: 'Tax / Fees' }, { emoji: '🏦', label: 'Bank / EMI' },
+  { emoji: '📈', label: 'Investment' }, { emoji: '🎯', label: 'Savings goal' }, { emoji: '💰', label: 'Money / Other' },
+  { emoji: '❤️', label: 'Family' }, { emoji: '🙏', label: 'Donation' }, { emoji: '🎉', label: 'Celebration' },
+];
+
+const emojiForCategory = (category: string) => {
+  const name = category.toLocaleLowerCase();
+  const match = BUDGET_EMOJIS.find(item => name.includes(item.label.split(' /')[0].toLocaleLowerCase()));
+  if (match) return match.emoji;
+  if (/web|internet|online|hosting|domain|software|subscription/.test(name)) return '🌐';
+  if (/recharge|mobile|phone|sim|dth/.test(name)) return '📱';
+  if (/rent|house|home|flat/.test(name)) return '🏠';
+  if (/petrol|diesel|fuel/.test(name)) return '⛽';
+  if (/grocery|groceries|market/.test(name)) return '🛒';
+  if (/food|restaurant|hotel food|snack/.test(name)) return '🍽️';
+  if (/electric|current bill/.test(name)) return '⚡';
+  if (/school|college|tuition|course/.test(name)) return '🎓';
+  if (/medical|doctor|hospital|health/.test(name)) return '🏥';
+  if (/travel|trip|tour/.test(name)) return '✈️';
+  if (/emi|loan|bank/.test(name)) return '🏦';
+  return '💰';
+};
+
+const displayBudgetIcon = (icon: string | undefined, category: string) =>
+  !icon || /^[?�\s]+$/.test(icon) ? emojiForCategory(category) : icon;
+
 export const Budget = () => {
   const { toast } = useToast();
   const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
@@ -128,12 +168,19 @@ export const Budget = () => {
       let spent = 0;
       
       if (budget.linked_type === 'investment' && budget.linked_id) {
-        spent = data.investmentTransactions
+        const mutualFundAdded = data.investmentTransactions
           .filter(transaction => transaction.investment_id === budget.linked_id &&
             transaction.amount > 0 &&
-            !transaction.notes?.startsWith('Statement snapshot:') &&
             isInSelectedPeriod(transaction.date, budget.period))
           .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
+        const detailedInvestmentAdded = data.investmentAssetEvents
+          .filter(event => event.investment_id === budget.linked_id &&
+            (event.event_type === 'purchase' || event.event_type === 'opening') &&
+            isInSelectedPeriod(event.date, budget.period))
+          .reduce((sum, event) => sum + Math.max(0,
+            Number(event.quantity || 0) * Number(event.unit_price || 0)
+            + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+        spent = mutualFundAdded + detailedInvestmentAdded;
       } else if (budget.linked_type === 'savings') {
         // Read savings activity directly so progress stays accurate even when
         // the database's cached budget.current value has not been refreshed.
@@ -157,7 +204,7 @@ export const Budget = () => {
         spent
       };
     });
-  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
 
   // Calculate expenses that don't have budgets (Others/Unbudgeted)
   const unbudgetedExpensesList = useMemo(() => {
@@ -368,7 +415,7 @@ export const Budget = () => {
     setNewBudget({
       name: budget.category,
       limit: budget.limit_amount.toString(),
-      icon: budget.icon || "💰",
+      icon: displayBudgetIcon(budget.icon, budget.category),
       period: budget.period,
       type: budget.linked_type || 'expenses',
       linkedId: budget.linked_id || undefined
@@ -743,7 +790,7 @@ export const Budget = () => {
                   <Input
                     id="category"
                     value={newBudget.name}
-                    onChange={(e) => setNewBudget({...newBudget, name: e.target.value})}
+                    onChange={(e) => setNewBudget({...newBudget, name: e.target.value, icon: emojiForCategory(e.target.value)})}
                     placeholder="e.g., Petrol, Groceries, Entertainment"
                   />
                 </div>
@@ -823,7 +870,7 @@ export const Budget = () => {
                   </p>
                 )}
                 {newBudget.type === 'investment' && (
-                  <p className="mt-1 text-xs text-muted-foreground">Only contributions added during this period count. Imported statement snapshots do not use this budget.</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Amount added during this period counts, including Mutual Fund statement import increase.</p>
                 )}
               </div>
               <div>
@@ -846,23 +893,23 @@ export const Budget = () => {
               </div>
               {newBudget.type === 'expenses' && (
                 <div>
-                  <Label htmlFor="icon">Icon</Label>
-                  <Select value={newBudget.icon} onValueChange={(value) => setNewBudget({...newBudget, icon: value})}>
-                    <SelectTrigger className="h-12 text-base">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-background border-border z-50">
-                      <SelectItem value="🍽️">🍽️ Food</SelectItem>
-                      <SelectItem value="🚗">🚗 Transport</SelectItem>
-                      <SelectItem value="⛽">⛽ Petrol</SelectItem>
-                      <SelectItem value="🛍️">🛍️ Shopping</SelectItem>
-                      <SelectItem value="🎬">🎬 Entertainment</SelectItem>
-                      <SelectItem value="⚡">⚡ Bills</SelectItem>
-                      <SelectItem value="🏥">🏥 Healthcare</SelectItem>
-                      <SelectItem value="🎓">🎓 Education</SelectItem>
-                      <SelectItem value="💰">💰 Other</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <Label>Icon</Label>
+                  <div className="mt-2 grid max-h-52 grid-cols-6 gap-2 overflow-y-auto rounded-2xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
+                    {BUDGET_EMOJIS.map(item => (
+                      <button
+                        key={`${item.emoji}-${item.label}`}
+                        type="button"
+                        title={item.label}
+                        aria-label={item.label}
+                        aria-pressed={newBudget.icon === item.emoji}
+                        onClick={() => setNewBudget({ ...newBudget, icon: item.emoji })}
+                        className={`flex h-12 items-center justify-center rounded-xl text-2xl transition-all ${newBudget.icon === item.emoji ? 'bg-primary/15 ring-2 ring-primary scale-105' : 'bg-background hover:bg-muted'}`}
+                      >
+                        {item.emoji}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">Selected: {BUDGET_EMOJIS.find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
                 </div>
               )}
               <Button onClick={handleAddBudget} className="h-12 w-full text-base" disabled={missingLinkedRecord}>
@@ -896,7 +943,7 @@ export const Budget = () => {
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <span className="text-2xl">{budget.icon || '💰'}</span>
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-muted/70 text-2xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
                         <div>
                           <h3 className="font-medium">{budget.category}</h3>
                           <p className="text-sm text-muted-foreground">
