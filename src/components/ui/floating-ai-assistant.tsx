@@ -151,6 +151,7 @@ interface TransactionDraft {
   description: string;
   category: string;
   paymentMode: PaymentMode;
+  accountId: string | null;
 }
 
 interface PendingRecordChange {
@@ -732,6 +733,7 @@ export const FloatingAIAssistant = () => {
         description: typeof extracted.description === 'string' ? extracted.description.slice(0, 500) : '',
         category: typeof extracted.category === 'string' ? extracted.category.slice(0, 100) : '',
         paymentMode: recognizedMode,
+        accountId: ['expense', 'income'].includes(recognizedType) ? getDefaultAccountId(financialData.accounts) : null,
       });
       setSelectedTargetId('');
       setImageDataUrl(null);
@@ -1537,7 +1539,7 @@ export const FloatingAIAssistant = () => {
 
   const saveTransactionDraft = async () => {
     if (!transactionDraft || !user) return;
-    const { transactionType, amount, date, category, paymentMode, description } = transactionDraft;
+    const { transactionType, amount, date, category, paymentMode, description, accountId } = transactionDraft;
     if (transactionType === 'unknown') {
       toast.error('Choose the correct section before saving.');
       return;
@@ -1572,6 +1574,7 @@ export const FloatingAIAssistant = () => {
           subcategory: 'General',
           paymentMode,
           notes: description.trim(),
+          accountId,
         });
         if (!saved) {
           const expenseLimit = await getMonthlyExpenseLimitReached();
@@ -1586,6 +1589,7 @@ export const FloatingAIAssistant = () => {
           custom_category: INCOME_CATEGORIES.includes(category.trim() as (typeof INCOME_CATEGORIES)[number]) ? null : category.trim(),
           payment_mode: paymentMode,
           notes: description.trim(),
+          account_id: accountId,
           user_id: user.id,
         });
         if (error) throw error;
@@ -1842,25 +1846,25 @@ export const FloatingAIAssistant = () => {
                         Current: ₹{pendingRecordChange.before.amount.toLocaleString('en-IN')} · {pendingRecordChange.before.category} · {pendingRecordChange.before.date}
                       </div>
                     )}
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {pendingRecordChange.mode !== 'create_investment_holding' && (
-                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                      <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : { en: 'Amount (₹)', ta: 'தொகை (₹)', hi: 'राशि (₹)', te: 'మొత్తం (₹)' }[chatLanguage]}
                         <Input type="number" min="0.01" max="1000000000" step="0.01" value={pendingRecordChange.amount}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9" />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9 min-w-0 w-full" />
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
-                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                      <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Date', ta: 'தேதி', hi: 'तारीख', te: 'తేదీ' }[chatLanguage]}
                         <Input type="date" value={pendingRecordChange.date}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="h-9" />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="h-9 min-w-0 w-full" />
                       </label>
                       )}
                     </div>
                     <div className={cn(
                       ['create_income', 'create_expense'].includes(pendingRecordChange.mode) && financialData.accounts.length > 0
-                        ? 'grid grid-cols-2 items-end gap-2'
+                        ? 'grid grid-cols-1 items-end gap-2 sm:grid-cols-2'
                         : 'space-y-1.5',
                     )}>
                       <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
@@ -1871,7 +1875,7 @@ export const FloatingAIAssistant = () => {
                             ...current,
                             category: event.target.value,
                             ...(current.mode === 'create_savings_goal' || current.mode === 'create_investment_holding' ? { name: event.target.value } : {}),
-                          } : current)} className="h-9 min-w-0 text-sm" />
+                          } : current)} className="h-9 min-w-0 w-full text-sm" />
                       </label>
                       {['create_income', 'create_expense'].includes(pendingRecordChange.mode) && (
                         <AccountPicker
@@ -1939,19 +1943,19 @@ export const FloatingAIAssistant = () => {
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, customType: event.target.value } : current)} className="h-9" />
                       </label>
                     )}
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {['create_income', 'create_expense', 'edit_income', 'edit_expense'].includes(pendingRecordChange.mode) && (
-                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                      <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Payment method', ta: 'பணம் செலுத்தும் முறை', hi: 'भुगतान का तरीका', te: 'చెల్లింపు విధానం' }[chatLanguage]}
                         <select value={pendingRecordChange.paymentMode}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, paymentMode: event.target.value } : current)}
-                          className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                          className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground">
                           {PAYMENT_MODES.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
                         </select>
                       </label>
                       )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
-                      <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                      <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Notes', ta: 'குறிப்பு', hi: 'नोट', te: 'గమనిక' }[chatLanguage]}
                         <Input value={pendingRecordChange.notes} maxLength={500}
                           onChange={(event) => setPendingRecordChange((current) => current ? { ...current, notes: event.target.value } : current)} className="h-9" />
@@ -1978,7 +1982,14 @@ export const FloatingAIAssistant = () => {
                         <select
                           value={transactionDraft.transactionType}
                           onChange={(event) => {
-                            setTransactionDraft((draft) => draft ? { ...draft, transactionType: event.target.value as TransactionType } : draft);
+                            const transactionType = event.target.value as TransactionType;
+                            setTransactionDraft((draft) => draft ? {
+                              ...draft,
+                              transactionType,
+                              accountId: ['expense', 'income'].includes(transactionType)
+                                ? draft.accountId ?? getDefaultAccountId(financialData.accounts)
+                                : draft.accountId,
+                            } : draft);
                             setSelectedTargetId('');
                           }}
                           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
@@ -1990,8 +2001,8 @@ export const FloatingAIAssistant = () => {
                           <option value="investment">Investment contribution</option>
                         </select>
                       </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                           Amount (₹)
                           <Input
                             type="number"
@@ -2001,17 +2012,17 @@ export const FloatingAIAssistant = () => {
                             value={transactionDraft.amount || ''}
                             onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, amount: Number(event.target.value) } : draft)}
                             aria-label="Transaction amount"
-                            className="h-9"
+                            className="h-9 min-w-0 w-full"
                           />
                         </label>
-                        <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+                        <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                           Date
                           <Input
                             type="date"
                             value={transactionDraft.date}
                             onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, date: event.target.value } : draft)}
                             aria-label="Transaction date"
-                            className="h-9"
+                            className="h-9 min-w-0 w-full"
                           />
                         </label>
                       </div>
@@ -2025,9 +2036,16 @@ export const FloatingAIAssistant = () => {
                               onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, category: event.target.value } : draft)}
                               placeholder={transactionDraft.transactionType === 'expense' ? 'e.g. Food, Travel' : INCOME_CATEGORIES.join(', ')}
                               aria-label="Transaction category"
-                              className="h-9"
+                              className="h-9 min-w-0 w-full"
                             />
                           </label>
+                          <AccountPicker
+                            id="ai-receipt-account"
+                            accounts={financialData.accounts}
+                            value={transactionDraft.accountId}
+                            onChange={(accountId) => setTransactionDraft((draft) => draft ? { ...draft, accountId } : draft)}
+                            compact
+                          />
                           <label className="block space-y-1 text-xs font-medium text-muted-foreground">
                             Payment method
                             <select
