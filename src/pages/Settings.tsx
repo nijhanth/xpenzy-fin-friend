@@ -709,10 +709,21 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </button>
         {colorsOpen && (
           <div className="mt-2 space-y-4 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
-            <label className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2 text-sm">Background colour glow
-              <Switch defaultChecked={localStorage.getItem('xpenzy-bg-glow') !== 'off'}
-                onCheckedChange={(v) => { localStorage.setItem('xpenzy-bg-glow', v ? 'on' : 'off'); window.dispatchEvent(new Event('xpenzy-bg-glow')); }}
-                aria-label="Background colour glow" /></label>
+            <div>
+              <p className="mb-2 text-sm font-medium">Background design</p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  ['plain', 'Plain'], ['glow', 'Colour glow'], ['gradient', 'Soft gradient'],
+                  ['dots', 'Dots'], ['waves', 'Colour waves'],
+                ].map(([id, label]) => (
+                  <button key={id} type="button"
+                    onClick={() => { localStorage.setItem('xpenzy-bg-style', id); window.dispatchEvent(new Event('xpenzy-bg-glow')); setColorTick((t) => t + 1); }}
+                    className={`h-10 rounded-full px-3 text-sm ${(localStorage.getItem('xpenzy-bg-style') || 'glow') === id ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="flex gap-2">
               <Button variant="outline" className="h-11 flex-1" onClick={() => { const first = getCardConfig('home'); (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((pg) => setCardConfig(pg, first)); setColorTick((t) => t + 1); }}>Same style for all pages</Button>
               <Button variant="outline" className="h-11 flex-1" onClick={() => { (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach(resetCardConfig); setColorTick((t) => t + 1); }}>Reset all</Button>
