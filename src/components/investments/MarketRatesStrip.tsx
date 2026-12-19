@@ -14,7 +14,7 @@ const inr = (value: number, digits = 2) =>
   value.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 function Sparkline({ series, positive, active }: { series: number[]; positive: boolean; active: boolean }) {
-  if (!series || series.length < 2) return <div className="h-16 w-28 shrink-0 sm:w-36" aria-hidden />;
+  if (!series || series.length < 2) return <div className="h-10 w-24 shrink-0 sm:w-32" aria-hidden />;
   const min = Math.min(...series);
   const max = Math.max(...series);
   const range = max - min || 1;
@@ -25,7 +25,7 @@ function Sparkline({ series, positive, active }: { series: number[]; positive: b
   });
   const color = positive ? '#34d399' : '#f87171';
   return (
-    <svg viewBox="0 0 100 38" preserveAspectRatio="none" className="h-16 w-28 shrink-0 sm:w-40" style={{ filter: `drop-shadow(0 4px 10px ${positive ? 'rgba(52,211,153,.45)' : 'rgba(248,113,113,.4)'})` }} aria-hidden>
+    <svg viewBox="0 0 100 38" preserveAspectRatio="none" className="h-10 w-24 shrink-0 sm:w-36" style={{ filter: `drop-shadow(0 4px 10px ${positive ? 'rgba(52,211,153,.45)' : 'rgba(248,113,113,.4)'})` }} aria-hidden>
       <polygon points={`0,38 ${points.join(' ')} 100,38`} fill={color} opacity="0.14" />
       <polyline points={points.join(' ')} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" pathLength={100} strokeDasharray={100} className={active ? 'market-sparkline' : undefined} key={active ? 'active' : 'idle'} />
     </svg>
@@ -44,10 +44,10 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue,
 }) {
   const positive = (changePercent ?? 0) >= 0;
   return (
-    <article className="market-rate-card flex w-full shrink-0 snap-center items-end justify-between gap-3 border-r border-white/15 px-4 py-4 last:border-r-0 ">
+    <article className="market-rate-card flex w-full shrink-0 snap-center items-end justify-between gap-3 border-r border-white/15 px-4 py-2.5 last:border-r-0 ">
       <div className="min-w-0">
         <p className="text-xs font-bold uppercase tracking-[0.09em] text-white/70">{label}</p>
-        <p className={`mt-1 truncate text-[2.1rem] font-extrabold leading-[1.05] tabular-nums tracking-tight drop-shadow-sm sm:text-[1.7rem] ${goldValue ? 'text-amber-300' : 'text-white'}`}>{value}</p>
+        <p className={`mt-1 truncate text-[1.65rem] font-extrabold leading-[1.05] tabular-nums tracking-tight drop-shadow-sm sm:text-[1.7rem] ${goldValue ? 'text-amber-300' : 'text-white'}`}>{value}</p>
         {changePercent !== null && (
           <p className={`mt-0.5 flex items-center gap-0.5 text-sm font-bold tabular-nums ${positive ? 'text-emerald-300' : 'text-red-300'}`}>
             {positive ? <ArrowUp className="h-3.5 w-3.5" aria-hidden /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden />}
@@ -109,11 +109,11 @@ export function MarketRatesStrip() {
     : '';
 
   return (
-    <section aria-label="Market rates" className="relative isolate overflow-hidden rounded-2xl font-inter text-white antialiased shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #18352e 38%, #214b40 68%, #2da66a 115%)' }}>
+    <section aria-label="Market rates" className="relative isolate overflow-hidden rounded-[20px] font-inter text-white antialiased shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #18352e 38%, #214b40 68%, #2da66a 115%)' }}>
       <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-emerald-300/20 blur-3xl" />
       <div key={activeCard} aria-hidden className="market-sheen pointer-events-none absolute inset-y-0 w-20 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/70 to-transparent" />
-      <div className="relative flex flex-wrap items-center gap-x-2 px-4 pt-3 text-xs">
+      <div className="relative flex flex-wrap items-center gap-x-2 px-4 pt-2 text-[11px]">
         <span className={`flex items-center gap-1.5 font-extrabold uppercase tracking-wide ${marketOpen ? 'text-emerald-300' : 'text-red-300'}`}>
           <span className={`h-2 w-2 rounded-full ${marketOpen ? 'animate-pulse bg-emerald-400' : 'bg-red-400'}`} aria-hidden />
           {marketOpen ? 'Market open' : 'Closed'}
@@ -153,7 +153,7 @@ export function MarketRatesStrip() {
       <div className="relative flex justify-center gap-1.5 pb-1 pt-0.5 " aria-hidden>
         {[0, 1, 2, 3].map((dot) => <span key={dot} className={`h-1.5 rounded-full transition-all duration-300 ${dot === activeCard ? 'w-5 bg-amber-300' : 'w-1.5 bg-white/40'}`} />)}
       </div>
-      <p className="relative border-t border-white/15 px-4 py-2 text-[11px] text-white/65">
+      <p className="relative border-t border-white/15 px-4 py-1.5 text-[10px] leading-tight text-white/65">
         Indicative rates · may be delayed by a few minutes · India gold/silver rate incl. duty & premium, excl. GST/making charges, may differ from your jeweller · not for trading
       </p>
     </section>
