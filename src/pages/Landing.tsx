@@ -60,22 +60,22 @@ const Landing = () => {
     {
       icon: Sparkles,
       title: "Xpenzy AI Assistant",
-      description: "Ask questions about your finances, get personalized guidance, and record expenses or update budgets by chat. AI can remember helpful preferences when enabled."
+      description: "Talk or type in English, Hindi, Tamil or Telugu. Say an expense while walking or driving, hear full details, modify by voice, then confirm."
     },
     {
       icon: TrendingUp,
-      title: "Smart Analytics",
-      description: "See AI-generated insights into your spending patterns and financial trends, with practical recommendations based on your data."
+      title: "Budgets that match salary",
+      description: "Monthly budgets first, plus weekly and yearly for insurance and annual bills. See remaining money clearly."
     },
     {
       icon: PieChart,
-      title: "Portfolio Tracking",
-      description: "Monitor your investments, savings, and expenses in real-time with beautiful, interactive charts."
+      title: "Investments, India rates",
+      description: "Mutual funds, gold in grams, silver, FD, stocks, crypto and property — with Nifty, Sensex and India gold rates."
     },
     {
       icon: Smartphone,
       title: "Mobile First",
-      description: "Seamlessly manage your finances on any device with our responsive, mobile-optimized interface."
+      description: "Install on iPhone or Android home screen. Works offline for viewing and adding expenses, syncs when internet returns."
     },
     {
       icon: Target,
@@ -84,8 +84,8 @@ const Landing = () => {
     },
     {
       icon: Zap,
-      title: "Real-Time Sync",
-      description: "Instant updates across all your devices with cloud synchronization and offline support."
+      title: "Backup & privacy",
+      description: "Download and restore your backup anytime. No bank linking. Your finance data is yours."
     }
   ];
 
@@ -99,7 +99,7 @@ const Landing = () => {
     <div className="landing-page min-h-screen bg-background text-foreground">
       {/* Navigation */}
       <nav className="sticky top-0 z-50 pt-[env(safe-area-inset-top)] backdrop-blur-lg bg-background/80 border-b border-border">
-        <div className="container mx-auto px-6 py-4">
+        <div className="container mx-auto px-4 py-3 sm:px-6 sm:py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <FinanceLogo className="w-10 h-10" />
@@ -107,20 +107,20 @@ const Landing = () => {
                 Xpenzy
               </h1>
             </div>
-            <div className="flex items-center gap-4">
-              <a href="#plans" className="text-sm font-medium text-muted-foreground hover:text-foreground">
+            <div className="flex items-center gap-1.5 sm:gap-4">
+              <a href="#plans" className="hidden text-sm font-medium text-muted-foreground hover:text-foreground sm:block">
                 Plans
               </a>
               <Button 
                 variant="ghost" 
                 onClick={() => navigate('/auth?mode=signin')}
-                className="font-medium"
+                className="px-2 font-medium sm:px-4"
               >
                 Sign In
               </Button>
               <Button 
                 onClick={() => navigate('/auth?mode=signup')}
-                className="bg-primary hover:bg-primary/90 font-medium"
+                className="bg-primary px-3 hover:bg-primary/90 font-medium sm:px-4"
               >
                 Get Started
               </Button>
@@ -134,7 +134,7 @@ const Landing = () => {
         <div className="absolute inset-0 bg-gradient-to-br from-background via-background/95 to-primary/5"></div>
         <div className="hero-orb hero-orb-one" aria-hidden="true" />
         <div className="hero-orb hero-orb-two" aria-hidden="true" />
-        <div className="container mx-auto px-6 py-24 relative">
+        <div className="container mx-auto px-4 py-12 relative sm:px-6 sm:py-24">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
             <div className="hero-copy space-y-8">
               <Badge variant="secondary" className="w-fit">
@@ -143,14 +143,14 @@ const Landing = () => {
               </Badge>
               
               <div className="space-y-6">
-                <h1 className="text-5xl lg:text-6xl font-bold font-poppins leading-tight">
+                <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold font-poppins leading-tight">
                   A clearer view of your
                   <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
                     {" "}finances
                   </span>
                 </h1>
                 
-                <p className="text-xl text-muted-foreground leading-relaxed">
+                <p className="text-base text-muted-foreground leading-relaxed sm:text-xl">
                   Track spending, plan budgets, and understand where your money goes with one calm, easy-to-use workspace.
                 </p>
               </div>
@@ -176,7 +176,7 @@ const Landing = () => {
                 </Button>
               </div>
 
-              <div className="flex items-center gap-8 pt-4">
+              <div className="flex items-center gap-5 pt-2 sm:gap-8 sm:pt-4">
                 {stats.map((stat, index) => (
                   <div key={index} className="text-center">
                     <div className="text-2xl font-bold text-primary">{stat.value}</div>
@@ -273,36 +273,58 @@ const Landing = () => {
         </div>
       </section>
 
-      {/* Dashboard Preview */}
-      <section className="py-24 relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-t from-primary/5 to-transparent"></div>
-        <div className="container mx-auto px-6 relative">
-          <div className="text-center mb-16">
-            <Badge variant="secondary" className="mb-4">
-              Dashboard
-            </Badge>
-            <h2 className="text-4xl font-bold font-poppins mb-4">
-              Beautiful, Intuitive Interface
-            </h2>
-            <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-              Experience a clean, modern dashboard that makes complex financial data easy to understand and act upon.
-            </p>
+      <section className="relative overflow-hidden py-14 sm:py-24">
+        <div className="container relative mx-auto px-4 sm:px-6">
+          <div className="mb-10 text-center">
+            <Badge variant="secondary" className="mb-4">Dashboard</Badge>
+            <h2 className="mb-3 text-3xl font-bold font-poppins sm:text-4xl">Your money, one clear screen</h2>
+            <p className="mx-auto max-w-2xl text-base text-muted-foreground sm:text-xl">Income, expenses, savings, investments and budget remaining — without bank linking.</p>
           </div>
-
-          <div className="relative max-w-6xl mx-auto">
-            <img 
-              src={financeDashboard} 
-              alt="Dashboard Interface" 
-              className="w-full h-auto rounded-2xl shadow-2xl"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-background/20 to-transparent rounded-2xl"></div>
+          <div className="mx-auto w-full max-w-sm rounded-[36px] border border-border bg-card p-3 shadow-2xl">
+            <div className="rounded-[28px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-5 text-white">
+              <p className="text-xs uppercase tracking-wider text-white/60">Left this month</p>
+              <p className="mt-1 text-4xl font-extrabold tabular-nums">₹6,068</p>
+              <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="rounded-2xl bg-white/10 p-2.5">Income<p className="mt-0.5 text-sm font-bold">₹37,000</p></div>
+                <div className="rounded-2xl bg-white/10 p-2.5">Expenses<p className="mt-0.5 text-sm font-bold">₹24,932</p></div>
+                <div className="rounded-2xl bg-white/10 p-2.5">Saved<p className="mt-0.5 text-sm font-bold">₹6,000</p></div>
+              </div>
+              <p className="mt-4 text-xs text-white/70">Monthly budget ₹38,000 · 84% used</p>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/15"><div className="h-full w-[84%] rounded-full bg-amber-300" /></div>
+            </div>
+            <div className="space-y-2 p-2 pt-3 text-sm">
+              {[['Groceries','UPI · ICICI','−₹93'],['Salary','Bank transfer','+₹37,000'],['Digi Gold','Investment','₹1,000 / ₹1,000']].map(([a,b,c])=>(
+                <div key={a} className="flex items-center justify-between rounded-2xl bg-muted/50 px-4 py-3">
+                  <div><p className="font-semibold">{a}</p><p className="text-xs text-muted-foreground">{b}</p></div>
+                  <p className="font-bold tabular-nums">{c}</p>
+                </div>))}
+            </div>
           </div>
+          <p className="mt-4 text-center text-xs text-muted-foreground">Example screen with sample amounts.</p>
         </div>
       </section>
 
       <div className="container mx-auto px-6">
         <PlanComparison onGetStarted={() => navigate('/auth?mode=signup')} />
       </div>
+
+      <section className="py-14 sm:py-20">
+        <div className="container mx-auto max-w-3xl px-4 sm:px-6">
+          <h2 className="mb-8 text-center text-3xl font-bold font-poppins">Questions</h2>
+          <div className="space-y-3">
+            {[
+              ['Is Xpenzy free?', 'Yes. Start with the Free plan, no payment details required. Premium plans are coming soon.'],
+              ['Do I need to link my bank account?', 'No. You add entries yourself or by AI voice/chat. No bank password, PIN or OTP is ever asked.'],
+              ['Does it work offline?', 'Yes. Installed app opens offline, shows saved data, and queues new expenses/income to sync later.'],
+              ['Which languages does AI voice support?', 'English, Hindi, Tamil and Telugu, including Tanglish and Hinglish speech.'],
+              ['Can I take my data out?', 'Yes. Download a full backup from Settings and restore it later.'],
+            ].map(([q,a])=>(
+              <div key={q} className="rounded-2xl border border-border bg-card p-5">
+                <h3 className="font-semibold">{q}</h3><p className="mt-1 text-sm text-muted-foreground">{a}</p>
+              </div>))}
+          </div>
+        </div>
+      </section>
 
       {/* CTA Section */}
       <section className="py-24 bg-gradient-to-r from-primary/10 via-accent/10 to-primary/10">
@@ -333,11 +355,11 @@ const Landing = () => {
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <CheckCircle className="w-4 h-4 text-primary" />
-                Free to use, always
+                Cancel anytime
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <CheckCircle className="w-4 h-4 text-primary" />
-                No card required
+                Made for India
               </div>
             </div>
           </div>
