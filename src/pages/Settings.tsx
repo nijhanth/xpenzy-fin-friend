@@ -224,8 +224,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       const img = new Image();
       await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error('Could not read image')); img.src = cropSrc; });
       const side = Math.min(img.naturalWidth, img.naturalHeight) / cropZoom;
-      const sx = Math.max(0, Math.min(img.naturalWidth - side, (cropX / 100) * img.naturalWidth - side / 2));
-      const sy = Math.max(0, Math.min(img.naturalHeight - side, (cropY / 100) * img.naturalHeight - side / 2));
+      const sx = (cropX / 100) * Math.max(0, img.naturalWidth - side);
+      const sy = (cropY / 100) * Math.max(0, img.naturalHeight - side);
       const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
       const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Crop failed');
       ctx.drawImage(img, sx, sy, side, side, 0, 0, 512, 512);
@@ -816,9 +816,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           <DialogDescription>Move sliders to position your face in the circle.</DialogDescription></DialogHeader>
           {cropSrc && (
             <div className="space-y-4">
-              <div className="mx-auto h-56 w-56 overflow-hidden rounded-full border-4 border-primary/20">
-                <img src={cropSrc} alt="Crop preview" className="h-full w-full object-cover"
-                  style={{ objectPosition: `${cropX}% ${cropY}%`, transform: `scale(${cropZoom})` }} />
+              <div className="relative mx-auto h-56 w-56 overflow-hidden rounded-full border-4 border-primary/20">
+                <img src={cropSrc} alt="Crop preview" className="absolute max-w-none object-cover"
+                  style={{
+                    width: `${cropZoom * 100}%`, height: `${cropZoom * 100}%`,
+                    left: `${-(cropZoom - 1) * cropX}%`, top: `${-(cropZoom - 1) * cropY}%`,
+                  }} />
               </div>
               <div><Label>Zoom</Label>
                 <input type="range" min="1" max="3" step="0.05" value={cropZoom} onChange={(e) => setCropZoom(Number(e.target.value))} className="w-full" aria-label="Zoom" /></div>
