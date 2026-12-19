@@ -1,16 +1,37 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Calendar as CalendarIcon, TrendingDown, TrendingUp, IndianRupee, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useState, useMemo } from 'react';
+import { Calendar as CalendarIcon, TrendingDown, TrendingUp, IndianRupee, ChevronLeft, ChevronRight, Bell, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMonths, subMonths, getDay, startOfWeek, endOfWeek } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { database } from '@/lib/database';
 
 export const Calendar = () => {
   const { data } = useFinancial();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
+  const [reminders, setReminders] = useState<any[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    database.notes.getAll()
+      .then(rows => { if (active) setReminders(rows || []); })
+      .catch(() => { if (active) setReminders([]); });
+    return () => { active = false; };
+  }, []);
+
+  const remindersByDate = useMemo(() => {
+    const grouped: Record<string, any[]> = {};
+    reminders.forEach(reminder => {
+      const key = String(reminder.due_date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(reminder);
+    });
+    return grouped;
+  }, [reminders]);
   
   // Navigate months and keep the selected day inside the visible month,
   // so the day panel never shows a different month than the grid.
@@ -93,7 +114,8 @@ export const Calendar = () => {
       expenses: totals.expenses,
       isToday,
       isSelected,
-      isCurrentMonth
+      isCurrentMonth,
+      reminderCount: remindersByDate[dateKey]?.filter(r => !r.is_completed).length || 0
     };
   };
 
@@ -122,6 +144,7 @@ export const Calendar = () => {
   const selectedDateKey = format(selectedDate, 'yyyy-MM-dd');
   const selectedDateTransactions = transactionsByDate[selectedDateKey] || [];
   const selectedDateTotals = dailyTotals[selectedDateKey] || { income: 0, expenses: 0 };
+  const selectedReminders = remindersByDate[selectedDateKey] || [];
 
   // Calculate month totals by calendar month key, matching the grid.
   const monthTotals = useMemo(() => {
@@ -178,6 +201,16 @@ export const Calendar = () => {
           <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">No-spend days</p><p className="font-bold tabular-nums">{monthInsights.noSpendDays}</p></div>
           <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Highest spend</p><p className="font-bold tabular-nums">{money(monthInsights.highest.amount)}</p><p className="text-[11px] text-emerald-100/80">{monthInsights.highest.amount ? format(monthInsights.highest.day, 'd MMM') : '—'}</p></div>
         </div>
+        {(() => {
+          const monthKey = format(currentDate, 'yyyy-MM');
+          const due = reminders.filter(r => !r.is_completed && String(r.due_date || '').slice(0, 7) === monthKey);
+          const dueAmount = due.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+          return due.length ? (
+            <div className="mt-3 flex items-center gap-2 rounded-2xl bg-amber-300/20 px-3 py-2 text-sm font-semibold text-amber-100">
+              <Bell className="h-4 w-4 shrink-0" /> {due.length} reminder{due.length === 1 ? '' : 's'} due this month{dueAmount > 0 ? ` · ${money(dueAmount)}` : ''}
+            </div>
+          ) : null;
+        })()}
       </section>
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
@@ -221,10 +254,11 @@ export const Calendar = () => {
                   className={getDayStyle(dayInfo)}
                 >
                   <span>{format(day, 'd')}</span>
-                  {dayInfo.hasTransactions && (
+                  {(dayInfo.hasTransactions || dayInfo.reminderCount > 0) && (
                     <span className="absolute bottom-1 left-1/2 flex -translate-x-1/2 gap-1" aria-hidden="true">
-                      {dayInfo.income > 0 && <span className="h-1 w-1 rounded-full bg-emerald-500" />}
-                      {dayInfo.expenses > 0 && <span className="h-1 w-1 rounded-full bg-red-500" />}
+                      {dayInfo.income > 0 && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+                      {dayInfo.expenses > 0 && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
+                      {dayInfo.reminderCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 ring-1 ring-amber-200" />}
                     </span>
                   )}
                 </button>
@@ -234,7 +268,7 @@ export const Calendar = () => {
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Income day</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-red-500" />Expense day</span>
-            <span>Darker pink = higher spending</span>
+            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-500" />Reminder due</span><span>Darker pink = higher spending</span>
           </div>
         </CardContent>
       </Card>
@@ -250,10 +284,30 @@ export const Calendar = () => {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {selectedReminders.length > 0 && (
+            <div className="mb-4 space-y-2">
+              <p className="flex items-center gap-2 text-sm font-bold"><Bell className="h-4 w-4 text-amber-600" />Reminders due</p>
+              {selectedReminders.map(reminder => {
+                const overdue = !reminder.is_completed && selectedDateKey < format(new Date(), 'yyyy-MM-dd');
+                return (
+                  <div key={reminder.id} className={`flex items-center justify-between gap-3 rounded-2xl border p-3 ${reminder.is_completed ? 'border-emerald-500/20 bg-emerald-500/[0.06]' : overdue ? 'border-rose-500/25 bg-rose-500/[0.07]' : 'border-amber-500/25 bg-amber-500/[0.08]'}`}>
+                    <div className="flex min-w-0 items-center gap-3">
+                      {reminder.is_completed ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : overdue ? <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" /> : <Bell className="h-5 w-5 shrink-0 text-amber-600" />}
+                      <div className="min-w-0">
+                        <p className={`truncate font-semibold ${reminder.is_completed ? 'line-through opacity-70' : ''}`}>{reminder.title}</p>
+                        <p className="text-xs capitalize text-muted-foreground">{reminder.category || 'Reminder'} · {reminder.is_completed ? 'Completed' : overdue ? 'Overdue' : `${reminder.priority || 'medium'} priority`}</p>
+                      </div>
+                    </div>
+                    {Number(reminder.amount) > 0 && <p className="shrink-0 font-bold tabular-nums">{money(Number(reminder.amount))}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {selectedDateTransactions.length === 0 ? (
             <div className="text-center text-muted-foreground py-8">
               <div className="text-4xl mb-2">📅</div>
-              <p>No transactions on this date</p>
+              <p>{selectedReminders.length ? 'No transactions on this date' : 'Nothing on this date'}</p>
               <p className="text-sm">Select a date with indicators to view transactions</p>
             </div>
           ) : (
