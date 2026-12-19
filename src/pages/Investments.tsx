@@ -979,19 +979,19 @@ export const Investments = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 sm:space-y-3 sm:p-4 animate-fade-in sm:p-6">
-      {/* Header */}
-      <div className="relative isolate flex flex-col gap-3 overflow-hidden rounded-2xl border border-investment/15 bg-gradient-to-br from-card via-card to-investment/10 p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-investment/10 blur-3xl" />
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Investments</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">What you invested and what it is worth now.</p>
-        </div>
-        <div className="relative flex flex-wrap gap-2">
-          <Button size="lg" className="h-12 w-full shrink-0 bg-investment text-base text-white shadow-sm sm:w-auto" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
-            <Plus className="mr-2 h-4 w-4" /> Add Investment
+      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#241538] via-[#34204f] to-[#452a66] p-4 text-white shadow-lg">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Investments</h1>
+            <p className="mt-0.5 text-[13px] text-white/70">Invested {formatCurrency(totalInvested)} · Profit {totalProfitLoss > 0 ? '+' : ''}{formatCurrency(totalProfitLoss)} ({returnPercentage > 0 ? '+' : ''}{returnPercentage.toFixed(1)}%)</p>
+          </div>
+          <Button className="h-11 shrink-0 rounded-full bg-violet-500 px-4 font-semibold text-white hover:bg-violet-400" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
+            <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>
-      </div>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Current value</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalCurrent)}</p>
+      </section>
 
       <MarketRatesStrip />
 
@@ -1114,34 +1114,6 @@ export const Investments = () => {
           </div>
         </DialogContent>
       </Dialog>
-
-      {/* Performance Overview */}
-      <div className="grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
-        {[
-          { label: 'Total invested', value: formatCurrency(totalInvested), note: 'Money put in', tone: 'text-foreground' },
-          { label: 'Current value', value: formatCurrency(totalCurrent), note: 'Value today', tone: 'text-foreground' },
-          {
-            label: 'Profit / loss',
-            value: `${totalProfitLoss > 0 ? '+' : ''}${formatCurrency(totalProfitLoss)}`,
-            note: 'Including sold / redeemed',
-            tone: totalProfitLoss >= 0 ? 'text-success' : 'text-destructive',
-          },
-          {
-            label: 'Total return',
-            value: `${returnPercentage > 0 ? '+' : ''}${returnPercentage.toFixed(2)}%`,
-            note: 'Overall return',
-            tone: returnPercentage >= 0 ? 'text-success' : 'text-destructive',
-          },
-        ].map(item => (
-          <Card key={item.label} className="h-full border-border/80 bg-gradient-card shadow-sm">
-            <CardContent className="flex h-full min-h-[104px] flex-col justify-between p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p>
-              <p className={`mt-2 truncate text-xl font-bold tabular-nums sm:text-2xl ${item.tone}`}>{item.value}</p>
-              <p className="mt-1 truncate text-xs text-muted-foreground">{item.note}</p>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
 
       <Card className="border-border/80 bg-gradient-card shadow-sm">
         <CardHeader className="gap-3 px-4 pb-1 pt-3 sm:flex-row sm:items-center sm:justify-between">
