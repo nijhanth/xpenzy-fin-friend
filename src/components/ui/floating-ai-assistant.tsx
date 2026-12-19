@@ -246,6 +246,7 @@ export const FloatingAIAssistant = () => {
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
   const [transactionDraft, setTransactionDraft] = useState<TransactionDraft | null>(null);
+  const [draftAccountId, setDraftAccountId] = useState<string | null>(null);
   const [pendingRecordChange, setPendingRecordChange] = useState<PendingRecordChange | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState('');
   const [tokenUsage, setTokenUsage] = useState<{ used: number; limit: number | null }>({ used: 0, limit: null });
@@ -1046,6 +1047,8 @@ export const FloatingAIAssistant = () => {
     return hasModifyWord ? 'unparsed' : null;
   };
 
+  useEffect(() => { if (transactionDraft && !draftAccountId) setDraftAccountId(getDefaultAccountId(financialData)); }, [transactionDraft, draftAccountId, financialData]);
+
   const handleSendMessage = async (textOverride?: string) => {
     if (imageDataUrl) {
       await extractImageTransaction();
@@ -1568,6 +1571,7 @@ export const FloatingAIAssistant = () => {
           subcategory: 'General',
           paymentMode,
           notes: description.trim(),
+          accountId: draftAccountId,
         });
         if (!saved) {
           const expenseLimit = await getMonthlyExpenseLimitReached();
@@ -1582,6 +1586,7 @@ export const FloatingAIAssistant = () => {
           custom_category: INCOME_CATEGORIES.includes(category.trim() as (typeof INCOME_CATEGORIES)[number]) ? null : category.trim(),
           payment_mode: paymentMode,
           notes: description.trim(),
+          account_id: draftAccountId,
           user_id: user.id,
         });
         if (error) throw error;
@@ -1610,6 +1615,7 @@ export const FloatingAIAssistant = () => {
           amount,
           date,
           notes: description.trim(),
+          account_id: draftAccountId,
           profit_loss: 0,
           user_id: user.id,
         });
@@ -2034,6 +2040,12 @@ export const FloatingAIAssistant = () => {
                           </label>
                         </>
                       )}
+                      <AccountPicker
+                        id="ai-draft-account"
+                        accounts={financialData.accounts}
+                        value={draftAccountId}
+                        onChange={setDraftAccountId}
+                      />
                       {(transactionDraft.transactionType === 'savings' || transactionDraft.transactionType === 'investment') && (
                         <label className="block space-y-1 text-xs font-medium text-muted-foreground">
                           {transactionDraft.transactionType === 'savings' ? 'Savings goal' : 'Investment holding'}
