@@ -80,7 +80,7 @@ const Index = () => {
       case 'security':
         return <Security onNavigate={setCurrentScreen} />;
       case 'settings':
-        return <Settings appUpdate={appUpdate} />;
+        return <Settings appUpdate={appUpdate} onNavigate={setCurrentScreen} />;
       default:
         return <Dashboard onAdd={() => setAddOpen(true)} onAddIncome={() => setAddIncomeOpen(true)} onNavigate={setCurrentScreen} />;
     }
