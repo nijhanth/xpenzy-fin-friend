@@ -125,7 +125,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMessage('');
-    const enteredQuantity = category === 'Real Estate' && !isLegacySetup ? 1 : toNumber(quantity);
+    const enteredQuantity = category === 'Real Estate' && !isLegacySetup ? (propertyArea.trim() ? Number(propertyArea) : 1) : toNumber(quantity);
     const enteredBasis = toNumber(basis);
     const enteredCurrent = toNumber(currentValue);
     const enteredRate = annualRate.trim() === '' ? NaN : Number(annualRate);
@@ -137,7 +137,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     const metalUnitPrice = isMetal && priceMode === 'total' && enteredQuantity > 0
       ? (enteredTotal - enteredFees - enteredTaxes) / enteredQuantity
       : enteredUnitPrice;
-    const effectiveUnitPrice = category === 'FD' ? 1 : metalUnitPrice;
+    const effectiveUnitPrice = category === 'FD' ? 1 : category === 'Real Estate' && !isLegacySetup ? enteredUnitPrice / enteredQuantity : metalUnitPrice;
     if ((!isLegacySetup && !name.trim()) || !date || !unitLabel.trim()) {
       setErrorMessage('Enter the investment name, date, and unit.');
       return;
@@ -221,7 +221,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       if (!investmentId) throw new Error('Investment could not be created.');
       const details: Omit<InvestmentAssetDetails, 'user_id'> = {
         investment_id: investmentId,
-        unit_label: category === 'Gold' || category === 'Silver' ? 'g' : category === 'Custom' ? unitLabel.trim() : unitForType(category),
+        unit_label: category === 'Gold' || category === 'Silver' ? 'g' : category === 'Real Estate' ? (propertyArea.trim() ? propertyAreaUnit : 'property') : category === 'Custom' ? unitLabel.trim() : unitForType(category),
         purity: purity.trim() || null,
         is_legacy_tracking: isLegacySetup,
       };
@@ -472,7 +472,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             </div>}
           </div>}
           {!isLegacySetup && (() => {
-            const qty = category === 'Real Estate' ? 1 : Number(quantity) || 0;
+            const qty = category === 'Real Estate' ? 1 : Number(quantity) || 0; // unitPrice holds full property price
             const total = category === 'FD' ? qty : qty * (Number(unitPrice) || 0) + (Number(fees) || 0) + (Number(taxes) || 0);
             if (!(total > 0)) return null;
             return <div className="rounded-xl bg-muted/60 p-3 text-sm" role="status">

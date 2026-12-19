@@ -1490,6 +1490,10 @@ export const Investments = () => {
                     { label: 'Deposit', value: formatCurrency(investment.invested) },
                     { label: 'Interest', value: fdEvent?.annual_interest_rate ? `${fdEvent.annual_interest_rate}% / year` : '—' },
                     { label: 'Current value', value: formatCurrency(investment.current) },
+                  ] : investment.type === 'Real Estate' && assetMetrics && assetDetails && (['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(assetDetails.unit_label) || parseRealEstateDetails(investment.notes).area) ? [
+                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    { label: 'Area remaining', value: (() => { const prop = parseRealEstateDetails(investment.notes); const unit = ['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(assetDetails.unit_label) ? assetDetails.unit_label : prop.areaUnit || assetDetails.unit_label; const area = assetDetails.unit_label === unit ? assetMetrics.remainingQuantity : (prop.area || 1) * assetMetrics.remainingQuantity; return `${area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${unit === 'Cent' && area !== 1 ? 'cents' : unit === 'Acre' && area !== 1 ? 'acres' : unit}`; })() },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
                   ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Custom'].includes(investment.type) ? [
                     { label: 'Invested', value: formatCurrency(investment.invested) },
                     {
@@ -1561,15 +1565,15 @@ export const Investments = () => {
                               ...profitChip,
                             ] : investment.type === 'Real Estate' ? (() => {
                               const property = parseRealEstateDetails(investment.notes);
-                              const areaSqft = property.area && property.areaUnit
-                                ? property.area * (AREA_UNIT_TO_SQFT[property.areaUnit] || 0)
-                                : 0;
+                              const remainingUnit = ['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(assetDetails.unit_label) ? assetDetails.unit_label : property.areaUnit || assetDetails.unit_label;
+                              const remainingArea = assetDetails.unit_label === remainingUnit ? assetMetrics.remainingQuantity : (property.area || 1) * assetMetrics.remainingQuantity;
+                              const areaSqft = remainingArea * (AREA_UNIT_TO_SQFT[remainingUnit] || 0);
                               return [
                                 ...(property.propertyType ? [{ label: 'Type', value: property.propertyType }] : []),
                                 ...(property.location ? [{ label: 'Location', value: property.location }] : []),
-                                ...(property.area && property.areaUnit ? [{
+                                ...(!['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(remainingUnit) && property.area && property.areaUnit ? [{
                                   label: 'Area',
-                                  value: `${property.area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${property.areaUnit === 'Cent' && property.area !== 1 ? 'cents' : property.areaUnit === 'Acre' && property.area !== 1 ? 'acres' : property.areaUnit}`,
+                                  value: `${property.area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${property.areaUnit}`,
                                 }] : []),
                                 ...(areaSqft > 0 ? [{ label: 'Current rate', value: `${formatCurrency(investment.current / areaSqft)}/sq.ft` }] : []),
                               ];
@@ -1597,7 +1601,7 @@ export const Investments = () => {
                       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                         {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
-                            <Wallet className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Add amount' : 'Add purchase'}
+                            <Wallet className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Add area' : 'Add purchase'}
                           </Button>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'valuation' })}>
                             Update value
@@ -1710,7 +1714,7 @@ export const Investments = () => {
                               {assetEvents.map(assetEvent => {
                                 const eventLabel = investment.type === 'Real Estate'
                                   ? assetEvent.event_type === 'opening' ? 'Opening balance'
-                                    : assetEvent.event_type === 'purchase' ? 'Amount spent'
+                                    : assetEvent.event_type === 'purchase' ? 'Area added'
                                       : assetEvent.event_type === 'sale' ? 'Property sale' : 'Current value updated'
                                   : assetEvent.event_type === 'opening' ? 'Opening balance'
                                     : assetEvent.event_type === 'purchase' ? 'Purchase'
@@ -1729,7 +1733,7 @@ export const Investments = () => {
                                     <div className="min-w-0">
                                       <span className="font-medium">{eventLabel}</span>
                                       <p className="text-muted-foreground">{formatDisplayDate(assetEvent.date)}</p>
-                                      {investment.type !== 'Real Estate' && assetEvent.quantity !== null && <p className="text-muted-foreground">{assetEvent.quantity.toLocaleString()} {assetDetails?.unit_label} × {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
+                                      {assetEvent.quantity !== null && <p className="text-muted-foreground">{assetEvent.quantity.toLocaleString('en-IN', { maximumFractionDigits: 4 })} {assetDetails?.unit_label} × {formatCurrency(assetEvent.unit_price ?? 0)}{investment.type === 'Real Estate' ? ` per ${assetDetails?.unit_label}` : ''}</p>}
                                       {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Property value: ${formatCurrency(assetEvent.unit_price ?? 0)}` : `${investment.type === 'FD' ? 'Value' : 'Price'} per ${investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: ${formatCurrency(assetEvent.unit_price ?? 0)}`}</p>}
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
                                       {(assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
