@@ -16,7 +16,7 @@ import { format } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { CalendarIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { subscriptionBrands } from '@/lib/subscriptionBrands';
+import { reminderBrands, subscriptionBrands } from '@/lib/subscriptionBrands';
 import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
 
 interface NoteFormProps {
@@ -131,11 +131,11 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
         </Select>
       </div>
 
-      {formData.category === 'Subscription' && (
+      {(formData.category === 'Subscription' || reminderBrands[formData.category]) && (
         <div className="space-y-2">
-          <Label>Choose subscription</Label>
+          <Label>Choose {formData.category === 'Subscription' ? 'subscription' : formData.category.toLowerCase()}</Label>
           <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-            {subscriptionBrands.map((brand) => {
+            {(formData.category === 'Subscription' ? subscriptionBrands : reminderBrands[formData.category] || []).map((brand) => {
               const selected = formData.title === brand.name;
               return (
                 <button key={brand.name} type="button" onClick={() => setFormData({ ...formData, title: brand.name })}

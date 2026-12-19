@@ -33,11 +33,72 @@ export const subscriptionBrands: SubscriptionBrand[] = [
   { name: 'Zomato Gold', domain: 'zomato.com', color: '#e23744' },
   { name: 'Amazon Prime', domain: 'amazon.in', color: '#ff9900' },
 ];
+
+export const reminderBrands: Record<string, SubscriptionBrand[]> = {
+  Bills: [
+    { name: 'Electricity Bill', domain: 'tangedco.gov.in', color: '#f59e0b' },
+    { name: 'TNEB', domain: 'tnebnet.org', color: '#f59e0b' },
+    { name: 'BESCOM', domain: 'bescom.karnataka.gov.in', color: '#2563eb' },
+    { name: 'MSEDCL', domain: 'mahadiscom.in', color: '#dc2626' },
+    { name: 'Tata Power', domain: 'tatapower.com', color: '#005baa' },
+    { name: 'Adani Electricity', domain: 'adanielectricity.com', color: '#00a651' },
+    { name: 'Indane Gas', domain: 'iocl.com', color: '#f26522' },
+    { name: 'HP Gas', domain: 'hindustanpetroleum.com', color: '#005baa' },
+    { name: 'Bharat Gas', domain: 'bharatpetroleum.in', color: '#ffd200' },
+    { name: 'JioFiber', domain: 'jio.com', color: '#0a2885' },
+    { name: 'Airtel Xstream', domain: 'airtel.in', color: '#ed1c24' },
+    { name: 'ACT Fibernet', domain: 'actcorp.in', color: '#ed1c24' },
+    { name: 'Water Bill', domain: 'chennaimetrowater.tn.gov.in', color: '#0284c7' },
+    { name: 'FASTag', domain: 'ihmcl.co.in', color: '#16a34a' },
+    { name: 'Credit Card Bill', domain: 'visa.co.in', color: '#1a1f71' },
+    { name: 'Rent', domain: 'nobroker.in', color: '#7c3aed' },
+  ],
+  EMI: [
+    { name: 'HDFC Bank EMI', domain: 'hdfcbank.com', color: '#004c8f' },
+    { name: 'ICICI Bank EMI', domain: 'icicibank.com', color: '#f26522' },
+    { name: 'SBI EMI', domain: 'sbi.co.in', color: '#22409a' },
+    { name: 'Axis Bank EMI', domain: 'axisbank.com', color: '#97144d' },
+    { name: 'Kotak EMI', domain: 'kotak.com', color: '#ed1c24' },
+    { name: 'Bajaj Finserv EMI', domain: 'bajajfinserv.in', color: '#005dac' },
+    { name: 'Tata Capital EMI', domain: 'tatacapital.com', color: '#005baa' },
+    { name: 'Home Loan EMI', domain: 'nhb.org.in', color: '#16a34a' },
+    { name: 'Car Loan EMI', domain: 'marutisuzuki.com', color: '#111827' },
+    { name: 'Bike Loan EMI', domain: 'heromotocorp.com', color: '#dc2626' },
+    { name: 'Personal Loan EMI', domain: 'moneycontrol.com', color: '#7c3aed' },
+    { name: 'Education Loan EMI', domain: 'vidyalakshmi.co.in', color: '#0284c7' },
+  ],
+  Insurance: [
+    { name: 'LIC', domain: 'licindia.in', color: '#005baa' },
+    { name: 'HDFC Life', domain: 'hdfclife.com', color: '#004c8f' },
+    { name: 'ICICI Prudential', domain: 'iciciprulife.com', color: '#f26522' },
+    { name: 'SBI Life', domain: 'sbilife.co.in', color: '#22409a' },
+    { name: 'Max Life', domain: 'maxlifeinsurance.com', color: '#c8102e' },
+    { name: 'Star Health', domain: 'starhealth.in', color: '#005baa' },
+    { name: 'Niva Bupa', domain: 'nivabupa.com', color: '#e31837' },
+    { name: 'Care Health', domain: 'careinsurance.com', color: '#00a651' },
+    { name: 'ACKO', domain: 'acko.com', color: '#582c83' },
+    { name: 'Digit Insurance', domain: 'godigit.com', color: '#00b9f1' },
+    { name: 'Policybazaar', domain: 'policybazaar.com', color: '#005baa' },
+    { name: 'Vehicle Insurance', domain: 'irdai.gov.in', color: '#f59e0b' },
+  ],
+  Tax: [
+    { name: 'Income Tax', domain: 'incometax.gov.in', color: '#1e3a8a' },
+    { name: 'GST', domain: 'gst.gov.in', color: '#b45309' },
+    { name: 'Property Tax', domain: 'chennaicorporation.gov.in', color: '#16a34a' },
+    { name: 'Professional Tax', domain: 'tn.gov.in', color: '#7c3aed' },
+    { name: 'Road Tax', domain: 'parivahan.gov.in', color: '#dc2626' },
+    { name: 'TDS', domain: 'tdscpc.gov.in', color: '#0284c7' },
+    { name: 'Advance Tax', domain: 'tin-nsdl.com', color: '#005baa' },
+    { name: 'Water Tax', domain: 'chennaimetrowater.tn.gov.in', color: '#0891b2' },
+  ],
+};
+export const allReminderBrands = [...subscriptionBrands, ...Object.values(reminderBrands).flat()];
+
 export const brandIconUrl = (brand: SubscriptionBrand) =>
   `https://www.google.com/s2/favicons?domain=${brand.domain}&sz=128`;
 export const findSubscriptionBrand = (title?: string) => {
   const t = (title || '').trim().toLowerCase();
   if (!t) return undefined;
-  return subscriptionBrands.find((b) => t.includes(b.name.toLowerCase().replace(/ premium| plus| pro| one| gold| unlimited/g, '').trim())
+  return allReminderBrands.find((b) => t.includes(b.name.toLowerCase().replace(/ premium| plus| pro| one| gold| unlimited/g, '').trim())
     || b.name.toLowerCase().includes(t));
 };
