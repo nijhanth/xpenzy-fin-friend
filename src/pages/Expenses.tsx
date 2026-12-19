@@ -511,7 +511,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                       {entry.notes?.trim() || entry.category}
                     </p>
                     <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-                      {entry.category}{entry.subcategory ? ` · ${entry.subcategory}` : ''} · {entry.paymentMode} · {formatDisplayDate(entry.date)}
+                      {entry.category}{entry.subcategory ? ` · ${entry.subcategory}` : ''} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
                     </p>
                     {entry.linkedNoteId && (
                       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
