@@ -754,6 +754,13 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                       ))}
                     </div>
                   )}
+                  <div className="flex items-center gap-3 text-sm">
+                    <span className="shrink-0">Transparent</span>
+                    <input type="range" min={0} max={100} step={5} value={config.opacity ?? 100}
+                      aria-label="Card transparency"
+                      onChange={(e) => update({ opacity: Number(e.target.value) })} className="w-full accent-primary" />
+                    <span className="w-12 shrink-0 text-right tabular-nums">{config.opacity ?? 100}%</span>
+                  </div>
                   <div className="flex items-center gap-2 text-sm">
                     <span className="mr-1">Font</span>
                     {(['auto', 'white', 'black'] as const).map((font) => (

@@ -27,12 +27,12 @@ const DEFAULTS: Record<CardPage, string> = {
 export interface CardStyleConfig {
   colorId: string; customHex: string; gradient: boolean;
   border: boolean; borderHex: string; borderWidth: number;
-  font: 'auto' | 'white' | 'black';
+  font: 'auto' | 'white' | 'black'; opacity: number;
 }
 
 export const defaultCardConfig = (page: CardPage): CardStyleConfig => ({
   colorId: DEFAULTS[page], customHex: '#18352e', gradient: true,
-  border: false, borderHex: '#f59e0b', borderWidth: 2, font: 'auto',
+  border: false, borderHex: '#f59e0b', borderWidth: 2, font: 'auto', opacity: 100,
 });
 
 export const getCardConfig = (page: CardPage): CardStyleConfig => {
@@ -87,8 +87,19 @@ export const cardFontColor = (config: CardStyleConfig) => {
   return luminance > 0.6 ? '#111111' : '#ffffff';
 };
 
+const withAlpha = (background: string, opacity: number) => {
+  if (opacity >= 100) return background;
+  const alpha = Math.max(0, opacity) / 100;
+  return background.replace(/#([0-9a-fA-F]{6})/g, (hex) => {
+    const num = parseInt(hex.slice(1), 16);
+    return `rgba(${num >> 16}, ${(num >> 8) & 0xff}, ${num & 0xff}, ${alpha})`;
+  });
+};
+
 export const cardStyleFromConfig = (config: CardStyleConfig): CSSProperties => ({
-  background: cardBackground(config),
+  background: withAlpha(cardBackground(config), config.opacity ?? 100),
+  backdropFilter: (config.opacity ?? 100) < 100 ? 'blur(14px)' : undefined,
+  WebkitBackdropFilter: (config.opacity ?? 100) < 100 ? 'blur(14px)' : undefined,
   color: cardFontColor(config),
   border: config.border ? `${config.borderWidth}px solid ${config.borderHex}` : undefined,
 });
