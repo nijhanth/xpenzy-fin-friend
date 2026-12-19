@@ -38,6 +38,22 @@ const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
   { emoji: '❤️', label: 'Family' }, { emoji: '🙏', label: 'Donation' }, { emoji: '🎉', label: 'Celebration' },
 ];
 
+const SAVINGS_EMOJIS: { emoji: string; label: string }[] = [
+  { emoji: '🎯', label: 'Goal' }, { emoji: '🐷', label: 'Piggy bank' }, { emoji: '🏥', label: 'Health / Insurance' },
+  { emoji: '🛡️', label: 'Protection' }, { emoji: '🏠', label: 'Home' }, { emoji: '🚗', label: 'Car' },
+  { emoji: '🏍️', label: 'Bike' }, { emoji: '✈️', label: 'Travel' }, { emoji: '🎓', label: 'Education' },
+  { emoji: '💍', label: 'Wedding' }, { emoji: '👶', label: 'Children' }, { emoji: '📱', label: 'Phone' },
+  { emoji: '💻', label: 'Laptop' }, { emoji: '🎁', label: 'Gift' }, { emoji: '🆘', label: 'Emergency' },
+  { emoji: '💰', label: 'Money' }, { emoji: '🏦', label: 'Bank' }, { emoji: '❤️', label: 'Family' },
+];
+const INVESTMENT_EMOJIS: { emoji: string; label: string }[] = [
+  { emoji: '📈', label: 'Growth' }, { emoji: '📊', label: 'Mutual fund' }, { emoji: '🥇', label: 'Gold' },
+  { emoji: '🥈', label: 'Silver' }, { emoji: '₿', label: 'Crypto' }, { emoji: '🏠', label: 'Real estate' },
+  { emoji: '🏦', label: 'FD / Bank' }, { emoji: '📉', label: 'Stocks' }, { emoji: '💹', label: 'Market' },
+  { emoji: '🎯', label: 'Goal' }, { emoji: '💰', label: 'Money' }, { emoji: '🌱', label: 'Wealth' },
+];
+const budgetEmojisFor = (type: string) => type === 'savings' ? SAVINGS_EMOJIS : type === 'investment' ? INVESTMENT_EMOJIS : BUDGET_EMOJIS;
+
 const emojiForCategory = (category: string) => {
   const name = category.toLocaleLowerCase();
   const match = BUDGET_EMOJIS.find(item => name.includes(item.label.split(' /')[0].toLocaleLowerCase()));
@@ -382,7 +398,7 @@ export const Budget = () => {
       category: newBudget.name,
       limit_amount: enteredBudgetLimit,
       period: newBudget.period,
-      icon: newBudget.type === 'expenses' ? newBudget.icon : (newBudget.type === 'savings' ? '🎯' : '📈'),
+      icon: newBudget.icon,
       year: selectedYear,
       month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : selectedMonth,
       week: newBudget.period === 'weekly' ? selectedWeek : undefined,
@@ -774,7 +790,7 @@ export const Budget = () => {
               <div>
                 <Label htmlFor="budget-type">Budget Type</Label>
                 <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => 
-                  setNewBudget({...newBudget, type: value, name: '', linkedId: undefined})
+                  setNewBudget({...newBudget, type: value, name: '', linkedId: undefined, icon: value === 'savings' ? '🎯' : value === 'investment' ? '📈' : '💰'})
                 }>
                   <SelectTrigger className="h-12 text-base">
                     <SelectValue />
@@ -909,11 +925,11 @@ export const Budget = () => {
                   </p>
                 )}
               </div>
-              {newBudget.type === 'expenses' && (
+              {(
                 <div>
                   <Label>Icon</Label>
                   <div className="mt-2 grid max-h-52 grid-cols-6 gap-2 overflow-y-auto rounded-2xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
-                    {BUDGET_EMOJIS.map(item => (
+                    {budgetEmojisFor(newBudget.type).map(item => (
                       <button
                         key={`${item.emoji}-${item.label}`}
                         type="button"
@@ -927,7 +943,7 @@ export const Budget = () => {
                       </button>
                     ))}
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">Selected: {BUDGET_EMOJIS.find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Selected: {budgetEmojisFor(newBudget.type).find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
                 </div>
               )}
               <Button onClick={handleAddBudget} className="h-12 w-full text-base" disabled={missingLinkedRecord}>
