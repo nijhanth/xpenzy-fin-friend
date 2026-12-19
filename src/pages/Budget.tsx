@@ -21,7 +21,7 @@ import { formatDisplayDate } from '@/lib/dateFormat';
 
 export const Budget = () => {
   const { toast } = useToast();
-  const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget } = useFinancial();
+  const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
 
   const [newBudget, setNewBudget] = useState<{
     name: string;
@@ -41,6 +41,8 @@ export const Budget = () => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingBudget, setEditingBudget] = useState<BudgetCategory | null>(null);
   const [isUnbudgetedSheetOpen, setIsUnbudgetedSheetOpen] = useState(false);
+  const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
+  const [mappingBusyKey, setMappingBusyKey] = useState<string | null>(null);
 
   // Date selection state
   const currentDate = new Date();
@@ -174,6 +176,77 @@ export const Budget = () => {
     () => unbudgetedExpensesList.reduce((sum, e) => sum + e.amount, 0),
     [unbudgetedExpensesList]
   );
+
+  const expenseBudgetOptions = useMemo(
+    () => Array.from(new Set(
+      filteredBudgets
+        .filter(budget => !budget.linked_type || budget.linked_type === 'expenses')
+        .map(budget => budget.category)
+        .filter(Boolean)
+    )).sort((a, b) => a.localeCompare(b)),
+    [filteredBudgets]
+  );
+
+  const unbudgetedCategoryGroups = useMemo(() => {
+    const groups = new Map<string, typeof unbudgetedExpensesList>();
+    unbudgetedExpensesList.forEach(expense => {
+      groups.set(expense.category, [...(groups.get(expense.category) || []), expense]);
+    });
+    return Array.from(groups.entries())
+      .map(([category, expenses]) => ({
+        category,
+        expenses,
+        total: expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0),
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [unbudgetedExpensesList]);
+
+  const mapExpensesToBudget = async (
+    expenses: typeof unbudgetedExpensesList,
+    targetCategory: string,
+    busyKey: string,
+  ) => {
+    if (!targetCategory || expenses.length === 0 || mappingBusyKey) return;
+    setMappingBusyKey(busyKey);
+    let mappedCount = 0;
+    try {
+      for (const expense of expenses) {
+        const updated = await updateExpense(expense.id, {
+          amount: expense.amount,
+          date: expense.date,
+          accountId: expense.accountId ?? null,
+          category: targetCategory,
+          subcategory: expense.subcategory || expense.category,
+          paymentMode: expense.paymentMode,
+          notes: expense.notes,
+          customCategory: '',
+          goalId: expense.goalId ?? null,
+          linkedNoteId: expense.linkedNoteId ?? null,
+        });
+        if (updated) mappedCount += 1;
+      }
+      if (mappedCount > 0) {
+        toast({
+          title: 'Mapped to budget',
+          description: `${mappedCount} ${mappedCount === 1 ? 'expense' : 'expenses'} moved to ${targetCategory}.`,
+        });
+        setMappingTargets(prev => {
+          const next = { ...prev };
+          delete next[busyKey];
+          return next;
+        });
+      }
+      if (mappedCount < expenses.length) {
+        toast({
+          variant: 'destructive',
+          title: 'Some expenses were not mapped',
+          description: 'Please try again for the remaining expenses.',
+        });
+      }
+    } finally {
+      setMappingBusyKey(null);
+    }
+  };
 
   const getProgressPercentage = (spent: number, limit: number) => {
     return Math.min((spent / limit) * 100, 100);
@@ -500,7 +573,7 @@ export const Budget = () => {
               Unbudgeted Expenses
             </SheetTitle>
             <SheetDescription>
-              Expenses without an assigned budget category for the selected period.
+              Map a full category or one expense to an existing budget.
               Total: <span className="font-semibold text-orange-500">₹{unbudgetedExpenses.toLocaleString('en-IN')}</span>
             </SheetDescription>
           </SheetHeader>
@@ -514,32 +587,114 @@ export const Budget = () => {
                 </p>
               </div>
             ) : (
-              <div className="space-y-2 pb-6">
-                {unbudgetedExpensesList.map((expense) => (
-                  <div
-                    key={expense.id}
-                    className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-accent/50 transition-colors"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium truncate">{expense.category}</p>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                        <span>{formatDisplayDate(expense.date)}</span>
-                        {expense.subcategory && (
-                          <>
-                            <span>•</span>
-                            <span className="truncate">{expense.subcategory}</span>
-                          </>
-                        )}
-                      </div>
-                      {expense.notes && (
-                        <p className="text-xs text-muted-foreground mt-1 truncate">{expense.notes}</p>
-                      )}
-                    </div>
-                    <p className="ml-3 font-semibold text-destructive whitespace-nowrap">
-                      ₹{expense.amount.toLocaleString()}
-                    </p>
+              <div className="space-y-5 pb-6">
+                {expenseBudgetOptions.length === 0 && (
+                  <div className="rounded-xl border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                    Create an expense budget first, then map these expenses to it.
                   </div>
-                ))}
+                )}
+
+                <section className="space-y-2">
+                  <div>
+                    <h3 className="font-semibold">Map full category</h3>
+                    <p className="text-xs text-muted-foreground">Move every shown expense in that category together.</p>
+                  </div>
+                  {unbudgetedCategoryGroups.map(group => {
+                    const key = `category:${group.category}`;
+                    const target = mappingTargets[key] || '';
+                    const busy = mappingBusyKey === key;
+                    return (
+                      <div key={group.category} className="rounded-xl border bg-card p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold">{group.category}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {group.expenses.length} {group.expenses.length === 1 ? 'expense' : 'expenses'}
+                            </p>
+                          </div>
+                          <p className="shrink-0 font-bold tabular-nums text-orange-500">
+                            ₹{group.total.toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                        <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                          <Select
+                            value={target}
+                            onValueChange={value => setMappingTargets(prev => ({ ...prev, [key]: value }))}
+                            disabled={expenseBudgetOptions.length === 0 || Boolean(mappingBusyKey)}
+                          >
+                            <SelectTrigger className="h-11 min-w-0" aria-label={`Choose budget for ${group.category}`}>
+                              <SelectValue placeholder="Choose budget" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {expenseBudgetOptions.map(category => (
+                                <SelectItem key={category} value={category}>{category}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Button
+                            className="h-11 px-4"
+                            disabled={!target || Boolean(mappingBusyKey)}
+                            onClick={() => mapExpensesToBudget(group.expenses, target, key)}
+                          >
+                            {busy ? 'Mapping…' : `Map all ${group.expenses.length}`}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+
+                <section className="space-y-2">
+                  <div>
+                    <h3 className="font-semibold">Map one expense</h3>
+                    <p className="text-xs text-muted-foreground">Move only the selected expense.</p>
+                  </div>
+                  {unbudgetedExpensesList.map((expense) => {
+                    const key = `expense:${expense.id}`;
+                    const target = mappingTargets[key] || '';
+                    const busy = mappingBusyKey === key;
+                    return (
+                      <div key={expense.id} className="rounded-xl border bg-card p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium">{expense.notes || expense.category}</p>
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {expense.category} · {formatDisplayDate(expense.date)}
+                              {expense.subcategory ? ` · ${expense.subcategory}` : ''}
+                            </p>
+                          </div>
+                          <p className="shrink-0 font-semibold tabular-nums">
+                            ₹{Number(expense.amount || 0).toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                        <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                          <Select
+                            value={target}
+                            onValueChange={value => setMappingTargets(prev => ({ ...prev, [key]: value }))}
+                            disabled={expenseBudgetOptions.length === 0 || Boolean(mappingBusyKey)}
+                          >
+                            <SelectTrigger className="h-11 min-w-0" aria-label="Choose budget for this expense">
+                              <SelectValue placeholder="Choose budget" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {expenseBudgetOptions.map(category => (
+                                <SelectItem key={category} value={category}>{category}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Button
+                            variant="outline"
+                            className="h-11 px-4"
+                            disabled={!target || Boolean(mappingBusyKey)}
+                            onClick={() => mapExpensesToBudget([expense], target, key)}
+                          >
+                            {busy ? 'Mapping…' : 'Map'}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
               </div>
             )}
           </ScrollArea>

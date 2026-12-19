@@ -94,9 +94,10 @@ export const AccountManagement = () => {
       isActive: selected.isActive,
       isDefault: selected.isDefault,
     });
-    const knownBank = banks.includes(selected.bankName);
-    setBankChoice(knownBank ? selected.bankName : 'Other');
-    setOtherBank(knownBank ? '' : selected.bankName);
+    const providerList = selected.accountType === 'wallet' ? wallets : banks;
+    const knownProvider = providerList.includes(selected.bankName);
+    setBankChoice(selected.accountType === 'cash' ? '' : knownProvider ? selected.bankName : 'Other');
+    setOtherBank(knownProvider || selected.accountType === 'cash' ? '' : selected.bankName);
     setDialogOpen(true);
   };
 
@@ -118,7 +119,7 @@ export const AccountManagement = () => {
       toast({ title: 'Enter a valid-format IFSC code or leave it blank', variant: 'destructive' });
       return;
     }
-    if (!Number.isFinite(account.openingBalance) || !account.openingBalanceDate || account.openingBalanceDate > today()) {
+    if (!Number.isFinite(account.openingBalance) || (['cash', 'wallet'].includes(account.accountType) && account.openingBalance < 0) || !account.openingBalanceDate || account.openingBalanceDate > today()) {
       toast({ title: 'Enter a valid opening balance and date', variant: 'destructive' });
       return;
     }
@@ -356,8 +357,8 @@ export const AccountManagement = () => {
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
               </div>
             </div>}
-            {account.accountType === 'cash' && <div className="space-y-2">
-              <Label htmlFor="account-opening-balance">Starting cash amount (₹)</Label>
+            {['cash', 'wallet', 'other'].includes(account.accountType) && <div className="space-y-2">
+              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Starting cash amount (₹)' : account.accountType === 'wallet' ? 'Wallet balance amount (₹)' : 'Opening balance (₹)'}</Label>
               <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
               <Label htmlFor="account-opening-date">Balance as of</Label>
               <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
