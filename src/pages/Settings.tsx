@@ -709,6 +709,10 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </button>
         {colorsOpen && (
           <div className="mt-2 space-y-4 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+            <label className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2 text-sm">Background colour glow
+              <Switch defaultChecked={localStorage.getItem('xpenzy-bg-glow') !== 'off'}
+                onCheckedChange={(v) => { localStorage.setItem('xpenzy-bg-glow', v ? 'on' : 'off'); window.dispatchEvent(new Event('xpenzy-bg-glow')); }}
+                aria-label="Background colour glow" /></label>
             <div className="flex gap-2">
               <Button variant="outline" className="h-11 flex-1" onClick={() => { const first = getCardConfig('home'); (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((pg) => setCardConfig(pg, first)); setColorTick((t) => t + 1); }}>Same style for all pages</Button>
               <Button variant="outline" className="h-11 flex-1" onClick={() => { (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach(resetCardConfig); setColorTick((t) => t + 1); }}>Reset all</Button>
