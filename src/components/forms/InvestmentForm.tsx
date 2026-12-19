@@ -12,7 +12,7 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { offerReminderCompletion } from '@/lib/reminderCompletion';
-import { encodeRealEstateDetails, parseRealEstateDetails, stripRealEstateDetails } from '@/lib/realEstateDetails';
+import { AREA_UNIT_TO_SQFT, encodeRealEstateDetails, parseRealEstateDetails, stripRealEstateDetails } from '@/lib/realEstateDetails';
 
 const investmentSchema = z.object({
   type: z.enum(['Mutual Fund', 'Stocks', 'FD', 'Crypto', 'Gold', 'Silver', 'Real Estate', 'Custom']),
@@ -21,7 +21,11 @@ const investmentSchema = z.object({
   notes: z.string().optional().default(''),
   customType: z.string().optional(),
   invested: z.coerce.number().min(0).optional().default(0),
-  current: z.coerce.number().min(0).optional().default(0)
+  current: z.coerce.number().min(0).optional().default(0),
+  propertyType: z.string().optional().default(''),
+  propertyLocation: z.string().optional().default(''),
+  propertyArea: z.string().optional().default(''),
+  propertyAreaUnit: z.string().optional().default('Sq.ft')
 });
 
 type InvestmentFormData = z.infer<typeof investmentSchema>;
@@ -53,7 +57,11 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       notes: '',
       customType: '',
       invested: 0,
-      current: 0
+      current: 0,
+      propertyType: '',
+      propertyLocation: '',
+      propertyArea: '',
+      propertyAreaUnit: 'Sq.ft'
     }
   });
 
@@ -63,6 +71,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       const existingEntry = data.investments.find(entry => entry.id === editingId);
       if (existingEntry) {
         setRelatedReminderId(existingEntry.linked_note_id || '');
+        const property = parseRealEstateDetails(existingEntry.notes);
         form.reset({
           type: existingEntry.type as any,
           name: existingEntry.name,
@@ -70,7 +79,11 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
           notes: stripRealEstateDetails(existingEntry.notes),
           customType: existingEntry.customType || '',
           invested: existingEntry.invested,
-          current: existingEntry.current
+          current: existingEntry.current,
+          propertyType: property.propertyType || '',
+          propertyLocation: property.location || '',
+          propertyArea: property.area ? String(property.area) : '',
+          propertyAreaUnit: property.areaUnit || 'Sq.ft'
         });
       }
     } else if (!editingId) {
@@ -93,6 +106,11 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
     }
     
     const existingForAmounts = isEditing && editingId ? data.investments.find(entry => entry.id === editingId) : undefined;
+    const editedArea = formData.propertyArea?.trim() ? Number(formData.propertyArea) : undefined;
+    if (existingForAmounts?.type === 'Real Estate' && editedArea !== undefined && (!Number.isFinite(editedArea) || editedArea <= 0)) {
+      toast({ variant: 'destructive', title: 'Enter a valid area', description: 'Area must be greater than zero, or left blank.' });
+      return;
+    }
     const investmentData = {
       type: finalType,
       name: formData.name,
@@ -100,7 +118,14 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       invested: isEditing ? Number(formData.invested) || 0 : 0,
       current: isEditing ? Number(formData.current) || 0 : 0,
       date: formData.date,
-      notes: existingForAmounts?.type === 'Real Estate' ? encodeRealEstateDetails(formData.notes || '', parseRealEstateDetails(existingForAmounts.notes)) : formData.notes || '',
+      notes: existingForAmounts?.type === 'Real Estate'
+        ? encodeRealEstateDetails(formData.notes || '', {
+            propertyType: formData.propertyType || undefined,
+            location: formData.propertyLocation?.trim() || undefined,
+            area: editedArea,
+            areaUnit: editedArea ? formData.propertyAreaUnit || 'Sq.ft' : undefined,
+          })
+        : formData.notes || '',
       customType: formData.type === 'Custom' ? formData.customType : undefined,
       linked_note_id: relatedReminderId || null
     };
@@ -132,7 +157,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[425px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>{isEditing ? 'Edit Investment' : 'Add Investment Holding'}</DialogTitle>
           {!isEditing && <p className="text-sm text-muted-foreground">Create the holding once, then use Monthly Update to record contributions and profit/loss by date.</p>}
@@ -201,6 +226,74 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
               )}
             />
 
+
+            {isEditing && form.watch('type') === 'Real Estate' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField control={form.control} name="propertyType" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Property type</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value || undefined}>
+                        <FormControl><SelectTrigger className="h-12"><SelectValue placeholder="Select type" /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          <SelectItem value="Plot">Plot</SelectItem>
+                          <SelectItem value="Flat">Flat</SelectItem>
+                          <SelectItem value="House">House</SelectItem>
+                          <SelectItem value="Commercial">Commercial</SelectItem>
+                          <SelectItem value="Agricultural land">Agricultural land</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="propertyLocation" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Location (optional)</FormLabel>
+                      <FormControl><Input className="h-12 text-base" placeholder="e.g. Virudhunagar" {...field} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+                <div className="grid grid-cols-[1fr_130px] gap-3">
+                  <FormField control={form.control} name="propertyArea" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Area (optional)</FormLabel>
+                      <FormControl><Input className="h-12 text-base" type="number" min="0" step="any" inputMode="decimal" placeholder="e.g. 1200" {...field} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="propertyAreaUnit" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Unit</FormLabel>
+                      <Select
+                        value={field.value || 'Sq.ft'}
+                        onValueChange={nextUnit => {
+                          const currentArea = Number(form.getValues('propertyArea'));
+                          const currentUnit = field.value || 'Sq.ft';
+                          if (currentArea > 0 && AREA_UNIT_TO_SQFT[currentUnit] && AREA_UNIT_TO_SQFT[nextUnit]) {
+                            const converted = currentArea * AREA_UNIT_TO_SQFT[currentUnit] / AREA_UNIT_TO_SQFT[nextUnit];
+                            form.setValue('propertyArea', String(Math.round(converted * 10000) / 10000));
+                          }
+                          field.onChange(nextUnit);
+                        }}
+                      >
+                        <FormControl><SelectTrigger className="h-12"><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          <SelectItem value="Sq.ft">Sq.ft</SelectItem>
+                          <SelectItem value="Cent">Cent</SelectItem>
+                          <SelectItem value="Acre">Acre</SelectItem>
+                          <SelectItem value="Sq.yard">Sq.yard</SelectItem>
+                          <SelectItem value="Ground">Ground</SelectItem>
+                          <SelectItem value="Hectare">Hectare</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+                <p className="text-xs text-muted-foreground">Changing the unit converts the area automatically. You can then edit the area number if needed.</p>
+              </>
+            )}
 
             <FormField
               control={form.control}

@@ -45,10 +45,13 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   const isRealEstate = investment.type === 'Real Estate';
   const propertyDetails = parseRealEstateDetails(investment.notes);
   const areaUnit = propertyDetails.areaUnit || (details && ['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(details.unit_label) ? details.unit_label : '');
-  // Properties created before area became the tracked quantity store 1 unit
-  // for the whole property; scale entered area to that fraction.
-  const legacyAreaScale = isRealEstate && areaUnit && details && details.unit_label !== areaUnit && propertyDetails.area
-    ? propertyDetails.area : 1;
+  // Edited area/unit is the display basis for the whole original property.
+  // Scale it to the tracked quantity from the first purchase, so changing
+  // 1 Acre to 43,560 Sq.ft (or correcting it to a 1,200 Sq.ft flat) keeps
+  // partial-sale fractions correct.
+  const originalQuantity = events.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
+  const legacyAreaScale = isRealEstate && propertyDetails.area && originalQuantity > 0
+    ? propertyDetails.area / originalQuantity : 1;
   const remainingAreaDisplay = metrics ? metrics.remainingQuantity * legacyAreaScale : 0;
   const eventTitle = isRealEstate
     ? eventType === 'purchase' ? 'Add area'
@@ -73,7 +76,13 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   useEffect(() => {
     if (!open) return;
     setDate(today());
-    setQuantity(investment.type === 'Real Estate' && eventType === 'sale' && metrics ? String(metrics.remainingQuantity * (parseRealEstateDetails(investment.notes).area && details && details.unit_label !== parseRealEstateDetails(investment.notes).areaUnit ? parseRealEstateDetails(investment.notes).area! : 1)) : '');
+    setQuantity(investment.type === 'Real Estate' && eventType === 'sale' && metrics
+      ? String(metrics.remainingQuantity * (() => {
+          const prop = parseRealEstateDetails(investment.notes);
+          const original = events.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
+          return prop.area && original > 0 ? prop.area / original : 1;
+        })())
+      : '');
     let prefilledRate = '';
     if (eventType === 'valuation' && (investment.type === 'Gold' || investment.type === 'Silver')) {
       try {
