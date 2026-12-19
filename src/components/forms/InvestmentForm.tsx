@@ -13,6 +13,8 @@ import { useToast } from '@/hooks/use-toast';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { offerReminderCompletion } from '@/lib/reminderCompletion';
 import { AREA_UNIT_TO_SQFT, encodeRealEstateDetails, parseRealEstateDetails, stripRealEstateDetails } from '@/lib/realEstateDetails';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 
 const investmentSchema = z.object({
   type: z.enum(['Mutual Fund', 'Stocks', 'FD', 'Crypto', 'Gold', 'Silver', 'Real Estate', 'Custom']),
@@ -37,10 +39,12 @@ interface InvestmentFormProps {
 }
 
 export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, editingId }) => {
-  const { addInvestment, updateInvestmentEntry, data } = useFinancial();
+  const { addInvestment, updateInvestmentEntry, updateInvestmentAssetEvent, updateInvestmentTransaction, data } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
   const [relatedReminderId, setRelatedReminderId] = useState('');
+  const [paidFromAccountId, setPaidFromAccountId] = useState<string | null>(null);
+  const [initialPaidFromAccountId, setInitialPaidFromAccountId] = useState<string | null>(null);
   const remindersUsedElsewhere = useMemo(() => new Set([
     ...data.expenses.filter(item => item.linkedNoteId).map(item => item.linkedNoteId as string),
     ...data.savingsTransactions.filter(item => item.linked_note_id).map(item => item.linked_note_id as string),
@@ -71,6 +75,15 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       const existingEntry = data.investments.find(entry => entry.id === editingId);
       if (existingEntry) {
         setRelatedReminderId(existingEntry.linked_note_id || '');
+        const linkedAccountId = data.investmentAssetEvents
+          .filter(event => event.investment_id === editingId && (event.event_type === 'purchase' || event.event_type === 'opening') && event.account_id)
+          .sort((a, b) => a.date.localeCompare(b.date))[0]?.account_id
+          || data.investmentTransactions
+            .filter(transaction => transaction.investment_id === editingId && transaction.amount > 0 && transaction.account_id)
+            .sort((a, b) => a.date.localeCompare(b.date))[0]?.account_id
+          || getDefaultAccountId(data.accounts);
+        setPaidFromAccountId(linkedAccountId);
+        setInitialPaidFromAccountId(linkedAccountId);
         const property = parseRealEstateDetails(existingEntry.notes);
         form.reset({
           type: existingEntry.type as any,
@@ -90,7 +103,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       setRelatedReminderId('');
       form.reset();
     }
-  }, [editingId, open, data.investments, form]);
+  }, [editingId, open, data.investments, data.investmentAssetEvents, data.investmentTransactions, data.accounts, form]);
 
   const onSubmit = async (formData: InvestmentFormData) => {
     const finalType = formData.type === 'Custom' && formData.customType 
@@ -134,12 +147,36 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       const existingEntry = data.investments.find(entry => entry.id === editingId);
       const saved = await updateInvestmentEntry(editingId, investmentData);
       if (saved === false) return;
+      let mappedCount = 0;
+      if (paidFromAccountId) {
+        const eventsToMap = data.investmentAssetEvents.filter(event =>
+          event.investment_id === editingId
+          && (event.event_type === 'purchase' || event.event_type === 'opening')
+          && (!event.account_id || event.account_id === initialPaidFromAccountId)
+          && event.account_id !== paidFromAccountId);
+        for (const event of eventsToMap) {
+          const { id: _id, user_id: _userId, created_at: _createdAt, ...eventData } = event;
+          if (await updateInvestmentAssetEvent(event.id, { ...eventData, account_id: paidFromAccountId })) mappedCount += 1;
+        }
+        const transactionsToMap = data.investmentTransactions.filter(transaction =>
+          transaction.investment_id === editingId
+          && transaction.amount > 0
+          && !transaction.notes?.startsWith('Statement snapshot:')
+          && !transaction.notes?.startsWith('Manual redemption:')
+          && (!transaction.account_id || transaction.account_id === initialPaidFromAccountId)
+          && transaction.account_id !== paidFromAccountId);
+        for (const transaction of transactionsToMap) {
+          if (await updateInvestmentTransaction(transaction.id, { account_id: paidFromAccountId }, false)) mappedCount += 1;
+        }
+      }
       if (relatedReminderId && relatedReminderId !== existingEntry?.linked_note_id) {
         void offerReminderCompletion(relatedReminderId);
       }
       toast({
         title: "Investment Updated",
-        description: `${formData.name} investment updated successfully!`
+        description: mappedCount > 0
+          ? `${formData.name} updated and ${mappedCount} existing ${mappedCount === 1 ? 'entry' : 'entries'} mapped to the account.`
+          : `${formData.name} investment updated successfully!`
       });
     } else {
       const saved = await addInvestment(investmentData);
@@ -325,6 +362,13 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
                     <FormMessage />
                   </FormItem>
                 )} />
+              </div>
+            )}
+
+            {isEditing && (
+              <div className="space-y-1">
+                <AccountPicker id="investment-paid-from-account" accounts={data.accounts} value={paidFromAccountId} onChange={setPaidFromAccountId} label="Paid from account (optional)" />
+                <p className="text-xs text-muted-foreground">Maps existing purchases that are not linked to an account yet.</p>
               </div>
             )}
 
