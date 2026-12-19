@@ -288,6 +288,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     transfers: []
   }));
   const [isLoading, setIsLoading] = useState(true);
+  const { toast } = useToast();
   React.useEffect(() => {
     try {
       if (Object.values(data).some((list) => Array.isArray(list) && list.length > 0))
@@ -315,8 +316,6 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     return () => window.removeEventListener('online', syncOfflineQueue);
   }, [toast]);
   const [accountFeaturesAvailable, setAccountFeaturesAvailable] = useState(false);
-
-  const { toast } = useToast();
 
   const resetFinancialData = () => {
     setData({
