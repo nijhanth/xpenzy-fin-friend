@@ -11,16 +11,16 @@ export const CARD_COLORS = [
   { id: 'slate', label: 'Slate', gradient: 'linear-gradient(135deg,#111827,#1f2937 45%,#334155)' },
 ] as const;
 
-export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | 'investments' | 'reports';
+export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | 'investments' | 'reports' | 'notes' | 'calendar';
 
 export const CARD_PAGE_LABELS: Record<CardPage, string> = {
   home: 'Home', expenses: 'Expenses', income: 'Income', budget: 'Budgets',
-  savings: 'Savings', investments: 'Investments', reports: 'Reports',
+  savings: 'Savings', investments: 'Investments', reports: 'Reports', notes: 'Notes', calendar: 'Calendar',
 };
 
 const DEFAULTS: Record<CardPage, string> = {
   home: 'green', expenses: 'red', income: 'green', budget: 'green',
-  savings: 'blue', investments: 'purple', reports: 'charcoal',
+  savings: 'blue', investments: 'purple', reports: 'charcoal', notes: 'teal', calendar: 'green',
 };
 
 export const getCardColor = (page: CardPage) =>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { AlertCircle, Bell, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Search, Wallet } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,7 @@ const filterOptions: Array<{ id: NotesFilter; label: string }> = [
 
 export const Notes = () => {
   const [notes, setNotes] = useState<Note[]>([]);
+  const cardGradient = useCardGradient('notes');
   const [loading, setLoading] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
@@ -346,39 +348,19 @@ export const Notes = () => {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 px-4 pb-8 pt-4 sm:space-y-6 sm:px-6 sm:pt-8">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Notes & Reminders</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Bills and payments you don’t want to miss.</p>
+    <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-8 pt-4 sm:px-6">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }} aria-label="Reminder summary">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Notes & Reminders</h1>
+            <p className="mt-0.5 text-[13px] text-white/70">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
+          </div>
+          <Button className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
+            <Plus className="mr-1 h-4 w-4" /> Add
+          </Button>
         </div>
-        <Button onClick={() => setShowAddDialog(true)} className="h-12 w-full rounded-xl text-base sm:w-auto">
-          <Plus className="mr-2 h-4 w-4" /> Add reminder
-        </Button>
-      </header>
-
-      <section className="overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-4 text-white shadow-lg sm:p-5" aria-label="Reminder summary">
-        <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/70">Upcoming amount</p>
-        <p className="mt-1 text-3xl font-extrabold tabular-nums tracking-tight">{currency(totalUpcomingAmount)}</p>
-        <p className="mt-1 text-sm text-white/80">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
-      </section>
-      <section className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" aria-label="Reminder counts">
-        <Card className="border-border/70 bg-card/80 shadow-sm"><CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary sm:h-10 sm:w-10"><Bell className="h-4 w-4 sm:h-5 sm:w-5" /></span>
-          <div className="min-w-0"><p className="text-xs text-muted-foreground">Active reminders</p><p className="text-xl font-bold tabular-nums">{activeNotes.length}</p></div>
-        </CardContent></Card>
-        <Card className="border-border/70 bg-card/80 shadow-sm"><CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 sm:h-10 sm:w-10"><AlertCircle className="h-4 w-4 sm:h-5 sm:w-5" /></span>
-          <div className="min-w-0"><p className="text-xs text-muted-foreground">Overdue</p><p className="text-xl font-bold tabular-nums">{overdueNotes.length}</p></div>
-        </CardContent></Card>
-        <Card className="border-border/70 bg-card/80 shadow-sm"><CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 sm:h-10 sm:w-10"><CalendarClock className="h-4 w-4 sm:h-5 sm:w-5" /></span>
-          <div className="min-w-0"><p className="text-xs text-muted-foreground">Due in 7 days</p><p className="text-xl font-bold tabular-nums">{dueSoonNotes.length}</p></div>
-        </CardContent></Card>
-        <Card className="border-border/70 bg-card/80 shadow-sm"><CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 sm:h-10 sm:w-10"><Wallet className="h-4 w-4 sm:h-5 sm:w-5" /></span>
-          <div className="min-w-0"><p className="truncate text-xs text-muted-foreground">Upcoming amount</p><p className="truncate text-lg font-bold tabular-nums">{currency(totalUpcomingAmount)}</p></div>
-        </CardContent></Card>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Upcoming amount</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(totalUpcomingAmount)}</p>
       </section>
 
       <section className="space-y-4" aria-label="Your reminders">
