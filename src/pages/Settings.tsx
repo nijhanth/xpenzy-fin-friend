@@ -68,6 +68,10 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [isLoading, setIsLoading] = useState(true);
   
   const [showEditProfile, setShowEditProfile] = useState(false);
+  const [cropSrc, setCropSrc] = useState<string | null>(null);
+  const [cropZoom, setCropZoom] = useState(1);
+  const [cropX, setCropX] = useState(50);
+  const [cropY, setCropY] = useState(50);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -211,6 +215,39 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
 
+
+  const confirmCropAndUpload = async () => {
+    if (!cropSrc || !user?.id) return;
+    setIsUploadingAvatar(true);
+    try {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error('Could not read image')); img.src = cropSrc; });
+      const side = Math.min(img.naturalWidth, img.naturalHeight) / cropZoom;
+      const sx = Math.max(0, Math.min(img.naturalWidth - side, (cropX / 100) * img.naturalWidth - side / 2));
+      const sy = Math.max(0, Math.min(img.naturalHeight - side, (cropY / 100) * img.naturalHeight - side / 2));
+      const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
+      const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Crop failed');
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, 512, 512);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!blob) throw new Error('Crop failed');
+      const avatarPath = `${user.id}/${crypto.randomUUID()}.jpg`;
+      const storage = supabase.storage.from('avatars');
+      const { error: uploadError } = await storage.upload(avatarPath, blob, { cacheControl: '3600', contentType: 'image/jpeg', upsert: false });
+      if (uploadError) throw uploadError;
+      const avatarUrl = storage.getPublicUrl(avatarPath).data.publicUrl;
+      const { error: updateError } = await supabase.auth.updateUser({ data: { avatar_url: avatarUrl, avatar_path: avatarPath } });
+      if (updateError) { await storage.remove([avatarPath]); throw updateError; }
+      const previousAvatarPath = user.user_metadata?.avatar_path;
+      if (typeof previousAvatarPath === 'string' && previousAvatarPath.startsWith(`${user.id}/`) && previousAvatarPath !== avatarPath) {
+        await storage.remove([previousAvatarPath]);
+      }
+      URL.revokeObjectURL(cropSrc); setCropSrc(null);
+      toast({ title: 'Profile photo updated' });
+    } catch (error) {
+      toast({ title: 'Could not update profile photo', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    } finally { setIsUploadingAvatar(false); }
+  };
+
   const handleAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -227,16 +264,20 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       return;
     }
 
-    if (file.size > 2 * 1024 * 1024) {
+    if (file.size > 10 * 1024 * 1024) {
       toast({
         title: 'Image is too large',
-        description: 'Choose an image smaller than 2 MB.',
+        description: 'Choose an image smaller than 10 MB.',
         variant: 'destructive',
       });
       input.value = '';
       return;
     }
 
+    setCropSrc(URL.createObjectURL(file));
+    setCropZoom(1); setCropX(50); setCropY(50);
+    input.value = '';
+    return;
     if (!user?.id) {
       toast({
         title: 'Could not upload profile photo',
@@ -764,6 +805,30 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       </Card>
 
       <p className="pt-2 text-center text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
+
+      <Dialog open={Boolean(cropSrc)} onOpenChange={(open) => { if (!open && cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Crop profile photo</DialogTitle>
+          <DialogDescription>Move sliders to position your face in the circle.</DialogDescription></DialogHeader>
+          {cropSrc && (
+            <div className="space-y-4">
+              <div className="mx-auto h-56 w-56 overflow-hidden rounded-full border-4 border-primary/20">
+                <img src={cropSrc} alt="Crop preview" className="h-full w-full object-cover"
+                  style={{ objectPosition: `${cropX}% ${cropY}%`, transform: `scale(${cropZoom})` }} />
+              </div>
+              <div><Label>Zoom</Label>
+                <input type="range" min="1" max="3" step="0.05" value={cropZoom} onChange={(e) => setCropZoom(Number(e.target.value))} className="w-full" aria-label="Zoom" /></div>
+              <div><Label>Move left / right</Label>
+                <input type="range" min="0" max="100" value={cropX} onChange={(e) => setCropX(Number(e.target.value))} className="w-full" aria-label="Move left right" /></div>
+              <div><Label>Move up / down</Label>
+                <input type="range" min="0" max="100" value={cropY} onChange={(e) => setCropY(Number(e.target.value))} className="w-full" aria-label="Move up down" /></div>
+              <Button className="h-12 w-full" disabled={isUploadingAvatar} onClick={() => void confirmCropAndUpload()}>
+                {isUploadingAvatar ? 'Uploading…' : 'Use this photo'}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Privacy & Security Settings */}
 
