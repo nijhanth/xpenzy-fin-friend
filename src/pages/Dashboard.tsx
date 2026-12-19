@@ -23,6 +23,8 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { getAccountBalances } from '@/lib/financialAccounts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Bar,
@@ -115,6 +117,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { user, signOut } = useAuth();
   const { toast } = useToast();
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const accountBalances = useMemo(() => getAccountBalances(data), [data]);
+  const activeAccounts = data.accounts.filter((item) => item.isActive);
+  const totalAccountBalance = activeAccounts.reduce((total, item) => total + (accountBalances.get(item.id) || 0), 0);
   const [categoryType, setCategoryType] = useState<'expenses' | 'savings' | 'investment'>('expenses');
   const budgetDateFilter = useDateRangeFilter();
   const categoryDateFilter = useDateRangeFilter();
@@ -401,9 +407,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
               )}
             </div>
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 backdrop-blur-sm sm:h-14 sm:w-14">
-              <Wallet className="h-6 w-6 sm:h-7 sm:w-7" />
-            </div>
+            <button type="button" onClick={() => setAccountsOpen(true)} aria-label="View account balances" title="View account balances" className="group relative flex shrink-0 flex-col items-center gap-1 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+              <span className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-white/25 bg-white/15 backdrop-blur-sm transition group-hover:bg-white/25 group-active:scale-95 sm:h-14 sm:w-14">
+                <span className="absolute inset-0 animate-ping rounded-2xl bg-white/20 [animation-duration:2.2s]" aria-hidden />
+                <Wallet className="wallet-icon-wiggle relative h-6 w-6 sm:h-7 sm:w-7" aria-hidden />
+              </span>
+              <span className="text-[10px] font-semibold leading-none text-white/85">Accounts</span>
+            </button>
           </div>
           <div className="relative mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-white/15 pt-4 sm:gap-x-8">
             {[
@@ -643,6 +653,38 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
       </section>
       <HomeFinancialOutlook isFinancialLoading={isLoading} />
+      <Dialog open={accountsOpen} onOpenChange={setAccountsOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>My accounts</DialogTitle>
+            <DialogDescription>Tracked balance in each account.</DialogDescription>
+          </DialogHeader>
+          {activeAccounts.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">No accounts yet. Add your bank, wallet or cash account in Settings.</p>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-2xl p-4 text-white" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
+                <p className="text-xs text-white/70">Total balance</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums">{inr(totalAccountBalance)}</p>
+              </div>
+              <div className="divide-y divide-border rounded-lg border border-border">
+                {activeAccounts.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 p-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{item.bankName} · {item.accountType === 'wallet' ? 'Wallet' : item.accountType === 'cash' ? 'Cash' : item.accountType === 'other' ? 'Other' : 'Bank'}</p>
+                      <p className="truncate text-xs text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
+                    </div>
+                    <p className="shrink-0 font-semibold tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button className="h-11 w-full" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>Manage accounts</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
