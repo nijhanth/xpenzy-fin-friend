@@ -1109,9 +1109,21 @@ const dataExportService = {
       let done = 0;
       for (const row of list) {
         const payload = clean(row);
-        const { data, error } = await (supabase.from(table as any) as any).insert(payload).select('id').single();
-        if (error) throw new Error(`${table}: ${error.message}`);
-        if (mapIds && row?.id && data?.id) idMap.set(row.id, data.id);
+        let result = await (supabase.from(table as any) as any).insert(payload).select('id').single();
+        if (result.error) {
+          const retry = { ...payload };
+          for (const key of Object.keys(retry)) {
+            if (key.endsWith('_id') && key !== 'user_id' && !(typeof row?.[key] === 'string' && idMap.has(row[key]))) delete retry[key];
+          }
+          result = await (supabase.from(table as any) as any).insert(retry).select('id').single();
+        }
+        if (result.error) {
+          console.error(`Restore skipped ${table} row:`, result.error.message);
+          counts[`${table}_failed`] = (counts[`${table}_failed`] || 0) + 1;
+          if (!counts._firstError) (counts as any)._firstError = `${table}: ${result.error.message}`;
+          continue;
+        }
+        if (mapIds && row?.id && result.data?.id) idMap.set(row.id, result.data.id);
         done += 1;
       }
       counts[table] = done;
