@@ -47,9 +47,10 @@ import { useTheme } from 'next-themes';
 
 interface SettingsProps {
   appUpdate: ReturnType<typeof useAppUpdate>;
+  onNavigate?: (screen: string) => void;
 }
 
-export const Settings = ({ appUpdate }: SettingsProps) => {
+export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { user } = useAuth();
   const { preferences } = usePrivacy();
   const { theme, setTheme } = useTheme();
@@ -490,7 +491,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Settings</h1>
           
         </div>
-        <UserMenu />
       </div>
 
       {/* Profile Section */}
@@ -534,14 +534,10 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             />
             <div className="flex-1">
               <p className="font-medium text-foreground">
-                {preferences.showFullName
-                  ? user?.user_metadata?.display_name || 'User'
-                  : maskName(user?.user_metadata?.display_name || 'User')}
+                {user?.user_metadata?.display_name || 'User'}
               </p>
               <p className="break-all text-sm text-muted-foreground">
-                {user?.email
-                  ? preferences.showFullEmail ? user.email : maskEmail(user.email)
-                  : ''}
+                {user?.email || ''}
               </p>
             </div>
             <Button 
@@ -560,48 +556,28 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
 
       <AccountManagement />
 
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
-            <LockKeyhole className="w-5 h-5" />
-            Password & Security
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="font-medium">Change password</p>
-            </div>
-            <Button variant="outline" onClick={() => setShowChangePassword(true)}>
-              Change password
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Appearance */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold">Appearance</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {theme === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
-              <div>
-                <p className="font-medium">Dark Mode</p>
-                
-              </div>
-            </div>
-            <Switch 
-              checked={theme === 'dark'}
-              onCheckedChange={toggleTheme}
-            />
-          </div>
-          
-        </CardContent>
-      </Card>
-
+      <button type="button" onClick={() => onNavigate?.('security')} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-5 w-5" /></span>
+          <div><p className="font-medium">Security</p><p className="text-sm text-muted-foreground">App Lock, password, sign out devices</p></div>
+        </div>
+        <span className="text-muted-foreground">›</span>
+      </button>
+      <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          {theme === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
+          <p className="font-medium">Dark Mode</p>
+        </div>
+        <Switch checked={theme === 'dark'} onCheckedChange={toggleTheme} aria-label="Dark Mode" />
+      </div>
+      <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+        <div><p className="font-medium">Default payment mode</p><p className="text-sm text-muted-foreground">Used first in Add Expense</p></div>
+        <select defaultValue={localStorage.getItem('xpenzy:last-payment-mode') || 'UPI'}
+          onChange={(e) => localStorage.setItem('xpenzy:last-payment-mode', e.target.value)}
+          className="h-11 rounded-xl border border-input bg-background px-3 text-sm" aria-label="Default payment mode">
+          {['UPI', 'Cash', 'Card', 'Bank Transfer', 'Net Banking'].map((mode) => <option key={mode} value={mode}>{mode}</option>)}
+        </select>
+      </div>
       <NotificationSettings />
 
       {/* AI Personalization */}
@@ -644,9 +620,8 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <PrivacySettings />
 
-      {/* Data & Privacy */}
+      {/* Privacy & Data */}
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
@@ -683,8 +658,9 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             </a>
           </Button>
           
-          <Button 
-            variant="destructive" 
+          <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-destructive">Danger zone</p>
+          <Button
+            variant="destructive"
             className="w-full justify-start h-12"
             onClick={() => setShowResetDialog(true)}
           >
