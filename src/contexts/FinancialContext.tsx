@@ -1095,17 +1095,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         investmentTransactions: [newTransaction, ...prev.investmentTransactions]
       }));
       
-      // Refresh investment data to get updated totals from the database trigger
-      try {
-        const updatedInvestments = await investmentService.getAll();
-        const updatedBudgets = await budgetService.getAll();
-        setData(prev => ({
-          ...prev,
-          investments: updatedInvestments,
-          budgets: updatedBudgets
-        }));
-      } catch (refreshError) {
-        console.error('Error refreshing investment data:', refreshError);
+      // Batch callers (statement import) pass showToast=false and refresh
+      // once at the end; refreshing all investments+budgets per row made
+      // import take minutes and appear stuck.
+      if (showToast) {
+        try {
+          const [updatedInvestments, updatedBudgets] = await Promise.all([
+            investmentService.getAll(), budgetService.getAll(),
+          ]);
+          setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
+        } catch (refreshError) {
+          console.error('Error refreshing investment data:', refreshError);
+        }
       }
       
       if (showToast) {
@@ -1156,17 +1157,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         )
       }));
       
-      // Refresh investment data to get updated totals from the database trigger
-      try {
-        const updatedInvestments = await investmentService.getAll();
-        const updatedBudgets = await budgetService.getAll();
-        setData(prev => ({
-          ...prev,
-          investments: updatedInvestments,
-          budgets: updatedBudgets
-        }));
-      } catch (refreshError) {
-        console.error('Error refreshing investment data:', refreshError);
+      // Batch callers (statement import) pass showToast=false and refresh
+      // once at the end; refreshing all investments+budgets per row made
+      // import take minutes and appear stuck.
+      if (showToast) {
+        try {
+          const [updatedInvestments, updatedBudgets] = await Promise.all([
+            investmentService.getAll(), budgetService.getAll(),
+          ]);
+          setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
+        } catch (refreshError) {
+          console.error('Error refreshing investment data:', refreshError);
+        }
       }
       
       if (showToast) toast({
@@ -1212,17 +1214,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         investmentTransactions: prev.investmentTransactions.filter(t => t.id !== id)
       }));
       
-      // Refresh investment data to get updated totals from the database trigger
-      try {
-        const updatedInvestments = await investmentService.getAll();
-        const updatedBudgets = await budgetService.getAll();
-        setData(prev => ({
-          ...prev,
-          investments: updatedInvestments,
-          budgets: updatedBudgets
-        }));
-      } catch (refreshError) {
-        console.error('Error refreshing investment data:', refreshError);
+      // Batch callers (statement import) pass showToast=false and refresh
+      // once at the end; refreshing all investments+budgets per row made
+      // import take minutes and appear stuck.
+      if (showToast) {
+        try {
+          const [updatedInvestments, updatedBudgets] = await Promise.all([
+            investmentService.getAll(), budgetService.getAll(),
+          ]);
+          setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
+        } catch (refreshError) {
+          console.error('Error refreshing investment data:', refreshError);
+        }
       }
       
       toast({

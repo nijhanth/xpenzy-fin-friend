@@ -154,9 +154,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0) || b.date.localeCompare(a.date))
       .slice(0, 5);
     const spent = monthExpenses.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    const monthInvestmentContributions = data.investmentTransactions
-      .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Statement snapshot:'))
+    const mutualFundAdded = data.investmentTransactions
+      .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0)
       .reduce((total, entry) => total + Number(entry.amount || 0), 0);
+    const detailedAdded = (data.investmentAssetEvents || [])
+      .filter((event) => event.event_date?.startsWith(monthKey)
+        && (event.event_type === 'purchase' || event.event_type === 'opening'
+          || (event.event_type === 'purchase' && Number(event.quantity || 0) === 0)))
+      .reduce((total, event) => total + Math.max(0,
+        Number(event.quantity || 0) * Number(event.unit_price || 0)
+        + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+    const monthInvestmentContributions = mutualFundAdded + detailedAdded;
     const received = monthIncome.reduce((total, entry) => total + Number(entry.amount || 0), 0);
     const monthSavingsContributions = data.savingsTransactions
       .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Existing balance adjustment:') && !entry.notes?.startsWith('Existing balance allocation:'))

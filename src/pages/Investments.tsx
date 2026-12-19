@@ -238,7 +238,7 @@ const GrowthTooltip = ({ active, payload, label }: any) => {
 };
 
 export const Investments = () => {
-  const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, deleteInvestmentAssetEvent, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction } = useFinancial();
+  const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, deleteInvestmentAssetEvent, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction, refreshInvestmentTransactions, refreshBudgets } = useFinancial();
   const { user } = useAuth();
   const [investmentLimit, setInvestmentLimit] = useState<number | null>(null);
   const [investmentLimitLoaded, setInvestmentLimitLoaded] = useState(false);
@@ -321,6 +321,7 @@ export const Investments = () => {
   const [historyMonth, setHistoryMonth] = useState(String(new Date().getMonth() + 1));
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState('');
   const [statementSource, setStatementSource] = useState<'Groww' | 'Angel One'>('Groww');
   const [importError, setImportError] = useState('');
   const [redemptionTarget, setRedemptionTarget] = useState<InvestmentEntry | null>(null);
@@ -726,6 +727,7 @@ export const Investments = () => {
   const importStatement = async () => {
     if (!importPreview) return;
     setIsImporting(true);
+    setImportProgress('Starting import…');
     let importedCount = 0;
     let contributionCount = 0;
     try {
@@ -749,7 +751,9 @@ export const Investments = () => {
         .map(item => ({ name: item.name, units: 0, invested: 0, current: 0, monthlyContribution: 0, linkedReminderId: item.linked_note_id || '', type: item.type as 'Mutual Fund' | 'Stocks' }));
       const statementHoldings = [...importPreview.holdings, ...omittedImportedFunds];
 
-      for (const holding of statementHoldings) {
+      for (let holdingIndex = 0; holdingIndex < statementHoldings.length; holdingIndex += 1) {
+        const holding = statementHoldings[holdingIndex];
+        setImportProgress(`Importing ${holdingIndex + 1} of ${statementHoldings.length}: ${holding.name}`);
         const existing = data.investments.find(item => item.type === holding.type && item.name.trim().toLowerCase() === holding.name.toLowerCase());
         const importedByStatement = isStatementImportedInvestment(existing?.notes);
         if (existing && !importedByStatement) {
@@ -862,7 +866,13 @@ export const Investments = () => {
             notes: `${statementSnapshotPrefix} kind=${kind}; invested=${snapshot.invested.toFixed(2)}; current=${snapshot.current.toFixed(2)}; units=${snapshot.units.toFixed(6)}`,
           };
           const existingTransaction = snapshot.transaction || oldSnapshotTransactions.find(transaction => transaction.date === snapshot.date);
-          if (existingTransaction) {
+          const unchanged = existingTransaction
+            && Math.abs(Number(existingTransaction.amount) - transactionData.amount) < 0.005
+            && Math.abs(Number(existingTransaction.profit_loss || 0) - transactionData.profit_loss) < 0.005
+            && existingTransaction.notes === transactionData.notes;
+          if (unchanged) {
+            // Already saved from a previous import; do not rewrite it.
+          } else if (existingTransaction) {
             await updateInvestmentTransaction(existingTransaction.id, transactionData, false);
           } else {
             await addInvestmentTransaction(transactionData, false);
@@ -887,6 +897,8 @@ export const Investments = () => {
         if (holding.monthlyContribution > 0) contributionCount += 1;
         importedCount += 1;
       }
+      setImportProgress('Finishing…');
+      await Promise.all([refreshInvestmentTransactions(), refreshBudgets()]);
       const monthLabel = new Date(`${importPreview.asOfDate}T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
       const contributionLabel = `${contributionCount} actual monthly contribution${contributionCount === 1 ? '' : 's'}`;
       const toastDescription = importedCount
@@ -908,6 +920,7 @@ export const Investments = () => {
       setImportError(`Import stopped${importedCount ? ` after saving ${importedCount} fund${importedCount === 1 ? '' : 's'}` : ''}: ${message}`);
     } finally {
       setIsImporting(false);
+      setImportProgress('');
     }
   };
 
@@ -1096,7 +1109,7 @@ export const Investments = () => {
             )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setImportDialogOpen(false)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={!importPreview || isImporting} onClick={importStatement}>{isImporting ? 'Importing…' : 'Import funds'}</Button>
+              <Button className="bg-investment text-white" disabled={!importPreview || isImporting} onClick={importStatement}>{isImporting ? (importProgress || 'Importing…') : 'Import funds'}</Button>
             </div>
           </div>
         </DialogContent>
