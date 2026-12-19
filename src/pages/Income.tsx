@@ -415,7 +415,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                   <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${stripPropertyMarkers(entry.notes) || entry.category}`}>
                     <p className="break-words font-medium text-foreground">{stripPropertyMarkers(entry.notes) || entry.category}</p>
                     <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-                      {entry.category} · {entry.paymentMode} · {formatDisplayDate(entry.date)}
+                      {entry.category} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
                     </p>
                   </button>
                   <div className="flex shrink-0 items-center gap-1">
