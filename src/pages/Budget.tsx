@@ -70,6 +70,7 @@ export const Budget = () => {
     period: 'monthly' | 'weekly' | 'yearly';
     type: 'expenses' | 'savings' | 'investment';
     linkedId?: string;
+    startMonth?: number;
   }>({
     name: '',
     limit: '',
@@ -126,11 +127,13 @@ export const Budget = () => {
     });
   };
 
-  const isInSelectedPeriod = (date: string, period: 'yearly' | 'monthly' | 'weekly') => {
+  const isInSelectedPeriod = (date: string, period: 'yearly' | 'monthly' | 'weekly', budget?: { year?: number; month?: number }) => {
     const entryDate = new Date(`${date}T00:00:00`);
     if (Number.isNaN(entryDate.getTime())) return false;
     if (period === 'yearly') {
-      return isWithinInterval(entryDate, { start: startOfYear(new Date(selectedYear, 0)), end: endOfYear(new Date(selectedYear, 0)) });
+      const start = new Date(budget?.year ?? selectedYear, budget?.month ?? 0, 1);
+      const end = new Date(start.getFullYear() + 1, start.getMonth(), 0, 23, 59, 59);
+      return isWithinInterval(entryDate, { start, end });
     }
     if (period === 'monthly') {
       return isWithinInterval(entryDate, { start: startOfMonth(new Date(selectedYear, selectedMonth)), end: endOfMonth(new Date(selectedYear, selectedMonth)) });
@@ -149,8 +152,10 @@ export const Budget = () => {
       }
 
       // Check if budget matches the selected period
-      if (budget.period === 'yearly' && budget.year === selectedYear) {
-        return true;
+      if (budget.period === 'yearly') {
+        const start = new Date(budget.year ?? selectedYear, budget.month ?? 0, 1);
+        const view = new Date(selectedYear, selectedMonth, 1);
+        if (view >= start && view < new Date(start.getFullYear() + 1, start.getMonth(), 1)) return true;
       }
       if (budget.period === 'monthly' && budget.year === selectedYear && budget.month === selectedMonth) {
         return true;
@@ -172,12 +177,12 @@ export const Budget = () => {
         const mutualFundAdded = data.investmentTransactions
           .filter(transaction => transaction.investment_id === budget.linked_id &&
             transaction.amount > 0 &&
-            isInSelectedPeriod(transaction.date, budget.period))
+            isInSelectedPeriod(transaction.date, budget.period, budget))
           .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
         const detailedInvestmentAdded = data.investmentAssetEvents
           .filter(event => event.investment_id === budget.linked_id &&
             (event.event_type === 'purchase' || event.event_type === 'opening') &&
-            isInSelectedPeriod(event.date, budget.period))
+            isInSelectedPeriod(event.date, budget.period, budget))
           .reduce((sum, event) => sum + Math.max(0,
             Number(event.quantity || 0) * Number(event.unit_price || 0)
             + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
@@ -189,12 +194,12 @@ export const Budget = () => {
           .filter(transaction => transaction.savings_goal_id === budget.linked_id);
         spent = goalTransactions.length > 0
           ? goalTransactions
-            .filter(transaction => isInSelectedPeriod(transaction.date, budget.period))
+            .filter(transaction => isInSelectedPeriod(transaction.date, budget.period, budget))
             .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
           : budget.current || 0;
       } else {
         // For expense budgets, calculate from actual expenses matching this budget category
-        const filteredExpenses = getFilteredExpenses(budget.period);
+        const filteredExpenses = data.expenses.filter((expense) => isInSelectedPeriod(expense.date, budget.period, budget));
         const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
         spent = filteredExpenses
           .filter(expense => norm(expense.category) === norm(budget.category) || norm((expense as any).customCategory) === norm(budget.category))
@@ -379,7 +384,7 @@ export const Budget = () => {
       period: newBudget.period,
       icon: newBudget.type === 'expenses' ? newBudget.icon : (newBudget.type === 'savings' ? '🎯' : '📈'),
       year: selectedYear,
-      month: newBudget.period === 'monthly' || newBudget.period === 'weekly' ? selectedMonth : undefined,
+      month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : selectedMonth,
       week: newBudget.period === 'weekly' ? selectedWeek : undefined,
       linked_type: newBudget.type,
       linked_id: newBudget.linkedId
@@ -414,7 +419,8 @@ export const Budget = () => {
       icon: displayBudgetIcon(budget.icon, budget.category),
       period: budget.period,
       type: budget.linked_type || 'expenses',
-      linkedId: budget.linked_id || undefined
+      linkedId: budget.linked_id || undefined,
+      startMonth: budget.period === 'yearly' ? (budget.month ?? 0) : undefined
     });
     setIsDialogOpen(true);
   };
@@ -881,6 +887,22 @@ export const Budget = () => {
                     <SelectItem value="yearly">Yearly</SelectItem>
                   </SelectContent>
                 </Select>
+                {newBudget.period === 'yearly' && (
+                  <div className="mt-3">
+                    <Label>Year starts in</Label>
+                    <Select value={String(newBudget.startMonth ?? 0)} onValueChange={(value) => setNewBudget({ ...newBudget, startMonth: Number(value) })}>
+                      <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                      <SelectContent className="bg-background border-border z-50">
+                        {['January','February','March','April','May','June','July','August','September','October','November','December'].map((name, index) => (
+                          <SelectItem key={name} value={String(index)}>{name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {['January','February','March','April','May','June','July','August','September','October','November','December'][newBudget.startMonth ?? 0]} {selectedYear} to {['January','February','March','April','May','June','July','August','September','October','November','December'][((newBudget.startMonth ?? 0) + 11) % 12]} {(newBudget.startMonth ?? 0) === 0 ? selectedYear : selectedYear + 1}
+                    </p>
+                  </div>
+                )}
                 {getBudgetPeriodGuidance(Number(newBudget.limit), newBudget.period) && (
                   <p className="mt-2 text-xs text-muted-foreground">
                     Planning estimate: {getBudgetPeriodGuidance(Number(newBudget.limit), newBudget.period)} This is a reference only; the budget limit still applies to the selected period and is not automatically divided or transferred.
@@ -954,7 +976,7 @@ export const Budget = () => {
                           <p className="text-sm text-muted-foreground">
                             ₹{budget.spent.toLocaleString('en-IN')} of ₹{budget.limit_amount.toLocaleString('en-IN')}
                           </p>
-                          <p className="text-xs capitalize text-muted-foreground">{budget.period}{budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}</p>
+                          <p className="text-xs capitalize text-muted-foreground">{budget.period}{budget.period === 'yearly' ? ` · ${format(new Date(budget.year ?? selectedYear, budget.month ?? 0, 1), 'MMM yyyy')}–${format(new Date((budget.year ?? selectedYear) + ((budget.month ?? 0) === 0 ? 0 : 1), ((budget.month ?? 0) + 11) % 12, 1), 'MMM yyyy')} · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
