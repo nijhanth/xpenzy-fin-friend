@@ -1,56 +1,21 @@
-# Welcome to your Lovable project
+# Xpenzy — Personal Finance Manager
 
-## Project info
+Xpenzy tracks income, expenses, savings, investments, and budgets. The main app
+is a React/TypeScript SPA backed by Supabase and deployed to Cloudflare Pages
+at [xpenzy.in](https://xpenzy.in).
 
-**URL**: https://lovable.dev/projects/2d3feb60-d41b-4220-86af-fa27729889a5
+## Local development
 
-## How can I edit this code?
-
-There are several ways of editing your application.
-
-**Use Lovable**
-
-Simply visit the [Lovable Project](https://lovable.dev/projects/2d3feb60-d41b-4220-86af-fa27729889a5) and start prompting.
-
-Changes made via Lovable will be committed automatically to this repo.
-
-**Use your preferred IDE**
-
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
-
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
-
-Follow these steps:
+Requires Node.js, npm, and Docker Desktop. The development command starts the
+local Supabase stack and serves its Edge Functions before Vite.
 
 ```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
-
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
-
-# Step 3: Install the necessary dependencies.
-npm i
-
-# Step 4: Start the development server with auto-reloading and an instant preview.
+npm ci
 npm run dev
 ```
 
-The development command starts the local Supabase stack and serves its Edge Functions before Vite. Docker Desktop is required. To enable local AI features, configure `GEMINI_API_KEY` in `supabase/functions/.env`.
-
-**Edit a file directly in GitHub**
-
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
-
-**Use GitHub Codespaces**
-
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+To enable local AI features, configure `GEMINI_API_KEY` in
+`supabase/functions/.env`.
 
 ## What technologies are used for this project?
 
@@ -74,9 +39,17 @@ The Savings page derives available bank balance from active accounts and their o
 
 Savings goals are created with a target and a zero balance. Record money through **Add Money** and select the account it comes from; each contribution is linked to that account, while the goal total aggregates contributions. Assigning existing savings earmarks part of the unallocated balance across active accounts and does not change any account balance.
 
-## How can I deploy this project?
+## Deploying to Cloudflare Pages
 
-Simply open [Lovable](https://lovable.dev/projects/2d3feb60-d41b-4220-86af-fa27729889a5) and click on Share -> Publish.
+The main app is deployed from the `main` branch through Cloudflare Pages.
+Configure the project with build command `npm run build`, output directory
+`dist`, and the public build variables `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_PUBLISHABLE_KEY`. Attach `xpenzy.in` to the Pages project in
+Cloudflare.
+
+Scheduled functions continue to run in Supabase. Configure
+`XPENZY_CRON_SECRET` there for cron authorization; existing installations can
+keep their current secret name during migration.
 
 Installed app updates are checked when Xpenzy opens or returns to the foreground, and periodically while it is open. The dashboard shows an **Update now** button when a published update is ready; otherwise it shows that the app is up to date and allows a manual check.
 
@@ -97,11 +70,3 @@ Apply pending database migrations to the same project so expense and budget fiel
 ```sh
 supabase db push --project-ref vlafgohsqzhzqtcmlapt
 ```
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/tips-tricks/custom-domain#step-by-step-guide)

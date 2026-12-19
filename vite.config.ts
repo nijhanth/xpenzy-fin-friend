@@ -3,7 +3,6 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { componentTagger } from "lovable-tagger";
 import { VitePWA } from 'vite-plugin-pwa';
 
 // https://vitejs.dev/config/
@@ -16,7 +15,7 @@ try {
   buildId = buildDate;
 }
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
     __APP_BUILD_ID__: JSON.stringify(buildId),
@@ -28,7 +27,6 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
-    mode === 'development' && componentTagger(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: null,
@@ -93,10 +91,10 @@ export default defineConfig(({ mode }) => ({
         type: 'module'
       }
     })
-  ].filter(Boolean),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
   },
-}));
+});

@@ -1173,7 +1173,7 @@ export const FloatingAIAssistant = () => {
 
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
-        if (resp.status === 402 || String(err.error || '').includes('LOVABLE_API_KEY')) {
+        if (resp.status === 402) {
           throw new Error('AI is temporarily unavailable. You can still use Xpenzy without AI.');
         }
         if (resp.status === 429) {

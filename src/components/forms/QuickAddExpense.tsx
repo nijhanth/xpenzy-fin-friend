@@ -77,7 +77,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
       });
       if (!r.ok) {
         const response = await r.json().catch(() => ({}));
-        if (r.status === 402 || String(response.error || '').includes('LOVABLE_API_KEY')) {
+        if (r.status === 402) {
           setAiNote('AI entry is unavailable. You can still enter the amount, category, and date manually.');
           return;
         }

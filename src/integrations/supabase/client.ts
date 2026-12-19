@@ -1,6 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
-import { brokeredPreviewStorage } from './previewAuthStorage';
 
 const isDevelopment = import.meta.env.DEV;
 const liveSupabaseUrl = 'https://vlafgohsqzhzqtcmlapt.supabase.co';
@@ -52,7 +51,6 @@ export const supabase = createClient<Database>(clientUrl, clientKey, {
     fetch: createSupabaseFetch(clientKey),
   },
   auth: {
-    storage: brokeredPreviewStorage(),
     persistSession: true,
     autoRefreshToken: true,
   }

@@ -137,7 +137,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     if (hasSupabaseConfig) return true;
     const message = import.meta.env.DEV
       ? 'Local development is isolated from live data. Start a local Supabase instance or set VITE_DEV_SUPABASE_URL and VITE_DEV_SUPABASE_PUBLISHABLE_KEY to a separate development project, then restart the dev server.'
-      : 'Supabase is not configured for this Lovable deployment. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the project environment, then rebuild and publish.';
+      : 'Supabase is not configured for this deployment. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the Cloudflare Pages environment, then rebuild.';
     setErrors({ [field]: message });
     return false;
   };
