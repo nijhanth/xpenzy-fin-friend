@@ -15,6 +15,8 @@ import { InvestmentTransactionForm } from '@/components/forms/InvestmentTransact
 import { InvestmentAssetSetupForm } from '@/components/forms/InvestmentAssetSetupForm';
 import { InvestmentAssetEventForm } from '@/components/forms/InvestmentAssetEventForm';
 import { PropertyMoneyForm } from '@/components/forms/PropertyMoneyForm';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { MarketRatesStrip } from '@/components/investments/MarketRatesStrip';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
@@ -325,6 +327,7 @@ export const Investments = () => {
   const [redemptionDate, setRedemptionDate] = useState(new Date().toISOString().slice(0, 10));
   const [redemptionProceeds, setRedemptionProceeds] = useState('');
   const [redemptionError, setRedemptionError] = useState('');
+  const [redemptionAccountId, setRedemptionAccountId] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [growthRange, setGrowthRange] = useState<GrowthRange>('1m');
 
@@ -935,7 +938,7 @@ export const Investments = () => {
     setIsRedeeming(true);
     setRedemptionError('');
     try {
-      const realized = await withdrawFromInvestment(redemptionTarget.id, proceeds, redemptionDate);
+      const realized = await withdrawFromInvestment(redemptionTarget.id, proceeds, redemptionDate, redemptionAccountId);
       if (realized === undefined) {
         setRedemptionError('The withdrawal could not be saved. Check the message above and try again.');
         return;
@@ -1652,7 +1655,7 @@ export const Investments = () => {
                         {!assetDetails && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
                           variant="outline"
-                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionError(''); }}
+                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
                         >
                           <CircleDollarSign className="mr-1 h-3 w-3" /> Withdraw
                         </Button>}
@@ -1769,6 +1772,7 @@ export const Investments = () => {
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
                                       {!propertySpendingKind(assetEvent.notes) && (assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
                                       {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
+                                      {assetEvent.account_id && <p className="text-muted-foreground">{assetEvent.event_type === 'sale' ? 'Received in' : 'Paid from'}: {data.accounts.find(account => account.id === assetEvent.account_id)?.name || 'Archived account'}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
                                     <div className="flex shrink-0 items-start gap-1">
@@ -1868,6 +1872,7 @@ export const Investments = () => {
               <Label htmlFor="redemption-proceeds">Proceeds received (₹)</Label>
               <Input id="redemption-proceeds" type="number" min="0" step="0.01" placeholder="Enter withdrawal proceeds" value={redemptionProceeds} onChange={event => setRedemptionProceeds(event.target.value)} />
             </div>
+            <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (optional)" />
             {redemptionError && <p role="alert" className="text-sm text-destructive">{redemptionError}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={isRedeeming} onClick={() => setRedemptionTarget(null)}>Cancel</Button>

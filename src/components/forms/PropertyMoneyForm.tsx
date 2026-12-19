@@ -55,6 +55,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
       setAmount(String(editingEvent.fees));
       setSpendingType(propertySpendingLabel(editingEvent.notes));
       setNotes(stripPropertyMarkers(editingEvent.notes));
+      setAccountId(editingEvent.account_id ?? null);
     }
   }, [open, data.accounts, editingEvent, mode]);
 
@@ -97,6 +98,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
               compounding_frequency: null,
               maturity_date: null,
               notes: [`${PROPERTY_SPENDING_MARKER}${selectedSpending.kind}:${selectedSpending.label}`, notes.trim()].filter(Boolean).join('\n'),
+              account_id: accountId,
             })
           : await addInvestmentAssetEvent({
             investment_id: investment.id,
@@ -111,6 +113,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
             compounding_frequency: null,
             maturity_date: null,
             notes: [`${PROPERTY_SPENDING_MARKER}${selectedSpending.kind}:${selectedSpending.label}`, notes.trim()].filter(Boolean).join('\n'),
+            account_id: accountId,
           });
       if (saved) onClose();
       else setErrorMessage('Could not save. Refresh and try again.');
@@ -172,6 +175,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
               <AccountPicker id="property-rent-account" accounts={data.accounts} value={accountId} onChange={setAccountId} />
             </>
           )}
+          {mode === 'spending' && <AccountPicker id="property-spending-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (optional)" />}
           <div className="space-y-2">
             <Label htmlFor="property-money-notes">Notes (optional)</Label>
             <Textarea id="property-money-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={400} />

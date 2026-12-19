@@ -34,7 +34,7 @@ interface FinancialContextType {
   addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
   updateInvestmentAssetEvent: (eventId: string, event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
   deleteInvestmentAssetEvent: (eventId: string) => Promise<boolean>;
-  withdrawFromInvestment: (investmentId: string, proceeds: number, date: string) => Promise<number | undefined>;
+  withdrawFromInvestment: (investmentId: string, proceeds: number, date: string, accountId?: string | null) => Promise<number | undefined>;
   addInvestmentTransaction: (transaction: Omit<InvestmentTransaction, 'id'>, showToast?: boolean) => Promise<void>;
   updateInvestmentTransaction: (id: string, transaction: Partial<InvestmentTransaction>, showToast?: boolean) => Promise<boolean>;
   deleteInvestmentTransaction: (id: string) => Promise<void>;
@@ -1230,12 +1230,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     return data.investmentTransactions.filter(t => t.investment_id === investmentId);
   };
 
-  const withdrawFromInvestment = async (investmentId: string, proceeds: number, date: string): Promise<number | undefined> => {
+  const withdrawFromInvestment = async (investmentId: string, proceeds: number, date: string, accountId?: string | null): Promise<number | undefined> => {
     try {
-      const { data: realizedProfitLoss, error } = await supabase.rpc('withdraw_from_investment', {
+      const { data: realizedProfitLoss, error } = await (supabase.rpc as any)('withdraw_from_investment', {
         target_investment_id: investmentId,
         proceeds_amount: proceeds,
         withdrawal_date: date,
+        target_account_id: accountId ?? null,
       });
       if (error) throw error;
 

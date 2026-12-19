@@ -665,7 +665,8 @@ export const investmentAssetEventService = {
       target_notes: event.notes,
       target_invested_after: investedAfter,
       target_current_after: currentAfter,
-    });
+      target_account_id: event.account_id ?? null,
+    } as any);
     if (error) throw error;
     const { data, error: fetchError } = await supabase
       .from('investment_asset_events')
@@ -687,6 +688,7 @@ export const investmentAssetEventService = {
       target_notes: event.notes,
       target_invested_after: investedAfter,
       target_current_after: currentAfter,
+      target_account_id: event.account_id ?? null,
     });
     if (error) throw error;
   },

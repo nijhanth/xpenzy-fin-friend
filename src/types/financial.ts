@@ -77,6 +77,7 @@ export interface InvestmentAssetEvent {
   compounding_frequency: InvestmentCompoundingFrequency | null;
   maturity_date: string | null;
   notes: string | null;
+  account_id?: string | null;
   created_at?: string;
 }
 

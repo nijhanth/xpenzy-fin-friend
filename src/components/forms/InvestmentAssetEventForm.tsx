@@ -9,6 +9,8 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import type { InvestmentAssetEvent, InvestmentAssetEventType, InvestmentCompoundingFrequency, InvestmentEntry } from '@/types/financial';
 import { parseRealEstateDetails, stripPropertyMarkers } from '@/lib/realEstateDetails';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 
 type EditableEventType = 'purchase' | 'sale' | 'valuation';
 
@@ -70,6 +72,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   const [frequency, setFrequency] = useState<InvestmentCompoundingFrequency>('quarterly');
   const [maturityDate, setMaturityDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [accountId, setAccountId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [autoFilledRate, setAutoFilledRate] = useState('');
   const [rateClearedForPastDate, setRateClearedForPastDate] = useState(false);
@@ -115,8 +118,10 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     setFrequency('quarterly');
     setMaturityDate('');
     setNotes('');
+    setAccountId(getDefaultAccountId(data.accounts));
     setErrorMessage('');
     if (editingEvent) {
+      setAccountId(editingEvent.account_id ?? null);
       const prop = parseRealEstateDetails(investment.notes);
       const original = events.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
       const scale = investment.type === 'Real Estate' && prop.area && original > 0 ? prop.area / original : 1;
@@ -222,6 +227,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         compounding_frequency: eventType === 'purchase' && isFd ? frequency : null,
         maturity_date: eventType === 'purchase' && isFd ? maturityDate : null,
         notes: notes.trim() || null,
+        account_id: eventType === 'valuation' ? null : accountId,
       };
       const saved = editingEvent
         ? await updateInvestmentAssetEvent(editingEvent.id, {
@@ -391,6 +397,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               <Input id="asset-event-maturity" type="date" min={date} value={maturityDate} onChange={event => setMaturityDate(event.target.value)} />
             </div>
           </div>}
+          {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' ? 'Received in account (optional)' : 'Paid from account (optional)'} />}
           <div className="space-y-2">
             <Label htmlFor="asset-event-notes">Notes (optional)</Label>
             <Textarea id="asset-event-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />

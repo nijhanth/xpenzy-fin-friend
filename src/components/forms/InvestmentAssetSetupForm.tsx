@@ -9,6 +9,8 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
 import type { InvestmentAssetDetails, InvestmentAssetEventType, InvestmentCompoundingFrequency, InvestmentEntry } from '@/types/financial';
 import { encodeRealEstateDetails } from '@/lib/realEstateDetails';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 
 interface InvestmentAssetSetupFormProps {
   open: boolean;
@@ -57,6 +59,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
   const [frequency, setFrequency] = useState<InvestmentCompoundingFrequency>('quarterly');
   const [maturityDate, setMaturityDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [accountId, setAccountId] = useState<string | null>(null);
   const [propertyType, setPropertyType] = useState('Plot');
   const [propertyLocation, setPropertyLocation] = useState('');
   const [propertyArea, setPropertyArea] = useState('');
@@ -105,6 +108,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     setFrequency('quarterly');
     setMaturityDate('');
     setNotes('');
+    setAccountId(existingInvestment ? null : getDefaultAccountId(data.accounts));
     setPropertyType('Plot');
     setPropertyLocation('');
     setPropertyArea('');
@@ -239,6 +243,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
         compounding_frequency: category === 'FD' ? frequency : null,
         maturity_date: category === 'FD' ? maturityDate : null,
         notes: notes.trim() || null,
+        account_id: isLegacySetup ? null : accountId,
       } as const;
       if (isLegacySetup) {
         if (!hasOpeningBalance) {
@@ -508,6 +513,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           </div>}
 
           {!isLegacySetup && <div className="space-y-2">
+            {!isLegacySetup && <AccountPicker id="asset-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (optional)" />}
             <Label htmlFor="asset-notes">Notes (optional)</Label>
             <Textarea id="asset-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />
           </div>}
