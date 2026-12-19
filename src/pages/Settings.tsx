@@ -60,6 +60,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [dataOpen, setDataOpen] = useState(false);
+  const [drivePeriod, setDrivePeriod] = useState(() => localStorage.getItem('xpenzy-drive-backup-period') || 'weekly');
+  const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
   const [restorePreview, setRestorePreview] = useState<any>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
@@ -499,6 +502,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     try {
       const data = await database.dataExport.exportAllData();
       const file = await uploadBackupToDrive(data);
+      const now = new Date().toISOString();
+      localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now);
       toast({ title: 'Saved to Google Drive', description: file.name || 'Xpenzy backup uploaded.' });
     } catch (error) {
       toast({ title: 'Google Drive backup failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
@@ -753,13 +758,27 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
       {/* Privacy & Data */}
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
-            <Shield className="w-5 h-5" />
-            Data & Privacy
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <button type="button" onClick={() => setDataOpen(!dataOpen)} aria-expanded={dataOpen} className="flex w-full items-center justify-between gap-3 p-4 text-left">
+          <span className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Shield className="h-5 w-5" /></span>
+            <span><span className="block font-medium">Data & Privacy</span>
+            <span className="block text-sm text-muted-foreground">Backup, legal, support, delete account</span></span>
+          </span>
+          <span className="text-lg text-muted-foreground">{dataOpen ? '⌃' : '›'}</span>
+        </button>
+        {dataOpen && (<CardContent className="space-y-3 pt-0">
+          <div className="rounded-2xl bg-muted/50 p-3 text-sm">
+            <p className="font-medium">Google Drive backup</p>
+            <p className="mt-0.5 text-muted-foreground">{lastDriveBackup ? `Last backup: ${new Date(lastDriveBackup).toLocaleString('en-IN')}` : 'Not backed up to Drive yet. Tap Backup to Google Drive to start.'}</p>
+            <div className="mt-2 flex items-center gap-2">
+              <span className="text-muted-foreground">Remind me:</span>
+              <select value={drivePeriod} aria-label="Drive backup period" className="h-10 rounded-xl border border-border bg-background px-2"
+                onChange={(e) => { setDrivePeriod(e.target.value); localStorage.setItem('xpenzy-drive-backup-period', e.target.value); }}>
+                <option value="off">Off</option><option value="daily">Daily</option>
+                <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+              </select>
+            </div>
+          </div>
           <Button 
             variant="outline" 
             className="w-full justify-start h-12"
@@ -820,7 +839,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               </a>
             </Button>
           </div>
-        </CardContent>
+        </CardContent>)}
       </Card>
 
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
