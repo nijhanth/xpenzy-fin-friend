@@ -304,9 +304,20 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       const remaining: any[] = [];
       for (const item of queue) {
         try {
-          if (item.type === 'expense') await expenseService.create(item.payload);
-          else if (item.type === 'income') await incomeService.create(item.payload);
+          if (item.type === 'expense') {
+            const created = await expenseService.create(item.payload);
+            setData(prev => ({ ...prev, expenses: prev.expenses.map(e => e.id === item.tempId ? created : e) }));
+          } else if (item.type === 'income') {
+            const created = await incomeService.create(item.payload);
+            setData(prev => ({ ...prev, income: prev.income.map(e => e.id === item.tempId ? created : e) }));
+          }
         } catch { remaining.push(item); }
+      }
+      if (remaining.length < queue.length) {
+        try {
+          const [expenses, income] = await Promise.all([expenseService.getAll(), incomeService.getAll()]);
+          setData(prev => ({ ...prev, expenses, income }));
+        } catch { /* keep local */ }
       }
       localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
       if (remaining.length < queue.length) toast({ title: 'Back online', description: 'Offline entries synced to your account.' });
@@ -642,17 +653,15 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
         return false;
       }
+      const tempId = `offline-${Date.now()}`;
       if (!navigator.onLine) {
         try {
           const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
-          queue.push({ type: 'income', payload: income });
+          queue.push({ type: 'income', payload: income, tempId });
           localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
         } catch { /* ignore */ }
       }
-      const newIncome: IncomeEntry = {
-      ...income,
-      id: `offline-${Date.now()}`
-    };
+      const newIncome: IncomeEntry = { ...income, id: tempId };
     setData(prev => ({
       ...prev,
       income: [...prev.income, newIncome]
@@ -779,7 +788,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         const queued = { ...expense, id: `offline-${Date.now()}` } as ExpenseEntry;
         try {
           const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
-          queue.push({ type: 'expense', payload: expense });
+          queue.push({ type: 'expense', payload: expense, tempId: queued.id });
           localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
         } catch { /* ignore */ }
         setData(prev => ({ ...prev, expenses: [queued, ...prev.expenses] }));
@@ -1599,6 +1608,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateIncome = async (id: string, income: Partial<Omit<IncomeEntry, 'id'>>) => {
+    if (id.startsWith('offline-')) {
+      setData(prev => ({ ...prev, income: prev.income.map(item => item.id === id ? { ...item, ...income } : item) }));
+      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.map((i: any) => i.tempId === id ? { ...i, payload: { ...i.payload, ...income } } : i))); } catch { /* ignore */ }
+      return true;
+    }
     try {
       const updatedIncome = await incomeService.update(id, income);
       setData(prev => ({
@@ -1618,6 +1632,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateExpense = async (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => {
+    if (id.startsWith('offline-')) {
+      setData(prev => ({ ...prev, expenses: prev.expenses.map(item => item.id === id ? { ...item, ...expense } : item) }));
+      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.map((i: any) => i.tempId === id ? { ...i, payload: { ...i.payload, ...expense } } : i))); } catch { /* ignore */ }
+      return true;
+    }
     try {
       const prevExpense = data.expenses.find(e => e.id === id);
       const updatedExpense = await expenseService.update(id, expense);
@@ -1729,6 +1748,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteIncome = async (id: string) => {
+    if (id.startsWith('offline-')) {
+      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.filter((i: any) => i.tempId !== id))); } catch { /* ignore */ }
+      setData(prev => ({ ...prev, income: prev.income.filter(item => item.id !== id) }));
+      try { const income = await incomeService.getAll(); setData(prev => ({ ...prev, income })); } catch { /* offline */ }
+      return true;
+    }
     try {
       await incomeService.delete(id);
       setData(prev => ({
@@ -1748,6 +1773,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteExpense = async (id: string) => {
+    if (id.startsWith('offline-')) {
+      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.filter((i: any) => i.tempId !== id))); } catch { /* ignore */ }
+      setData(prev => ({ ...prev, expenses: prev.expenses.filter(item => item.id !== id) }));
+      try { const expenses = await expenseService.getAll(); setData(prev => ({ ...prev, expenses })); } catch { /* offline */ }
+      return true;
+    }
     try {
       const previousExpense = data.expenses.find(item => item.id === id);
       await expenseService.delete(id);
