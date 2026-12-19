@@ -50,3 +50,25 @@ export function parseRealEstateDetails(notes?: string | null): RealEstateDetails
     return {};
   }
 }
+
+export const PROPERTY_SPENDING_MARKER = '__xpenzy_property_spending__:';
+export const PROPERTY_RENT_MARKER = '__xpenzy_property_rent__:';
+
+export function propertySpendingKind(notes?: string | null): 'improvement' | 'expense' | null {
+  if (!notes?.includes(PROPERTY_SPENDING_MARKER)) return null;
+  return notes.includes(`${PROPERTY_SPENDING_MARKER}improvement`) ? 'improvement' : 'expense';
+}
+
+export function propertySpendingLabel(notes?: string | null): string {
+  const match = notes?.match(/__xpenzy_property_spending__:(?:improvement|expense):([^\n]+)/);
+  return match?.[1]?.trim() || 'Amount spent';
+}
+
+export function stripPropertyMarkers(notes?: string | null): string {
+  if (!notes) return '';
+  return notes
+    .split('\n')
+    .filter(line => !line.startsWith(PROPERTY_SPENDING_MARKER) && !line.startsWith(PROPERTY_RENT_MARKER))
+    .join('\n')
+    .trim();
+}

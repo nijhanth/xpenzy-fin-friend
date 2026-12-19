@@ -14,6 +14,7 @@ import { InvestmentForm } from '@/components/forms/InvestmentForm';
 import { InvestmentTransactionForm } from '@/components/forms/InvestmentTransactionForm';
 import { InvestmentAssetSetupForm } from '@/components/forms/InvestmentAssetSetupForm';
 import { InvestmentAssetEventForm } from '@/components/forms/InvestmentAssetEventForm';
+import { PropertyMoneyForm } from '@/components/forms/PropertyMoneyForm';
 import { MarketRatesStrip } from '@/components/investments/MarketRatesStrip';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
@@ -23,7 +24,7 @@ import type { InvestmentAssetEventType, InvestmentEntry, InvestmentTransaction }
 import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics, calculateInvestmentAssetPeriodMetrics } from '@/lib/investmentCalculations';
 import { parseMutualFundSummary, type ImportedMutualFund, type ImportedSummary } from '@/lib/investmentStatementImport';
 import { formatDisplayDate } from '@/lib/dateFormat';
-import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, stripRealEstateDetails } from '@/lib/realEstateDetails';
+import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, propertySpendingKind, propertySpendingLabel, stripPropertyMarkers, stripRealEstateDetails, PROPERTY_RENT_MARKER } from '@/lib/realEstateDetails';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -147,7 +148,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
 
 /** Notes written by imports/encodings are for the app, not for people. */
 const visibleNote = (notes?: string | null) => {
-  notes = stripRealEstateDetails(notes);
+  notes = stripPropertyMarkers(stripRealEstateDetails(notes));
   if (!notes) return '';
   if (/kind=|invested=|units=|lifetime gain\/loss|Statement snapshot:|Imported from/i.test(notes)) return '';
   return notes;
@@ -274,6 +275,10 @@ export const Investments = () => {
   const [assetEventDialog, setAssetEventDialog] = useState<{
     investment: InvestmentEntry;
     eventType: 'purchase' | 'sale' | 'valuation';
+  } | null>(null);
+  const [propertyMoneyDialog, setPropertyMoneyDialog] = useState<{
+    investment: InvestmentEntry;
+    mode: 'spending' | 'rent';
   } | null>(null);
   
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
@@ -1609,6 +1614,14 @@ export const Investments = () => {
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'valuation' })}>
                             Update value
                           </Button>
+                          {investment.type === 'Real Estate' && <>
+                            <Button className="h-11" variant="outline" onClick={() => setPropertyMoneyDialog({ investment, mode: 'spending' })}>
+                              Add spending
+                            </Button>
+                            <Button className="h-11" variant="outline" onClick={() => setPropertyMoneyDialog({ investment, mode: 'rent' })}>
+                              Add rent
+                            </Button>
+                          </>}
                         </>}
                         {assetDetails && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
                           className="h-11"
@@ -1715,14 +1728,18 @@ export const Investments = () => {
                                 </div>
                               ))}
                               {assetEvents.map(assetEvent => {
-                                const eventLabel = investment.type === 'Real Estate'
+                                const eventLabel = propertySpendingKind(assetEvent.notes)
+                                  ? propertySpendingLabel(assetEvent.notes)
+                                  : investment.type === 'Real Estate'
                                   ? assetEvent.event_type === 'opening' ? 'Opening balance'
                                     : assetEvent.event_type === 'purchase' ? 'Area added'
                                       : assetEvent.event_type === 'sale' ? 'Property sale' : 'Current value updated'
                                   : assetEvent.event_type === 'opening' ? 'Opening balance'
                                     : assetEvent.event_type === 'purchase' ? 'Purchase'
                                       : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
-                                const eventTotal = assetEvent.event_type === 'valuation'
+                                const eventTotal = propertySpendingKind(assetEvent.notes)
+                                  ? assetEvent.fees
+                                  : assetEvent.event_type === 'valuation'
                                   ? assetEvent.unit_price ?? 0
                                   : assetEvent.event_type === 'opening'
                                     ? assetEvent.total_value ?? 0
@@ -1736,7 +1753,7 @@ export const Investments = () => {
                                     <div className="min-w-0">
                                       <span className="font-medium">{eventLabel}</span>
                                       <p className="text-muted-foreground">{formatDisplayDate(assetEvent.date)}</p>
-                                      {assetEvent.quantity !== null && (() => {
+                                      {assetEvent.quantity !== null && assetEvent.quantity > 0 && (() => {
                                         const prop = investment.type === 'Real Estate' ? parseRealEstateDetails(investment.notes) : {};
                                         const original = assetEvents.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
                                         const scale = prop.area && original > 0 ? prop.area / original : 1;
@@ -1745,7 +1762,7 @@ export const Investments = () => {
                                       })()}
                                       {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Property value: ${formatCurrency(assetEvent.unit_price ?? 0)}` : `${investment.type === 'FD' ? 'Value' : 'Price'} per ${investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: ${formatCurrency(assetEvent.unit_price ?? 0)}`}</p>}
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
-                                      {(assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
+                                      {!propertySpendingKind(assetEvent.notes) && (assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
                                       {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
@@ -1802,6 +1819,12 @@ export const Investments = () => {
         onClose={() => setAssetEventDialog(null)}
         investment={assetEventDialog.investment}
         eventType={assetEventDialog.eventType}
+      />}
+      {propertyMoneyDialog && <PropertyMoneyForm
+        open
+        onClose={() => setPropertyMoneyDialog(null)}
+        investment={propertyMoneyDialog.investment}
+        mode={propertyMoneyDialog.mode}
       />}
 
       <Dialog open={!!redemptionTarget} onOpenChange={open => { if (!open && !isRedeeming) setRedemptionTarget(null); }}>

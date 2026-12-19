@@ -12,6 +12,7 @@ import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { EntryDetailsDialog } from '@/components/ui/entry-details-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { formatCompactDisplayDate, formatDisplayDate } from '@/lib/dateFormat';
+import { stripPropertyMarkers } from '@/lib/realEstateDetails';
 
 // Trade-style tooltip for bar chart
 const BarChartTooltip = ({ active, payload, label }: any) => {
@@ -411,8 +412,8 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                   key={entry.id} 
                   className="flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-all duration-200 hover:shadow-card sm:p-4"
                 >
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${entry.notes?.trim() || entry.category}`}>
-                    <p className="break-words font-medium text-foreground">{entry.notes?.trim() || entry.category}</p>
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${stripPropertyMarkers(entry.notes) || entry.category}`}>
+                    <p className="break-words font-medium text-foreground">{stripPropertyMarkers(entry.notes) || entry.category}</p>
                     <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
                       {entry.category} · {entry.paymentMode} · {formatDisplayDate(entry.date)}
                     </p>
@@ -447,7 +448,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       
 
       <EntryDetailsDialog
-        title={viewingEntry ? (viewingEntry.notes?.trim() || viewingEntry.category) : null}
+        title={viewingEntry ? (stripPropertyMarkers(viewingEntry.notes) || viewingEntry.category) : null}
         amount={viewingEntry ? `₹${viewingEntry.amount.toLocaleString('en-IN')}` : undefined}
         rows={viewingEntry ? [
           { label: 'Amount', value: `₹${viewingEntry.amount.toLocaleString('en-IN')}` },
@@ -456,7 +457,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           { label: 'Custom category', value: viewingEntry.customCategory || '' },
           { label: 'Payment mode', value: viewingEntry.paymentMode },
           { label: 'Account', value: (() => { const account = data.accounts.find((item) => item.id === viewingEntry.accountId); return account ? `${account.name}${account.bankName ? ` · ${account.bankName}` : ''}${account.lastFour ? ` · ••${account.lastFour}` : ''}` : ''; })() },
-          { label: 'Notes', value: viewingEntry.notes?.trim() || '' },
+          { label: 'Notes', value: stripPropertyMarkers(viewingEntry.notes) },
         ] : []}
         onClose={() => setViewingEntry(null)}
         onEdit={viewingEntry ? () => { const id = viewingEntry.id; setViewingEntry(null); handleEdit(id); } : undefined}

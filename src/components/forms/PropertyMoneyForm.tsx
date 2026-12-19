@@ -1,0 +1,168 @@
+import React, { useEffect, useState } from 'react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { useFinancial } from '@/contexts/FinancialContext';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { PROPERTY_RENT_MARKER, PROPERTY_SPENDING_MARKER } from '@/lib/realEstateDetails';
+import type { InvestmentEntry } from '@/types/financial';
+
+interface PropertyMoneyFormProps {
+  open: boolean;
+  onClose: () => void;
+  investment: InvestmentEntry;
+  mode: 'spending' | 'rent';
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+const spendingTypes = [
+  { label: 'Construction', kind: 'improvement' },
+  { label: 'Renovation', kind: 'improvement' },
+  { label: 'Improvement', kind: 'improvement' },
+  { label: 'Maintenance', kind: 'expense' },
+  { label: 'Property tax', kind: 'expense' },
+  { label: 'Insurance', kind: 'expense' },
+  { label: 'Other expense', kind: 'expense' },
+] as const;
+
+export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onClose, investment, mode }) => {
+  const { data, addIncome, addInvestmentAssetEvent } = useFinancial();
+  const [date, setDate] = useState(today());
+  const [amount, setAmount] = useState('');
+  const [spendingType, setSpendingType] = useState<string>('Renovation');
+  const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Net Banking'>('UPI');
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [notes, setNotes] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setDate(today());
+    setAmount('');
+    setSpendingType('Renovation');
+    setPaymentMode('UPI');
+    setAccountId(getDefaultAccountId(data.accounts));
+    setNotes('');
+    setErrorMessage('');
+  }, [open, data.accounts]);
+
+  const selectedSpending = spendingTypes.find(item => item.label === spendingType) || spendingTypes[1];
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const enteredAmount = Number(amount);
+    if (!date || date > today()) {
+      setErrorMessage('Choose a date that is not in the future.');
+      return;
+    }
+    if (!Number.isFinite(enteredAmount) || enteredAmount <= 0) {
+      setErrorMessage(mode === 'rent' ? 'Enter the rent amount received.' : 'Enter the amount spent.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = mode === 'rent'
+        ? await addIncome({
+            amount: enteredAmount,
+            date,
+            category: 'Custom' as never,
+            customCategory: 'Rent',
+            paymentMode,
+            accountId,
+            notes: [`Rent from ${investment.name}`, notes.trim(), `${PROPERTY_RENT_MARKER}${investment.id}`].filter(Boolean).join('\n'),
+          })
+        : await addInvestmentAssetEvent({
+            investment_id: investment.id,
+            event_type: 'purchase',
+            date,
+            quantity: 0,
+            unit_price: 0,
+            total_value: null,
+            fees: enteredAmount,
+            taxes: 0,
+            annual_interest_rate: null,
+            compounding_frequency: null,
+            maturity_date: null,
+            notes: [`${PROPERTY_SPENDING_MARKER}${selectedSpending.kind}:${selectedSpending.label}`, notes.trim()].filter(Boolean).join('\n'),
+          });
+      if (saved) onClose();
+      else setErrorMessage('Could not save. Refresh and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !saving) onClose(); }}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-0 sm:max-w-lg">
+        <DialogHeader className="px-5 pt-5">
+          <DialogTitle>{mode === 'rent' ? 'Add rent received' : 'Add amount spent'} · {investment.name}</DialogTitle>
+          <p className="text-sm text-muted-foreground">
+            {mode === 'rent'
+              ? 'This also appears in Income as Rent.'
+              : selectedSpending.kind === 'improvement'
+                ? 'Area stays the same. Invested and current value increase by this amount.'
+                : 'Area and invested stay the same. This counts as a property expense in total profit.'}
+          </p>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4 px-5 py-4">
+          {mode === 'spending' && (
+            <div className="space-y-2">
+              <Label htmlFor="property-spending-type">Spent for</Label>
+              <Select value={spendingType} onValueChange={setSpendingType}>
+                <SelectTrigger id="property-spending-type" className="h-12"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {spendingTypes.map(item => <SelectItem key={item.label} value={item.label}>{item.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="property-money-date">{mode === 'rent' ? 'Rent received date' : 'Date spent'}</Label>
+              <Input id="property-money-date" className="h-12 text-base" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="property-money-amount">{mode === 'rent' ? 'Rent amount (₹)' : 'Amount spent (₹)'}</Label>
+              <Input id="property-money-amount" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 25000" value={amount} onChange={event => setAmount(event.target.value)} />
+            </div>
+          </div>
+          {mode === 'rent' && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="property-rent-mode">Received by</Label>
+                <Select value={paymentMode} onValueChange={value => setPaymentMode(value as typeof paymentMode)}>
+                  <SelectTrigger id="property-rent-mode" className="h-12"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="UPI">UPI</SelectItem>
+                    <SelectItem value="Cash">Cash</SelectItem>
+                    <SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
+                    <SelectItem value="Card">Card</SelectItem>
+                    <SelectItem value="Net Banking">Net Banking</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <AccountPicker id="property-rent-account" accounts={data.accounts} value={accountId} onChange={setAccountId} />
+            </>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="property-money-notes">Notes (optional)</Label>
+            <Textarea id="property-money-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={400} />
+          </div>
+          {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
+          <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
+            <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={onClose}>Cancel</Button>
+            <Button type="submit" className="h-11 bg-investment text-white" disabled={saving}>
+              {saving ? 'Saving…' : mode === 'rent' ? 'Add rent' : 'Add spending'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};
