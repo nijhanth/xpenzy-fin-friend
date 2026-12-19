@@ -38,6 +38,7 @@ import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Security } from './Security';
+import { CARD_COLORS, CARD_PAGE_LABELS, getCardColor, setCardColor, type CardPage } from '@/lib/cardColors';
 import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
@@ -61,6 +62,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
+  const [colorsOpen, setColorsOpen] = useState(false);
+  const [, setColorTick] = useState(0);
   const [drivePeriod, setDrivePeriod] = useState(() => localStorage.getItem('xpenzy-drive-backup-period') || 'weekly');
   const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
   const [driveAccount, setDriveAccount] = useState(() => localStorage.getItem('xpenzy-drive-account'));
@@ -697,6 +700,37 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           <p className="font-medium">Dark Mode</p>
         </div>
         <Switch checked={(resolvedTheme || theme) === 'dark'} onCheckedChange={toggleTheme} aria-label="Dark Mode" />
+      </div>
+      <div>
+        <button type="button" onClick={() => setColorsOpen(!colorsOpen)} aria-expanded={colorsOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm">
+          <div><p className="font-medium">Card colours</p><p className="text-sm text-muted-foreground">Choose top card colour for each page</p></div>
+          <span className="text-lg text-muted-foreground">{colorsOpen ? '⌃' : '›'}</span>
+        </button>
+        {colorsOpen && (
+          <div className="mt-2 space-y-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+            {(Object.keys(CARD_PAGE_LABELS) as CardPage[]).map((page) => {
+              const selected = getCardColor(page);
+              const gradient = CARD_COLORS.find((c) => c.id === selected)?.gradient;
+              return (
+                <div key={page}>
+                  <div className="overflow-hidden rounded-2xl p-3 text-white" style={{ background: gradient }}>
+                    <p className="text-sm font-bold">{CARD_PAGE_LABELS[page]}</p>
+                    <p className="text-[11px] uppercase tracking-wider text-white/60">Preview</p>
+                    <p className="text-xl font-extrabold tabular-nums">₹6,068</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {CARD_COLORS.map((color) => (
+                      <button key={color.id} type="button" aria-label={`${CARD_PAGE_LABELS[page]} ${color.label}`}
+                        onClick={() => { setCardColor(page, color.id); setColorTick((t) => t + 1); }}
+                        className={`h-9 w-9 rounded-full border-2 ${selected === color.id ? 'border-primary ring-2 ring-primary/40' : 'border-border'}`}
+                        style={{ background: color.gradient }} />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
       <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div><p className="font-medium">Default payment mode</p><p className="text-sm text-muted-foreground">Used first in Add Expense</p></div>

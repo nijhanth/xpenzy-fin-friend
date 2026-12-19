@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { PieChart, Pie, Cell, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend, AreaChart, Area, ReferenceLine } from 'recharts';
 import { TrendingUp, Plus, DollarSign, Calendar, Target, Wallet, History, ChevronDown, ChevronUp, Sparkles, WalletCards, CircleDollarSign, CalendarDays, FileUp, CheckCircle2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -239,6 +240,7 @@ const GrowthTooltip = ({ active, payload, label }: any) => {
 
 export const Investments = () => {
   const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, deleteInvestmentAssetEvent, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction, refreshInvestmentTransactions, refreshBudgets } = useFinancial();
+  const cardGradient = useCardGradient('investments');
   const { user } = useAuth();
   const [investmentLimit, setInvestmentLimit] = useState<number | null>(null);
   const [investmentLimitLoaded, setInvestmentLimitLoaded] = useState(false);
@@ -979,7 +981,7 @@ export const Investments = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 sm:space-y-3 sm:p-4 animate-fade-in sm:p-6">
-      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#241538] via-[#34204f] to-[#452a66] p-4 text-white shadow-lg">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Investments</h1>

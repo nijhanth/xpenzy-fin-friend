@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -78,6 +79,7 @@ const displayBudgetIcon = (icon: string | undefined, category: string) =>
 export const Budget = () => {
   const { toast } = useToast();
   const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
+  const cardGradient = useCardGradient('budget');
 
   const [newBudget, setNewBudget] = useState<{
     name: string;
@@ -488,7 +490,7 @@ export const Budget = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-6 sm:space-y-5 sm:p-6 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-4 text-white shadow-lg sm:p-5">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={{ background: cardGradient }}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Budgets</h1>

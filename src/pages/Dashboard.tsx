@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { NotificationCenter } from '@/components/ui/notification-center';
 import {
   ArrowDownRight,
@@ -115,6 +116,7 @@ interface Props {
 
 export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { data, isLoading, refreshBudgets, refreshExpenses, refreshIncome, refreshSavingsTransactions, refreshInvestmentTransactions } = useFinancial();
+  const cardGradient = useCardGradient('home');
   const { user, signOut } = useAuth();
   const { toast } = useToast();
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -455,7 +457,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </header>
 
       <section aria-label="Money left this month">
-        <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-6" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
+        <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-6" style={{ background: cardGradient }}>
           <div className="relative flex items-start justify-between gap-4">
             <div>
               <p className="text-[13px] font-medium text-white/70">Left this month after expenses, savings &amp; investments</p>

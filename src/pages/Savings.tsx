@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, CartesianGrid, Tooltip } from 'recharts';
 import { PiggyBank, Target, Plus, TrendingUp, Award, Wallet, History, CheckCircle2, Sparkles, WalletCards, CalendarDays, Trash2, MoreHorizontal, ArrowDownToLine, ArrowUpFromLine, CircleCheck } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -90,6 +91,7 @@ const goalActivitySign = (type: GoalActivityType) => type === 'adjustment' || ty
 
 export const Savings = () => {
   const { data, isLoading: isFinancialLoading, getSavingsTransactions, deleteSavingsTransaction, deleteExpense, markGoalCompleted, restoreGoal, allocateExistingSavingsBalance, getSavingsGoalLimit } = useFinancial();
+  const cardGradient = useCardGradient('savings');
   const { user } = useAuth();
   const [savingsGoalLimit, setSavingsGoalLimit] = useState<number | null>(null);
   const [savingsLimitLoaded, setSavingsLimitLoaded] = useState(false);
@@ -429,7 +431,7 @@ export const Savings = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
-      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0f2438] via-[#173653] to-[#1d4a6b] p-4 text-white shadow-lg">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Savings</h1>
