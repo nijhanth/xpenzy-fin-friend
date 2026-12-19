@@ -1047,7 +1047,7 @@ export const FloatingAIAssistant = () => {
     return hasModifyWord ? 'unparsed' : null;
   };
 
-  useEffect(() => { if (transactionDraft && !draftAccountId) setDraftAccountId(getDefaultAccountId(financialData)); }, [transactionDraft, draftAccountId, financialData]);
+  useEffect(() => { if (transactionDraft && !draftAccountId) setDraftAccountId(getDefaultAccountId(financialData.accounts)); }, [transactionDraft, draftAccountId, financialData]);
 
   const handleSendMessage = async (textOverride?: string) => {
     if (imageDataUrl) {
@@ -1120,10 +1120,10 @@ export const FloatingAIAssistant = () => {
       const monthExpenses = financialData.expenses.filter((e) => e.date.startsWith(month));
       const monthIncome = financialData.income.filter((e) => e.date.startsWith(month));
       if (amount > 0 && /(received|salary|income|got|credited)/.test(text)) {
-        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData) });
+        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData.accounts) });
         reply = ok ? `Saved offline: ${category} income ${inr(amount)}. It will sync when internet returns.` : 'Could not save offline income.';
       } else if (amount > 0 && /(spent|spend|paid|pay|bought|buy|expense)/.test(text)) {
-        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData) });
+        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData.accounts) });
         reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. It will sync when internet returns.` : 'Could not save offline expense.';
       } else if (/(spent|spend|expense)/.test(text)) {
         const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === iso(today)) : monthExpenses;
