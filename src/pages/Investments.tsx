@@ -1575,7 +1575,7 @@ export const Investments = () => {
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
                           {soldOut && !redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Sold</Badge>}
                         </div>
-                        <p className="mb-2 break-words text-base font-semibold leading-snug text-foreground">{investment.name}</p>
+                        <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) || soldOut ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
                         <div className={`grid gap-2 text-sm ${mainMetrics.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
                           {mainMetrics.map(metric => (
                             <div key={metric.label} className="min-w-0">
