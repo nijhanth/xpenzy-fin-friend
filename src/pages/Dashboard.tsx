@@ -656,32 +656,34 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       <Dialog open={accountsOpen} onOpenChange={setAccountsOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>My accounts</DialogTitle>
-            <DialogDescription>Tracked balance in each account.</DialogDescription>
+            <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
+            <DialogDescription className="text-[13px] leading-5">Tracked balance in each account.</DialogDescription>
           </DialogHeader>
           {activeAccounts.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">No accounts yet. Add your bank, wallet or cash account in Settings.</p>
           ) : (
             <div className="space-y-3">
-              <div className="rounded-2xl p-4 text-white" style={{ background: 'linear-gradient(135deg, #18352e 0%, #214b40 54%, #2da66a 100%)' }}>
-                <p className="text-xs text-white/70">Total balance</p>
-                <p className="mt-1 text-2xl font-bold tabular-nums">{inr(totalAccountBalance)}</p>
+              <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
+                <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-300/80 to-transparent" aria-hidden />
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Total balance</p>
+                <p className="mt-1.5 font-display text-[32px] font-extrabold leading-none tracking-tight tabular-nums">{inr(totalAccountBalance)}</p>
+                <p className="mt-2 text-xs font-medium text-white/65">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</p>
               </div>
               <div className="divide-y divide-border rounded-lg border border-border">
                 {activeAccounts.map((item) => (
-                  <div key={item.id} className="flex items-center justify-between gap-3 p-3">
+                  <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{item.bankName} · {item.accountType === 'wallet' ? 'Wallet' : item.accountType === 'cash' ? 'Cash' : item.accountType === 'other' ? 'Other' : 'Bank'}</p>
-                      <p className="truncate text-xs text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
+                      <p className="truncate text-[15px] font-semibold leading-5 tracking-tight">{item.bankName} · {item.accountType === 'wallet' ? 'Wallet' : item.accountType === 'cash' ? 'Cash' : item.accountType === 'other' ? 'Other' : 'Bank'}</p>
+                      <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
                     </div>
-                    <p className="shrink-0 font-semibold tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
+                    <p className="shrink-0 text-base font-bold tracking-tight tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
                   </div>
                 ))}
               </div>
             </div>
           )}
           <DialogFooter>
-            <Button className="h-11 w-full" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>Manage accounts</Button>
+            <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>Manage accounts</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
