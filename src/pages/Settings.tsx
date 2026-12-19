@@ -1243,7 +1243,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
+      <p className="pb-2 pt-1 text-center text-xs text-muted-foreground">Xpenzy Version 1.0 · © 2027 Xpenzy</p>
     </div>
   );
 };
