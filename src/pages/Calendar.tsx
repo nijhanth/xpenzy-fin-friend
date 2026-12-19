@@ -1,4 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useCardGradient } from '@/lib/cardColors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Calendar as CalendarIcon, TrendingDown, TrendingUp, IndianRupee, ChevronLeft, ChevronRight, ChevronDown, Bell, CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -8,23 +9,13 @@ import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMont
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import type { ExpenseEntry, IncomeEntry } from '@/types/financial';
-
-interface CalendarReminder {
-  id: string;
-  title: string;
-  amount: number | string | null;
-  due_date: string;
-  category?: string | null;
-  priority?: string | null;
-  is_completed: boolean;
-}
 
 export const Calendar = () => {
   const { data } = useFinancial();
   const [currentDate, setCurrentDate] = useState(new Date());
+  const cardGradient = useCardGradient('calendar');
   const [selectedDate, setSelectedDate] = useState(new Date());
-  const [reminders, setReminders] = useState<CalendarReminder[]>([]);
+  const [reminders, setReminders] = useState<any[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState(new Date().getFullYear());
 
@@ -37,7 +28,7 @@ export const Calendar = () => {
   }, []);
 
   const remindersByDate = useMemo(() => {
-    const grouped: Record<string, CalendarReminder[]> = {};
+    const grouped: Record<string, any[]> = {};
     reminders.forEach(reminder => {
       const key = String(reminder.due_date || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
@@ -79,8 +70,8 @@ export const Calendar = () => {
   // Group every transaction by its local calendar date (yyyy-MM-dd), so
   // padding days from adjacent months and last-day entries are never hidden.
   const transactionsByDate = useMemo(() => {
-    const grouped: Record<string, Array<{ type: 'income' | 'expense'; category: string; amount: number; notes: string }>> = {};
-    const addEntry = (entry: IncomeEntry | ExpenseEntry, type: 'income' | 'expense') => {
+    const grouped: Record<string, any[]> = {};
+    const addEntry = (entry: any, type: 'income' | 'expense') => {
       const dateKey = String(entry.date || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
       if (!grouped[dateKey]) grouped[dateKey] = [];
@@ -163,7 +154,7 @@ export const Calendar = () => {
   // Calculate month totals by calendar month key, matching the grid.
   const monthTotals = useMemo(() => {
     const monthKey = format(currentDate, 'yyyy-MM');
-    const sumForMonth = (entries: Array<IncomeEntry | ExpenseEntry>) => entries
+    const sumForMonth = (entries: any[]) => entries
       .filter(entry => String(entry.date || '').slice(0, 7) === monthKey)
       .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
     return { income: sumForMonth(data.income), expenses: sumForMonth(data.expenses) };
@@ -207,7 +198,7 @@ export const Calendar = () => {
       </div>
 
       {/* Premium month summary */}
-      <section className="relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#18352e_45%,#214b40_75%,#2da66a)] p-4 sm:p-5 text-white shadow-xl">
+      <section className="relative overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }}>
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Money left this month</p>
         <p className={`mt-0.5 text-[28px] leading-8 font-extrabold sm:text-3xl tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>
