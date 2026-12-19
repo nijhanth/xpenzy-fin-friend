@@ -1500,11 +1500,37 @@ export const Investments = () => {
                 const redemptionProceeds = redemptionTransaction
                   ? Number(redemptionTransaction.notes?.match(/proceeds=([0-9.]+)/)?.[1] || 0) : 0;
                 const redemptionInvested = redemptionTransaction ? -Number(redemptionTransaction.amount || 0) : 0;
+                const statementSnapshots = data.investmentTransactions
+                  .filter(transaction => transaction.investment_id === investment.id && transaction.notes?.startsWith(statementSnapshotPrefix))
+                  .map(transaction => readStatementSnapshot(transaction, Number(investment.initial_invested || 0)))
+                  .sort((a, b) => a.date.localeCompare(b.date));
+                const latestSnapshot = statementSnapshots[statementSnapshots.length - 1];
+                const previousSnapshot = statementSnapshots[statementSnapshots.length - 2];
+                const importedFullRedeem = redeemedDateFromNotes(investment.notes) && latestSnapshot && previousSnapshot
+                  && latestSnapshot.invested === 0 && latestSnapshot.current === 0 && previousSnapshot.current > 0
+                  ? previousSnapshot : null;
+                const importedPartialRedeem = !redeemedDateFromNotes(investment.notes) && latestSnapshot && previousSnapshot
+                  && previousSnapshot.invested > latestSnapshot.invested && latestSnapshot.invested >= 0
+                  ? {
+                      invested: previousSnapshot.invested - latestSnapshot.invested,
+                      amount: previousSnapshot.invested > 0
+                        ? (previousSnapshot.invested - latestSnapshot.invested) / previousSnapshot.invested * previousSnapshot.current
+                        : Math.max(0, previousSnapshot.current - latestSnapshot.current),
+                      date: latestSnapshot.date,
+                    }
+                  : null;
                 const saleEvents = assetEvents.filter(event => event.event_type === 'sale');
                 const soldOut = !!assetMetrics && assetMetrics.remainingQuantity <= 1e-8 && saleEvents.length > 0;
                 const saleProceeds = saleEvents.reduce((sum, event) =>
                   sum + Number(event.quantity || 0) * Number(event.unit_price || 0) - Number(event.fees || 0) - Number(event.taxes || 0), 0);
-                const endedSummary = redemptionTransaction && redeemedDateFromNotes(investment.notes) ? {
+                const endedSummary = importedFullRedeem ? {
+                  amountLabel: 'Redeemed amount',
+                  amount: importedFullRedeem.current,
+                  invested: importedFullRedeem.invested,
+                  profit: importedFullRedeem.current - importedFullRedeem.invested,
+                  date: redeemedDateFromNotes(investment.notes) || latestSnapshot.date,
+                  accountId: null,
+                } : redemptionTransaction && redeemedDateFromNotes(investment.notes) ? {
                   amountLabel: 'Redeemed amount',
                   amount: redemptionProceeds,
                   invested: redemptionInvested,
@@ -1527,7 +1553,7 @@ export const Investments = () => {
                       value: `${endedSummary.profit > 0 ? '+' : ''}${formatCurrency(endedSummary.profit)}${endedSummary.invested > 0 ? ` (${((endedSummary.profit / endedSummary.invested) * 100).toFixed(1)}%)` : ''}`,
                       tone: endedSummary.profit >= 0 ? 'text-success' : 'text-destructive',
                     },
-                    { label: redemptionTransaction ? 'Redeemed on' : 'Sold on', value: endedSummary.date ? formatDisplayDate(endedSummary.date) : '—' },
+                    { label: soldOut && !redeemedDateFromNotes(investment.notes) ? 'Sold on' : 'Redeemed on', value: endedSummary.date ? formatDisplayDate(endedSummary.date) : '—' },
                   ] : investment.type === 'FD' && assetMetrics ? [
                     { label: 'Deposit', value: formatCurrency(investment.invested) },
                     { label: 'Interest', value: fdEvent?.annual_interest_rate ? `${fdEvent.annual_interest_rate}% / year` : '—' },
@@ -1594,6 +1620,14 @@ export const Investments = () => {
                                 Received in: <span className="font-semibold text-foreground">{data.accounts.find(account => account.id === endedSummary.accountId)?.name || 'Archived account'}</span>
                               </span>
                             )}
+                          </div>
+                        )}
+                        {importedPartialRedeem && !endedSummary && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                              Redeemed in import: <span className="font-semibold tabular-nums text-foreground">{formatCurrency(importedPartialRedeem.amount)}</span>
+                              {' '}on {formatDisplayDate(importedPartialRedeem.date)}
+                            </span>
                           </div>
                         )}
                         {assetDetails && assetMetrics && !endedSummary && (() => {
