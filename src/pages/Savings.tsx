@@ -452,7 +452,7 @@ export const Savings = () => {
   const maxSaved = Math.max(1, ...monthlySaved.map((m) => m.amount));
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 animate-fade-in sm:p-4">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
