@@ -413,7 +413,7 @@ const Landing = () => {
           </div>
 
           <div className="border-t border-border mt-12 pt-8 text-center text-muted-foreground">
-            <p>&copy; {new Date().getFullYear()} Xpenzy. All rights reserved.</p>
+            <p>&copy; 2027 Xpenzy. All rights reserved. · Version 1.0</p>
           </div>
         </div>
       </footer>
