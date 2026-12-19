@@ -12,7 +12,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
-import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -193,6 +193,7 @@ export const FloatingAIAssistant = () => {
   const {
     data: financialData,
     addExpense,
+    addIncome,
     addSavingsGoal,
     addSavingsTransaction,
     getMonthlyExpenseLimitReached,
@@ -1099,6 +1100,53 @@ export const FloatingAIAssistant = () => {
     setMessages(currentMessages);
     setInputValue('');
     setIsLoading(true);
+
+
+    // Basic offline AI: local rules + saved data, no internet needed.
+    if (!navigator.onLine) {
+      const text = outgoingText.toLowerCase();
+      const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+      const today = new Date(); const iso = (d: Date) => d.toISOString().slice(0, 10);
+      const month = iso(today).slice(0, 7);
+      const amount = Number((text.replace(/,/g, '').match(/(?:₹|rs\.?|rupees?)?\s*(\d+(?:\.\d+)?)/) || [])[1] || 0);
+      const date = /yesterday/.test(text) ? iso(new Date(Date.now() - 86400000)) : iso(today);
+      const paymentMode = /cash/.test(text) ? 'Cash' : /card/.test(text) ? 'Card' : 'UPI';
+      const catMap: [RegExp, string][] = [[/grocer|vegetable|milk|rice/, 'Groceries'], [/food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee/, 'Food'], [/petrol|diesel|fuel/, 'Petrol'], [/rent/, 'Rent'], [/recharge|mobile|jio|airtel/, 'Recharge'], [/electric|current bill/, 'Electricity'], [/travel|bus|train|auto|taxi|cab/, 'Transport'], [/medicine|medical|hospital/, 'Healthcare'], [/shop|cloth|dress/, 'Shopping'], [/salary/, 'Salary']];
+      const category = (catMap.find(([re]) => re.test(text)) || [null, 'Other'])[1] as string;
+      let reply = '';
+      const monthExpenses = financialData.expenses.filter((e) => e.date.startsWith(month));
+      const monthIncome = financialData.income.filter((e) => e.date.startsWith(month));
+      if (amount > 0 && /(received|salary|income|got|credited)/.test(text)) {
+        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData) });
+        reply = ok ? `Saved offline: ${category} income ${inr(amount)}. It will sync when internet returns.` : 'Could not save offline income.';
+      } else if (amount > 0 && /(spent|spend|paid|pay|bought|buy|expense)/.test(text)) {
+        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData) });
+        reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. It will sync when internet returns.` : 'Could not save offline expense.';
+      } else if (/(spent|spend|expense)/.test(text)) {
+        const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === iso(today)) : monthExpenses;
+        reply = `You spent ${inr(list.reduce((a, e) => a + e.amount, 0))} ${/today/.test(text) ? 'today' : 'this month'} (${list.length} entries, from saved offline data).`;
+      } else if (/income|salary|earned/.test(text)) {
+        reply = `Income this month: ${inr(monthIncome.reduce((a, e) => a + e.amount, 0))} (saved offline data).`;
+      } else if (/budget/.test(text)) {
+        const total = financialData.budgets.reduce((a, b) => a + (b.amount || 0), 0);
+        const used = monthExpenses.reduce((a, e) => a + e.amount, 0);
+        reply = total ? `Budget ${inr(total)}, spent ${inr(used)}, remaining ${inr(Math.max(total - used, 0))} this month.` : 'No budget found in saved offline data.';
+      } else if (/balance|account/.test(text)) {
+        const balances = getAccountBalances(financialData);
+        const rows = financialData.accounts.filter((a) => a.isActive !== false).map((a) => `${a.name}: ${inr(balances.get(a.id) || 0)}`);
+        reply = rows.length ? `Account balances (offline): ${rows.join(', ')}.` : 'No accounts in saved offline data.';
+      } else if (/saving/.test(text)) {
+        reply = `Savings total: ${inr(financialData.savings.reduce((a, g) => a + (g.currentAmount || 0), 0))} (offline).`;
+      } else if (/investment/.test(text)) {
+        reply = `Investments current value: ${inr(financialData.investments.reduce((a, i) => a + (i.currentValue || 0), 0))} (offline).`;
+      } else {
+        reply = 'You are offline. Basic AI can help: “Spent 250 groceries”, “Received 5000 salary”, “How much spent this month?”, “Budget remaining?”, “Account balance?”';
+      }
+      setMessages([...currentMessages, { id: crypto.randomUUID(), role: 'assistant', content: reply }]);
+      setIsLoading(false);
+      if (voiceReplyRef.current || conversationModeRef.current) void speakReply(reply);
+      return;
+    }
 
     let assistantContent = '';
 
