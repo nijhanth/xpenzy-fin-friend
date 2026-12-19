@@ -1,18 +1,21 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Calendar as CalendarIcon, TrendingDown, TrendingUp, IndianRupee, ChevronLeft, ChevronRight, Bell, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Calendar as CalendarIcon, TrendingDown, TrendingUp, IndianRupee, ChevronLeft, ChevronRight, ChevronDown, Bell, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useState, useMemo, useEffect } from 'react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMonths, subMonths, getDay, startOfWeek, endOfWeek } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export const Calendar = () => {
   const { data } = useFinancial();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [reminders, setReminders] = useState<any[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerYear, setPickerYear] = useState(new Date().getFullYear());
 
   useEffect(() => {
     let active = true;
@@ -175,7 +178,9 @@ export const Calendar = () => {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-foreground">Calendar</h1>
-          <p className="text-muted-foreground">{format(currentDate, 'MMMM yyyy')}</p>
+          <button type="button" onClick={() => { setPickerYear(currentDate.getFullYear()); setPickerOpen(true); }} className="mt-0.5 flex h-9 items-center gap-1 rounded-full bg-muted px-3 text-sm font-semibold text-foreground" aria-label="Choose month and year">
+            {format(currentDate, 'MMMM yyyy')} <ChevronDown className="h-4 w-4" />
+          </button>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" className="h-11 px-4" onClick={goToToday}>
@@ -219,7 +224,9 @@ export const Calendar = () => {
         <CardContent className="p-4">
           {/* Month/Year Header */}
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">{format(currentDate, 'MMMM yyyy')}</h2>
+            <button type="button" onClick={() => { setPickerYear(currentDate.getFullYear()); setPickerOpen(true); }} className="flex h-10 items-center gap-1 rounded-full px-2 text-lg font-semibold hover:bg-muted" aria-label="Choose month and year">
+              {format(currentDate, 'MMMM yyyy')} <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            </button>
             <div className="flex items-center gap-2">
               <CalendarIcon className="w-5 h-5 text-primary" />
             </div>
@@ -349,6 +356,31 @@ export const Calendar = () => {
 
       </div>
 
+
+      <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader><DialogTitle>Go to month</DialogTitle></DialogHeader>
+          <div className="flex items-center justify-between">
+            <Button variant="outline" size="icon" className="h-11 w-11" aria-label="Previous year" onClick={() => setPickerYear(year => year - 1)}><ChevronLeft className="h-5 w-5" /></Button>
+            <p className="text-xl font-extrabold tabular-nums">{pickerYear}</p>
+            <Button variant="outline" size="icon" className="h-11 w-11" aria-label="Next year" onClick={() => setPickerYear(year => year + 1)}><ChevronRight className="h-5 w-5" /></Button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((label, month) => {
+              const active = currentDate.getFullYear() === pickerYear && currentDate.getMonth() === month;
+              const isThisMonth = new Date().getFullYear() === pickerYear && new Date().getMonth() === month;
+              return (
+                <button key={label} type="button" aria-pressed={active}
+                  onClick={() => { goToMonth(new Date(pickerYear, month, 1)); setPickerOpen(false); }}
+                  className={`h-12 rounded-2xl text-sm font-bold transition-all ${active ? 'bg-emerald-600 text-white shadow-md' : isThisMonth ? 'bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/40' : 'bg-muted/70 hover:bg-muted'}`}>
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <Button variant="secondary" className="h-11 w-full" onClick={() => { goToToday(); setPickerOpen(false); }}>Go to today</Button>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
