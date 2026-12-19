@@ -3,7 +3,7 @@ import { Bell, BellRing, Smartphone } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { loadNotificationPrefs, saveNotificationPrefs, type NotificationPrefs } from '@/lib/notificationCenter';
 
@@ -19,7 +19,7 @@ export const NotificationSettings=()=>{
  const {toast}=useToast();
  const [prefs,setPrefs]=useState<NotificationPrefs>(()=>loadNotificationPrefs());
  const [permission,setPermission]=useState<string>(typeof Notification!=='undefined'?Notification.permission:'unsupported');
- const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone===true));
+ const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone===true);
  const isIOS=typeof navigator!=='undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
  useEffect(()=>{saveNotificationPrefs(prefs);},[prefs]);
  const set=(key:keyof NotificationPrefs,value:boolean|string)=>setPrefs(p=>({...p,[key]:value}));
@@ -55,10 +55,8 @@ export const NotificationSettings=()=>{
       <Switch checked={Boolean(prefs[row.key])} onCheckedChange={v=>set(row.key,v)} aria-label={row.title}/>
     </div>)}
    </div>
-   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Daily reminder time</p><p className="text-xs text-muted-foreground">Default 9:00 PM</p></div>
-    <Select value={prefs.dailyTime} onValueChange={v=>set('dailyTime',v)}><SelectTrigger className="h-11 w-32 rounded-xl"><SelectValue/></SelectTrigger><SelectContent>
-      <SelectItem value="19:00">7:00 PM</SelectItem><SelectItem value="20:00">8:00 PM</SelectItem><SelectItem value="21:00">9:00 PM</SelectItem><SelectItem value="22:00">10:00 PM</SelectItem>
-    </SelectContent></Select></div>
+   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Daily reminder time</p><p className="text-xs text-muted-foreground">Choose any AM / PM time. Default 9:00 PM</p></div>
+    <Input type="time" value={prefs.dailyTime} onChange={e=>{if(e.target.value) set('dailyTime',e.target.value);}} className="h-11 w-36 shrink-0 rounded-xl text-base" aria-label="Daily reminder time"/></div>
    <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Quiet hours</p><p className="text-xs text-muted-foreground">No summary 10 PM – 7 AM</p></div><Switch checked={prefs.quietHours} onCheckedChange={v=>set('quietHours',v)} aria-label="Quiet hours"/></div>
    <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Hide amounts on lock screen</p><p className="text-xs text-muted-foreground">Show reminder without ₹ amount</p></div><Switch checked={prefs.hideAmounts} onCheckedChange={v=>set('hideAmounts',v)} aria-label="Hide amounts"/></div>
   </CardContent></Card>;
