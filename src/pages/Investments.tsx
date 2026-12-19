@@ -326,6 +326,8 @@ export const Investments = () => {
   const [redemptionTarget, setRedemptionTarget] = useState<InvestmentEntry | null>(null);
   const [redemptionDate, setRedemptionDate] = useState(new Date().toISOString().slice(0, 10));
   const [redemptionProceeds, setRedemptionProceeds] = useState('');
+  const [redemptionMode, setRedemptionMode] = useState<'partial' | 'full'>('partial');
+  const [redemptionInvested, setRedemptionInvested] = useState('');
   const [redemptionError, setRedemptionError] = useState('');
   const [redemptionAccountId, setRedemptionAccountId] = useState<string | null>(null);
   const [editingRedemption, setEditingRedemption] = useState<InvestmentTransaction | null>(null);
@@ -921,10 +923,6 @@ export const Investments = () => {
       return;
     }
     const investmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === redemptionTarget.id);
-    if (investmentTransactions.some(transaction => transaction.notes?.startsWith('Manual redemption:'))) {
-      setRedemptionError('A withdrawal is already recorded for this investment. Refresh the page to see its status.');
-      return;
-    }
     if (investmentTransactions.some(transaction => transaction.date > redemptionDate)) {
       setRedemptionError('Choose a withdrawal date on or after the latest recorded update for this investment.');
       return;
@@ -938,18 +936,23 @@ export const Investments = () => {
       setRedemptionError('This holding has no remaining value to withdraw.');
       return;
     }
+    const investedPortion = redemptionMode === 'full' ? investedAtRedemption : Number(redemptionInvested);
+    if (!Number.isFinite(investedPortion) || investedPortion <= 0 || investedPortion > investedAtRedemption + 0.005) {
+      setRedemptionError(`Enter invested amount redeemed up to ${formatCurrency(investedAtRedemption)}.`);
+      return;
+    }
 
     setIsRedeeming(true);
     setRedemptionError('');
     try {
-      const realized = await withdrawFromInvestment(redemptionTarget.id, proceeds, redemptionDate, redemptionAccountId);
+      const realized = await withdrawFromInvestment(redemptionTarget.id, proceeds, redemptionDate, redemptionAccountId, investedPortion);
       if (realized === undefined) {
         setRedemptionError('The withdrawal could not be saved. Check the message above and try again.');
         return;
       }
       toast({
-        title: 'Investment marked as withdrawn',
-        description: `Proceeds ${formatCurrency(proceeds)} · Realized P/L ${formatCurrency(realized)}. The holding is closed in current portfolio totals.`,
+        title: redemptionMode === 'full' ? 'Investment redeemed' : 'Partial redeem saved',
+        description: `Received ${formatCurrency(proceeds)} · Profit/Loss ${formatCurrency(realized)}.${redemptionMode === 'partial' ? ' Remaining holding stays active.' : ''}`,
       });
       setRedemptionTarget(null);
       setRedemptionProceeds('');
@@ -1100,41 +1103,31 @@ export const Investments = () => {
       </Dialog>
 
       {/* Performance Overview */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <p className="text-sm text-muted-foreground mb-1">Total Invested</p>
-              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">₹{totalInvested.toLocaleString()}</p>
-            </div>
-          </CardContent>
-        </Card>
-        
-        <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <p className="text-sm text-muted-foreground mb-1">Total Current Value</p>
-              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">
-                ₹{totalCurrent.toLocaleString()}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border/80 bg-gradient-card shadow-sm">
-          <CardContent className="p-3 sm:p-4">
-            <p className="text-sm text-muted-foreground">Profit / loss</p>
-            <p className={`mt-2 text-xl font-bold tabular-nums ${totalProfitLoss >= 0 ? 'text-success' : 'text-destructive'}`}>{formatCurrency(totalProfitLoss)}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Current value minus invested, plus realised gains/losses</p>
-          </CardContent>
-        </Card>
-        <Card className="border-border/80 bg-gradient-card shadow-sm">
-          <CardContent className="p-3 sm:p-4">
-            <p className="text-sm text-muted-foreground">Total return</p>
-            <p className={`mt-2 text-xl font-bold tabular-nums ${returnPercentage >= 0 ? 'text-success' : 'text-destructive'}`}>{returnPercentage.toFixed(2)}%</p>
-            <p className="mt-1 text-xs text-muted-foreground">Since the first investment</p>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
+        {[
+          { label: 'Total invested', value: formatCurrency(totalInvested), note: 'Money put in', tone: 'text-foreground' },
+          { label: 'Current value', value: formatCurrency(totalCurrent), note: 'Value today', tone: 'text-foreground' },
+          {
+            label: 'Profit / loss',
+            value: `${totalProfitLoss > 0 ? '+' : ''}${formatCurrency(totalProfitLoss)}`,
+            note: 'Including sold / redeemed',
+            tone: totalProfitLoss >= 0 ? 'text-success' : 'text-destructive',
+          },
+          {
+            label: 'Total return',
+            value: `${returnPercentage > 0 ? '+' : ''}${returnPercentage.toFixed(2)}%`,
+            note: 'Overall return',
+            tone: returnPercentage >= 0 ? 'text-success' : 'text-destructive',
+          },
+        ].map(item => (
+          <Card key={item.label} className="h-full border-border/80 bg-gradient-card shadow-sm">
+            <CardContent className="flex h-full min-h-[104px] flex-col justify-between p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p>
+              <p className={`mt-2 truncate text-xl font-bold tabular-nums sm:text-2xl ${item.tone}`}>{item.value}</p>
+              <p className="mt-1 truncate text-xs text-muted-foreground">{item.note}</p>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
       <Card className="border-border/80 bg-gradient-card shadow-sm">
@@ -1511,7 +1504,7 @@ export const Investments = () => {
                 const soldOut = !!assetMetrics && assetMetrics.remainingQuantity <= 1e-8 && saleEvents.length > 0;
                 const saleProceeds = saleEvents.reduce((sum, event) =>
                   sum + Number(event.quantity || 0) * Number(event.unit_price || 0) - Number(event.fees || 0) - Number(event.taxes || 0), 0);
-                const endedSummary = redemptionTransaction ? {
+                const endedSummary = redemptionTransaction && redeemedDateFromNotes(investment.notes) ? {
                   amountLabel: 'Redeemed amount',
                   amount: redemptionProceeds,
                   invested: redemptionInvested,
@@ -1704,9 +1697,9 @@ export const Investments = () => {
                         {!assetDetails && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
                           variant="outline"
-                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
+                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionMode('partial'); setRedemptionInvested(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
                         >
-                          <CircleDollarSign className="mr-1 h-3 w-3" /> Withdraw
+                          <CircleDollarSign className="mr-1 h-3 w-3" /> Redeem
                         </Button>}
                         <Button
                           className="h-11"
@@ -1918,23 +1911,38 @@ export const Investments = () => {
       <Dialog open={!!redemptionTarget} onOpenChange={open => { if (!open && !isRedeeming) setRedemptionTarget(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Record investment withdrawal</DialogTitle>
-            <p className="text-sm text-muted-foreground">{redemptionTarget?.name}. This closes the holding in current portfolio totals and keeps its history.</p>
+            <DialogTitle>Redeem investment</DialogTitle>
+            <p className="text-sm text-muted-foreground">{redemptionTarget?.name} · Invested {formatCurrency(redemptionTarget?.invested || 0)} · Current value {formatCurrency(redemptionTarget?.current || 0)}</p>
           </DialogHeader>
           <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Redeem type">
+              <Button type="button" className="h-11" variant={redemptionMode === 'partial' ? 'default' : 'outline'} onClick={() => setRedemptionMode('partial')}>Partial redeem</Button>
+              <Button type="button" className="h-11" variant={redemptionMode === 'full' ? 'default' : 'outline'} onClick={() => { setRedemptionMode('full'); setRedemptionInvested(String(redemptionTarget?.invested || '')); setRedemptionProceeds(String(redemptionTarget?.current || '')); }}>Full redeem</Button>
+            </div>
             <div className="space-y-2">
-              <Label htmlFor="redemption-date">Withdrawal date</Label>
+              <Label htmlFor="redemption-date">Redeem date</Label>
               <Input id="redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={redemptionDate} onChange={event => setRedemptionDate(event.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="redemption-proceeds">Proceeds received (₹)</Label>
-              <Input id="redemption-proceeds" type="number" min="0" step="0.01" placeholder="Enter withdrawal proceeds" value={redemptionProceeds} onChange={event => setRedemptionProceeds(event.target.value)} />
+              <Label htmlFor="redemption-proceeds">Amount received (₹)</Label>
+              <Input id="redemption-proceeds" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="e.g. 5000" value={redemptionProceeds} onChange={event => {
+                setRedemptionProceeds(event.target.value);
+                if (redemptionMode === 'partial' && redemptionTarget && redemptionTarget.current > 0) {
+                  const received = Number(event.target.value);
+                  if (received > 0) setRedemptionInvested(String(Math.round(Math.min(redemptionTarget.invested, received * redemptionTarget.invested / redemptionTarget.current))));
+                }
+              }} />
             </div>
+            {redemptionMode === 'partial' && <div className="space-y-2">
+              <Label htmlFor="redemption-invested">Invested amount redeemed (₹)</Label>
+              <Input id="redemption-invested" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Auto-calculated, you can change" value={redemptionInvested} onChange={event => setRedemptionInvested(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Remaining invested and current value will reduce. Holding stays active.</p>
+            </div>}
             <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (optional)" />
             {redemptionError && <p role="alert" className="text-sm text-destructive">{redemptionError}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={isRedeeming} onClick={() => setRedemptionTarget(null)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={isRedeeming} onClick={saveManualRedemption}>{isRedeeming ? 'Saving…' : 'Save withdrawal'}</Button>
+              <Button className="bg-investment text-white" disabled={isRedeeming} onClick={saveManualRedemption}>{isRedeeming ? 'Saving…' : redemptionMode === 'full' ? 'Save full redeem' : 'Save partial redeem'}</Button>
             </div>
           </div>
         </DialogContent>
