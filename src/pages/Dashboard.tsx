@@ -683,7 +683,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             </div>
           )}
           <DialogFooter>
-            <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>Manage accounts</Button>
+            <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>{activeAccounts.length === 0 ? 'Add account' : 'Manage accounts'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
