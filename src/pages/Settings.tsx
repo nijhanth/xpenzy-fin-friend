@@ -54,7 +54,7 @@ interface SettingsProps {
 export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { user } = useAuth();
   const { preferences } = usePrivacy();
-  const { theme, setTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme } = useTheme();
   const { resetFinancialData, data: financialData } = useFinancial();
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -94,8 +94,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       try {
         const prefs = await database.userPreferences.get();
         if (prefs) {
-          const isDark = prefs.theme === 'dark';
-          setTheme(isDark ? 'dark' : 'light');
+          if (!localStorage.getItem('vite-ui-theme')) setTheme(prefs.theme === 'dark' ? 'dark' : 'light');
           setPushNotifications(prefs.push_notifications);
           setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
         }
@@ -134,8 +133,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
 
-  const toggleTheme = async () => {
-    const newTheme = theme !== 'dark' ? 'dark' : 'light';
+  const toggleTheme = async (checked: boolean) => {
+    const newTheme = checked ? 'dark' : 'light';
     setTheme(newTheme);
     await updatePreference('theme', newTheme);
   };
@@ -621,10 +620,10 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       </div>
       <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
-          {theme === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
+          {(resolvedTheme || theme) === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
           <p className="font-medium">Dark Mode</p>
         </div>
-        <Switch checked={theme === 'dark'} onCheckedChange={toggleTheme} aria-label="Dark Mode" />
+        <Switch checked={(resolvedTheme || theme) === 'dark'} onCheckedChange={toggleTheme} aria-label="Dark Mode" />
       </div>
       <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div><p className="font-medium">Default payment mode</p><p className="text-sm text-muted-foreground">Used first in Add Expense</p></div>
