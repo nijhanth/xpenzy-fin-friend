@@ -4,27 +4,21 @@ import { brokeredPreviewStorage } from './previewAuthStorage';
 
 const isDevelopment = import.meta.env.DEV;
 const liveSupabaseUrl = 'https://vlafgohsqzhzqtcmlapt.supabase.co';
-const useLiveSupabaseInDevelopment = import.meta.env.VITE_DEV_USE_LIVE_SUPABASE === 'true';
 const devSupabaseKey = import.meta.env.VITE_DEV_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_DEV_SUPABASE_ANON_KEY;
-const configuredDevUrl = import.meta.env.VITE_DEV_SUPABASE_URL;
-const devPointsAtLiveProject = Boolean(configuredDevUrl?.includes(new URL(liveSupabaseUrl).hostname));
+const localSupabaseUrl = 'http://127.0.0.1:54321';
 
-// Development stays on a separate backend by default. Set
-// VITE_DEV_USE_LIVE_SUPABASE=true to explicitly use the live project while developing.
+// Development is always pinned to the local Supabase stack. Production may use
+// the configured live project.
 export const SUPABASE_URL = isDevelopment
-  ? (useLiveSupabaseInDevelopment
-    ? (import.meta.env.VITE_SUPABASE_URL || liveSupabaseUrl)
-    : (configuredDevUrl && !devPointsAtLiveProject ? configuredDevUrl : 'http://127.0.0.1:54321'))
+  ? localSupabaseUrl
   : (import.meta.env.VITE_SUPABASE_URL || liveSupabaseUrl);
 export const SUPABASE_PUBLISHABLE_KEY = isDevelopment
-  ? (useLiveSupabaseInDevelopment
-    ? (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_A5cdyOopLgqfSVDTibrXvg_EeWqrCUP')
-    : (devSupabaseKey || 'local-development-no-key'))
+  ? (devSupabaseKey || 'local-development-no-key')
   : (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_A5cdyOopLgqfSVDTibrXvg_EeWqrCUP');
 const clientUrl = SUPABASE_URL || 'https://supabase-not-configured.invalid';
 const clientKey = SUPABASE_PUBLISHABLE_KEY || 'preview-only-key';
 
-export const hasSupabaseConfig = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY) && (!isDevelopment || useLiveSupabaseInDevelopment || (Boolean(devSupabaseKey) && !devPointsAtLiveProject));
+export const hasSupabaseConfig = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY) && (!isDevelopment || Boolean(devSupabaseKey));
 
 function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith('sb_publishable_') || value.startsWith('sb_secret_');

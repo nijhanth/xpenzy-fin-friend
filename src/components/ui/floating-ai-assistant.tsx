@@ -100,6 +100,38 @@ const chatLanguageLabel: Record<ChatLanguage, string> = {
   en: 'AI replies in', hi: 'जवाब की भाषा', ta: 'பதில் மொழி', te: 'సమాధానం భాష',
 };
 
+type LearnedDefaults = {
+  payment: Record<string, string>;
+  account: Record<string, string>;
+  category: Record<string, string>;
+};
+
+const loadLearnedDefaults = (): LearnedDefaults => {
+  const toStringMap = (value: unknown): Record<string, string> => {
+    const result: Record<string, string> = {};
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+    for (const [key, entry] of Object.entries(value)) {
+      if (typeof entry === 'string') result[key] = entry;
+    }
+    return result;
+  };
+
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{}');
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+      return { payment: {}, account: {}, category: {} };
+    }
+    const maps = stored as Record<string, unknown>;
+    return {
+      payment: toStringMap(maps.payment),
+      account: toStringMap(maps.account),
+      category: toStringMap(maps.category),
+    };
+  } catch {
+    return { payment: {}, account: {}, category: {} };
+  }
+};
+
 const makeWelcomeMessage = (language: ChatLanguage): Message => ({ id: '1', role: 'assistant', content: chatWelcome[language] });
 
 const getSavedChatLanguage = (): ChatLanguage => {
@@ -237,10 +269,8 @@ export const FloatingAIAssistant = () => {
   const warnedOldVoiceServerRef = useRef(false);
   const voiceAudioCacheRef = useRef(new Map<string, string>());
   const originalPendingRef = useRef<PendingRecordChange | null>(null);
-  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(() => {
-    try { return JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{"payment":{},"account":{},"category":{}}'); }
-    catch { return { payment: {}, account: {}, category: {} }; }
-  });
+  const [initialLearnedDefaults] = useState(loadLearnedDefaults);
+  const learnedRef = useRef(initialLearnedDefaults);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -1178,48 +1208,63 @@ export const FloatingAIAssistant = () => {
           if (!line.startsWith('data: ')) continue;
           const jsonStr = line.slice(6).trim();
           if (jsonStr === '[DONE]') break;
+          let parsed: {
+            choices?: Array<{
+              delta?: {
+                content?: string;
+                budgetChanged?: boolean;
+                expenseChanged?: boolean;
+                incomeChanged?: boolean;
+                savingsChanged?: boolean;
+                pendingRecordChange?: unknown;
+              };
+            }>;
+          };
           try {
-            const parsed = JSON.parse(jsonStr);
-            const delta = parsed.choices?.[0]?.delta;
-            const content = delta?.content;
-            if (delta?.budgetChanged) {
-              await refreshBudgets();
-            }
-            if (delta?.expenseChanged) {
-              await refreshExpenses();
-            }
-            if (delta?.incomeChanged) {
-              await refreshIncome();
-            }
-            if (delta?.savingsChanged) {
-              await refreshSavings();
-            }
-            if (delta?.pendingRecordChange && typeof delta.pendingRecordChange === 'object') {
-              const rawChange = delta.pendingRecordChange as PendingRecordChange;
-              originalPendingRef.current = rawChange;
-              const change = applyLearnedDefaults(rawChange, outgoingText);
-              pendingChangeForSpeech = change;
-              setPendingRecordChange({
-                ...change,
-                ...(['create_income', 'create_expense'].includes(change.mode)
-                  ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) }
-                  : {}),
-              });
-            }
-            if (content) {
-              assistantContent += content;
-              setMessages(prev => {
-                const last = prev[prev.length - 1];
-                if (last?.role === 'assistant' && last.id === assistantId) {
-                  return prev.map((message, index) => index === prev.length - 1
-                    ? { ...message, content: assistantContent }
-                    : message);
-                }
-                return [...prev, { id: assistantId, role: 'assistant' as const, content: assistantContent }]
-                  .slice(-MAX_HISTORY_MESSAGES);
-              });
-            }
-          } catch { buffer = line + '\n' + buffer; break; }
+            parsed = JSON.parse(jsonStr);
+          } catch {
+            buffer = line + '\n' + buffer;
+            break;
+          }
+          const delta = parsed.choices?.[0]?.delta;
+          const content = delta?.content;
+          if (delta?.budgetChanged) {
+            await refreshBudgets();
+          }
+          if (delta?.expenseChanged) {
+            await refreshExpenses();
+          }
+          if (delta?.incomeChanged) {
+            await refreshIncome();
+          }
+          if (delta?.savingsChanged) {
+            await refreshSavings();
+          }
+          if (delta?.pendingRecordChange && typeof delta.pendingRecordChange === 'object') {
+            const rawChange = delta.pendingRecordChange as PendingRecordChange;
+            originalPendingRef.current = rawChange;
+            const change = applyLearnedDefaults(rawChange, outgoingText);
+            pendingChangeForSpeech = change;
+            setPendingRecordChange({
+              ...change,
+              ...(['create_income', 'create_expense'].includes(change.mode)
+                ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) }
+                : {}),
+            });
+          }
+          if (content) {
+            assistantContent += content;
+            setMessages(prev => {
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && last.id === assistantId) {
+                return prev.map((message, index) => index === prev.length - 1
+                  ? { ...message, content: assistantContent }
+                  : message);
+              }
+              return [...prev, { id: assistantId, role: 'assistant' as const, content: assistantContent }]
+                .slice(-MAX_HISTORY_MESSAGES);
+            });
+          }
         }
       }
 

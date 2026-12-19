@@ -36,6 +36,8 @@ npm i
 npm run dev
 ```
 
+The development command starts the local Supabase stack and serves its Edge Functions before Vite. Docker Desktop is required. To enable local AI features, configure `GEMINI_API_KEY` in `supabase/functions/.env`.
+
 **Edit a file directly in GitHub**
 
 - Navigate to the desired file(s).
