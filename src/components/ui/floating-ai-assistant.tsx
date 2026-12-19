@@ -1800,7 +1800,7 @@ export const FloatingAIAssistant = () => {
                 <Button type="button" size="sm" onClick={() => setHasAcceptedDataUse(true)}>Continue to AI</Button>
               </div>
             )}
-              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 sm:space-y-3 sm:p-4" ref={scrollRef} aria-live="polite">
+              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-2 overflow-x-hidden overflow-y-auto p-2 sm:space-y-3 sm:p-4" ref={scrollRef} aria-live="polite">
                 {messages.map((message) => (
                   <div key={message.id} className={cn("flex", message.role === 'user' ? "justify-end" : "justify-start")}>
                     <div className={cn(
@@ -1858,7 +1858,7 @@ export const FloatingAIAssistant = () => {
                       <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Date', ta: 'தேதி', hi: 'तारीख', te: 'తేదీ' }[chatLanguage]}
                         <Input type="date" value={pendingRecordChange.date}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="block box-border h-8 w-full min-w-0 max-w-full text-sm" style={{ width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }} />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, date: event.target.value } : current)} className="block box-border h-8 w-full min-w-0 max-w-full px-1 text-xs" style={{ width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', padding: '0 0.25rem', fontSize: '0.75rem' }} />
                       </label>
                       )}
                     </div>
@@ -2022,8 +2022,8 @@ export const FloatingAIAssistant = () => {
                             value={transactionDraft.date}
                             onChange={(event) => setTransactionDraft((draft) => draft ? { ...draft, date: event.target.value } : draft)}
                             aria-label="Transaction date"
-                            className="block box-border h-8 w-full min-w-0 max-w-full text-sm"
-                            style={{ width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }}
+                            className="block box-border h-8 w-full min-w-0 max-w-full px-1 text-xs"
+                            style={{ width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', padding: '0 0.25rem', fontSize: '0.75rem' }}
                           />
                         </label>
                       </div>
