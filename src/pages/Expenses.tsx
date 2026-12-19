@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { BulkAccountMap } from '@/components/ui/bulk-account-map';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
@@ -275,6 +276,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           </Button>
         </div>
       </div>
+      <BulkAccountMap type="expense" />
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Expense overview">
         {[
           { label: "Total spend", value: formatCurrency(totalExpenses), icon: CreditCard, color: "text-rose-600 dark:text-rose-400", tint: "bg-rose-500/10" },

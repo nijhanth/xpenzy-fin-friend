@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { BulkAccountMap } from '@/components/ui/bulk-account-map';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
@@ -181,7 +182,8 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           { label: 'Average', value: formatCurrency(averageEntry), icon: Calculator, tint: 'bg-violet-500/10 text-violet-600 dark:text-violet-400' },
           { label: 'Top source', value: topCategory?.category || '—', icon: ArrowUpRight, tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
         ].map(({ label, value, icon: Icon, tint }) => (
-          <Card key={label} className="border-border/80 shadow-sm">
+          <BulkAccountMap type="income" />
+      <Card key={label} className="border-border/80 shadow-sm">
             <CardContent className="flex items-center justify-between gap-2 p-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
