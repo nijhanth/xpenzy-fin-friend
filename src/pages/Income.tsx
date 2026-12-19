@@ -164,7 +164,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
-      <section className="overflow-hidden rounded-[24px] p-5 text-white shadow-lg" style={{ background: cardGradient }}>
+      <section className="overflow-hidden rounded-[24px] p-5 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Income</h1>

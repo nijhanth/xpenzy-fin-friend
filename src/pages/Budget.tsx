@@ -490,7 +490,7 @@ export const Budget = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-6 sm:space-y-5 sm:p-6 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={{ background: cardGradient }}>
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Budgets</h1>

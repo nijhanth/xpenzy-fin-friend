@@ -38,7 +38,7 @@ import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Security } from './Security';
-import { CARD_COLORS, CARD_PAGE_LABELS, getCardColor, setCardColor, type CardPage } from '@/lib/cardColors';
+import { CARD_COLORS, CARD_PAGE_LABELS, cardStyleFromConfig, getCardConfig, resetCardConfig, setCardConfig, type CardPage } from '@/lib/cardColors';
 import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
@@ -707,24 +707,60 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           <span className="text-lg text-muted-foreground">{colorsOpen ? '⌃' : '›'}</span>
         </button>
         {colorsOpen && (
-          <div className="mt-2 space-y-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+          <div className="mt-2 space-y-4 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+            <div className="flex gap-2">
+              <Button variant="outline" className="h-11 flex-1" onClick={() => { const first = getCardConfig('home'); (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((pg) => setCardConfig(pg, first)); setColorTick((t) => t + 1); }}>Apply Home style to all</Button>
+              <Button variant="outline" className="h-11 flex-1" onClick={() => { (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach(resetCardConfig); setColorTick((t) => t + 1); }}>Reset all</Button>
+            </div>
             {(Object.keys(CARD_PAGE_LABELS) as CardPage[]).map((page) => {
-              const selected = getCardColor(page);
-              const gradient = CARD_COLORS.find((c) => c.id === selected)?.gradient;
+              const config = getCardConfig(page);
+              const update = (patch: Partial<typeof config>) => { setCardConfig(page, { ...config, ...patch }); setColorTick((t) => t + 1); };
               return (
-                <div key={page}>
-                  <div className="overflow-hidden rounded-2xl p-3 text-white" style={{ background: gradient }}>
+                <div key={page} className="space-y-2 border-b border-border/60 pb-4 last:border-0 last:pb-0">
+                  <div className="overflow-hidden rounded-2xl p-3" style={cardStyleFromConfig(config)}>
                     <p className="text-sm font-bold">{CARD_PAGE_LABELS[page]}</p>
-                    <p className="text-[11px] uppercase tracking-wider text-white/60">Preview</p>
+                    <p className="text-[11px] uppercase tracking-wider opacity-60">Preview</p>
                     <p className="text-xl font-extrabold tabular-nums">₹6,068</p>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {CARD_COLORS.map((color) => (
                       <button key={color.id} type="button" aria-label={`${CARD_PAGE_LABELS[page]} ${color.label}`}
-                        onClick={() => { setCardColor(page, color.id); setColorTick((t) => t + 1); }}
-                        className={`h-9 w-9 rounded-full border-2 ${selected === color.id ? 'border-primary ring-2 ring-primary/40' : 'border-border'}`}
+                        onClick={() => update({ colorId: color.id })}
+                        className={`h-9 w-9 rounded-full border-2 ${config.colorId === color.id ? 'border-primary ring-2 ring-primary/40' : 'border-border'}`}
                         style={{ background: color.gradient }} />
                     ))}
+                    <label className={`flex h-9 cursor-pointer items-center gap-1 rounded-full border-2 px-2 text-xs font-semibold ${config.colorId === 'custom' ? 'border-primary' : 'border-border'}`}>
+                      <input type="color" aria-label={`${CARD_PAGE_LABELS[page]} custom colour`} value={config.customHex}
+                        onChange={(e) => update({ colorId: 'custom', customHex: e.target.value })} className="h-6 w-8 cursor-pointer" />
+                      Custom
+                    </label>
+                    <input aria-label={`${CARD_PAGE_LABELS[page]} hex code`} value={config.customHex}
+                      onChange={(e) => { if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) update({ colorId: 'custom', customHex: e.target.value }); }}
+                      className="h-9 w-24 rounded-lg border border-border bg-background px-2 text-xs" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-sm">
+                    <label className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2">Gradient
+                      <Switch checked={config.gradient} onCheckedChange={(v) => update({ gradient: v })} aria-label="Gradient" /></label>
+                    <label className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2">Border
+                      <Switch checked={config.border} onCheckedChange={(v) => update({ border: v })} aria-label="Border" /></label>
+                  </div>
+                  {config.border && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <span>Border colour</span>
+                      <input type="color" aria-label="Border colour" value={config.borderHex} onChange={(e) => update({ borderHex: e.target.value })} className="h-9 w-12 cursor-pointer" />
+                      {[1, 2, 3].map((w) => (
+                        <button key={w} type="button" onClick={() => update({ borderWidth: w })}
+                          className={`h-9 rounded-lg px-3 ${config.borderWidth === w ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>{w}px</button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="mr-1">Font</span>
+                    {(['auto', 'white', 'black'] as const).map((font) => (
+                      <button key={font} type="button" onClick={() => update({ font })}
+                        className={`h-9 rounded-full px-3 capitalize ${config.font === font ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>{font}</button>
+                    ))}
+                    <button type="button" className="ml-auto h-9 rounded-full bg-muted px-3" onClick={() => { resetCardConfig(page); setColorTick((t) => t + 1); }}>Reset</button>
                   </div>
                 </div>
               );
