@@ -124,7 +124,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const [categoryType, setCategoryType] = useState<'expenses' | 'savings' | 'investment'>('expenses');
   const budgetDateFilter = useDateRangeFilter();
   const categoryDateFilter = useDateRangeFilter();
-  const cashFlowDateFilter = useDateRangeFilter('this_year');
+  const cashFlowDateFilter = useDateRangeFilter();
   const activityDateFilter = useDateRangeFilter('this_week');
   const topExpensesDateFilter = useDateRangeFilter();
   const now = new Date();
