@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { NotificationCenter } from '@/components/ui/notification-center';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -124,7 +125,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const [categoryType, setCategoryType] = useState<'expenses' | 'savings' | 'investment'>('expenses');
   const budgetDateFilter = useDateRangeFilter();
   const categoryDateFilter = useDateRangeFilter();
-  const cashFlowDateFilter = useDateRangeFilter();
+  const cashFlowDateFilter = useDateRangeFilter('this_year');
   const activityDateFilter = useDateRangeFilter('this_week');
   const topExpensesDateFilter = useDateRangeFilter();
   const now = new Date();
@@ -389,6 +390,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           </h1>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <NotificationCenter onNavigate={onNavigate} onAddExpense={onAdd} />
           <Button type="button" variant="ghost" size="icon" onClick={handleRefresh} disabled={isRefreshing} aria-label="Refresh financial data" title="Refresh data" className="h-11 w-11 rounded-xl">
             <RefreshCw className={`h-5 w-5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden />
           </Button>

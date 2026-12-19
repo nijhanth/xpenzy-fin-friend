@@ -38,6 +38,7 @@ import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { AccountManagement } from '@/components/settings/AccountManagement';
+import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { usePrivacy } from '@/contexts/PrivacyContext';
@@ -622,56 +623,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      {/* Notifications */}
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
-            <Bell className="w-5 h-5" />
-            Notifications
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Reminder Notifications</p>
-              <p className="text-sm text-muted-foreground">Get alerts for your reminders</p>
-            </div>
-            <Switch 
-              checked={pushNotifications} 
-              onCheckedChange={handlePushNotificationsChange}
-              disabled={isLoading}
-            />
-          </div>
-          
-          <Separator />
-          
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Weekly Reports</p>
-              <p className="text-sm text-muted-foreground">Coming soon — weekly summaries are not sent yet</p>
-            </div>
-            <Switch
-              checked={false}
-              disabled
-              aria-label="Weekly reports (coming soon)"
-            />
-          </div>
-          
-          <Separator />
-          
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Budget Alerts</p>
-              <p className="text-sm text-muted-foreground">Coming soon — budget alerts are not sent yet</p>
-            </div>
-            <Switch
-              checked={false}
-              disabled
-              aria-label="Budget alerts (coming soon)"
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <NotificationSettings />
 
       {/* AI Personalization */}
       <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
