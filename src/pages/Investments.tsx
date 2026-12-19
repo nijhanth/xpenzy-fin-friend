@@ -1501,14 +1501,31 @@ export const Investments = () => {
                             <p className="text-xs text-muted-foreground">Invested</p>
                             <p className="truncate font-medium tabular-nums text-foreground">₹{investment.invested.toLocaleString('en-IN')}</p>
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">Current</p>
-                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">{assetDetails ? 'Unrealized P/L' : 'Profit / Loss'}</p>
-                            <p className={`truncate font-semibold tabular-nums ${investment.current >= investment.invested ? 'text-success' : 'text-destructive'}`}>{formatCurrency(investment.current - investment.invested)}</p>
-                          </div>
+                          {(investment.type === 'Gold' || investment.type === 'Silver') && assetMetrics ? (
+                            <>
+                              <div className="min-w-0">
+                                <p className="text-xs text-muted-foreground">Weight</p>
+                                <p className="truncate font-medium tabular-nums text-foreground">
+                                  {assetMetrics.remainingQuantity.toLocaleString('en-IN', { maximumFractionDigits: 4 })} grams
+                                </p>
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs text-muted-foreground">Current value</p>
+                                <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="min-w-0">
+                                <p className="text-xs text-muted-foreground">Current</p>
+                                <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs text-muted-foreground">{assetDetails ? 'Unrealized P/L' : 'Profit / Loss'}</p>
+                                <p className={`truncate font-semibold tabular-nums ${investment.current >= investment.invested ? 'text-success' : 'text-destructive'}`}>{formatCurrency(investment.current - investment.invested)}</p>
+                              </div>
+                            </>
+                          )}
                         </div>
                         {assetDetails && assetMetrics && (() => {
                           const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
@@ -1516,9 +1533,12 @@ export const Investments = () => {
                           const price = assetMetrics.currentUnitPrice;
                           const chips: { label: string; value: string }[] =
                             investment.type === 'Gold' || investment.type === 'Silver' ? [
-                              { label: 'Weight', value: `${qty.toLocaleString('en-IN')} grams` },
                               ...(assetDetails.purity ? [{ label: 'Purity', value: assetDetails.purity }] : []),
-                              ...(price !== null ? [{ label: 'Rate used', value: `₹${price.toLocaleString('en-IN')}/g` }] : []),
+                              ...(price !== null ? [{ label: 'Rate used', value: `₹${Math.round(price).toLocaleString('en-IN')}/g` }] : []),
+                              ...(investment.current !== investment.invested ? [{
+                                label: investment.current > investment.invested ? 'Profit' : 'Loss',
+                                value: `${investment.current > investment.invested ? '+' : ''}${formatCurrency(investment.current - investment.invested)}${investment.invested > 0 ? ` (${(((investment.current - investment.invested) / investment.invested) * 100).toFixed(1)}%)` : ''}`,
+                              }] : []),
                             ] : investment.type === 'Crypto' ? [
                               { label: 'Coins', value: qty.toLocaleString('en-IN') },
                               ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
@@ -1536,7 +1556,7 @@ export const Investments = () => {
                               ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
                             ];
                           if (assetMetrics.realizedProfitLoss !== 0) chips.push({ label: 'Realized P/L', value: formatCurrency(assetMetrics.realizedProfitLoss) });
-                          if (assetMetrics.returnPercentage !== 0) chips.push({ label: 'Total return', value: `${assetMetrics.returnPercentage.toFixed(2)}%` });
+                          if (assetMetrics.returnPercentage !== 0 && investment.type !== 'Gold' && investment.type !== 'Silver') chips.push({ label: 'Total return', value: `${assetMetrics.returnPercentage.toFixed(2)}%` });
                           return (
                             <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label={`${investment.type} details`}>
                               {chips.map(chip => (
