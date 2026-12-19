@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, AreaChart, Area, CartesianGrid, Tooltip, Cell, ReferenceLine } from 'recharts';
 import { Plus, TrendingUp, Calendar, DollarSign, Tag, BarChart3, WalletCards, Sparkles, Calculator, ArrowUpRight } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -62,6 +63,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
 
 export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
+  const cardGradient = useCardGradient('income');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<(typeof data.income)[number] | null>(null);
   const [timePeriod, setTimePeriod] = useState<'7d' | '30d' | '3m'>('30d');
@@ -162,7 +164,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
-      <section className="overflow-hidden rounded-[28px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-5 text-white shadow-lg">
+      <section className="overflow-hidden rounded-[24px] p-5 text-white shadow-lg" style={{ background: cardGradient }}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Income</h1>

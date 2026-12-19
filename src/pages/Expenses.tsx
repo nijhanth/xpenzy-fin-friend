@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useCardGradient } from '@/lib/cardColors';
 import { XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
 import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell } from 'lucide-react';
 
@@ -42,6 +43,7 @@ import { database } from '@/lib/database';
 
 export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
+  const cardGradient = useCardGradient('expenses');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<(typeof data.expenses)[number] | null>(null);
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
@@ -264,7 +266,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 sm:p-6 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#2a1215] via-[#3a1a1e] to-[#4a2226] p-4 text-white shadow-lg">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={{ background: cardGradient }}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Expenses</h1>
