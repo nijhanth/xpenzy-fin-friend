@@ -267,8 +267,14 @@ export const useFinancial = () => {
   return context;
 };
 
+const OFFLINE_CACHE_KEY = 'xpenzy-offline-financial-data';
+const OFFLINE_QUEUE_KEY = 'xpenzy-offline-queue';
+const loadOfflineCache = (): FinancialData | null => {
+  try { const raw = localStorage.getItem(OFFLINE_CACHE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+};
+
 export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [data, setData] = useState<FinancialData>({
+  const [data, setData] = useState<FinancialData>(() => loadOfflineCache() || ({
     income: [],
     expenses: [],
     savings: [],
@@ -280,8 +286,34 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     budgets: [],
     accounts: [],
     transfers: []
-  });
+  }));
   const [isLoading, setIsLoading] = useState(true);
+  React.useEffect(() => {
+    try {
+      if (Object.values(data).some((list) => Array.isArray(list) && list.length > 0))
+        localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(data));
+    } catch { /* storage full */ }
+  }, [data]);
+  React.useEffect(() => {
+    const syncOfflineQueue = async () => {
+      if (!navigator.onLine) return;
+      let queue: any[] = [];
+      try { queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); } catch { queue = []; }
+      if (!queue.length) return;
+      const remaining: any[] = [];
+      for (const item of queue) {
+        try {
+          if (item.type === 'expense') await expenseService.create(item.payload);
+          else if (item.type === 'income') await incomeService.create(item.payload);
+        } catch { remaining.push(item); }
+      }
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
+      if (remaining.length < queue.length) toast({ title: 'Back online', description: 'Offline entries synced to your account.' });
+    };
+    window.addEventListener('online', syncOfflineQueue);
+    void syncOfflineQueue();
+    return () => window.removeEventListener('online', syncOfflineQueue);
+  }, [toast]);
   const [accountFeaturesAvailable, setAccountFeaturesAvailable] = useState(false);
 
   const { toast } = useToast();
@@ -508,10 +540,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         // Only show error toast if user is authenticated (to avoid showing errors on login page)
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
+          const cached = loadOfflineCache();
+          if (cached) setData(cached);
           toast({
-            variant: "destructive",
-            title: "Error",
-            description: "Failed to load your financial data."
+            title: cached ? "You are offline" : "Error",
+            description: cached ? "Showing last saved data. New expense/income will sync when internet returns." : "Failed to load your financial data."
           });
         }
       } finally {
@@ -610,9 +643,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
         return false;
       }
+      if (!navigator.onLine) {
+        try {
+          const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+          queue.push({ type: 'income', payload: income });
+          localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+        } catch { /* ignore */ }
+      }
       const newIncome: IncomeEntry = {
       ...income,
-      id: Date.now().toString()
+      id: `offline-${Date.now()}`
     };
     setData(prev => ({
       ...prev,
@@ -621,7 +661,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Failed to save income to database. Saved locally instead."
+        description: navigator.onLine ? "Failed to save income to database. Saved locally instead." : "Saved offline. Income will sync when internet returns."
       });
       return true;
     }
@@ -735,6 +775,17 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (limitReached) {
         showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
         return undefined;
+      }
+      if (!navigator.onLine) {
+        const queued = { ...expense, id: `offline-${Date.now()}` } as ExpenseEntry;
+        try {
+          const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+          queue.push({ type: 'expense', payload: expense });
+          localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+        } catch { /* ignore */ }
+        setData(prev => ({ ...prev, expenses: [queued, ...prev.expenses] }));
+        toast({ title: 'Saved offline', description: 'Expense will sync automatically when internet returns.' });
+        return queued;
       }
       toast({
         variant: "destructive",
@@ -1214,13 +1265,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         investmentTransactions: prev.investmentTransactions.filter(t => t.id !== id)
       }));
       
-      try {
-        const [updatedInvestments, updatedBudgets] = await Promise.all([
-          investmentService.getAll(), budgetService.getAll(),
-        ]);
-        setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
-      } catch (refreshError) {
-        console.error('Error refreshing investment data:', refreshError);
+      // Batch callers (statement import) pass showToast=false and refresh
+      // once at the end; refreshing all investments+budgets per row made
+      // import take minutes and appear stuck.
+      if (showToast) {
+        try {
+          const [updatedInvestments, updatedBudgets] = await Promise.all([
+            investmentService.getAll(), budgetService.getAll(),
+          ]);
+          setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
+        } catch (refreshError) {
+          console.error('Error refreshing investment data:', refreshError);
+        }
       }
       
       toast({

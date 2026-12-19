@@ -1197,7 +1197,7 @@ export const FloatingAIAssistant = () => {
               pendingChangeForSpeech = change;
               setPendingRecordChange({
                 ...change,
-                ...(change.mode === 'create_expense' ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
+                ...(['create_expense','create_income','edit_expense','edit_income','create_savings_contribution','create_investment_contribution'].includes(change.mode) ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
               });
             }
             if (content) {
@@ -1809,7 +1809,7 @@ export const FloatingAIAssistant = () => {
                       </label>
                       )}
                     </div>
-                    <div className={cn(pendingRecordChange.mode === 'create_expense' && financialData.accounts.length > 0 ? 'grid grid-cols-2 items-end gap-2' : 'space-y-1.5')}>
+                    <div className={cn(['create_expense','create_income','edit_expense','edit_income','create_savings_contribution','create_investment_contribution'].includes(pendingRecordChange.mode) && financialData.accounts.length > 0 ? 'grid grid-cols-2 items-end gap-2' : 'space-y-1.5')}>
                       <label className="block min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
                         {pendingRecordChange.mode === 'create_savings_goal' ? 'Goal name' : pendingRecordChange.mode === 'create_investment_holding' ? 'Investment name' : { en: 'Category', ta: 'வகை', hi: 'श्रेणी', te: 'వర్గం' }[chatLanguage]}
                         <Input value={pendingRecordChange.category} maxLength={100}
@@ -1820,9 +1820,9 @@ export const FloatingAIAssistant = () => {
                             ...(current.mode === 'create_savings_goal' || current.mode === 'create_investment_holding' ? { name: event.target.value } : {}),
                           } : current)} className="h-9 min-w-0 text-sm" />
                       </label>
-                      {pendingRecordChange.mode === 'create_expense' && (
+                      {['create_expense','create_income','edit_expense','edit_income','create_savings_contribution','create_investment_contribution'].includes(pendingRecordChange.mode) && (
                         <AccountPicker
-                          id="ai-expense-account"
+                          id="ai-entry-account"
                           accounts={financialData.accounts}
                           value={pendingRecordChange.accountId}
                           onChange={(accountId) => setPendingRecordChange((current) => current ? { ...current, accountId } : current)}
