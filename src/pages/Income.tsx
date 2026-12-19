@@ -175,6 +175,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         </Button>
       </div>
 
+      <BulkAccountMap type="income" />
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Income overview">
         {[
           { label: 'Total income', value: formatCurrency(totalIncome), icon: WalletCards, tint: 'bg-income/10 text-income' },
@@ -182,8 +183,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           { label: 'Average', value: formatCurrency(averageEntry), icon: Calculator, tint: 'bg-violet-500/10 text-violet-600 dark:text-violet-400' },
           { label: 'Top source', value: topCategory?.category || '—', icon: ArrowUpRight, tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
         ].map(({ label, value, icon: Icon, tint }) => (
-          <BulkAccountMap type="income" />
-      <Card key={label} className="border-border/80 shadow-sm">
+          <Card key={label} className="border-border/80 shadow-sm">
             <CardContent className="flex items-center justify-between gap-2 p-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
