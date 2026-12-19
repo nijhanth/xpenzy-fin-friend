@@ -304,7 +304,20 @@ export const useAppLock = () => {
     return setupPin(newPin);
   }, [verifyPin, setupPin, toast]);
 
+  const setAutoLockTimeout = useCallback((seconds: number) => {
+    const storageKey = getUserStorageKey();
+    if (!storageKey) return;
+    try {
+      const stored = localStorage.getItem(storageKey);
+      if (!stored) return;
+      const settings: AppLockSettings = JSON.parse(stored);
+      settings.auto_lock_timeout = seconds;
+      localStorage.setItem(storageKey, JSON.stringify(settings));
+    } catch { /* ignore */ }
+  }, [getUserStorageKey]);
+
   return {
+    setAutoLockTimeout,
     isLocked,
     hasPin,
     loading: loading || authLoading,
