@@ -1502,8 +1502,40 @@ export const Investments = () => {
                 const quantityText = assetMetrics
                   ? assetMetrics.remainingQuantity.toLocaleString('en-IN', { maximumFractionDigits: 8 })
                   : '';
+                const redemptionTransaction = data.investmentTransactions.find(transaction =>
+                  transaction.investment_id === investment.id && transaction.notes?.startsWith('Manual redemption:'));
+                const redemptionProceeds = redemptionTransaction
+                  ? Number(redemptionTransaction.notes?.match(/proceeds=([0-9.]+)/)?.[1] || 0) : 0;
+                const redemptionInvested = redemptionTransaction ? -Number(redemptionTransaction.amount || 0) : 0;
+                const saleEvents = assetEvents.filter(event => event.event_type === 'sale');
+                const soldOut = !!assetMetrics && assetMetrics.remainingQuantity <= 1e-8 && saleEvents.length > 0;
+                const saleProceeds = saleEvents.reduce((sum, event) =>
+                  sum + Number(event.quantity || 0) * Number(event.unit_price || 0) - Number(event.fees || 0) - Number(event.taxes || 0), 0);
+                const endedSummary = redemptionTransaction ? {
+                  amountLabel: 'Redeemed amount',
+                  amount: redemptionProceeds,
+                  invested: redemptionInvested,
+                  profit: redemptionProceeds - redemptionInvested,
+                  date: redemptionTransaction.date,
+                  accountId: redemptionTransaction.account_id,
+                } : soldOut ? {
+                  amountLabel: 'Sale amount received',
+                  amount: saleProceeds,
+                  invested: assetMetrics?.totalAcquisitionCost || 0,
+                  profit: assetMetrics?.realizedProfitLoss || 0,
+                  date: saleEvents[0]?.date || '',
+                  accountId: saleEvents[0]?.account_id,
+                } : null;
                 const mainMetrics: { label: string; value: string; tone?: string }[] =
-                  investment.type === 'FD' && assetMetrics ? [
+                  endedSummary ? [
+                    { label: endedSummary.amountLabel, value: formatCurrency(endedSummary.amount) },
+                    {
+                      label: endedSummary.profit >= 0 ? 'Profit' : 'Loss',
+                      value: `${endedSummary.profit > 0 ? '+' : ''}${formatCurrency(endedSummary.profit)}${endedSummary.invested > 0 ? ` (${((endedSummary.profit / endedSummary.invested) * 100).toFixed(1)}%)` : ''}`,
+                      tone: endedSummary.profit >= 0 ? 'text-success' : 'text-destructive',
+                    },
+                    { label: redemptionTransaction ? 'Redeemed on' : 'Sold on', value: endedSummary.date ? formatDisplayDate(endedSummary.date) : '—' },
+                  ] : investment.type === 'FD' && assetMetrics ? [
                     { label: 'Deposit', value: formatCurrency(investment.invested) },
                     { label: 'Interest', value: fdEvent?.annual_interest_rate ? `${fdEvent.annual_interest_rate}% / year` : '—' },
                     { label: 'Current value', value: formatCurrency(investment.current) },
@@ -1548,8 +1580,9 @@ export const Investments = () => {
                           {assetDetails?.purity && <Badge variant="secondary">{assetDetails.purity}</Badge>}
                           {!canManageInvestment && investmentLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
+                          {soldOut && !redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Sold</Badge>}
                         </div>
-                        <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
+                        <p className="mb-2 break-words text-base font-semibold leading-snug text-foreground">{investment.name}</p>
                         <div className={`grid gap-2 text-sm ${mainMetrics.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
                           {mainMetrics.map(metric => (
                             <div key={metric.label} className="min-w-0">
@@ -1558,7 +1591,19 @@ export const Investments = () => {
                             </div>
                           ))}
                         </div>
-                        {assetDetails && assetMetrics && (() => {
+                        {endedSummary && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                              Invested before: <span className="font-semibold tabular-nums text-foreground">{formatCurrency(endedSummary.invested)}</span>
+                            </span>
+                            {endedSummary.accountId && (
+                              <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                                Received in: <span className="font-semibold text-foreground">{data.accounts.find(account => account.id === endedSummary.accountId)?.name || 'Archived account'}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {assetDetails && assetMetrics && !endedSummary && (() => {
                           const qty = assetMetrics.remainingQuantity;
                           const price = assetMetrics.currentUnitPrice;
                           const profitChip = profitLoss !== 0 ? [{
