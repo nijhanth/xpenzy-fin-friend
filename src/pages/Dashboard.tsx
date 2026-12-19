@@ -158,7 +158,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0)
       .reduce((total, entry) => total + Number(entry.amount || 0), 0);
     const detailedAdded = (data.investmentAssetEvents || [])
-      .filter((event) => event.event_date?.startsWith(monthKey)
+      .filter((event) => event.date?.startsWith(monthKey)
         && (event.event_type === 'purchase' || event.event_type === 'opening'
           || (event.event_type === 'purchase' && Number(event.quantity || 0) === 0)))
       .reduce((total, event) => total + Math.max(0,
@@ -210,14 +210,22 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       }
     }
     const investmentCategories: Record<string, number> = {};
-    const categoryInvestmentTransactions = data.investmentTransactions.filter((entry) => inRange(entry.date, categoryDateFilter.range) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Statement snapshot:'));
+    const categoryInvestmentTransactions = data.investmentTransactions.filter((entry) => inRange(entry.date, categoryDateFilter.range) && Number(entry.amount || 0) > 0);
     for (const transaction of categoryInvestmentTransactions) {
       const investment = data.investments.find((item) => item.id === transaction.investment_id);
       const name = investment?.name || 'Other investments';
       investmentCategories[name] = (investmentCategories[name] || 0) + Number(transaction.amount || 0);
     }
+    for (const event of data.investmentAssetEvents || []) {
+      if (!inRange(event.date, categoryDateFilter.range) || (event.event_type !== 'purchase' && event.event_type !== 'opening')) continue;
+      const investment = data.investments.find((item) => item.id === event.investment_id);
+      const name = investment?.name || 'Other investments';
+      investmentCategories[name] = (investmentCategories[name] || 0) + Math.max(0,
+        Number(event.quantity || 0) * Number(event.unit_price || 0) + Number(event.fees || 0) + Number(event.taxes || 0));
+    }
     for (const investment of data.investments) {
       if (investment.notes?.startsWith('Imported from mutual fund statement snapshots.') || investment.notes?.startsWith('Imported from Angel One statement snapshots.')) continue;
+      if ((data.investmentAssetEvents || []).some((event) => event.investment_id === investment.id)) continue;
       const hasTransactions = data.investmentTransactions.some((transaction) => transaction.investment_id === investment.id);
       const startingInvestment = Number(investment.initial_invested || (!hasTransactions ? investment.invested : 0) || 0);
       if (startingInvestment > 0 && inRange(investment.date, categoryDateFilter.range)) {
@@ -251,11 +259,21 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           .filter((transaction) => transaction.savings_goal_id === entry.linkedId && inRange(transaction.date, budgetDateFilter.range) && Number(transaction.amount || 0) > 0 && !transaction.notes?.startsWith('Existing balance adjustment:') && !transaction.notes?.startsWith('Existing balance allocation:'))
           .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
       } else if (entry.type === 'investment' && entry.linkedId) {
-        actual = data.investmentTransactions
-          .filter((transaction) => transaction.investment_id === entry.linkedId && inRange(transaction.date, budgetDateFilter.range) && Number(transaction.amount || 0) > 0 && !transaction.notes?.startsWith('Statement snapshot:'))
+        const mfAdded = data.investmentTransactions
+          .filter((transaction) => transaction.investment_id === entry.linkedId && inRange(transaction.date, budgetDateFilter.range) && Number(transaction.amount || 0) > 0)
           .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
+        const detailedAdded = (data.investmentAssetEvents || [])
+          .filter((event) => event.investment_id === entry.linkedId && inRange(event.date, budgetDateFilter.range)
+            && (event.event_type === 'purchase' || event.event_type === 'opening'))
+          .reduce((total, event) => total + Math.max(0,
+            Number(event.quantity || 0) * Number(event.unit_price || 0)
+            + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+        actual = mfAdded + detailedAdded;
       } else if (entry.type === 'expenses') {
-        actual = budgetExpenses.filter((expense) => expense.category === entry.category).reduce((total, expense) => total + Number(expense.amount || 0), 0);
+        const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
+        actual = budgetExpenses
+          .filter((expense) => norm(expense.category) === norm(entry.category) || norm((expense as any).customCategory) === norm(entry.category))
+          .reduce((total, expense) => total + Number(expense.amount || 0), 0);
       }
       return { ...entry, spent: actual };
     })

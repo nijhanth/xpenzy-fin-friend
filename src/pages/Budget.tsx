@@ -194,8 +194,9 @@ export const Budget = () => {
       } else {
         // For expense budgets, calculate from actual expenses matching this budget category
         const filteredExpenses = getFilteredExpenses(budget.period);
+        const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
         spent = filteredExpenses
-          .filter(expense => expense.category === budget.category)
+          .filter(expense => norm(expense.category) === norm(budget.category) || norm((expense as any).customCategory) === norm(budget.category))
           .reduce((sum, expense) => sum + expense.amount, 0);
       }
       
@@ -214,8 +215,10 @@ export const Budget = () => {
       index === self.findIndex(e => e.id === expense.id)
     );
 
+    const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
+    const budgetNorms = budgetCategoryNames.map(norm);
     return uniqueExpenses
-      .filter(expense => !budgetCategoryNames.includes(expense.category))
+      .filter(expense => !budgetNorms.includes(norm(expense.category)) && !budgetNorms.includes(norm((expense as any).customCategory)))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredBudgets, data.expenses, selectedYear, selectedMonth, selectedWeek]);
 
