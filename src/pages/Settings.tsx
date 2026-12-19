@@ -112,7 +112,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
     if (userId) void loadPreferences();
   }, [setTheme, toast, userId]);
 
-  const updatePreference = async (key: string, value: any) => {
+  const updatePreference = async (key: string, value: string | boolean) => {
     try {
       await database.userPreferences.upsert({ [key]: value });
     } catch (error) {

@@ -907,9 +907,17 @@ export const accountTransferService = {
   },
 };
 
+export interface NoteEntry {
+  id: string;
+  title: string;
+  amount: number | string | null;
+  due_date: string | null;
+  is_completed: boolean;
+}
+
 // Notes Service
 const notesService = {
-  async getAll(): Promise<any[]> {
+  async getAll(): Promise<NoteEntry[]> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 

@@ -19,7 +19,7 @@ export const NotificationSettings=()=>{
  const {toast}=useToast();
  const [prefs,setPrefs]=useState<NotificationPrefs>(()=>loadNotificationPrefs());
  const [permission,setPermission]=useState<string>(typeof Notification!=='undefined'?Notification.permission:'unsupported');
- const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone===true);
+ const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone===true));
  const isIOS=typeof navigator!=='undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
  useEffect(()=>{saveNotificationPrefs(prefs);},[prefs]);
  const set=(key:keyof NotificationPrefs,value:boolean|string)=>setPrefs(p=>({...p,[key]:value}));
