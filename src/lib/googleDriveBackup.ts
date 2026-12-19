@@ -31,8 +31,21 @@ export const getDriveToken = async (): Promise<string> => {
   });
 };
 
+const rememberDriveAccount = async (token: string) => {
+  try {
+    const response = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      if (data.user?.emailAddress) localStorage.setItem('xpenzy-drive-account', data.user.emailAddress);
+    }
+  } catch { /* account label is optional */ }
+};
+
 export const uploadBackupToDrive = async (backup: unknown) => {
   const token = await getDriveToken();
+  await rememberDriveAccount(token);
   const name = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
   const metadata = { name, mimeType: 'application/json' };
   const form = new FormData();
@@ -49,6 +62,7 @@ export const uploadBackupToDrive = async (backup: unknown) => {
 
 export const downloadLatestBackupFromDrive = async () => {
   const token = await getDriveToken();
+  await rememberDriveAccount(token);
   const query = encodeURIComponent("name contains 'xpenzy-backup-' and trashed=false");
   const listResponse = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=createdTime desc&pageSize=1&fields=files(id,name,createdTime)`, {
     headers: { Authorization: `Bearer ${token}` },
