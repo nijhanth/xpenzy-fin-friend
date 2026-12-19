@@ -38,6 +38,7 @@ import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Security } from './Security';
+import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -493,6 +494,26 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
 
+
+  const handleDriveBackup = async () => {
+    try {
+      const data = await database.dataExport.exportAllData();
+      const file = await uploadBackupToDrive(data);
+      toast({ title: 'Saved to Google Drive', description: file.name || 'Xpenzy backup uploaded.' });
+    } catch (error) {
+      toast({ title: 'Google Drive backup failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    }
+  };
+  const handleDriveRestore = async () => {
+    try {
+      const { backup } = await downloadLatestBackupFromDrive();
+      if (!backup || (!Array.isArray(backup.expenses) && !Array.isArray(backup.income))) throw new Error('Latest Drive file is not an Xpenzy backup');
+      setRestorePreview(backup);
+    } catch (error) {
+      toast({ title: 'Google Drive restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    }
+  };
+
   const handleRestoreFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
@@ -751,6 +772,14 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           <Button variant="outline" className="w-full justify-start h-12" onClick={() => restoreInputRef.current?.click()}>
             <Upload className="w-4 h-4 mr-3" />
             Restore backup
+          </Button>
+          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()} onClick={() => void handleDriveBackup()}>
+            <Upload className="w-4 h-4 mr-3" />
+            {isGoogleDriveConfigured() ? 'Backup to Google Drive' : 'Google Drive backup (setup pending)'}
+          </Button>
+          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()} onClick={() => void handleDriveRestore()}>
+            <Download className="w-4 h-4 mr-3" />
+            Restore from Google Drive
           </Button>
           
           {([
