@@ -483,27 +483,19 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Settings</h1>
-          <p className="mt-1 text-sm text-white/80">Profile, accounts, notifications and security</p>
+          
         </div>
         <UserMenu />
       </div>
 
-      <AccountManagement />
-
       {/* Profile Section */}
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
-            <User className="w-5 h-5" />
-            Profile
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-4">
           <div className="flex items-center gap-4">
             <div className="relative shrink-0">
               <Avatar className="h-16 w-16">
@@ -566,6 +558,8 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
+      <AccountManagement />
+
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
@@ -577,9 +571,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="font-medium">Change password</p>
-              <p className="text-sm text-muted-foreground">
-                Verify your current password before setting a new one.
-              </p>
             </div>
             <Button variant="outline" onClick={() => setShowChangePassword(true)}>
               Change password
@@ -599,7 +590,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
               {theme === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
               <div>
                 <p className="font-medium">Dark Mode</p>
-                <p className="text-sm text-muted-foreground">Toggle dark theme</p>
+                
               </div>
             </div>
             <Switch 
@@ -608,18 +599,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             />
           </div>
           
-          <Separator />
-          
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Languages className="w-5 h-5" />
-              <div>
-                <p className="font-medium">Language</p>
-                <p className="text-sm text-muted-foreground">English</p>
-              </div>
-            </div>
-            <span className="text-xs font-medium text-muted-foreground">English only for now</span>
-          </div>
         </CardContent>
       </Card>
 
@@ -637,9 +616,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="font-medium">Remember my preferences</p>
-              <p className="text-sm text-muted-foreground">
-                Save stable, non-sensitive details for future chats. This does not train Gemini.
-              </p>
             </div>
             <Switch
               checked={aiMemoryEnabled}
@@ -654,15 +630,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
               <p className="font-medium">Saved memories ({aiMemories.length})</p>
-              {aiMemories.length > 0 ? (
-                <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
-                  {aiMemories.map(({ id, memory }) => (
-                    <li key={id} className="break-words rounded-md bg-muted px-3 py-2">{memory}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-muted-foreground">No saved memories.</p>
-              )}
             </div>
             <Button
               variant="outline"
@@ -676,6 +643,8 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
           </div>
         </CardContent>
       </Card>
+
+      <PrivacySettings />
 
       {/* Data & Privacy */}
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
@@ -725,11 +694,6 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
 
           <div className="rounded-xl border border-destructive/30 p-4">
             <p className="font-medium text-foreground">Delete account</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Deleting your account removes your login and all your Xpenzy data. This cannot be undone.
-              Export your data first if you want a copy. To confirm it is really you, send the request
-              from your account email and we will complete the deletion.
-            </p>
             <Button variant="destructive" className="mt-3 w-full justify-start h-12" asChild>
               <a href={`mailto:support@xpenzy.in?subject=${encodeURIComponent('Delete my Xpenzy account')}&body=${encodeURIComponent(`Please delete my Xpenzy account (${user?.email || 'my account email'}) and all my data. I understand this cannot be undone.`)}`}>
                 <Trash2 className="w-4 h-4 mr-3" />
@@ -802,53 +766,12 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
             ) : null}
           </div>
 
-          <Separator />
-          <div>
-            <p className="text-sm font-medium text-foreground">Update history</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Last update recorded on this device: {history[0] ? new Date(history[0].installedAt).toLocaleString() : 'Not recorded yet'}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              This device keeps the 10 most recent installed builds. History starts with this release.
-            </p>
-          </div>
-          {historyError && (
-            <p className="text-sm text-destructive" role="alert">
-              Could not save update history: {historyError}
-            </p>
-          )}
-          {history.length > 0 && (
-            <ul className="space-y-2" aria-label="Recent app update history">
-              {history.map((entry) => (
-                <li key={entry.buildId} className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="text-sm font-medium text-foreground">Version {entry.version}</span>
-                  <span className="text-xs text-muted-foreground">
-                    Installed {new Date(entry.installedAt).toLocaleString()}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
         </CardContent>
       </Card>
 
-      {/* App Info */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardContent className="pt-6 text-center space-y-2">
-          <div className="flex items-center gap-3">
-            <FinanceLogo className="w-8 h-8 shrink-0" />
-            <p className="text-2xl font-bold text-primary font-poppins font-semibold tracking-tight">Xpenzy</p>
-          </div>
-          <p className="text-sm text-muted-foreground">Version {__APP_VERSION__}</p>
-          <p className="text-xs text-muted-foreground">
-            Built {new Date(__APP_BUILD_DATE__).toLocaleString()}
-          </p>
-          <p className="text-xs text-muted-foreground">Personal Finance Manager</p>
-        </CardContent>
-      </Card>
+      <p className="pt-2 text-center text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
 
       {/* Privacy & Security Settings */}
-      <PrivacySettings />
 
       <Dialog
         open={showChangePassword}
