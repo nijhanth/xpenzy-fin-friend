@@ -100,25 +100,28 @@ export const Budget = () => {
   const [isUnbudgetedSheetOpen, setIsUnbudgetedSheetOpen] = useState(false);
   const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
   const [mappingBusyKey, setMappingBusyKey] = useState<string | null>(null);
-  const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly' | 'monthly' | 'yearly'>('all');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly' | 'monthly' | 'yearly'>('monthly');
 
   // Date selection state
   const currentDate = new Date();
   const [selectedYear, setSelectedYear] = useState(getYear(currentDate));
   const [selectedMonth, setSelectedMonth] = useState(getMonth(currentDate));
-  const [selectedWeek, setSelectedWeek] = useState(1);
+  const [selectedWeek, setSelectedWeek] = useState(-1); // -1 = all weeks
 
   // Generate options for date selectors
   const yearOptions = Array.from({ length: 5 }, (_, i) => getYear(currentDate) - 2 + i);
   const monthOptions = Array.from({ length: 12 }, (_, i) => i);
-  const weeksInSelectedMonth = getWeeksInMonth(new Date(selectedYear, selectedMonth));
+  const weeksInSelectedMonth = getWeeksInMonth(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth));
   const weekOptions = Array.from({ length: weeksInSelectedMonth }, (_, i) => i + 1);
 
   // Helper function to filter expenses by selected period
   const getFilteredExpenses = (period: 'yearly' | 'monthly' | 'weekly') => {
-    const year = selectedYear;
-    const month = selectedMonth;
-    const week = selectedWeek;
+    const year = selectedYear === -1 ? getYear(currentDate) : selectedYear;
+    const month = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
+    const week = selectedWeek === -1 ? 1 : selectedWeek;
+    if (selectedYear === -1 || selectedMonth === -1 || (period === 'weekly' && selectedWeek === -1)) {
+      return data.expenses.filter((expense) => isInSelectedPeriod(expense.date, period));
+    }
 
     let startDate: Date;
     let endDate: Date;
@@ -147,14 +150,21 @@ export const Budget = () => {
     const entryDate = new Date(`${date}T00:00:00`);
     if (Number.isNaN(entryDate.getTime())) return false;
     if (period === 'yearly') {
-      const start = new Date(budget?.year ?? selectedYear, budget?.month ?? 0, 1);
+      const start = new Date(budget?.year ?? (selectedYear === -1 ? entryDate.getFullYear() : selectedYear), budget?.month ?? 0, 1);
       const end = new Date(start.getFullYear() + 1, start.getMonth(), 0, 23, 59, 59);
       return isWithinInterval(entryDate, { start, end });
     }
     if (period === 'monthly') {
-      return isWithinInterval(entryDate, { start: startOfMonth(new Date(selectedYear, selectedMonth)), end: endOfMonth(new Date(selectedYear, selectedMonth)) });
+      if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
+      if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
+      return true;
     }
-    const firstDayOfMonth = startOfMonth(new Date(selectedYear, selectedMonth));
+    if (selectedWeek === -1) {
+      if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
+      if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
+      return true;
+    }
+    const firstDayOfMonth = startOfMonth(new Date(selectedYear === -1 ? entryDate.getFullYear() : selectedYear, selectedMonth === -1 ? entryDate.getMonth() : selectedMonth));
     const targetWeekStart = startOfWeek(new Date(firstDayOfMonth.getTime() + (selectedWeek - 1) * 7 * 24 * 60 * 60 * 1000));
     return isWithinInterval(entryDate, { start: targetWeekStart, end: endOfWeek(targetWeekStart) });
   };
@@ -169,16 +179,18 @@ export const Budget = () => {
 
       // Check if budget matches the selected period
       if (budget.period === 'yearly') {
+        if (selectedYear === -1 && selectedMonth === -1) return true;
         const start = new Date(budget.year ?? selectedYear, budget.month ?? 0, 1);
-        const view = new Date(selectedYear, selectedMonth, 1);
+        const view = new Date(selectedYear === -1 ? start.getFullYear() : selectedYear, selectedMonth === -1 ? start.getMonth() : selectedMonth, 1);
         if (view >= start && view < new Date(start.getFullYear() + 1, start.getMonth(), 1)) return true;
       }
-      if (budget.period === 'monthly' && budget.year === selectedYear && budget.month === selectedMonth) {
-        return true;
-      }
-      if (budget.period === 'weekly' && budget.year === selectedYear && budget.month === selectedMonth && budget.week === selectedWeek) {
-        return true;
-      }
+      if (budget.period === 'monthly'
+        && (selectedYear === -1 || budget.year === selectedYear)
+        && (selectedMonth === -1 || budget.month === selectedMonth)) return true;
+      if (budget.period === 'weekly'
+        && (selectedYear === -1 || budget.year === selectedYear)
+        && (selectedMonth === -1 || budget.month === selectedMonth)
+        && (selectedWeek === -1 || budget.week === selectedWeek)) return true;
       
       return false;
     });
@@ -399,9 +411,9 @@ export const Budget = () => {
       limit_amount: enteredBudgetLimit,
       period: newBudget.period,
       icon: newBudget.icon,
-      year: selectedYear,
-      month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : selectedMonth,
-      week: newBudget.period === 'weekly' ? selectedWeek : undefined,
+      year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+      month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : (selectedMonth === -1 ? getMonth(currentDate) : selectedMonth),
+      week: newBudget.period === 'weekly' ? (selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek) : undefined,
       linked_type: newBudget.type,
       linked_id: newBudget.linkedId
     };
@@ -470,7 +482,7 @@ export const Budget = () => {
     }
     return `About ${formatCurrency((amount * 52) / 12)} per month (${formatCurrency(amount * 52)} per year).`;
   };
-  const selectedPeriodLabel = format(new Date(selectedYear, selectedMonth), 'MMMM yyyy');
+  const selectedPeriodLabel = `${selectedMonth === -1 ? 'All months' : format(new Date(2024, selectedMonth), 'MMMM')} ${selectedYear === -1 ? '· All years' : selectedYear}${selectedWeek === -1 ? ' · All weeks' : ` · Week ${selectedWeek}`}`;
 
   if (isFinancialLoading) return <PageSkeleton label="budgets" />;
 
@@ -511,19 +523,19 @@ export const Budget = () => {
         <Select value={selectedYear.toString()} onValueChange={(value) => setSelectedYear(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Year"><SelectValue /></SelectTrigger>
           <SelectContent className="bg-background border-border">
-            {yearOptions.map(year => <SelectItem key={year} value={year.toString()}>{year}</SelectItem>)}
+            <SelectItem value="-1">All years</SelectItem>{yearOptions.map(year => <SelectItem key={year} value={year.toString()}>{year}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={selectedMonth.toString()} onValueChange={(value) => setSelectedMonth(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Month"><SelectValue /></SelectTrigger>
           <SelectContent className="bg-background border-border">
-            {monthOptions.map(month => <SelectItem key={month} value={month.toString()}>{format(new Date(2024, month), 'MMMM')}</SelectItem>)}
+            <SelectItem value="-1">All months</SelectItem>{monthOptions.map(month => <SelectItem key={month} value={month.toString()}>{format(new Date(2024, month), 'MMMM')}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={selectedWeek.toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Week"><SelectValue /></SelectTrigger>
           <SelectContent className="bg-background border-border">
-            {weekOptions.map(week => <SelectItem key={week} value={week.toString()}>Week {week}</SelectItem>)}
+            <SelectItem value="-1">All weeks</SelectItem>{weekOptions.map(week => <SelectItem key={week} value={week.toString()}>Week {week}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
@@ -679,9 +691,9 @@ export const Budget = () => {
             <DialogHeader>
               <DialogTitle>{editingBudget ? 'Edit Budget' : 'Add New Budget'}</DialogTitle>
               <div className="text-sm text-muted-foreground">
-                Creating budget for: {newBudget.period === 'yearly' ? `Year ${selectedYear}` : 
-                newBudget.period === 'monthly' ? `${format(new Date(selectedYear, selectedMonth), 'MMMM yyyy')}` : 
-                `Week ${selectedWeek} of ${format(new Date(selectedYear, selectedMonth), 'MMMM yyyy')}`}
+                Creating budget for: {newBudget.period === 'yearly' ? `Year ${selectedYear === -1 ? getYear(currentDate) : selectedYear}` : 
+                newBudget.period === 'monthly' ? `${format(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth), 'MMMM yyyy')}` : 
+                `Week ${selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek} of ${format(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth), 'MMMM yyyy')}`}
               </div>
             </DialogHeader>
             <div className="space-y-4">
