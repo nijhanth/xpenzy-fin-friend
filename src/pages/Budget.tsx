@@ -881,23 +881,24 @@ export const Budget = () => {
       </div>
 
       {/* Budget Categories */}
-      <Card className="overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
         {shownBudgets.length === 0 ? (
-          <CardContent className="p-8 text-center">
+          <Card className="rounded-[24px] border-border/70 bg-card shadow-sm"><CardContent className="p-8 text-center">
             <p className="text-lg font-medium">No budgets set yet</p>
             <p className="text-sm text-muted-foreground">Tap Add Budget to create your first one.</p>
-          </CardContent>
+          </CardContent></Card>
         ) : (
-          <div className="divide-y divide-border/60">
+          <>
             {shownBudgets.map((budget) => {
               const pct = budget.limit_amount > 0 ? (budget.spent / budget.limit_amount) * 100 : 0;
               const remaining = budget.limit_amount - budget.spent;
               const barColor = pct > 100 ? 'linear-gradient(90deg,#f87171,#dc2626)' : pct >= 80 ? 'linear-gradient(90deg,#fbbf24,#f59e0b)' : 'linear-gradient(90deg,#34d399,#059669)';
               const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
+              const glow = pct > 100 ? 'rgba(220,38,38,.55)' : pct >= 80 ? 'rgba(245,158,11,.5)' : 'rgba(5,150,105,.45)';
               return (
-                <div key={budget.id} className="px-4 py-3">
+                <div key={budget.id} className="rounded-[24px] border border-white/10 bg-gradient-to-br from-card to-muted/40 px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.14)]">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-muted/70 text-xl shadow-[inset_0_1px_0_rgba(255,255,255,.35)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
                       <p className="truncate text-xs text-muted-foreground">
@@ -920,14 +921,14 @@ export const Budget = () => {
                     />
                   </div>
                   <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, pct)}%`, background: barColor }} />
+                    <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, pct)}%`, background: barColor, boxShadow: `0 0 14px ${glow}` }} />
                   </div>
                 </div>
               );
             })}
-          </div>
+          </>
         )}
-      </Card>
+      </div>
 
       {/* Unbudgeted Expenses Warning */}
       {unbudgetedExpenses > 0 && (
