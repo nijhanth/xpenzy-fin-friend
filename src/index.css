@@ -127,29 +127,29 @@
 
   .dark {
     /* Dark Mode - Background & Base */
-    --background: 215 28% 9%;
-    --foreground: 210 20% 95%;
+    --background: 0 0% 5%;
+    --foreground: 0 0% 92%;
 
     /* Dark Cards & Surfaces */
-    --card: 215 28% 12%;
-    --card-foreground: 210 20% 95%;
+    --card: 0 0% 9%;
+    --card-foreground: 0 0% 92%;
 
     /* Dark Popovers & Overlays */
-    --popover: 215 28% 12%;
-    --popover-foreground: 210 20% 95%;
+    --popover: 0 0% 9%;
+    --popover-foreground: 0 0% 92%;
 
     /* Dark Primary - Finance Green */
     --primary: 142 70% 45%;
-    --primary-foreground: 215 28% 9%;
+    --primary-foreground: 0 0% 5%;
     --primary-glow: 142 70% 55%;
 
     /* Dark Secondary */
-    --secondary: 215 28% 15%;
-    --secondary-foreground: 210 20% 95%;
+    --secondary: 0 0% 13%;
+    --secondary-foreground: 0 0% 92%;
 
     /* Dark Muted */
-    --muted: 215 28% 15%;
-    --muted-foreground: 215 16% 65%;
+    --muted: 0 0% 13%;
+    --muted-foreground: 0 0% 62%;
 
     /* Dark Accent */
     --accent: 212 95% 65%;
