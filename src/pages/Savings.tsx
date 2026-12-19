@@ -428,37 +428,21 @@ export const Savings = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-3 pb-8 animate-fade-in sm:space-y-6 sm:p-6">
-      {/* Header */}
-      <div className="relative isolate flex flex-col gap-4 overflow-hidden rounded-2xl border border-savings/15 bg-gradient-to-br from-card via-card to-savings/10 p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-7">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-savings/10 blur-3xl" />
-        <div className="relative min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Savings</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Your bank balance and savings goals.</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Badge variant="outline" className="gap-1.5 bg-background/70"><Target className="h-3.5 w-3.5 text-savings" />{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'}</Badge>
-            <Badge variant="outline" className="gap-1.5 bg-background/70"><CalendarDays className="h-3.5 w-3.5 text-savings" />{formatCurrency(monthlyContributions)} net added this month</Badge>
-            <Badge variant="outline" className="gap-1.5 bg-background/70"><WalletCards className="h-3.5 w-3.5 text-savings" />{formatCurrency(availableBankBalance)} unallocated bank balance</Badge>
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
+      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0f2438] via-[#173653] to-[#1d4a6b] p-4 text-white shadow-lg">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Savings</h1>
+            <p className="mt-0.5 text-[13px] text-white/70">{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'} · {formatCurrency(monthlyContributions)} added this month</p>
           </div>
+          <Button className="h-11 shrink-0 rounded-full bg-sky-500 px-4 font-semibold text-white hover:bg-sky-400" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
+            <Plus className="mr-1 h-4 w-4" /> New goal
+          </Button>
         </div>
-        <Button size="lg" className="relative h-12 w-full shrink-0 bg-savings text-base text-white shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
-          <Plus className="w-4 h-4 mr-2" /> Create savings goal
-        </Button>
-      </div>
-
-      <Card aria-label="Estimated current bank balance" className="border-border shadow-sm">
-        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-muted-foreground">Tracked balance across active accounts</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-foreground sm:text-3xl">{isFinancialLoading ? '—' : formatCurrency(estimatedBankBalance)}</p>
-            <p className="mt-1 break-words text-xs text-muted-foreground">
-              {data.accounts.some(account => account.isActive)
-                ? 'From your active accounts in Settings.'
-                : 'Add an account and its opening balance in Settings → Accounts to track your bank balance here.'}
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Saved in goals</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(savingsBalance)}</p>
+        <p className="mt-2 text-[13px] text-white/75">Bank balance {formatCurrency(estimatedBankBalance)} · Unallocated {formatCurrency(availableBankBalance)}</p>
+      </section>
 
       <Dialog open={Boolean(goalAmountTarget)} onOpenChange={(open) => { if (!open) setGoalAmountTarget(null); }}>
         <DialogContent>
@@ -491,33 +475,8 @@ export const Savings = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Financial Summary */}
-      <Card className="bg-gradient-card border-border shadow-card">
-        <CardContent className="pt-6">
-          <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
-            <div className="min-w-0 rounded-lg border border-primary/20 bg-primary/10 p-3 sm:p-4">
-              <p className="text-xs text-muted-foreground">Unallocated bank balance</p>
-              <p className="mt-1 truncate text-base font-bold text-foreground sm:text-lg">{formatCurrency(availableBankBalance)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">Across active accounts</p>
-            </div>
-            <div className="min-w-0 rounded-lg border border-savings/20 bg-savings/10 p-3 sm:p-4">
-              <p className="text-xs text-muted-foreground">Currently saved in goals</p>
-              <p className="mt-1 truncate text-base font-bold text-savings sm:text-lg">{formatCurrency(savingsBalance)}</p>
-            </div>
-            <div className="min-w-0 rounded-lg border border-border bg-muted/50 p-3 sm:p-4">
-              <p className="text-xs text-muted-foreground">Total added via Add Money</p>
-              <p className="mt-1 truncate text-base font-bold text-foreground sm:text-lg">{formatCurrency(lifetimeAddMoneyContributions)}</p>
-            </div>
-            <div className="min-w-0 rounded-lg border border-expense/20 bg-expense/10 p-3 sm:p-4">
-              <p className="text-xs text-muted-foreground">Total Spent from Goals</p>
-              <p className="mt-1 truncate text-base font-bold text-expense sm:text-lg">{formatCurrency(totalUsedFromGoals)}</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* Overall Progress */}
-      <Card className="border-border/80 bg-gradient-card shadow-sm">
+      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardContent className="p-5 sm:p-6">
           <div className="mx-auto grid w-full max-w-2xl items-center gap-5 sm:grid-cols-[auto_1fr]">
             <div className="relative mx-auto h-28 w-28 sm:mx-0 sm:h-32 sm:w-32">

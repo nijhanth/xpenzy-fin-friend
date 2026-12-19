@@ -264,23 +264,18 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 sm:p-6 animate-fade-in">
-      <section className="overflow-hidden rounded-[28px] bg-gradient-to-br from-[#2a1215] via-[#3a1a1e] to-[#4a2226] p-5 text-white shadow-lg">
+      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#2a1215] via-[#3a1a1e] to-[#4a2226] p-4 text-white shadow-lg">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Expenses</h1>
-            <p className="mt-0.5 text-[13px] text-white/70">All your spending in one place</p>
-          </div>
+                      </div>
           <Button className="h-11 shrink-0 rounded-full bg-rose-500 px-4 font-semibold text-white hover:bg-rose-400" onClick={() => setIsFormOpen(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add expense
           </Button>
         </div>
-        <p className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend</p>
-        <p className="mt-1 text-[32px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
-        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Entries</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{filteredExpenses.length.toLocaleString('en-IN')}</p></div>
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Average</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageTransaction)}</p></div>
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top category</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.name || '—'}</p></div>
-        </div>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
+        <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} entries · Avg {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
       </section>
       <BulkAccountMap type="expense" />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
