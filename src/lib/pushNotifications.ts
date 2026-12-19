@@ -28,7 +28,7 @@ export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ 
     });
   }
   const json = subscription.toJSON();
-  const { error: subError } = await (supabase as any).from('push_subscriptions').upsert({
+  const { error: subError } = await supabase.from('push_subscriptions').upsert({
     user_id: user.id,
     endpoint: subscription.endpoint,
     p256dh: json.keys?.p256dh || keyToBase64(subscription.getKey('p256dh')),
@@ -37,7 +37,7 @@ export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ 
     updated_at: new Date().toISOString(),
   }, { onConflict: 'endpoint' });
   if (subError) return { ok: false, reason: subError.message };
-  const { error: prefError } = await (supabase as any).from('notification_preferences').upsert({
+  const { error: prefError } = await supabase.from('notification_preferences').upsert({
     user_id: user.id,
     reminders: prefs.reminders, budgets: prefs.budgets, daily: prefs.daily,
     weekly: prefs.weekly, monthly: prefs.monthly, savings_investment: prefs.savingsInvestment,

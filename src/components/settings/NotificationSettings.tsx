@@ -20,14 +20,19 @@ export const NotificationSettings=()=>{
  const {toast}=useToast();
  const [prefs,setPrefs]=useState<NotificationPrefs>(()=>loadNotificationPrefs());
  const [permission,setPermission]=useState<string>(typeof Notification!=='undefined'?Notification.permission:'unsupported');
- const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone===true);
+ const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone===true));
  const isIOS=typeof navigator!=='undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
  useEffect(()=>{saveNotificationPrefs(prefs); if(typeof Notification!=='undefined'&&Notification.permission==='granted'){syncPushSubscription(prefs).catch(()=>{});}},[prefs]);
  const set=(key:keyof NotificationPrefs,value:boolean|string)=>setPrefs(p=>({...p,[key]:value}));
  const enable=async()=>{
    if(typeof Notification==='undefined'){toast({title:'Install Xpenzy first',description:isIOS?'On iPhone, Add to Home Screen, open installed Xpenzy, then enable notifications.':'This browser does not support notifications.',variant:'destructive'});return;}
    const result=await Notification.requestPermission(); setPermission(result);
-   if(result==='granted'){const synced=await syncPushSubscription(prefs); toast(synced.ok?{title:'Mobile push connected',description:'This phone will receive Xpenzy alerts even when app is closed.'}:{title:'Allowed, but push not connected',description:synced.reason||'Please try again.',variant:'destructive'}); return;} toast({title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'}); if(false) toast(result==='granted'?{title:'Notifications allowed',description:'Tap Send test notification to check this phone.'}:{title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'});
+   if(result==='granted'){
+     const synced=await syncPushSubscription(prefs);
+     toast(synced.ok?{title:'Mobile push connected',description:'This phone will receive Xpenzy alerts even when app is closed.'}:{title:'Allowed, but push not connected',description:synced.reason||'Please try again.',variant:'destructive'});
+     return;
+   }
+   toast({title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'});
  };
  const test=async()=>{
    if(permission!=='granted'){await enable();return;}

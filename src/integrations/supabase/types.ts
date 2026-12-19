@@ -748,6 +748,52 @@ export type Database = {
         }
         Relationships: []
       }
+      notification_preferences: {
+        Row: {
+          budgets: boolean
+          daily: boolean
+          daily_time: string
+          hide_amounts: boolean
+          monthly: boolean
+          quiet_hours: boolean
+          reminders: boolean
+          savings_investment: boolean
+          timezone: string
+          updated_at: string
+          user_id: string
+          weekly: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          budgets?: boolean
+          daily?: boolean
+          daily_time?: string
+          hide_amounts?: boolean
+          monthly?: boolean
+          quiet_hours?: boolean
+          reminders?: boolean
+          savings_investment?: boolean
+          timezone?: string
+          updated_at?: string
+          user_id: string
+          weekly?: boolean
+        }
+        Update: {
+          budgets?: boolean
+          daily?: boolean
+          daily_time?: string
+          hide_amounts?: boolean
+          monthly?: boolean
+          quiet_hours?: boolean
+          reminders?: boolean
+          savings_investment?: boolean
+          timezone?: string
+          updated_at?: string
+          user_id?: string
+          weekly?: boolean
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           created_at: string
@@ -772,6 +818,62 @@ export type Database = {
           email?: string | null
           id?: string
           updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      push_send_log: {
+        Row: {
+          dedupe_key: string
+          id: string
+          sent_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          dedupe_key: string
+          id?: string
+          sent_at?: string
+          user_id: string
+        }
+        Update: {
+          dedupe_key?: string
+          id?: string
+          sent_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          endpoint: string
+          id: string
+          p256dh: string
+          updated_at: string
+          user_agent: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          auth: string
+          created_at?: string
+          endpoint: string
+          id?: string
+          p256dh: string
+          updated_at?: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          endpoint?: string
+          id?: string
+          p256dh?: string
+          updated_at?: string
+          user_agent?: string | null
           user_id?: string
         }
         Relationships: []
