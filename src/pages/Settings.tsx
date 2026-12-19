@@ -63,6 +63,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [dataOpen, setDataOpen] = useState(false);
   const [drivePeriod, setDrivePeriod] = useState(() => localStorage.getItem('xpenzy-drive-backup-period') || 'weekly');
   const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
+  const [driveAccount, setDriveAccount] = useState(() => localStorage.getItem('xpenzy-drive-account'));
   const [restorePreview, setRestorePreview] = useState<any>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
@@ -503,7 +504,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       const data = await database.dataExport.exportAllData();
       const file = await uploadBackupToDrive(data);
       const now = new Date().toISOString();
-      localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now);
+      localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(localStorage.getItem('xpenzy-drive-account'));
       toast({ title: 'Saved to Google Drive', description: file.name || 'Xpenzy backup uploaded.' });
     } catch (error) {
       toast({ title: 'Google Drive backup failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
@@ -769,6 +770,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         {dataOpen && (<CardContent className="space-y-3 pt-0">
           <div className="rounded-2xl bg-muted/50 p-3 text-sm">
             <p className="font-medium">Google Drive backup</p>
+            <p className="mt-0.5 text-muted-foreground">{driveAccount ? `Connected account: ${driveAccount}` : 'No Google account connected yet.'}</p>
             <p className="mt-0.5 text-muted-foreground">{lastDriveBackup ? `Last backup: ${new Date(lastDriveBackup).toLocaleString('en-IN')}` : 'Not backed up to Drive yet. Tap Backup to Google Drive to start.'}</p>
             <div className="mt-2 flex items-center gap-2">
               <span className="text-muted-foreground">Remind me:</span>
