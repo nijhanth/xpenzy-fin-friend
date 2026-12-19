@@ -675,6 +675,28 @@ export const investmentAssetEventService = {
     if (fetchError) throw fetchError;
     return data;
   },
+
+  async update(eventId: string, event: InvestmentAssetEventInput, investedAfter: number, currentAfter: number): Promise<void> {
+    const { error } = await (supabase.rpc as any)('update_investment_asset_event', {
+      target_event_id: eventId,
+      target_date: event.date,
+      target_quantity: event.quantity,
+      target_unit_price: event.unit_price,
+      target_fees: event.fees,
+      target_taxes: event.taxes,
+      target_notes: event.notes,
+      target_invested_after: investedAfter,
+      target_current_after: currentAfter,
+    });
+    if (error) throw error;
+  },
+
+  async delete(eventId: string): Promise<void> {
+    const { error } = await (supabase.rpc as any)('delete_investment_asset_event', {
+      target_event_id: eventId,
+    });
+    if (error) throw error;
+  },
 };
 
 // Savings Transactions Service

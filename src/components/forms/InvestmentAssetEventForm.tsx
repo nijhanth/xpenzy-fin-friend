@@ -7,8 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
-import type { InvestmentAssetEventType, InvestmentCompoundingFrequency, InvestmentEntry } from '@/types/financial';
-import { parseRealEstateDetails } from '@/lib/realEstateDetails';
+import type { InvestmentAssetEvent, InvestmentAssetEventType, InvestmentCompoundingFrequency, InvestmentEntry } from '@/types/financial';
+import { parseRealEstateDetails, stripPropertyMarkers } from '@/lib/realEstateDetails';
 
 type EditableEventType = 'purchase' | 'sale' | 'valuation';
 
@@ -17,6 +17,7 @@ interface InvestmentAssetEventFormProps {
   onClose: () => void;
   investment: InvestmentEntry;
   eventType: EditableEventType;
+  editingEvent?: InvestmentAssetEvent | null;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -32,8 +33,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
   onClose,
   investment,
   eventType,
+  editingEvent,
 }) => {
-  const { data, addInvestmentAssetEvent } = useFinancial();
+  const { data, addInvestmentAssetEvent, updateInvestmentAssetEvent } = useFinancial();
   const details = data.investmentAssetDetails.find(item => item.investment_id === investment.id);
   const events = useMemo(
     () => data.investmentAssetEvents.filter(item => item.investment_id === investment.id),
@@ -114,7 +116,26 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     setMaturityDate('');
     setNotes('');
     setErrorMessage('');
-  }, [open, eventType, investment.id, investment.type, metrics?.currentUnitPrice, metrics?.currentValue, metrics?.remainingQuantity]);
+    if (editingEvent) {
+      const prop = parseRealEstateDetails(investment.notes);
+      const original = events.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
+      const scale = investment.type === 'Real Estate' && prop.area && original > 0 ? prop.area / original : 1;
+      setDate(editingEvent.date);
+      setQuantity(editingEvent.quantity !== null ? String(editingEvent.quantity * scale) : '');
+      setUnitPrice(editingEvent.unit_price !== null
+        ? String(investment.type === 'Real Estate'
+            ? eventType === 'valuation'
+              ? Math.round(editingEvent.unit_price * (metrics?.remainingQuantity || 1))
+              : Math.round((editingEvent.quantity || 0) * editingEvent.unit_price)
+            : editingEvent.unit_price)
+        : '');
+      setPriceMode('perGram');
+      setFees(editingEvent.fees ? String(editingEvent.fees) : '');
+      setTaxes(editingEvent.taxes ? String(editingEvent.taxes) : '');
+      setNotes(stripPropertyMarkers(editingEvent.notes));
+      setAutoFilledRate('');
+    }
+  }, [open, eventType, investment.id, investment.type, investment.notes, editingEvent, events, metrics?.currentUnitPrice, metrics?.currentValue, metrics?.remainingQuantity]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -153,7 +174,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         setErrorMessage(isRealEstate ? `Enter the area ${eventType === 'sale' ? 'sold' : 'added'}${areaUnit ? ` in ${areaUnit}` : ''}.` : 'Quantity or weight must be greater than zero.');
         return;
       }
-      if (eventType === 'sale' && enteredQuantity > metrics.remainingQuantity + 1e-8) {
+      if (eventType === 'sale' && enteredQuantity > metrics.remainingQuantity + (editingEvent?.quantity || 0) + 1e-8) {
         setErrorMessage(isRealEstate ? `You can sell up to ${remainingAreaDisplay} ${areaUnit || details.unit_label}.` : `You can sell or withdraw up to ${metrics.remainingQuantity} ${details.unit_label}.`);
         return;
       }
@@ -188,7 +209,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     const type: InvestmentAssetEventType = eventType;
     setSaving(true);
     try {
-      const saved = await addInvestmentAssetEvent({
+      const eventData = {
         investment_id: investment.id,
         event_type: type,
         date,
@@ -201,7 +222,15 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         compounding_frequency: eventType === 'purchase' && isFd ? frequency : null,
         maturity_date: eventType === 'purchase' && isFd ? maturityDate : null,
         notes: notes.trim() || null,
-      });
+      };
+      const saved = editingEvent
+        ? await updateInvestmentAssetEvent(editingEvent.id, {
+            ...eventData,
+            annual_interest_rate: editingEvent.annual_interest_rate,
+            compounding_frequency: editingEvent.compounding_frequency,
+            maturity_date: editingEvent.maturity_date,
+          })
+        : await addInvestmentAssetEvent(eventData);
       if (saved) onClose();
       else setErrorMessage('The transaction was not saved. Review the investment access and try again.');
     } catch (error) {
@@ -216,7 +245,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !saving) onClose(); }}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-lg">
         <DialogHeader className="shrink-0 px-5 pt-5">
-          <DialogTitle>{eventTitle} · {investment.name}</DialogTitle>
+          <DialogTitle>{editingEvent ? 'Edit' : eventTitle} · {investment.name}</DialogTitle>
           <p className="text-sm text-muted-foreground">
             {isRealEstate
               ? eventType === 'purchase'
@@ -369,7 +398,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
           {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
           <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border/70 bg-background/95 py-3">
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button type="submit" className="bg-investment text-white" disabled={saving}>{saving ? 'Saving…' : eventTitle}</Button>
+            <Button type="submit" className="bg-investment text-white" disabled={saving}>{saving ? 'Saving…' : editingEvent ? 'Save changes' : eventTitle}</Button>
           </div>
         </form>
       </DialogContent>

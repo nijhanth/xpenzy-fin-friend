@@ -236,7 +236,7 @@ const GrowthTooltip = ({ active, payload, label }: any) => {
 };
 
 export const Investments = () => {
-  const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction } = useFinancial();
+  const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, deleteInvestmentAssetEvent, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction } = useFinancial();
   const { user } = useAuth();
   const [investmentLimit, setInvestmentLimit] = useState<number | null>(null);
   const [investmentLimitLoaded, setInvestmentLimitLoaded] = useState(false);
@@ -279,6 +279,11 @@ export const Investments = () => {
   const [propertyMoneyDialog, setPropertyMoneyDialog] = useState<{
     investment: InvestmentEntry;
     mode: 'spending' | 'rent';
+    editingEvent?: import('@/types/financial').InvestmentAssetEvent | null;
+  } | null>(null);
+  const [editingAssetEvent, setEditingAssetEvent] = useState<{
+    investment: InvestmentEntry;
+    event: import('@/types/financial').InvestmentAssetEvent;
   } | null>(null);
   
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
@@ -1766,7 +1771,20 @@ export const Investments = () => {
                                       {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
-                                    <span className="shrink-0 font-semibold text-investment">{formatCurrency(eventTotal)}</span>
+                                    <div className="flex shrink-0 items-start gap-1">
+                                      <span className="font-semibold text-investment">{formatCurrency(eventTotal)}</span>
+                                      {canManageInvestment && assetEvent.event_type !== 'opening' && (
+                                        <EditDeleteMenu
+                                          onEdit={() => propertySpendingKind(assetEvent.notes)
+                                            ? setPropertyMoneyDialog({ investment, mode: 'spending', editingEvent: assetEvent })
+                                            : setEditingAssetEvent({ investment, event: assetEvent })}
+                                          onDelete={() => { void deleteInvestmentAssetEvent(assetEvent.id); }}
+                                          itemName="transaction"
+                                          deleteTitle="Delete Transaction"
+                                          deleteDescription="Deleting this transaction will recalculate invested, current value and profit/loss."
+                                        />
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -1825,6 +1843,14 @@ export const Investments = () => {
         onClose={() => setPropertyMoneyDialog(null)}
         investment={propertyMoneyDialog.investment}
         mode={propertyMoneyDialog.mode}
+        editingEvent={propertyMoneyDialog.editingEvent}
+      />}
+      {editingAssetEvent && editingAssetEvent.event.event_type !== 'opening' && <InvestmentAssetEventForm
+        open
+        onClose={() => setEditingAssetEvent(null)}
+        investment={editingAssetEvent.investment}
+        eventType={editingAssetEvent.event.event_type}
+        editingEvent={editingAssetEvent.event}
       />}
 
       <Dialog open={!!redemptionTarget} onOpenChange={open => { if (!open && !isRedeeming) setRedemptionTarget(null); }}>

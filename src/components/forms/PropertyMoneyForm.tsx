@@ -8,14 +8,15 @@ import { Textarea } from '@/components/ui/textarea';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
-import { PROPERTY_RENT_MARKER, PROPERTY_SPENDING_MARKER } from '@/lib/realEstateDetails';
-import type { InvestmentEntry } from '@/types/financial';
+import { PROPERTY_RENT_MARKER, PROPERTY_SPENDING_MARKER, propertySpendingLabel, stripPropertyMarkers } from '@/lib/realEstateDetails';
+import type { InvestmentAssetEvent, InvestmentEntry } from '@/types/financial';
 
 interface PropertyMoneyFormProps {
   open: boolean;
   onClose: () => void;
   investment: InvestmentEntry;
   mode: 'spending' | 'rent';
+  editingEvent?: InvestmentAssetEvent | null;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -29,8 +30,8 @@ const spendingTypes = [
   { label: 'Other expense', kind: 'expense' },
 ] as const;
 
-export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onClose, investment, mode }) => {
-  const { data, addIncome, addInvestmentAssetEvent } = useFinancial();
+export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onClose, investment, mode, editingEvent }) => {
+  const { data, addIncome, addInvestmentAssetEvent, updateInvestmentAssetEvent } = useFinancial();
   const [date, setDate] = useState(today());
   const [amount, setAmount] = useState('');
   const [spendingType, setSpendingType] = useState<string>('Renovation');
@@ -49,7 +50,13 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
     setAccountId(getDefaultAccountId(data.accounts));
     setNotes('');
     setErrorMessage('');
-  }, [open, data.accounts]);
+    if (editingEvent && mode === 'spending') {
+      setDate(editingEvent.date);
+      setAmount(String(editingEvent.fees));
+      setSpendingType(propertySpendingLabel(editingEvent.notes));
+      setNotes(stripPropertyMarkers(editingEvent.notes));
+    }
+  }, [open, data.accounts, editingEvent, mode]);
 
   const selectedSpending = spendingTypes.find(item => item.label === spendingType) || spendingTypes[1];
 
@@ -76,7 +83,22 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
             accountId,
             notes: [`Rent from ${investment.name}`, notes.trim(), `${PROPERTY_RENT_MARKER}${investment.id}`].filter(Boolean).join('\n'),
           })
-        : await addInvestmentAssetEvent({
+        : editingEvent
+          ? await updateInvestmentAssetEvent(editingEvent.id, {
+              investment_id: investment.id,
+              event_type: 'purchase',
+              date,
+              quantity: 0,
+              unit_price: 0,
+              total_value: null,
+              fees: enteredAmount,
+              taxes: 0,
+              annual_interest_rate: null,
+              compounding_frequency: null,
+              maturity_date: null,
+              notes: [`${PROPERTY_SPENDING_MARKER}${selectedSpending.kind}:${selectedSpending.label}`, notes.trim()].filter(Boolean).join('\n'),
+            })
+          : await addInvestmentAssetEvent({
             investment_id: investment.id,
             event_type: 'purchase',
             date,
@@ -101,7 +123,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
     <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !saving) onClose(); }}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-0 sm:max-w-lg">
         <DialogHeader className="px-5 pt-5">
-          <DialogTitle>{mode === 'rent' ? 'Add rent received' : 'Add amount spent'} · {investment.name}</DialogTitle>
+          <DialogTitle>{editingEvent ? 'Edit amount spent' : mode === 'rent' ? 'Add rent received' : 'Add amount spent'} · {investment.name}</DialogTitle>
           <p className="text-sm text-muted-foreground">
             {mode === 'rent'
               ? 'This also appears in Income as Rent.'
@@ -158,7 +180,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
           <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
             <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={onClose}>Cancel</Button>
             <Button type="submit" className="h-11 bg-investment text-white" disabled={saving}>
-              {saving ? 'Saving…' : mode === 'rent' ? 'Add rent' : 'Add spending'}
+              {saving ? 'Saving…' : editingEvent ? 'Save changes' : mode === 'rent' ? 'Add rent' : 'Add spending'}
             </Button>
           </div>
         </form>

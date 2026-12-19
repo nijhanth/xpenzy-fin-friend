@@ -32,6 +32,8 @@ interface FinancialContextType {
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
   addInvestmentAssetDetails: (details: Omit<InvestmentAssetDetails, 'user_id'>) => Promise<boolean>;
   addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
+  updateInvestmentAssetEvent: (eventId: string, event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
+  deleteInvestmentAssetEvent: (eventId: string) => Promise<boolean>;
   withdrawFromInvestment: (investmentId: string, proceeds: number, date: string) => Promise<number | undefined>;
   addInvestmentTransaction: (transaction: Omit<InvestmentTransaction, 'id'>, showToast?: boolean) => Promise<void>;
   updateInvestmentTransaction: (id: string, transaction: Partial<InvestmentTransaction>, showToast?: boolean) => Promise<boolean>;
@@ -1012,6 +1014,49 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
+  const refreshInvestmentAssetData = async () => {
+    const [investments, investmentAssetDetails, investmentAssetEvents] = await Promise.all([
+      investmentService.getAll(),
+      investmentAssetDetailsService.getAll(),
+      investmentAssetEventService.getAll(),
+    ]);
+    setData(prev => ({ ...prev, investments, investmentAssetDetails, investmentAssetEvents }));
+  };
+
+  const updateInvestmentAssetEvent = async (
+    eventId: string,
+    event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>,
+  ): Promise<boolean> => {
+    try {
+      const investment = data.investments.find(item => item.id === event.investment_id);
+      const details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
+      if (!investment || !details) throw new Error('Detailed investment not found. Refresh and try again.');
+      const relatedEvents = data.investmentAssetEvents
+        .filter(item => item.investment_id === event.investment_id)
+        .map(item => item.id === eventId ? { ...item, ...event } : item);
+      const metrics = calculateInvestmentAssetMetrics(investment, details, relatedEvents);
+      await investmentAssetEventService.update(eventId, event, metrics.invested, metrics.currentValue);
+      await refreshInvestmentAssetData();
+      return true;
+    } catch (error) {
+      console.error('Error updating investment transaction:', error);
+      toast({ variant: 'destructive', title: 'Could not update transaction', description: getErrorMessage(error) });
+      return false;
+    }
+  };
+
+  const deleteInvestmentAssetEvent = async (eventId: string): Promise<boolean> => {
+    try {
+      await investmentAssetEventService.delete(eventId);
+      await refreshInvestmentAssetData();
+      return true;
+    } catch (error) {
+      console.error('Error deleting investment transaction:', error);
+      toast({ variant: 'destructive', title: 'Could not delete transaction', description: getErrorMessage(error) });
+      return false;
+    }
+  };
+
   const addInvestmentTransaction = async (transaction: Omit<InvestmentTransaction, 'id'>, showToast: boolean = true) => {
     if (data.investmentAssetDetails.some(details => details.investment_id === transaction.investment_id)) {
       const error = new Error('Use detailed purchase, sale, or valuation actions for this investment.');
@@ -1787,6 +1832,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       addInvestment,
       addInvestmentAssetDetails,
       addInvestmentAssetEvent,
+      updateInvestmentAssetEvent,
+      deleteInvestmentAssetEvent,
       withdrawFromInvestment,
       addInvestmentTransaction,
       updateInvestmentTransaction,
