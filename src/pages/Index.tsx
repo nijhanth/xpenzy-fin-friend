@@ -15,7 +15,7 @@ import { Security } from './Security';
 import { Settings } from './Settings';
 import { Subscription } from './Subscription';
 import { Dashboard } from './Dashboard';
-import { QuickAddExpense } from '@/components/forms/QuickAddExpense';
+import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 
@@ -89,7 +89,7 @@ const Index = () => {
   return (
     <AppLayout activeTab={currentScreen} onTabChange={setCurrentScreen} onAddExpense={() => setAddOpen(true)} onAddIncome={() => setAddIncomeOpen(true)}>
       {renderScreen()}
-      <QuickAddExpense open={addOpen} onOpenChange={setAddOpen} />
+      <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />
       <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />
     </AppLayout>
   );
