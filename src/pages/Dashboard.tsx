@@ -282,14 +282,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     const periodBudgetRows = (period: 'weekly' | 'yearly') => {
       const today = new Date();
       const start = period === 'yearly' ? `${year}-01-01`
-        : new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7)).toISOString().slice(0, 10);
+        : new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay()).toISOString().slice(0, 10);
       const end = period === 'yearly' ? `${year}-12-31`
         : new Date(new Date(`${start}T00:00:00`).getTime() + 6 * 86400000).toISOString().slice(0, 10);
       const range = { start, end };
       return data.budgets.filter((b) => b.period === period
-        && (period === 'yearly' ? (b.year == null || b.year === year)
+        && (period === 'yearly'
+          ? today >= new Date(b.year ?? year, b.month ?? 0, 1) && today < new Date((b.year ?? year) + 1, b.month ?? 0, 1)
           : (b.year == null || b.year === year) && (b.month == null || b.month === today.getMonth())))
         .map((b) => {
+          const range = period === 'yearly'
+            ? { start: new Date(b.year ?? year, b.month ?? 0, 1).toISOString().slice(0, 10), end: new Date((b.year ?? year) + 1, b.month ?? 0, 0).toISOString().slice(0, 10) }
+            : { start, end };
           const type = b.linked_type || 'expenses'; let spent = 0;
           if (type === 'savings' && b.linked_id) spent = data.savingsTransactions.filter((t) => t.savings_goal_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0);
           else if (type === 'investment' && b.linked_id) spent = data.investmentTransactions.filter((t) => t.investment_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0)

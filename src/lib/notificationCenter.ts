@@ -51,11 +51,11 @@ export async function buildNotifications(data: any, prefs: NotificationPrefs): P
 
   if (prefs.budgets) {
     const month = today.slice(0,7); const year = today.slice(0,4);
-    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
     const weekKey = key(weekStart);
     (data.budgets||[]).filter((b:any)=>['monthly','weekly','yearly'].includes(b.period) && (!b.linked_type || b.linked_type==='expenses')).forEach((b:any)=>{
       const norm=(v?:string)=>(v||'').trim().toLowerCase().replace(/s$/,'');
-      const inPeriod=(d:string)=> b.period==='monthly' ? d.slice(0,7)===month : b.period==='yearly' ? d.slice(0,4)===year : d>=weekKey && d<=key(new Date(weekStart.getTime()+6*86400000));
+      const inPeriod=(d:string)=> b.period==='monthly' ? d.slice(0,7)===month : b.period==='yearly' ? d>=`${b.year??year}-${String((b.month??0)+1).padStart(2,'0')}-01` && d<`${(b.year??year)+1}-${String((b.month??0)+1).padStart(2,'0')}-01` : d>=weekKey && d<=key(new Date(weekStart.getTime()+6*86400000));
       const spent=(data.expenses||[]).filter((e:any)=>(norm(e.category)===norm(b.category)||norm(e.customCategory)===norm(b.category)) && inPeriod(String(e.date).slice(0,10))).reduce((s:number,e:any)=>s+Number(e.amount||0),0);
       const limit=Number(b.limit_amount||0); if(!limit) return;
       const pct=Math.round(spent/limit*100); const periodKey=b.period==='monthly'?month:b.period==='yearly'?year:weekKey;
