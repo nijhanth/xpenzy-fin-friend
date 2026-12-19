@@ -1477,6 +1477,37 @@ export const Investments = () => {
                   .sort((a, b) => b.date.localeCompare(a.date) || (b.created_at ?? '').localeCompare(a.created_at ?? ''));
                 const needsOpeningBalance = assetDetails?.is_legacy_tracking
                   && !assetEvents.some(event => event.event_type === 'opening');
+                const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
+                const profitLoss = investment.current - investment.invested;
+                const profitLossText = `${profitLoss > 0 ? '+' : ''}${formatCurrency(profitLoss)}${investment.invested > 0 ? ` (${((profitLoss / investment.invested) * 100).toFixed(1)}%)` : ''}`;
+                const quantityText = assetMetrics
+                  ? assetMetrics.remainingQuantity.toLocaleString('en-IN', { maximumFractionDigits: 8 })
+                  : '';
+                const mainMetrics: { label: string; value: string; tone?: string }[] =
+                  investment.type === 'FD' && assetMetrics ? [
+                    { label: 'Deposit', value: formatCurrency(investment.invested) },
+                    { label: 'Interest', value: fdEvent?.annual_interest_rate ? `${fdEvent.annual_interest_rate}% / year` : '—' },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                  ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Custom'].includes(investment.type) ? [
+                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    {
+                      label: investment.type === 'Gold' || investment.type === 'Silver' ? 'Weight'
+                        : investment.type === 'Crypto' ? 'Coins'
+                        : investment.type === 'Stocks' ? 'Shares' : 'Quantity',
+                      value: investment.type === 'Gold' || investment.type === 'Silver' ? `${quantityText} grams`
+                        : investment.type === 'Custom' ? `${quantityText} ${assetDetails?.unit_label || ''}`.trim()
+                        : quantityText,
+                    },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                  ] : [
+                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                    ...(profitLoss !== 0 ? [{
+                      label: profitLoss > 0 ? 'Profit' : 'Loss',
+                      value: profitLossText,
+                      tone: profitLoss > 0 ? 'text-success' : 'text-destructive',
+                    }] : []),
+                  ];
                 return (
                   <div 
                     key={investment.id} 
@@ -1496,67 +1527,45 @@ export const Investments = () => {
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
                         </div>
                         <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
-                        <div className="grid grid-cols-3 gap-2 text-sm">
-                          <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">Invested</p>
-                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.invested.toLocaleString('en-IN')}</p>
-                          </div>
-                          {(investment.type === 'Gold' || investment.type === 'Silver') && assetMetrics ? (
-                            <>
-                              <div className="min-w-0">
-                                <p className="text-xs text-muted-foreground">Weight</p>
-                                <p className="truncate font-medium tabular-nums text-foreground">
-                                  {assetMetrics.remainingQuantity.toLocaleString('en-IN', { maximumFractionDigits: 4 })} grams
-                                </p>
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs text-muted-foreground">Current value</p>
-                                <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div className="min-w-0">
-                                <p className="text-xs text-muted-foreground">Current</p>
-                                <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs text-muted-foreground">{assetDetails ? 'Unrealized P/L' : 'Profit / Loss'}</p>
-                                <p className={`truncate font-semibold tabular-nums ${investment.current >= investment.invested ? 'text-success' : 'text-destructive'}`}>{formatCurrency(investment.current - investment.invested)}</p>
-                              </div>
-                            </>
-                          )}
+                        <div className={`grid gap-2 text-sm ${mainMetrics.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                          {mainMetrics.map(metric => (
+                            <div key={metric.label} className="min-w-0">
+                              <p className="text-xs text-muted-foreground">{metric.label}</p>
+                              <p className={`truncate font-medium tabular-nums ${metric.tone || 'text-foreground'}`}>{metric.value}</p>
+                            </div>
+                          ))}
                         </div>
                         {assetDetails && assetMetrics && (() => {
-                          const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
                           const qty = assetMetrics.remainingQuantity;
                           const price = assetMetrics.currentUnitPrice;
+                          const profitChip = profitLoss !== 0 ? [{
+                            label: investment.type === 'FD' && profitLoss > 0 ? 'Interest earned'
+                              : profitLoss > 0 ? 'Profit' : 'Loss',
+                            value: profitLossText,
+                          }] : [];
                           const chips: { label: string; value: string }[] =
                             investment.type === 'Gold' || investment.type === 'Silver' ? [
                               ...(assetDetails.purity ? [{ label: 'Purity', value: assetDetails.purity }] : []),
                               ...(price !== null ? [{ label: 'Rate used', value: `₹${Math.round(price).toLocaleString('en-IN')}/g` }] : []),
-                              ...(investment.current !== investment.invested ? [{
-                                label: investment.current > investment.invested ? 'Profit' : 'Loss',
-                                value: `${investment.current > investment.invested ? '+' : ''}${formatCurrency(investment.current - investment.invested)}${investment.invested > 0 ? ` (${(((investment.current - investment.invested) / investment.invested) * 100).toFixed(1)}%)` : ''}`,
-                              }] : []),
+                              ...profitChip,
                             ] : investment.type === 'Crypto' ? [
-                              { label: 'Coins', value: qty.toLocaleString('en-IN') },
                               ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
+                              ...profitChip,
                             ] : investment.type === 'Stocks' ? [
-                              { label: 'Shares', value: qty.toLocaleString('en-IN') },
                               ...(price !== null ? [{ label: 'Price per share', value: formatCurrency(price) }] : []),
+                              ...profitChip,
                             ] : investment.type === 'FD' ? [
-                              { label: 'Deposit', value: formatCurrency(qty) },
-                              ...(fdEvent?.annual_interest_rate ? [{ label: 'Interest', value: `${fdEvent.annual_interest_rate}% / year` }] : []),
                               ...(fdEvent?.maturity_date ? [{ label: 'Maturity', value: formatDisplayDate(fdEvent.maturity_date) }] : []),
-                            ] : investment.type === 'Real Estate' ? [
-                              { label: 'Property value', value: formatCurrency(investment.current) },
-                            ] : [
-                              { label: `Quantity (${assetDetails.unit_label})`, value: qty.toLocaleString('en-IN') },
+                              ...profitChip,
+                            ] : investment.type === 'Real Estate' ? [] : [
                               ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
+                              ...profitChip,
                             ];
-                          if (assetMetrics.realizedProfitLoss !== 0) chips.push({ label: 'Realized P/L', value: formatCurrency(assetMetrics.realizedProfitLoss) });
-                          if (assetMetrics.returnPercentage !== 0 && investment.type !== 'Gold' && investment.type !== 'Silver') chips.push({ label: 'Total return', value: `${assetMetrics.returnPercentage.toFixed(2)}%` });
+                          if (assetMetrics.realizedProfitLoss !== 0) chips.push({
+                            label: assetMetrics.realizedProfitLoss > 0 ? 'Sale profit' : 'Sale loss',
+                            value: formatCurrency(assetMetrics.realizedProfitLoss),
+                          });
+                          if (chips.length === 0 && !assetMetrics.valuationDate) return null;
                           return (
                             <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label={`${investment.type} details`}>
                               {chips.map(chip => (
