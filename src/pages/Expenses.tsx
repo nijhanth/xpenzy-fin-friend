@@ -1,31 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { PieChart, Pie, Cell, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
+import { XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
 import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell } from 'lucide-react';
 
-// Trade-style tooltip for donut chart
-const DonutChartTooltip = ({ active, payload }: any) => {
-  if (active && payload && payload.length) {
-    const data = payload[0].payload;
-    return (
-      <div className="bg-card/95 backdrop-blur-sm border border-border rounded-lg p-3 shadow-xl">
-        <div className="flex items-center gap-2 mb-1">
-          <div className="w-3 h-3 rounded-full" style={{ backgroundColor: data.color }} />
-          <span className="text-sm font-semibold text-foreground">{data.name}</span>
-        </div>
-        <p className="text-lg font-bold text-expense">₹{data.value.toLocaleString()}</p>
-        <p className="text-xs text-muted-foreground">{data.percentage?.toFixed(1)}% of total</p>
-      </div>
-    );
-  }
-  return null;
-};
-
-// Trade-style tooltip for spending pattern
+// Tooltip for spending pattern
 const SpendingTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     return (
       <div className="bg-card/95 backdrop-blur-sm border border-border rounded-lg p-3 shadow-xl">
-        <p className="text-xs text-muted-foreground mb-1">{label}</p>
+        <p className="text-xs text-muted-foreground mb-1">{payload[0].payload.fullLabel || label}</p>
         <div className="flex items-center gap-2">
           <div className="w-2 h-2 rounded-full bg-expense" />
           <span className="text-lg font-bold text-expense">₹{payload[0].value.toLocaleString()}</span>
@@ -36,17 +18,6 @@ const SpendingTooltip = ({ active, payload, label }: any) => {
   return null;
 };
 
-// Category colors with better variety
-const EXPENSE_COLORS = [
-  'hsl(0 84% 60%)',     // Red
-  'hsl(25 95% 53%)',    // Orange
-  'hsl(45 93% 47%)',    // Yellow
-  'hsl(142 71% 45%)',   // Green
-  'hsl(217 91% 60%)',   // Blue
-  'hsl(263 70% 50%)',   // Purple
-  'hsl(330 81% 60%)',   // Pink
-  'hsl(174 72% 40%)',   // Teal
-];
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',
@@ -83,6 +54,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const [selectedDate, setSelectedDate] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [graphPeriod, setGraphPeriod] = useState<'this-week' | 'last-week' | 'this-month' | 'last-month'>('this-week');
   const [reminderTitles, setReminderTitles] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -215,34 +187,58 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       .map(([name, value], index) => ({
         name,
         value,
-        color: EXPENSE_COLORS[index % EXPENSE_COLORS.length],
         percentage: total > 0 ? (value / total) * 100 : 0
       }))
       .sort((a, b) => b.value - a.value);
   }, [filteredExpenses]);
   const topCategory = categoryExpenses[0];
 
-  // Generate daily spending data with running total
-  const weeklySpending = useMemo(() => {
-    const dailyData = filteredExpenses.reduce((acc, entry) => {
-      const day = new Date(entry.date).toLocaleDateString('en-US', { weekday: 'short' });
-      acc[day] = (acc[day] || 0) + entry.amount;
-      return acc;
-    }, {} as Record<string, number>);
-
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    let cumulative = 0;
-    return days.map(day => {
-      cumulative += dailyData[day] || 0;
-      return {
-        day,
-        amount: dailyData[day] || 0,
-        cumulative
-      };
+  const graphData = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let start: Date;
+    let end: Date;
+    if (graphPeriod === 'this-week' || graphPeriod === 'last-week') {
+      start = startOfWeek(today, { weekStartsOn: 1 });
+      if (graphPeriod === 'last-week') start.setDate(start.getDate() - 7);
+      end = new Date(start);
+      end.setDate(end.getDate() + 6);
+    } else {
+      const monthOffset = graphPeriod === 'last-month' ? -1 : 0;
+      start = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1);
+      end = new Date(today.getFullYear(), today.getMonth() + monthOffset + 1, 0);
+    }
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const totals = new Map<string, number>();
+    data.expenses.forEach(expense => {
+      const matchesQuery = !query || [expense.category, expense.notes, expense.subcategory, expense.paymentMode]
+        .some(value => value?.toLocaleLowerCase().includes(query));
+      const matchesCategory = categoryFilter === 'all' || expense.category === categoryFilter;
+      if (matchesQuery && matchesCategory) totals.set(expense.date, (totals.get(expense.date) || 0) + expense.amount);
     });
-  }, [filteredExpenses]);
-
-  const avgDailySpending = weeklySpending.reduce((sum, d) => sum + d.amount, 0) / 7;
+    const points: { date: string; label: string; fullLabel: string; amount: number }[] = [];
+    for (const cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
+      const key = format(cursor, 'yyyy-MM-dd');
+      points.push({
+        date: key,
+        label: graphPeriod.includes('week') ? format(cursor, 'EEE') : format(cursor, 'd'),
+        fullLabel: format(cursor, 'EEE, d MMM yyyy'),
+        amount: totals.get(key) || 0,
+      });
+    }
+    const elapsedDays = graphPeriod === 'this-week'
+      ? Math.min(7, Math.floor((today.getTime() - start.getTime()) / 86400000) + 1)
+      : graphPeriod === 'this-month' ? today.getDate() : points.length;
+    const total = points.reduce((sum, point) => sum + point.amount, 0);
+    const highest = points.reduce((best, point) => point.amount > best.amount ? point : best, points[0]);
+    return {
+      points,
+      total,
+      average: elapsedDays > 0 ? total / elapsedDays : 0,
+      highest,
+      rangeLabel: `${format(start, 'd MMM')} – ${format(end, 'd MMM yyyy')}`,
+    };
+  }, [data.expenses, graphPeriod, searchQuery, categoryFilter]);
 
   const handleEdit = (entryId: string) => {
     setEditingEntry(entryId);
@@ -320,7 +316,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </Select>
       </div>
 
-      <div className="grid grid-cols-2 items-start gap-3">
+      <div>
       {/* Date Filters */}
       <details className="group [&[open]]:col-span-2">
         <summary className="flex h-11 cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -415,213 +411,80 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       </Card>
       </details>
 
-      {/* Charts Section */}
-      <details className="group [&[open]]:col-span-2">
-      <summary className="flex h-11 cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <BarChart3 className="h-4 w-4" aria-hidden />
-        Breakdown
-      </summary>
-      <div className="mt-4 space-y-6">
-        {/* Expense by Category Donut Chart - Trade Style */}
-        <Card className="relative overflow-hidden bg-card/50 backdrop-blur-sm border-border/50 shadow-xl">
-          {/* Background gradient */}
-          <div className="absolute inset-0 bg-gradient-to-br from-expense/5 via-transparent to-transparent pointer-events-none" />
-          
-          <CardHeader className="relative flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle className="text-lg font-bold flex items-center gap-2 text-foreground">
-                <div className="p-2 rounded-lg bg-expense/10">
-                  <ShoppingBag className="w-4 h-4 text-expense" />
-                </div>
-                Expense by Category
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                {categoryExpenses.length} categories • ₹{totalExpenses.toLocaleString()} total
-              </p>
-            </div>
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" aria-label="View expense category report" onClick={() => handleViewReport('category')}>
-              <BarChart3 className="w-4 h-4" />
-            </Button>
-          </CardHeader>
-          <CardContent className="relative pt-0">
-            {categoryExpenses.length > 0 ? (
-              <div className="flex flex-col lg:flex-row items-center gap-6">
-                <div className="h-64 w-full lg:w-1/2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <defs>
-                        {categoryExpenses.map((entry, index) => (
-                          <linearGradient key={`gradient-${index}`} id={`expenseGradient-${index}`} x1="0" y1="0" x2="1" y2="1">
-                            <stop offset="0%" stopColor={entry.color} stopOpacity={1} />
-                            <stop offset="100%" stopColor={entry.color} stopOpacity={0.7} />
-                          </linearGradient>
-                        ))}
-                      </defs>
-                      <Pie
-                        data={categoryExpenses}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={60}
-                        outerRadius={95}
-                        paddingAngle={3}
-                        dataKey="value"
-                        strokeWidth={0}
-                      >
-                        {categoryExpenses.map((entry, index) => (
-                          <Cell 
-                            key={`cell-${index}`} 
-                            fill={`url(#expenseGradient-${index})`}
-                            className="drop-shadow-sm hover:opacity-80 transition-opacity cursor-pointer"
-                          />
-                        ))}
-                      </Pie>
-                      <Tooltip content={<DonutChartTooltip />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                {/* Legend with amounts */}
-                <div className="w-full lg:w-1/2 space-y-2">
-                  {categoryExpenses.slice(0, 6).map((item, index) => (
-                    <div 
-                      key={index} 
-                      className="flex items-center justify-between p-2 rounded-lg bg-muted/30 hover:bg-muted/50 transition-colors"
-                    >
-                      <div className="flex items-center gap-2">
-                        <div 
-                          className="w-3 h-3 rounded-full shadow-sm" 
-                          style={{ backgroundColor: item.color }}
-                        />
-                        <span className="text-sm text-foreground font-medium">{item.name}</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-sm font-bold text-foreground">₹{item.value.toLocaleString()}</span>
-                        <span className="text-xs text-muted-foreground ml-2">({item.percentage?.toFixed(1)}%)</span>
-                      </div>
-                    </div>
-                  ))}
-                  {categoryExpenses.length > 6 && (
-                    <p className="text-xs text-muted-foreground text-center pt-2">
-                      +{categoryExpenses.length - 6} more categories
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="h-64 flex items-center justify-center text-muted-foreground">
-                <div className="text-center">
-                  <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-muted/50 flex items-center justify-center">
-                    <ShoppingBag className="w-8 h-8 opacity-50" />
-                  </div>
-                  <p className="font-medium">No expense data available</p>
-                  <p className="text-sm mt-1">Add your first expense to see the breakdown</p>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+      </div>
 
-        {/* Daily Spending Pattern - Trade Style */}
-        <Card className="relative overflow-hidden bg-card/50 backdrop-blur-sm border-border/50 shadow-xl">
-          {/* Background gradient */}
-          <div className="absolute inset-0 bg-gradient-to-br from-expense/5 via-transparent to-transparent pointer-events-none" />
-          
-          <CardHeader className="relative flex flex-row items-center justify-between pb-2">
+      <Card className="relative overflow-hidden border-rose-200/70 bg-gradient-to-br from-white via-rose-50/70 to-white shadow-card dark:border-border dark:from-card dark:via-expense/5 dark:to-card">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-rose-500/10 blur-3xl" />
+        <CardHeader className="relative space-y-3 px-4 pb-2 pt-4 sm:px-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle className="text-lg font-bold flex items-center gap-2 text-foreground">
-                <div className="p-2 rounded-lg bg-expense/10">
-                  <TrendingDown className="w-4 h-4 text-expense" />
-                </div>
-                Daily Spending Pattern
+              <CardTitle className="flex items-center gap-2 text-base font-semibold sm:text-lg">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400"><TrendingDown className="h-4 w-4" /></span>
+                Daily spending
               </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                Avg: ₹{avgDailySpending.toLocaleString(undefined, { maximumFractionDigits: 0 })}/day
+              <p className="mt-1 text-xs text-muted-foreground">{graphData.rangeLabel}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-muted-foreground">Total</p>
+              <p className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(graphData.total)}</p>
+            </div>
+          </div>
+          <div className="flex gap-1 overflow-x-auto rounded-full bg-muted/70 p-1" role="group" aria-label="Daily spending period">
+            {([
+              ['this-week', 'This week'],
+              ['last-week', 'Last week'],
+              ['this-month', 'This month'],
+              ['last-month', 'Last month'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={graphPeriod === value}
+                onClick={() => setGraphPeriod(value)}
+                className={`h-10 flex-1 whitespace-nowrap rounded-full px-3 text-sm font-medium transition-all ${graphPeriod === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </CardHeader>
+        <CardContent className="relative px-3 pb-4 pt-1 sm:px-5">
+          <div className="mb-2 grid grid-cols-2 gap-3 px-1 text-sm">
+            <div>
+              <p className="text-xs text-muted-foreground">Average / day</p>
+              <p className="font-semibold tabular-nums text-foreground">{formatCurrency(graphData.average)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-muted-foreground">Highest day</p>
+              <p className="font-semibold tabular-nums text-foreground">
+                {graphData.highest?.amount ? `${formatCurrency(graphData.highest.amount)} · ${format(parseISO(graphData.highest.date), 'd MMM')}` : '—'}
               </p>
             </div>
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" aria-label="View daily spending report" onClick={() => handleViewReport('daily')}>
-              <BarChart3 className="w-4 h-4" />
-            </Button>
-          </CardHeader>
-          <CardContent className="relative pt-0">
-            {weeklySpending.some(item => item.amount > 0) ? (
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={weeklySpending} margin={{ top: 20, right: 10, left: 10, bottom: 10 }}>
-                    <defs>
-                      <linearGradient id="expenseSpendingGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="hsl(0 84% 60%)" stopOpacity={0.4} />
-                        <stop offset="50%" stopColor="hsl(0 84% 60%)" stopOpacity={0.15} />
-                        <stop offset="100%" stopColor="hsl(0 84% 60%)" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid 
-                      strokeDasharray="3 3" 
-                      stroke="hsl(var(--border))" 
-                      opacity={0.3}
-                      vertical={false}
-                    />
-                    <XAxis 
-                      dataKey="day" 
-                      axisLine={false} 
-                      tickLine={false}
-                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
-                      dy={10}
-                    />
-                    <YAxis 
-                      axisLine={false} 
-                      tickLine={false}
-                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                      tickFormatter={(value) => `₹${(value / 1000).toFixed(0)}k`}
-                      width={45}
-                    />
-                    <Tooltip content={<SpendingTooltip />} />
-                    {avgDailySpending > 0 && (
-                      <ReferenceLine 
-                        y={avgDailySpending} 
-                        stroke="hsl(var(--muted-foreground))" 
-                        strokeDasharray="5 5"
-                        strokeOpacity={0.5}
-                        label={{ 
-                          value: 'Avg', 
-                          position: 'right',
-                          fill: 'hsl(var(--muted-foreground))',
-                          fontSize: 10
-                        }}
-                      />
-                    )}
-                    <Area
-                      type="monotone"
-                      dataKey="amount"
-                      stroke="hsl(0 84% 60%)"
-                      strokeWidth={2.5}
-                      fill="url(#expenseSpendingGradient)"
-                      dot={{ fill: 'hsl(0 84% 60%)', strokeWidth: 0, r: 4 }}
-                      activeDot={{ 
-                        r: 6, 
-                        fill: 'hsl(0 84% 60%)', 
-                        stroke: 'white', 
-                        strokeWidth: 2,
-                        className: 'drop-shadow-lg'
-                      }}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="h-64 flex items-center justify-center text-muted-foreground">
-                <div className="text-center">
-                  <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-muted/50 flex items-center justify-center">
-                    <TrendingDown className="w-8 h-8 opacity-50" />
-                  </div>
-                  <p className="font-medium">No spending pattern available</p>
-                  <p className="text-sm mt-1">Add expenses to see daily spending trends</p>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-      </details>
-      </div>
+          </div>
+          <div className="h-56 sm:h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={graphData.points} margin={{ top: 14, right: 8, left: 2, bottom: 2 }}>
+                <defs>
+                  <linearGradient id="expenseSpendingGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="hsl(0 84% 60%)" stopOpacity={0.38} />
+                    <stop offset="55%" stopColor="hsl(0 84% 60%)" stopOpacity={0.14} />
+                    <stop offset="100%" stopColor="hsl(0 84% 60%)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.45} vertical={false} />
+                <XAxis dataKey="label" axisLine={false} tickLine={false} interval={graphPeriod.includes('month') ? 4 : 0} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} dy={8} />
+                <YAxis axisLine={false} tickLine={false} width={48} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} tickFormatter={(value) => value >= 1000 ? `₹${Math.round(value / 1000)}k` : `₹${value}`} />
+                <Tooltip content={<SpendingTooltip />} />
+                {graphData.average > 0 && (
+                  <ReferenceLine y={graphData.average} stroke="hsl(var(--muted-foreground))" strokeDasharray="5 5" strokeOpacity={0.55} label={{ value: 'Avg', position: 'insideTopRight', fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} />
+                )}
+                <Area type="monotone" dataKey="amount" stroke="hsl(0 84% 60%)" strokeWidth={2.5} fill="url(#expenseSpendingGradient)" dot={graphPeriod.includes('week') ? { fill: 'hsl(0 84% 60%)', strokeWidth: 0, r: 3.5 } : false} activeDot={{ r: 6, fill: 'hsl(0 84% 60%)', stroke: 'white', strokeWidth: 2 }} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          {graphData.total === 0 && <p className="pb-1 text-center text-sm text-muted-foreground">No expenses in this period.</p>}
+        </CardContent>
+      </Card>
 
       {/* Expense Entries List */}
       <Card className="bg-gradient-card border-border shadow-card">
