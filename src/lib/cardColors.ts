@@ -97,11 +97,16 @@ const withAlpha = (background: string, opacity: number) => {
 };
 
 export const cardStyleFromConfig = (config: CardStyleConfig): CSSProperties => ({
-  background: withAlpha(cardBackground(config), config.opacity ?? 100),
-  backdropFilter: (config.opacity ?? 100) < 100 ? 'blur(14px)' : undefined,
-  WebkitBackdropFilter: (config.opacity ?? 100) < 100 ? 'blur(14px)' : undefined,
+  background: (config.opacity ?? 100) < 100
+    ? `linear-gradient(135deg, rgba(255,255,255,.28), rgba(255,255,255,.06) 45%, rgba(255,255,255,0) 70%), ${withAlpha(cardBackground(config), config.opacity ?? 100)}`
+    : cardBackground(config),
+  backdropFilter: (config.opacity ?? 100) < 100 ? 'blur(18px) saturate(180%)' : undefined,
+  WebkitBackdropFilter: (config.opacity ?? 100) < 100 ? 'blur(18px) saturate(180%)' : undefined,
+  boxShadow: (config.opacity ?? 100) < 100
+    ? 'inset 0 1px 0 rgba(255,255,255,.45), inset 0 -1px 0 rgba(255,255,255,.12), 0 18px 40px -18px rgba(0,0,0,.45)'
+    : undefined,
   color: cardFontColor(config),
-  border: config.border ? `${config.borderWidth}px solid ${config.borderHex}` : undefined,
+  border: config.border ? `${config.borderWidth}px solid ${config.borderHex}` : ((config.opacity ?? 100) < 100 ? '1px solid rgba(255,255,255,.35)' : undefined),
 });
 
 export const useCardGradient = (page: CardPage): CSSProperties => {
