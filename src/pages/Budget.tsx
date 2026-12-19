@@ -475,160 +475,58 @@ export const Budget = () => {
   if (isFinancialLoading) return <PageSkeleton label="budgets" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 sm:p-6 animate-fade-in">
-      <section className="relative isolate overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-card via-card to-primary/10 p-5 shadow-card sm:p-7">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-primary/10 blur-3xl" />
-        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-6 sm:space-y-5 sm:p-6 animate-fade-in">
+      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-4 text-white shadow-lg sm:p-5">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl text-foreground">Budgets</h1>
-            <p className="mt-1 text-sm text-muted-foreground">See what’s left to spend in each category.</p>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Budgets</h1>
+            <p className="mt-0.5 text-xs text-white/70">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
           </div>
-          <div className="flex shrink-0 items-center gap-3 rounded-xl border border-border/70 bg-background/70 px-4 py-3 backdrop-blur-sm">
-            <Calendar className="h-5 w-5 text-primary" />
-            <div><p className="text-xs text-muted-foreground">Current view</p><p className="font-semibold text-foreground">{selectedPeriodLabel}</p></div>
+          <span className={`rounded-full px-3 py-1 text-xs font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
+            {overBudgetCount > 0 ? `${overBudgetCount} over limit` : `${budgetUsage.toFixed(0)}% used`}
+          </span>
+        </div>
+        <p className="mt-4 text-xs font-medium uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Remaining' : 'Over budget'}</p>
+        <p className="text-3xl font-extrabold tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
+        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/20">
+          <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl bg-white/10 px-2 py-2.5">
+            <p className="text-[11px] text-white/60">Budget</p>
+            <p className="truncate text-sm font-bold tabular-nums">₹{totalBudget.toLocaleString('en-IN')}</p>
           </div>
+          <div className="rounded-2xl bg-white/10 px-2 py-2.5">
+            <p className="text-[11px] text-white/60">Spent / Saved</p>
+            <p className="truncate text-sm font-bold tabular-nums">₹{totalSpent.toLocaleString('en-IN')}</p>
+          </div>
+          <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="rounded-2xl bg-white/10 px-2 py-2.5 active:scale-[0.98]">
+            <p className="text-[11px] text-white/60">Unbudgeted</p>
+            <p className="truncate text-sm font-bold tabular-nums text-amber-300">₹{unbudgetedExpenses.toLocaleString('en-IN')}</p>
+          </button>
         </div>
       </section>
-      {/* Date Selection */}
-      <Card className="border-border/80 shadow-sm">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Calendar className="w-5 h-5" />
-            Choose a period
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <Label htmlFor="year">Year</Label>
-              <Select value={selectedYear.toString()} onValueChange={(value) => setSelectedYear(parseInt(value))}>
-                <SelectTrigger className="h-12 text-base">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-background border-border">
-                  {yearOptions.map(year => (
-                    <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label htmlFor="month">Month</Label>
-              <Select value={selectedMonth.toString()} onValueChange={(value) => setSelectedMonth(parseInt(value))}>
-                <SelectTrigger className="h-12 text-base">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-background border-border">
-                  {monthOptions.map(month => (
-                    <SelectItem key={month} value={month.toString()}>
-                      {format(new Date(2024, month), 'MMMM')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label htmlFor="week">Week</Label>
-              <Select value={selectedWeek.toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))}>
-                <SelectTrigger className="h-12 text-base">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-background border-border">
-                  {weekOptions.map(week => (
-                    <SelectItem key={week} value={week.toString()}>Week {week}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
-      {/* Header Stats */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">Total Budget</p>
-                <p className="truncate text-xl font-bold sm:text-2xl text-primary">₹{totalBudget.toLocaleString('en-IN')}</p>
-              </div>
-              
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">Total Spent</p>
-                <p className="truncate text-xl font-bold sm:text-2xl text-destructive">₹{totalSpent.toLocaleString('en-IN')}</p>
-              </div>
-              
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">Remaining</p>
-                <p className={`text-2xl font-bold ${remainingBudget >= 0 ? 'text-green-500' : 'text-destructive'}`}>
-                  ₹{remainingBudget.toLocaleString('en-IN')}
-                </p>
-              </div>
-              
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card
-          role="button"
-          tabIndex={0}
-          onClick={() => setIsUnbudgetedSheetOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setIsUnbudgetedSheetOpen(true);
-            }
-          }}
-          className="cursor-pointer transition-all hover:shadow-elevated hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">Unbudgeted</p>
-                <p className="truncate text-xl font-bold sm:text-2xl text-orange-500">₹{unbudgetedExpenses.toLocaleString('en-IN')}</p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {unbudgetedExpensesList.length} {unbudgetedExpensesList.length === 1 ? 'expense' : 'expenses'}
-                </p>
-              </div>
-              
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-3 gap-2">
+        <Select value={selectedYear.toString()} onValueChange={(value) => setSelectedYear(parseInt(value))}>
+          <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Year"><SelectValue /></SelectTrigger>
+          <SelectContent className="bg-background border-border">
+            {yearOptions.map(year => <SelectItem key={year} value={year.toString()}>{year}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={selectedMonth.toString()} onValueChange={(value) => setSelectedMonth(parseInt(value))}>
+          <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Month"><SelectValue /></SelectTrigger>
+          <SelectContent className="bg-background border-border">
+            {monthOptions.map(month => <SelectItem key={month} value={month.toString()}>{format(new Date(2024, month), 'MMMM')}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={selectedWeek.toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))}>
+          <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Week"><SelectValue /></SelectTrigger>
+          <SelectContent className="bg-background border-border">
+            {weekOptions.map(week => <SelectItem key={week} value={week.toString()}>Week {week}</SelectItem>)}
+          </SelectContent>
+        </Select>
       </div>
-
-      <Card className="overflow-hidden border-border/80 shadow-sm">
-        <CardContent className="p-4 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><CircleDollarSign className="h-4 w-4" /></span>
-              <div><p className="font-semibold">Budget pace</p><p className="text-xs text-muted-foreground">{selectedPeriodLabel}</p></div>
-            </div>
-            <Badge variant={overBudgetCount > 0 ? 'destructive' : 'secondary'}>
-              {overBudgetCount > 0 ? `${overBudgetCount} over limit` : `${budgetUsage.toFixed(0)}% used`}
-            </Badge>
-          </div>
-          <Progress value={budgetUsage} className="h-2.5" />
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><WalletCards className="h-3.5 w-3.5" />{shownBudgets.length} tracked {budgetsWithRealSpent.length === 1 ? 'budget' : 'budgets'}</span>
-            <span className="inline-flex items-center gap-1.5"><PiggyBank className="h-3.5 w-3.5" />{remainingBudget >= 0 ? `${formatCurrency(remainingBudget)} available` : `${formatCurrency(Math.abs(remainingBudget))} over planned`}</span>
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Unbudgeted Expenses Bottom Sheet */}
       <Sheet open={isUnbudgetedSheetOpen} onOpenChange={setIsUnbudgetedSheetOpen}>
@@ -954,9 +852,9 @@ export const Budget = () => {
         </Dialog>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {(['all', 'weekly', 'monthly', 'yearly'] as const).map((period) => (
-          <Button key={period} size="sm" variant={periodFilter === period ? 'default' : 'outline'} className="h-10 capitalize"
+          <Button key={period} size="sm" variant={periodFilter === period ? 'default' : 'outline'} className="h-10 shrink-0 rounded-full capitalize"
             onClick={() => setPeriodFilter(period)}>
             {period === 'all' ? 'All' : period} ({period === 'all' ? budgetsWithRealSpent.length : budgetsWithRealSpent.filter((b) => b.period === period).length})
           </Button>
@@ -981,7 +879,7 @@ export const Budget = () => {
             const remaining = budget.limit_amount - budget.spent;
             
             return (
-              <Card key={budget.id} className="border-border/80 bg-gradient-card shadow-sm transition-shadow hover:shadow-card">
+              <Card key={budget.id} className="rounded-[20px] border-border/80 bg-card shadow-sm">
                 <CardContent className="p-4">
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
