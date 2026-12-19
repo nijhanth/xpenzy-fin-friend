@@ -494,7 +494,7 @@ export const Budget = () => {
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Budgets</h1>
             <p className="mt-0.5 text-xs text-white/70">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
           </div>
-          <span className={`rounded-full px-3 py-1 text-xs font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
+          <span className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
             {overBudgetCount > 0 ? `${overBudgetCount} over limit` : `${budgetUsage.toFixed(0)}% used`}
           </span>
         </div>
@@ -679,7 +679,7 @@ export const Budget = () => {
 
       {/* Add Budget Button */}
       <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold"><Target className="h-5 w-5 text-primary" />Category budgets</h2>
+        <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 text-primary" />Category budgets</h2>
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogTrigger asChild>
             <Button className="h-12 shrink-0 px-4 text-base">
@@ -865,7 +865,7 @@ export const Budget = () => {
       </div>
 
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
-        {(['all', 'weekly', 'monthly', 'yearly'] as const).map((period) => (
+        {(['monthly', 'weekly', 'yearly', 'all'] as const).map((period) => (
           <Button key={period} size="sm" variant={periodFilter === period ? 'default' : 'outline'} className="h-10 shrink-0 rounded-full capitalize"
             onClick={() => setPeriodFilter(period)}>
             {period === 'all' ? 'All' : period} ({period === 'all' ? budgetsWithRealSpent.length : budgetsWithRealSpent.filter((b) => b.period === period).length})
