@@ -24,19 +24,19 @@ export const NotificationCenter = ({ onNavigate, onAddExpense }: { onNavigate: (
       {unread>0 && <span className="absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">{unread>9?'9+':unread}</span>}
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto sm:max-w-md">
-        <DialogHeader><DialogTitle className="flex items-center justify-between gap-3">Notifications {unread>0 && <button type="button" onClick={markAll} className="flex h-9 items-center gap-1 rounded-full bg-muted px-3 text-xs font-semibold"><CheckCheck className="h-4 w-4"/>Mark all read</button>}</DialogTitle></DialogHeader>
-        {items.length===0 ? <div className="py-10 text-center"><div className="text-4xl">🔔</div><p className="mt-2 font-semibold">All clear</p><p className="text-sm text-muted-foreground">No reminders or alerts right now.</p></div> :
-        <div className="space-y-2">{items.map(item=>(
-          <div key={item.id} className={`rounded-2xl border p-3 ${read.includes(item.id)?'opacity-70':'border-emerald-500/30 bg-emerald-500/[0.05]'}`}>
+      <DialogContent className="bottom-0 left-0 top-auto max-h-[88dvh] w-full max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-t-[28px] rounded-b-none p-0 sm:bottom-auto sm:left-[50%] sm:top-[50%] sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl">
+        <DialogHeader className="sticky top-0 z-10 border-b bg-background/95 px-5 pb-3 pt-5 backdrop-blur"><div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-muted sm:hidden"/><DialogTitle className="flex items-center justify-between gap-3 pr-10 text-xl">Notifications {unread>0 && <button type="button" onClick={markAll} className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-muted px-4 text-sm font-bold"><CheckCheck className="h-4 w-4"/>Mark all read</button>}</DialogTitle></DialogHeader>
+        {items.length===0 ? <div className="px-5 py-14 text-center"><div className="text-4xl">🔔</div><p className="mt-2 font-semibold">All clear</p><p className="text-sm text-muted-foreground">No reminders or alerts right now.</p></div> :
+        <div className="space-y-3 px-4 pb-6 pt-4">{items.map(item=>(
+          <div key={item.id} className={`rounded-3xl border p-4 shadow-sm ${read.includes(item.id)?'opacity-70':'border-emerald-500/30 bg-emerald-500/[0.05]'}`}>
             <button type="button" onClick={()=>openItem(item)} className="flex w-full items-start gap-3 text-left">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-muted text-xl">{item.icon}</span>
-              <span className="min-w-0 flex-1"><span className="block font-bold leading-snug">{item.title}</span><span className="mt-0.5 block text-sm text-muted-foreground">{item.body}</span></span>
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-muted text-2xl">{item.icon}</span>
+              <span className="min-w-0 flex-1"><span className="block text-[17px] font-bold leading-snug">{item.title}</span><span className="mt-1 block text-[15px] leading-relaxed text-muted-foreground">{item.body}</span></span>
               {!read.includes(item.id) && <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"/>}
             </button>
-            {item.action==='add-expense' && item.actionDate && <div className="mt-3 flex gap-2 pl-14">
-              <button type="button" onClick={()=>openItem(item)} className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 text-sm font-bold text-white"><Plus className="h-4 w-4"/>Add expense</button>
-              <button type="button" onClick={()=>{markNoSpend(item.actionDate!);markAll();void refresh();}} className="h-10 flex-1 rounded-xl bg-muted text-sm font-bold">No spend</button>
+            {item.action==='add-expense' && item.actionDate && <div className="mt-4 grid grid-cols-2 gap-3">
+              <button type="button" onClick={()=>openItem(item)} className="flex h-12 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 text-base font-bold text-white active:scale-[0.98]"><Plus className="h-4 w-4"/>Add expense</button>
+              <button type="button" onClick={()=>{markNoSpend(item.actionDate!);markAll();void refresh();}} className="h-12 rounded-2xl bg-muted text-base font-bold active:scale-[0.98]">No spend</button>
             </div>}
           </div>))}</div>}
       </DialogContent>
