@@ -141,6 +141,28 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
     });
   }, [data.income, timePeriod]);
 
+  const monthlyData = useMemo(() => {
+    const months: { label: string; amount: number }[] = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      months.push({
+        label: d.toLocaleDateString('en-IN', { month: 'short' }),
+        amount: data.income.filter((e) => e.date.startsWith(key)).reduce((sum, e) => sum + e.amount, 0),
+      });
+    }
+    return months;
+  }, [data.income]);
+  const bestMonth = monthlyData.reduce((best, m) => (m.amount > best.amount ? m : best), monthlyData[0] || { label: '—', amount: 0 });
+  const firstHalf = monthlyData.slice(0, 3).reduce((sum, m) => sum + m.amount, 0);
+  const secondHalf = monthlyData.slice(3).reduce((sum, m) => sum + m.amount, 0);
+  const growthPct = firstHalf > 0 ? Math.round(((secondHalf - firstHalf) / firstHalf) * 100) : 0;
+  const avgMonth = monthlyData.length ? monthlyData.reduce((sum, m) => sum + m.amount, 0) / monthlyData.length : 0;
+  const maxMonth = Math.max(1, ...monthlyData.map((m) => m.amount));
+  const donutColors = ['#059669', '#f59e0b', '#3b82f6', '#8b5cf6', '#ec4899', '#64748b'];
+  let donutOffset = 0;
+
   const avgIncome = growthData.length > 0
     ? growthData.reduce((sum, point) => sum + point.amount, 0) / growthData.length
     : 0;
@@ -185,201 +207,74 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
 
       <BulkAccountMap type="income" />
 
-      {/* Charts Section */}
+      {/* Smart insight */}
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
+        <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">Income insight</p>
+        <p className="mt-1 text-lg font-extrabold">
+          {growthPct >= 0 ? `Income up ${growthPct}% in 6 months` : `Income down ${Math.abs(growthPct)}% in 6 months`}
+        </p>
+        <svg viewBox="0 0 300 50" className="mt-2 w-full" aria-hidden>
+          <polyline fill="none" stroke="#34d399" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
+            points={monthlyData.map((m, i) => `${i * 60},${44 - (m.amount / maxMonth) * 36}`).join(' ')} />
+        </svg>
+        <p className="text-[13px] opacity-85">
+          Avg/month {formatCurrency(avgMonth)} · Best {bestMonth.label} {formatCurrency(bestMonth.amount)}
+          {topCategory ? ` · ${topCategory.category} is ${totalIncome ? Math.round((topCategory.amount / totalIncome) * 100) : 0}% of income` : ''}
+        </p>
+      </section>
+
+      {/* Growth bars + category donut */}
       <div className="grid gap-3 xl:grid-cols-2">
-        {/* Income by source Bar Chart - Trade Style */}
-        <Card className="relative overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-          {/* Background gradient */}
-          <div className="absolute inset-0 bg-gradient-to-br from-income/5 via-transparent to-transparent pointer-events-none" />
-          
-          <CardHeader className="relative flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle className="text-lg font-bold flex items-center gap-2 text-foreground">
-                <div className="p-2 rounded-lg bg-income/10">
-                  <Tag className="w-4 h-4 text-income" />
+        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
+          <CardContent className="p-4">
+            <h2 className="text-[17px] font-bold">Income growth</h2>
+            <p className="text-xs text-muted-foreground">Last 6 months · best month in gold</p>
+            <div className="mt-4 flex h-36 items-end gap-2">
+              {monthlyData.map((m, i) => (
+                <div key={`${m.label}-${i}`} className="flex flex-1 flex-col items-center gap-1">
+                  <span className="text-[10px] font-bold tabular-nums">{m.amount ? formatCurrency(m.amount) : ''}</span>
+                  <div className="w-full rounded-t-xl transition-all duration-700"
+                    style={{ height: `${Math.max(4, (m.amount / maxMonth) * 96)}px`, transitionDelay: `${i * 70}ms`,
+                      background: m === bestMonth ? 'linear-gradient(180deg,#fbbf24,#f59e0b)' : 'linear-gradient(180deg,#34d399,#059669)' }} />
+                  <span className="text-[11px] text-muted-foreground">{m.label}</span>
                 </div>
-                Income by Category
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                {categoryData.length} categories tracked
-              </p>
+              ))}
             </div>
-            <Badge variant="outline">By source</Badge>
-          </CardHeader>
-          <CardContent className="relative pt-0">
-            {categoryData.length > 0 ? (
-              <div className="h-56">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={categoryData} margin={{ top: 20, right: 10, left: 10, bottom: 20 }}>
-                    <defs>
-                      <linearGradient id="incomeBarGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="hsl(142 76% 36%)" stopOpacity={1} />
-                        <stop offset="100%" stopColor="hsl(142 71% 45%)" stopOpacity={0.8} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid 
-                      strokeDasharray="3 3" 
-                      stroke="hsl(var(--border))" 
-                      opacity={0.3}
-                      vertical={false}
-                    />
-                    <XAxis 
-                      dataKey="category" 
-                      axisLine={false} 
-                      tickLine={false}
-                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
-                      dy={10}
-                    />
-                    <YAxis 
-                      axisLine={false} 
-                      tickLine={false}
-                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                      tickFormatter={(value) => `₹${(value / 1000).toFixed(0)}k`}
-                      width={45}
-                    />
-                    <Tooltip content={<BarChartTooltip />} cursor={{ fill: 'hsl(var(--muted))', opacity: 0.3 }} />
-                    <Bar 
-                      dataKey="amount" 
-                      radius={[10, 10, 10, 10]}
-                      maxBarSize={60}
-                    >
-                      {categoryData.map((entry, index) => (
-                        <Cell 
-                          key={`cell-${index}`} 
-                          fill={CATEGORY_COLORS[index % CATEGORY_COLORS.length]}
-                          className="drop-shadow-sm"
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="h-56 flex items-center justify-center text-muted-foreground">
-                <div className="text-center">
-                  <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-muted/50 flex items-center justify-center">
-                    <DollarSign className="w-8 h-8 opacity-50" />
-                  </div>
-                  <p className="font-medium">No income data available</p>
-                  <p className="text-sm mt-1">Add your first income entry to see the chart</p>
-                </div>
-              </div>
-            )}
           </CardContent>
         </Card>
 
-        {/* Income growth - Trade Style */}
-        <Card className="relative overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
-          {/* Background gradient */}
-          <div className="absolute inset-0 bg-gradient-to-br from-income/5 via-transparent to-transparent pointer-events-none" />
-          
-          <CardHeader className="relative flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle className="text-lg font-bold flex items-center gap-2 text-foreground">
-                <div className="p-2 rounded-lg bg-income/10">
-                  <TrendingUp className="w-4 h-4 text-income" />
-                </div>
-                Income Growth Trend
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                Cumulative income over time
-              </p>
-            </div>
-            {/* Time Period Selector */}
-            <div className="flex items-center gap-1 rounded-full bg-muted/60 p-1">
-              {(['7d', '30d', '3m'] as const).map((period) => (
-                <Button
-                  key={period}
-                  variant={timePeriod === period ? 'default' : 'ghost'}
-                  size="sm"
-                  className={`h-9 rounded-full px-3.5 text-xs font-semibold ${
-                    timePeriod === period 
-                      ? 'bg-income text-white shadow-sm' 
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                  onClick={() => setTimePeriod(period)}
-                >
-                  {period === '7d' ? '7D' : period === '30d' ? '30D' : '3M'}
-                </Button>
-              ))}
-            </div>
-          </CardHeader>
-          <CardContent className="relative pt-0">
-            {growthData.length > 0 ? (
-              <div className="h-56">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={growthData} margin={{ top: 20, right: 10, left: 10, bottom: 10 }}>
-                    <defs>
-                      <linearGradient id="incomeGrowthGradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="hsl(142 76% 36%)" stopOpacity={0.4} />
-                        <stop offset="50%" stopColor="hsl(142 71% 45%)" stopOpacity={0.15} />
-                        <stop offset="100%" stopColor="hsl(142 71% 45%)" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid 
-                      strokeDasharray="3 3" 
-                      stroke="hsl(var(--border))" 
-                      opacity={0.3}
-                      vertical={false}
-                    />
-                    <XAxis 
-                      dataKey="displayDate" 
-                      axisLine={false} 
-                      tickLine={false}
-                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                      dy={10}
-                    />
-                    <YAxis 
-                      axisLine={false} 
-                      tickLine={false}
-                      tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                      tickFormatter={(value) => `₹${(value / 1000).toFixed(0)}k`}
-                      width={45}
-                    />
-                    <Tooltip content={<GrowthChartTooltip />} />
-                    {avgIncome > 0 && (
-                      <ReferenceLine 
-                        y={avgIncome} 
-                        stroke="hsl(var(--muted-foreground))" 
-                        strokeDasharray="5 5"
-                        strokeOpacity={0.5}
-                        label={{ 
-                          value: 'Avg', 
-                          position: 'right',
-                          fill: 'hsl(var(--muted-foreground))',
-                          fontSize: 10
-                        }}
-                      />
-                    )}
-                    <Area
-                      type="monotone"
-                      dataKey="amount"
-                      stroke="hsl(142 76% 36%)"
-                      strokeWidth={2.5}
-                      fill="url(#incomeGrowthGradient)"
-                      dot={false}
-                      activeDot={{ 
-                        r: 6, 
-                        fill: 'hsl(142 76% 36%)', 
-                        stroke: 'white', 
-                        strokeWidth: 2,
-                        className: 'drop-shadow-lg'
-                      }}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="h-64 flex items-center justify-center text-muted-foreground">
-                <div className="text-center">
-                  <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-muted/50 flex items-center justify-center">
-                    <TrendingUp className="w-8 h-8 opacity-50" />
-                  </div>
-                  <p className="font-medium">No trend data available</p>
-                  <p className="text-sm mt-1">Add income entries to see growth trends</p>
+        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
+          <CardContent className="p-4">
+            <h2 className="text-[17px] font-bold">Income by category</h2>
+            <p className="text-xs text-muted-foreground">{categoryData.length} categories</p>
+            {categoryData.length ? (
+              <div className="mt-3 flex items-center gap-4">
+                <svg viewBox="0 0 120 120" className="h-32 w-32 shrink-0 -rotate-90" aria-hidden>
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="hsl(var(--muted))" strokeWidth="16" />
+                  {categoryData.slice(0, 6).map((entry, i) => {
+                    const fraction = totalIncome ? entry.amount / totalIncome : 0;
+                    const dash = fraction * 289;
+                    const offset = -donutOffset;
+                    donutOffset += dash;
+                    return <circle key={entry.category} cx="60" cy="60" r="46" fill="none"
+                      stroke={donutColors[i % donutColors.length]} strokeWidth="16" strokeLinecap="round"
+                      strokeDasharray={`${Math.max(0, dash - 3)} 289`} strokeDashoffset={offset}
+                      className="transition-all duration-700" />;
+                  })}
+                </svg>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="text-sm text-muted-foreground">Total <span className="font-extrabold text-foreground">{formatCurrency(totalIncome)}</span></p>
+                  {categoryData.slice(0, 6).map((entry, i) => (
+                    <p key={entry.category} className="flex items-center gap-2 truncate text-sm">
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: donutColors[i % donutColors.length] }} />
+                      <span className="min-w-0 flex-1 truncate">{entry.category}</span>
+                      <b className="tabular-nums">{formatCurrency(entry.amount)}</b>
+                      <span className="text-muted-foreground">{totalIncome ? Math.round((entry.amount / totalIncome) * 100) : 0}%</span>
+                    </p>
+                  ))}
                 </div>
               </div>
-            )}
+            ) : <p className="mt-4 text-sm text-muted-foreground">Add income entries to see categories.</p>}
           </CardContent>
         </Card>
       </div>
