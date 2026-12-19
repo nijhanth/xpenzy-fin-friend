@@ -12,6 +12,7 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { offerReminderCompletion } from '@/lib/reminderCompletion';
+import { encodeRealEstateDetails, parseRealEstateDetails, stripRealEstateDetails } from '@/lib/realEstateDetails';
 
 const investmentSchema = z.object({
   type: z.enum(['Mutual Fund', 'Stocks', 'FD', 'Crypto', 'Gold', 'Silver', 'Real Estate', 'Custom']),
@@ -66,7 +67,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
           type: existingEntry.type as any,
           name: existingEntry.name,
           date: existingEntry.date,
-          notes: existingEntry.notes,
+          notes: stripRealEstateDetails(existingEntry.notes),
           customType: existingEntry.customType || '',
           invested: existingEntry.invested,
           current: existingEntry.current
@@ -99,7 +100,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       invested: isEditing ? Number(formData.invested) || 0 : 0,
       current: isEditing ? Number(formData.current) || 0 : 0,
       date: formData.date,
-      notes: formData.notes || '',
+      notes: existingForAmounts?.type === 'Real Estate' ? encodeRealEstateDetails(formData.notes || '', parseRealEstateDetails(existingForAmounts.notes)) : formData.notes || '',
       customType: formData.type === 'Custom' ? formData.customType : undefined,
       linked_note_id: relatedReminderId || null
     };

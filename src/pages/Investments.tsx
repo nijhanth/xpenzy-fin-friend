@@ -23,6 +23,7 @@ import type { InvestmentAssetEventType, InvestmentEntry, InvestmentTransaction }
 import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics, calculateInvestmentAssetPeriodMetrics } from '@/lib/investmentCalculations';
 import { parseMutualFundSummary, type ImportedMutualFund, type ImportedSummary } from '@/lib/investmentStatementImport';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, stripRealEstateDetails } from '@/lib/realEstateDetails';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -146,6 +147,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
 
 /** Notes written by imports/encodings are for the app, not for people. */
 const visibleNote = (notes?: string | null) => {
+  notes = stripRealEstateDetails(notes);
   if (!notes) return '';
   if (/kind=|invested=|units=|lifetime gain\/loss|Statement snapshot:|Imported from/i.test(notes)) return '';
   return notes;
@@ -1557,7 +1559,21 @@ export const Investments = () => {
                             ] : investment.type === 'FD' ? [
                               ...(fdEvent?.maturity_date ? [{ label: 'Maturity', value: formatDisplayDate(fdEvent.maturity_date) }] : []),
                               ...profitChip,
-                            ] : investment.type === 'Real Estate' ? [] : [
+                            ] : investment.type === 'Real Estate' ? (() => {
+                              const property = parseRealEstateDetails(investment.notes);
+                              const areaSqft = property.area && property.areaUnit
+                                ? property.area * (AREA_UNIT_TO_SQFT[property.areaUnit] || 0)
+                                : 0;
+                              return [
+                                ...(property.propertyType ? [{ label: 'Type', value: property.propertyType }] : []),
+                                ...(property.location ? [{ label: 'Location', value: property.location }] : []),
+                                ...(property.area && property.areaUnit ? [{
+                                  label: 'Area',
+                                  value: `${property.area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${property.areaUnit === 'Cent' && property.area !== 1 ? 'cents' : property.areaUnit === 'Acre' && property.area !== 1 ? 'acres' : property.areaUnit}`,
+                                }] : []),
+                                ...(areaSqft > 0 ? [{ label: 'Current rate', value: `${formatCurrency(investment.current / areaSqft)}/sq.ft` }] : []),
+                              ];
+                            })() : [
                               ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
                               ...profitChip,
                             ];

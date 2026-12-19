@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
 import type { InvestmentAssetDetails, InvestmentAssetEventType, InvestmentCompoundingFrequency, InvestmentEntry } from '@/types/financial';
+import { encodeRealEstateDetails } from '@/lib/realEstateDetails';
 
 interface InvestmentAssetSetupFormProps {
   open: boolean;
@@ -56,6 +57,10 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
   const [frequency, setFrequency] = useState<InvestmentCompoundingFrequency>('quarterly');
   const [maturityDate, setMaturityDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [propertyType, setPropertyType] = useState('Plot');
+  const [propertyLocation, setPropertyLocation] = useState('');
+  const [propertyArea, setPropertyArea] = useState('');
+  const [propertyAreaUnit, setPropertyAreaUnit] = useState('Sq.ft');
   const [errorMessage, setErrorMessage] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -100,6 +105,10 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     setFrequency('quarterly');
     setMaturityDate('');
     setNotes('');
+    setPropertyType('Plot');
+    setPropertyLocation('');
+    setPropertyArea('');
+    setPropertyAreaUnit('Sq.ft');
     setErrorMessage('');
   }, [open, initialType, existingId, existingType, existingName, existingDate, existingInvested, existingCurrent, hasExistingDetails, existingUnitLabel, existingPurity, hasOpeningBalance, existingQuantity]);
 
@@ -169,6 +178,12 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       setErrorMessage(isMetal ? 'Enter the price per gram.' : 'Purchase price per unit must be greater than zero.');
       return;
     }
+    const enteredPropertyArea = propertyArea.trim() === '' ? undefined : Number(propertyArea);
+    if (category === 'Real Estate' && enteredPropertyArea !== undefined
+      && (!Number.isFinite(enteredPropertyArea) || enteredPropertyArea <= 0)) {
+      setErrorMessage('Area must be greater than zero, or left blank.');
+      return;
+    }
     if (category === 'Silver' && purity.trim() !== '') {
       const purityValue = Number(purity);
       if (!Number.isFinite(purityValue) || purityValue <= 0 || purityValue > 1000) {
@@ -188,7 +203,14 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           invested: 0,
           current: 0,
           date,
-          notes: notes.trim(),
+          notes: category === 'Real Estate'
+            ? encodeRealEstateDetails(notes, {
+                propertyType,
+                location: propertyLocation.trim() || undefined,
+                area: enteredPropertyArea,
+                areaUnit: enteredPropertyArea ? propertyAreaUnit : undefined,
+              })
+            : notes.trim(),
           customType: type === 'Custom' ? customType.trim() : undefined,
           linked_note_id: null,
         }, false);
@@ -304,8 +326,49 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             </div>
             <div className="space-y-2">
               <Label htmlFor="asset-name">Investment name</Label>
-              <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : 'e.g. ACME shares or home property'} maxLength={120} />
+              <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : category === 'Real Estate' ? 'e.g. Chennai flat or village land' : 'e.g. ACME shares'} maxLength={120} />
             </div>
+            {type === 'Real Estate' && <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="property-type">Property type</Label>
+                  <Select value={propertyType} onValueChange={setPropertyType}>
+                    <SelectTrigger id="property-type" className="h-12 text-base"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Plot">Plot</SelectItem>
+                      <SelectItem value="Flat">Flat</SelectItem>
+                      <SelectItem value="House">House</SelectItem>
+                      <SelectItem value="Commercial">Commercial</SelectItem>
+                      <SelectItem value="Agricultural land">Agricultural land</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="property-location">Location (optional)</Label>
+                  <Input id="property-location" className="h-12 text-base" value={propertyLocation} onChange={event => setPropertyLocation(event.target.value)} placeholder="e.g. Madurai" maxLength={80} />
+                </div>
+              </div>
+              <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="property-area">Area (optional)</Label>
+                  <Input id="property-area" className="h-12 text-base" type="number" min="0.0001" step="any" inputMode="decimal" value={propertyArea} onChange={event => setPropertyArea(event.target.value)} placeholder="e.g. 2.5" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="property-area-unit">Unit</Label>
+                  <Select value={propertyAreaUnit} onValueChange={setPropertyAreaUnit}>
+                    <SelectTrigger id="property-area-unit" className="h-12 text-base"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Sq.ft">Sq.ft</SelectItem>
+                      <SelectItem value="Cent">Cent</SelectItem>
+                      <SelectItem value="Acre">Acre</SelectItem>
+                      <SelectItem value="Sq.yard">Sq.yard</SelectItem>
+                      <SelectItem value="Ground">Ground</SelectItem>
+                      <SelectItem value="Hectare">Hectare</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>}
             {type === 'Custom' && <div className="space-y-2">
               <Label htmlFor="asset-custom-type">Custom category label</Label>
               <Input id="asset-custom-type" value={customType} onChange={event => setCustomType(event.target.value)} placeholder="e.g. Private equity" maxLength={60} />
@@ -403,10 +466,10 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
               <Label htmlFor="asset-fees">{category === 'Real Estate' ? 'Registration / stamp duty (₹) — optional' : category === 'Crypto' ? 'Exchange fees (₹) — optional' : 'Brokerage / charges (₹) — optional'}</Label>
               <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
             </div>
-            <div className="space-y-2">
+            {category !== 'Real Estate' && <div className="space-y-2">
               <Label htmlFor="asset-taxes">Taxes paid (₹) — optional</Label>
               <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
-            </div>
+            </div>}
           </div>}
           {!isLegacySetup && (() => {
             const qty = category === 'Real Estate' ? 1 : Number(quantity) || 0;
