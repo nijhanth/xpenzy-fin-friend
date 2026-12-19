@@ -22,9 +22,9 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAddEx
   return (
   <div className="relative min-h-screen overflow-x-clip bg-background font-xpenzy">
     {glow === 'glow' && <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden">
-      <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-emerald-400/25 blur-3xl" />
-      <div className="absolute -right-20 top-24 h-72 w-72 rounded-full bg-amber-400/25 blur-3xl" />
-      <div className="absolute left-1/3 top-96 h-64 w-64 rounded-full bg-rose-400/20 blur-3xl" />
+      <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-emerald-400/25 dark:bg-emerald-400/10 blur-3xl" />
+      <div className="absolute -right-20 top-24 h-72 w-72 rounded-full bg-amber-400/25 dark:bg-amber-400/10 blur-3xl" />
+      <div className="absolute left-1/3 top-96 h-64 w-64 rounded-full bg-rose-400/20 dark:bg-rose-400/10 blur-3xl" />
     </div>}
     {glow === 'gradient' && <div aria-hidden className="pointer-events-none fixed inset-0 bg-[linear-gradient(160deg,#ecfdf5,#fff7ed_45%,#fdf2f8)] dark:bg-[linear-gradient(160deg,#052e22,#1c1917_50%,#2b0f1c)]" />}
     {glow === 'dots' && <div aria-hidden className="pointer-events-none fixed inset-0 opacity-60 [background-image:radial-gradient(circle,hsl(var(--primary)/0.18)_1.5px,transparent_1.5px)] [background-size:22px_22px]" />}
