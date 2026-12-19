@@ -881,72 +881,53 @@ export const Budget = () => {
       </div>
 
       {/* Budget Categories */}
-      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+      <Card className="overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         {shownBudgets.length === 0 ? (
-          <Card>
-            <CardContent className="p-8 text-center">
-              <div className="text-muted-foreground">
-                <div className="text-4xl mb-2">📊</div>
-                <p className="text-lg font-medium mb-1">No budgets set yet</p>
-                <p className="text-sm">Tap Add Budget to create your first one.</p>
-              </div>
-            </CardContent>
-          </Card>
+          <CardContent className="p-8 text-center">
+            <p className="text-lg font-medium">No budgets set yet</p>
+            <p className="text-sm text-muted-foreground">Tap Add Budget to create your first one.</p>
+          </CardContent>
         ) : (
-          shownBudgets.map((budget) => {
-            const progressPercentage = getProgressPercentage(budget.spent, budget.limit_amount);
-            const remaining = budget.limit_amount - budget.spent;
-            
-            return (
-              <Card key={budget.id} className="rounded-[20px] border-border/70 bg-card shadow-sm">
-                <CardContent className="p-3">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
-                        <div>
-                          <h3 className="font-medium">{budget.category}</h3>
-                          <p className="text-sm text-muted-foreground">
-                            ₹{budget.spent.toLocaleString('en-IN')} of ₹{budget.limit_amount.toLocaleString('en-IN')}
-                          </p>
-                          <p className="text-xs capitalize text-muted-foreground">{budget.period}{budget.period === 'yearly' ? ` · ${format(new Date(budget.year ?? selectedYear, budget.month ?? 0, 1), 'MMM yyyy')}–${format(new Date((budget.year ?? selectedYear) + ((budget.month ?? 0) === 0 ? 0 : 1), ((budget.month ?? 0) + 11) % 12, 1), 'MMM yyyy')} · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {getStatusIcon(budget.spent, budget.limit_amount)}
-                        <Badge 
-                          variant={progressPercentage >= 100 ? "destructive" : progressPercentage >= 80 ? "secondary" : "default"}
-                        >
-                          {progressPercentage.toFixed(0)}%
-                        </Badge>
-                        <EditDeleteMenu
-                          onEdit={() => handleEditBudget(budget)}
-                          onDelete={() => handleDeleteBudget(budget.id)}
-                          itemName="budget"
-                          deleteTitle="Delete Budget"
-                          deleteDescription="Are you sure you want to delete this budget? This action cannot be undone."
-                        />
-                      </div>
+          <div className="divide-y divide-border/60">
+            {shownBudgets.map((budget) => {
+              const pct = budget.limit_amount > 0 ? (budget.spent / budget.limit_amount) * 100 : 0;
+              const remaining = budget.limit_amount - budget.spent;
+              const barColor = pct > 100 ? 'linear-gradient(90deg,#f87171,#dc2626)' : pct >= 80 ? 'linear-gradient(90deg,#fbbf24,#f59e0b)' : 'linear-gradient(90deg,#34d399,#059669)';
+              const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
+              return (
+                <div key={budget.id} className="px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
+                      <p className="truncate text-xs text-muted-foreground">
+                        ₹{budget.spent.toLocaleString('en-IN')} of ₹{budget.limit_amount.toLocaleString('en-IN')} · <span className="capitalize">{budget.period}</span>
+                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}
+                      </p>
                     </div>
-                    
-                    <Progress 
-                      value={progressPercentage} 
-                      className="h-2"
+                    <div className="shrink-0 text-right">
+                      <p className={`text-sm font-bold tabular-nums ${leftColor}`}>
+                        {remaining >= 0 ? `₹${remaining.toLocaleString('en-IN')} left` : `₹${Math.abs(remaining).toLocaleString('en-IN')} over`}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">{pct.toFixed(0)}% used</p>
+                    </div>
+                    <EditDeleteMenu
+                      onEdit={() => handleEditBudget(budget)}
+                      onDelete={() => handleDeleteBudget(budget.id)}
+                      itemName="budget"
+                      deleteTitle="Delete Budget"
+                      deleteDescription="Are you sure you want to delete this budget? This action cannot be undone."
                     />
-                    
-                    <div className="flex justify-between text-sm">
-                      <span className={getStatusColor(budget.spent, budget.limit_amount)}>
-                        {remaining >= 0 ? `₹${remaining.toLocaleString('en-IN')} remaining` : `₹${Math.abs(remaining).toLocaleString('en-IN')} over budget`}
-                      </span>
-
-                    </div>
                   </div>
-                </CardContent>
-              </Card>
-            );
-          })
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, pct)}%`, background: barColor }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
-      </div>
+      </Card>
 
       {/* Unbudgeted Expenses Warning */}
       {unbudgetedExpenses > 0 && (
