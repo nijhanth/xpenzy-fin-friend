@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { supabase } from '@/integrations/supabase/client';
 
 export const CARD_COLORS = [
   { id: 'green', label: 'Green', hex: '#18352e', gradient: 'linear-gradient(135deg,#0f2a23,#18352e 45%,#214b40)' },
@@ -46,12 +47,14 @@ export const getCardConfig = (page: CardPage): CardStyleConfig => {
 
 export const setCardConfig = (page: CardPage, config: CardStyleConfig) => {
   localStorage.setItem(`xpenzy-card-style-${page}`, JSON.stringify(config));
+  syncCardStylesToAccount();
   window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: { page } }));
 };
 
 export const resetCardConfig = (page: CardPage) => {
   localStorage.removeItem(`xpenzy-card-style-${page}`);
   localStorage.removeItem(`xpenzy-card-color-${page}`);
+  syncCardStylesToAccount();
   window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: { page } }));
 };
 
@@ -92,6 +95,7 @@ export const cardStyleFromConfig = (config: CardStyleConfig): CSSProperties => (
 
 export const useCardGradient = (page: CardPage): CSSProperties => {
   const [config, setConfig] = useState(() => getCardConfig(page));
+  useEffect(() => { void loadCardStylesFromAccount(); }, []);
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail;
@@ -101,4 +105,40 @@ export const useCardGradient = (page: CardPage): CSSProperties => {
     return () => window.removeEventListener('xpenzy-card-color', handler);
   }, [page]);
   return cardStyleFromConfig(config);
+};
+
+// Account sync: card styles follow the user across devices.
+let syncTimer: number | undefined;
+const collectStyles = () => {
+  const styles: Record<string, CardStyleConfig> = {};
+  (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((page) => {
+    const raw = localStorage.getItem(`xpenzy-card-style-${page}`);
+    if (raw) { try { styles[page] = JSON.parse(raw); } catch { /* ignore */ } }
+  });
+  return styles;
+};
+export const syncCardStylesToAccount = () => {
+  window.clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    await supabase.from('user_preferences')
+      .upsert({ user_id: user.id, card_styles: collectStyles() } as never, { onConflict: 'user_id' });
+  }, 600);
+};
+let loadedFromAccount = false;
+export const loadCardStylesFromAccount = async () => {
+  if (loadedFromAccount) return;
+  loadedFromAccount = true;
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+  const { data } = await supabase.from('user_preferences')
+    .select('card_styles').eq('user_id', user.id).maybeSingle();
+  const styles = (data as { card_styles?: Record<string, CardStyleConfig> } | null)?.card_styles;
+  if (styles && Object.keys(styles).length) {
+    Object.entries(styles).forEach(([page, config]) => {
+      localStorage.setItem(`xpenzy-card-style-${page}`, JSON.stringify(config));
+    });
+    window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: {} }));
+  }
 };
