@@ -356,8 +356,8 @@ export const AccountManagement = () => {
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
               </div>
             </div>}
-            {account.accountType === 'cash' && <div className="space-y-2">
-              <Label htmlFor="account-opening-balance">Starting cash amount (₹)</Label>
+            {['cash', 'wallet', 'other'].includes(account.accountType) && <div className="space-y-2">
+              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Starting cash amount (₹)' : account.accountType === 'wallet' ? 'Wallet balance amount (₹)' : 'Opening balance (₹)'}</Label>
               <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
               <Label htmlFor="account-opening-date">Balance as of</Label>
               <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
