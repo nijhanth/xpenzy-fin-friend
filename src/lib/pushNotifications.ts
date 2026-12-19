@@ -12,7 +12,7 @@ const keyToBase64 = (key: ArrayBuffer | null) => key
   : '';
 
 export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ ok: boolean; reason?: string }> {
-  const vapid = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
+  const vapid = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined) || 'BBLnt6y6992K67BVMT0zzePaX2BziL5PKljx1aC_Vwxt4ZosXsd3nXvOBiRoUuGxx_jbSVW4X1Oj27nMxTj681I';
   if (!vapid) return { ok: false, reason: 'VAPID public key not set yet' };
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined')
     return { ok: false, reason: 'Push not supported on this browser. On iPhone install Xpenzy to Home Screen first.' };
@@ -28,7 +28,7 @@ export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ 
     });
   }
   const json = subscription.toJSON();
-  const { error: subError } = await supabase.from('push_subscriptions').upsert({
+  const { error: subError } = await (supabase as any).from('push_subscriptions').upsert({
     user_id: user.id,
     endpoint: subscription.endpoint,
     p256dh: json.keys?.p256dh || keyToBase64(subscription.getKey('p256dh')),
@@ -37,7 +37,7 @@ export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ 
     updated_at: new Date().toISOString(),
   }, { onConflict: 'endpoint' });
   if (subError) return { ok: false, reason: subError.message };
-  const { error: prefError } = await supabase.from('notification_preferences').upsert({
+  const { error: prefError } = await (supabase as any).from('notification_preferences').upsert({
     user_id: user.id,
     reminders: prefs.reminders, budgets: prefs.budgets, daily: prefs.daily,
     weekly: prefs.weekly, monthly: prefs.monthly, savings_investment: prefs.savingsInvestment,
