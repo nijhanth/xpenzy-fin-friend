@@ -13,6 +13,8 @@ import { NoteForm } from '@/components/forms/NoteForm';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
+import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
+import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 
 type Note = {
   id: string;
@@ -355,7 +357,12 @@ export const Notes = () => {
         </Button>
       </header>
 
-      <section className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" aria-label="Reminder summary">
+      <section className="overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-4 text-white shadow-lg sm:p-5" aria-label="Reminder summary">
+        <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/70">Upcoming amount</p>
+        <p className="mt-1 text-3xl font-extrabold tabular-nums tracking-tight">{currency(totalUpcomingAmount)}</p>
+        <p className="mt-1 text-sm text-white/80">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
+      </section>
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" aria-label="Reminder counts">
         <Card className="border-border/70 bg-card/80 shadow-sm"><CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-5">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary sm:h-10 sm:w-10"><Bell className="h-4 w-4 sm:h-5 sm:w-5" /></span>
           <div className="min-w-0"><p className="text-xs text-muted-foreground">Active reminders</p><p className="text-xl font-bold tabular-nums">{activeNotes.length}</p></div>
@@ -438,16 +445,18 @@ export const Notes = () => {
               const noteLinkedInvestmentEntries = financialData.investments.filter((investment) => investment.linked_note_id === note.id);
               const hasLinkedTransactions = noteLinkedExpenses.length + noteLinkedSavings.length + noteLinkedInvestments.length + noteLinkedInvestmentEntries.length > 0;
               return (
-                <Card key={note.id} className={`overflow-hidden border-border/70 shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'opacity-70' : ''}`}>
+                <Card key={note.id} className={`overflow-hidden rounded-[24px] border-border/70 shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'opacity-70' : ''}`}>
                   <CardContent className="p-3.5 sm:p-5">
                     <div className="flex items-start gap-3">
-                      <span className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${note.is_completed ? 'bg-muted text-muted-foreground' : due.label === 'Overdue' ? 'bg-rose-500/10 text-rose-600' : 'bg-primary/10 text-primary'}`}>
-                        {note.is_completed ? <Check className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
-                      </span>
+                      {findSubscriptionBrand(note.title) && !note.is_completed
+                        ? <SubscriptionBrandIcon title={note.title} />
+                        : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${note.is_completed ? 'bg-muted text-muted-foreground' : due.label === 'Overdue' ? 'bg-rose-500/10 text-rose-600' : 'bg-primary/10 text-primary'}`}>
+                            {note.is_completed ? <Check className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
+                          </span>}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <h2 className={`break-words font-semibold text-foreground ${note.is_completed ? 'line-through' : ''}`}>{note.title}</h2>
+                            <h2 className={`break-words text-[17px] font-bold text-foreground ${note.is_completed ? 'line-through' : ''}`}>{note.title}</h2>
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               <Badge variant="outline" className="text-[10px]">{note.category}</Badge>
                               <Badge className={`border text-[10px] capitalize ${priorityStyles[note.priority] || priorityStyles.medium}`}>{note.priority || 'medium'} priority</Badge>

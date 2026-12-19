@@ -16,6 +16,8 @@ import { format } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { CalendarIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { subscriptionBrands } from '@/lib/subscriptionBrands';
+import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
 
 interface NoteFormProps {
   onSubmit: (note: any) => void;
@@ -64,8 +66,8 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
         <Label htmlFor="title">Title</Label>
         <Input
           id="title"
-          className="min-h-11"
-          placeholder="e.g., Pay Electricity Bill"
+          className="h-12 rounded-xl text-base"
+          placeholder="e.g., Netflix, Electricity Bill"
           value={formData.title}
           onChange={(e) => setFormData({ ...formData, title: e.target.value })}
           required
@@ -79,7 +81,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
           type="number"
           step="0.01"
           min="0.01"
-          className="min-h-11"
+          className="h-12 rounded-xl text-base"
           placeholder="0.00"
           value={formData.amount}
           onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
@@ -116,7 +118,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
       <div className="space-y-2">
         <Label htmlFor="category">Category</Label>
         <Select value={formData.category} onValueChange={(value) => setFormData({ ...formData, category: value })}>
-          <SelectTrigger className="min-h-11">
+          <SelectTrigger className="h-12 rounded-xl text-base">
             <SelectValue placeholder="Select category" />
           </SelectTrigger>
           <SelectContent>
@@ -129,10 +131,30 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
         </Select>
       </div>
 
+      {formData.category === 'Subscription' && (
+        <div className="space-y-2">
+          <Label>Choose subscription</Label>
+          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+            {subscriptionBrands.map((brand) => {
+              const selected = formData.title === brand.name;
+              return (
+                <button key={brand.name} type="button" onClick={() => setFormData({ ...formData, title: brand.name })}
+                  className={`flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2 text-center transition active:scale-[0.97] ${selected ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-600/20 dark:bg-emerald-950/40' : 'border-border bg-card hover:border-emerald-300'}`}
+                  aria-pressed={selected}>
+                  <SubscriptionBrandIcon brand={brand} size="sm" />
+                  <span className="line-clamp-2 text-[11px] font-semibold leading-tight">{brand.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-muted-foreground">Tap a logo, or type your own title above.</p>
+        </div>
+      )}
+
       <div className="space-y-2">
         <Label htmlFor="priority">Priority</Label>
         <Select value={formData.priority} onValueChange={(value) => setFormData({ ...formData, priority: value })}>
-          <SelectTrigger className="min-h-11">
+          <SelectTrigger className="h-12 rounded-xl text-base">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -148,7 +170,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
       <div className="space-y-2">
         <Label htmlFor="reminder">Reminder</Label>
         <Select value={formData.reminder} onValueChange={(value) => setFormData({ ...formData, reminder: value })}>
-          <SelectTrigger className="min-h-11">
+          <SelectTrigger className="h-12 rounded-xl text-base">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -175,10 +197,10 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
       </div>
 
       <div className="sticky bottom-0 flex shrink-0 gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:gap-3 sm:px-5">
-        <Button type="button" variant="outline" onClick={onCancel} className="min-h-11 flex-1">
+        <Button type="button" variant="outline" onClick={onCancel} className="h-12 flex-1 rounded-xl text-base font-bold">
           Cancel
         </Button>
-        <Button type="submit" disabled={saving || !formData.category || !formData.amount || Number(formData.amount) <= 0} className="min-h-11 flex-1 bg-gradient-primary">
+        <Button type="submit" disabled={saving || !formData.category || !formData.amount || Number(formData.amount) <= 0} className="h-12 flex-1 rounded-xl bg-gradient-primary text-base font-bold">
           {saving ? 'Saving…' : initialData ? 'Save changes' : 'Save reminder'}
         </Button>
       </div>
