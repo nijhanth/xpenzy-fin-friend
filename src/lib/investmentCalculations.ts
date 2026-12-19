@@ -99,8 +99,23 @@ export function calculateInvestmentAssetMetrics(
     }
 
     const quantity = Number(event.quantity);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
+    const isPropertySpending = investment.type === 'Real Estate'
+      && event.event_type === 'purchase' && quantity === 0
+      && (event.notes || '').includes('__xpenzy_property_spending__:');
+    if (!isPropertySpending && (!Number.isFinite(quantity) || quantity <= 0)) {
       throw new Error('Investment transactions must have a positive quantity.');
+    }
+    if (isPropertySpending) {
+      const amount = Number(event.fees || 0);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid amount spent.');
+      if ((event.notes || '').includes('__xpenzy_property_spending__:improvement')) {
+        remainingBasis += amount;
+        totalAcquisitionCost += amount;
+        if (remainingQuantity > 0) latestUnitPrice = (latestUnitPrice ?? 0) + amount / remainingQuantity;
+      } else {
+        realizedProfitLoss -= amount;
+      }
+      continue;
     }
 
     if (event.event_type === 'opening' || event.event_type === 'purchase') {

@@ -622,6 +622,14 @@ export const investmentAssetDetailsService = {
     return data || [];
   },
 
+  async update(investmentId: string, fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>): Promise<void> {
+    const { error } = await supabase
+      .from('investment_asset_details')
+      .update(fields)
+      .eq('investment_id', investmentId);
+    if (error) throw error;
+  },
+
   async create(details: Omit<InvestmentAssetDetails, 'user_id'>): Promise<void> {
     const { error } = await supabase.rpc('create_investment_asset_details', {
       target_investment_id: details.investment_id,
@@ -665,7 +673,8 @@ export const investmentAssetEventService = {
       target_notes: event.notes,
       target_invested_after: investedAfter,
       target_current_after: currentAfter,
-    });
+      target_account_id: event.account_id ?? null,
+    } as any);
     if (error) throw error;
     const { data, error: fetchError } = await supabase
       .from('investment_asset_events')
@@ -674,6 +683,39 @@ export const investmentAssetEventService = {
       .single();
     if (fetchError) throw fetchError;
     return data;
+  },
+
+  async update(eventId: string, event: InvestmentAssetEventInput, investedAfter: number, currentAfter: number): Promise<void> {
+    const { error } = await (supabase.rpc as any)('update_investment_asset_event', {
+      target_event_id: eventId,
+      target_date: event.date,
+      target_quantity: event.quantity,
+      target_unit_price: event.unit_price,
+      target_fees: event.fees,
+      target_taxes: event.taxes,
+      target_notes: event.notes,
+      target_invested_after: investedAfter,
+      target_current_after: currentAfter,
+      target_account_id: event.account_id ?? null,
+      target_total_value: event.total_value ?? null,
+    });
+    if (error) throw error;
+    const { error: metadataError } = await supabase
+      .from('investment_asset_events')
+      .update({
+        annual_interest_rate: event.annual_interest_rate,
+        compounding_frequency: event.compounding_frequency,
+        maturity_date: event.maturity_date,
+      })
+      .eq('id', eventId);
+    if (metadataError) throw metadataError;
+  },
+
+  async delete(eventId: string): Promise<void> {
+    const { error } = await (supabase.rpc as any)('delete_investment_asset_event', {
+      target_event_id: eventId,
+    });
+    if (error) throw error;
   },
 };
 

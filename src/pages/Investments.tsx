@@ -14,6 +14,9 @@ import { InvestmentForm } from '@/components/forms/InvestmentForm';
 import { InvestmentTransactionForm } from '@/components/forms/InvestmentTransactionForm';
 import { InvestmentAssetSetupForm } from '@/components/forms/InvestmentAssetSetupForm';
 import { InvestmentAssetEventForm } from '@/components/forms/InvestmentAssetEventForm';
+import { PropertyMoneyForm } from '@/components/forms/PropertyMoneyForm';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { MarketRatesStrip } from '@/components/investments/MarketRatesStrip';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
@@ -23,6 +26,7 @@ import type { InvestmentAssetEventType, InvestmentEntry, InvestmentTransaction }
 import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics, calculateInvestmentAssetPeriodMetrics } from '@/lib/investmentCalculations';
 import { parseMutualFundSummary, type ImportedMutualFund, type ImportedSummary } from '@/lib/investmentStatementImport';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, propertySpendingKind, propertySpendingLabel, stripPropertyMarkers, stripRealEstateDetails, PROPERTY_RENT_MARKER } from '@/lib/realEstateDetails';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -146,6 +150,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
 
 /** Notes written by imports/encodings are for the app, not for people. */
 const visibleNote = (notes?: string | null) => {
+  notes = stripPropertyMarkers(stripRealEstateDetails(notes));
   if (!notes) return '';
   if (/kind=|invested=|units=|lifetime gain\/loss|Statement snapshot:|Imported from/i.test(notes)) return '';
   return notes;
@@ -233,7 +238,7 @@ const GrowthTooltip = ({ active, payload, label }: any) => {
 };
 
 export const Investments = () => {
-  const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction } = useFinancial();
+  const { data, isLoading: isFinancialLoading, getInvestmentTransactions: getTransactions, getInvestmentLimit, withdrawFromInvestment, deleteInvestment, deleteInvestmentTransaction, deleteInvestmentAssetEvent, addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentTransaction } = useFinancial();
   const { user } = useAuth();
   const [investmentLimit, setInvestmentLimit] = useState<number | null>(null);
   const [investmentLimitLoaded, setInvestmentLimitLoaded] = useState(false);
@@ -272,6 +277,15 @@ export const Investments = () => {
   const [assetEventDialog, setAssetEventDialog] = useState<{
     investment: InvestmentEntry;
     eventType: 'purchase' | 'sale' | 'valuation';
+  } | null>(null);
+  const [propertyMoneyDialog, setPropertyMoneyDialog] = useState<{
+    investment: InvestmentEntry;
+    mode: 'spending' | 'rent';
+    editingEvent?: import('@/types/financial').InvestmentAssetEvent | null;
+  } | null>(null);
+  const [editingAssetEvent, setEditingAssetEvent] = useState<{
+    investment: InvestmentEntry;
+    event: import('@/types/financial').InvestmentAssetEvent;
   } | null>(null);
   
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
@@ -312,7 +326,14 @@ export const Investments = () => {
   const [redemptionTarget, setRedemptionTarget] = useState<InvestmentEntry | null>(null);
   const [redemptionDate, setRedemptionDate] = useState(new Date().toISOString().slice(0, 10));
   const [redemptionProceeds, setRedemptionProceeds] = useState('');
+  const [redemptionMode, setRedemptionMode] = useState<'partial' | 'full'>('partial');
+  const [redemptionInvested, setRedemptionInvested] = useState('');
   const [redemptionError, setRedemptionError] = useState('');
+  const [redemptionAccountId, setRedemptionAccountId] = useState<string | null>(null);
+  const [editingRedemption, setEditingRedemption] = useState<InvestmentTransaction | null>(null);
+  const [editingRedemptionDate, setEditingRedemptionDate] = useState('');
+  const [editingRedemptionProceeds, setEditingRedemptionProceeds] = useState('');
+  const [editingRedemptionAccountId, setEditingRedemptionAccountId] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [growthRange, setGrowthRange] = useState<GrowthRange>('1m');
 
@@ -902,10 +923,6 @@ export const Investments = () => {
       return;
     }
     const investmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === redemptionTarget.id);
-    if (investmentTransactions.some(transaction => transaction.notes?.startsWith('Manual redemption:'))) {
-      setRedemptionError('A withdrawal is already recorded for this investment. Refresh the page to see its status.');
-      return;
-    }
     if (investmentTransactions.some(transaction => transaction.date > redemptionDate)) {
       setRedemptionError('Choose a withdrawal date on or after the latest recorded update for this investment.');
       return;
@@ -919,18 +936,23 @@ export const Investments = () => {
       setRedemptionError('This holding has no remaining value to withdraw.');
       return;
     }
+    const investedPortion = redemptionMode === 'full' ? investedAtRedemption : Number(redemptionInvested);
+    if (!Number.isFinite(investedPortion) || investedPortion <= 0 || investedPortion > investedAtRedemption + 0.005) {
+      setRedemptionError(`Enter invested amount redeemed up to ${formatCurrency(investedAtRedemption)}.`);
+      return;
+    }
 
     setIsRedeeming(true);
     setRedemptionError('');
     try {
-      const realized = await withdrawFromInvestment(redemptionTarget.id, proceeds, redemptionDate);
+      const realized = await withdrawFromInvestment(redemptionTarget.id, proceeds, redemptionDate, redemptionAccountId, investedPortion);
       if (realized === undefined) {
         setRedemptionError('The withdrawal could not be saved. Check the message above and try again.');
         return;
       }
       toast({
-        title: 'Investment marked as withdrawn',
-        description: `Proceeds ${formatCurrency(proceeds)} · Realized P/L ${formatCurrency(realized)}. The holding is closed in current portfolio totals.`,
+        title: redemptionMode === 'full' ? 'Investment redeemed' : 'Partial redeem saved',
+        description: `Received ${formatCurrency(proceeds)} · Profit/Loss ${formatCurrency(realized)}.${redemptionMode === 'partial' ? ' Remaining holding stays active.' : ''}`,
       });
       setRedemptionTarget(null);
       setRedemptionProceeds('');
@@ -1081,41 +1103,31 @@ export const Investments = () => {
       </Dialog>
 
       {/* Performance Overview */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <p className="text-sm text-muted-foreground mb-1">Total Invested</p>
-              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">₹{totalInvested.toLocaleString()}</p>
-            </div>
-          </CardContent>
-        </Card>
-        
-        <Card className="bg-gradient-card border-border shadow-card">
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <p className="text-sm text-muted-foreground mb-1">Total Current Value</p>
-              <p className="truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">
-                ₹{totalCurrent.toLocaleString()}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border/80 bg-gradient-card shadow-sm">
-          <CardContent className="p-3 sm:p-4">
-            <p className="text-sm text-muted-foreground">Profit / loss</p>
-            <p className={`mt-2 text-xl font-bold tabular-nums ${totalProfitLoss >= 0 ? 'text-success' : 'text-destructive'}`}>{formatCurrency(totalProfitLoss)}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Current value minus invested, plus realised gains/losses</p>
-          </CardContent>
-        </Card>
-        <Card className="border-border/80 bg-gradient-card shadow-sm">
-          <CardContent className="p-3 sm:p-4">
-            <p className="text-sm text-muted-foreground">Total return</p>
-            <p className={`mt-2 text-xl font-bold tabular-nums ${returnPercentage >= 0 ? 'text-success' : 'text-destructive'}`}>{returnPercentage.toFixed(2)}%</p>
-            <p className="mt-1 text-xs text-muted-foreground">Since the first investment</p>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
+        {[
+          { label: 'Total invested', value: formatCurrency(totalInvested), note: 'Money put in', tone: 'text-foreground' },
+          { label: 'Current value', value: formatCurrency(totalCurrent), note: 'Value today', tone: 'text-foreground' },
+          {
+            label: 'Profit / loss',
+            value: `${totalProfitLoss > 0 ? '+' : ''}${formatCurrency(totalProfitLoss)}`,
+            note: 'Including sold / redeemed',
+            tone: totalProfitLoss >= 0 ? 'text-success' : 'text-destructive',
+          },
+          {
+            label: 'Total return',
+            value: `${returnPercentage > 0 ? '+' : ''}${returnPercentage.toFixed(2)}%`,
+            note: 'Overall return',
+            tone: returnPercentage >= 0 ? 'text-success' : 'text-destructive',
+          },
+        ].map(item => (
+          <Card key={item.label} className="h-full border-border/80 bg-gradient-card shadow-sm">
+            <CardContent className="flex h-full min-h-[104px] flex-col justify-between p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p>
+              <p className={`mt-2 truncate text-xl font-bold tabular-nums sm:text-2xl ${item.tone}`}>{item.value}</p>
+              <p className="mt-1 truncate text-xs text-muted-foreground">{item.note}</p>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
       <Card className="border-border/80 bg-gradient-card shadow-sm">
@@ -1477,6 +1489,105 @@ export const Investments = () => {
                   .sort((a, b) => b.date.localeCompare(a.date) || (b.created_at ?? '').localeCompare(a.created_at ?? ''));
                 const needsOpeningBalance = assetDetails?.is_legacy_tracking
                   && !assetEvents.some(event => event.event_type === 'opening');
+                const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
+                const profitLoss = investment.current - investment.invested;
+                const profitLossText = `${profitLoss > 0 ? '+' : ''}${formatCurrency(profitLoss)}${investment.invested > 0 ? ` (${((profitLoss / investment.invested) * 100).toFixed(1)}%)` : ''}`;
+                const quantityText = assetMetrics
+                  ? assetMetrics.remainingQuantity.toLocaleString('en-IN', { maximumFractionDigits: 8 })
+                  : '';
+                const redemptionTransaction = data.investmentTransactions.find(transaction =>
+                  transaction.investment_id === investment.id && transaction.notes?.startsWith('Manual redemption:'));
+                const redemptionProceeds = redemptionTransaction
+                  ? Number(redemptionTransaction.notes?.match(/proceeds=([0-9.]+)/)?.[1] || 0) : 0;
+                const redemptionInvested = redemptionTransaction ? -Number(redemptionTransaction.amount || 0) : 0;
+                const statementSnapshots = data.investmentTransactions
+                  .filter(transaction => transaction.investment_id === investment.id && transaction.notes?.startsWith(statementSnapshotPrefix))
+                  .map(transaction => readStatementSnapshot(transaction, Number(investment.initial_invested || 0)))
+                  .sort((a, b) => a.date.localeCompare(b.date));
+                const latestSnapshot = statementSnapshots[statementSnapshots.length - 1];
+                const previousSnapshot = statementSnapshots[statementSnapshots.length - 2];
+                const lastNonZeroSnapshot = [...statementSnapshots].reverse().find(snapshot => snapshot.current > 0 || snapshot.invested > 0);
+                const importedFullRedeem = redeemedDateFromNotes(investment.notes) && investment.invested === 0 && investment.current === 0
+                  ? lastNonZeroSnapshot || (Number(investment.initial_invested || 0) > 0 ? {
+                      date: redeemedDateFromNotes(investment.notes) || investment.date,
+                      invested: Number(investment.initial_invested || 0),
+                      current: Number(investment.initial_invested || 0),
+                      units: 0,
+                    } : null)
+                  : null;
+                const importedPartialRedeem = !redeemedDateFromNotes(investment.notes) && latestSnapshot && previousSnapshot
+                  && previousSnapshot.invested > latestSnapshot.invested && latestSnapshot.invested >= 0
+                  ? {
+                      invested: previousSnapshot.invested - latestSnapshot.invested,
+                      amount: previousSnapshot.invested > 0
+                        ? (previousSnapshot.invested - latestSnapshot.invested) / previousSnapshot.invested * previousSnapshot.current
+                        : Math.max(0, previousSnapshot.current - latestSnapshot.current),
+                      date: latestSnapshot.date,
+                    }
+                  : null;
+                const saleEvents = assetEvents.filter(event => event.event_type === 'sale');
+                const soldOut = !!assetMetrics && assetMetrics.remainingQuantity <= 1e-8 && saleEvents.length > 0;
+                const saleProceeds = saleEvents.reduce((sum, event) =>
+                  sum + Number(event.quantity || 0) * Number(event.unit_price || 0) - Number(event.fees || 0) - Number(event.taxes || 0), 0);
+                const endedSummary = importedFullRedeem ? {
+                  amountLabel: 'Redeemed amount',
+                  amount: importedFullRedeem.current,
+                  invested: importedFullRedeem.invested,
+                  profit: importedFullRedeem.current - importedFullRedeem.invested,
+                  date: redeemedDateFromNotes(investment.notes) || latestSnapshot?.date || importedFullRedeem.date,
+                  accountId: null,
+                } : redemptionTransaction && redeemedDateFromNotes(investment.notes) ? {
+                  amountLabel: 'Redeemed amount',
+                  amount: redemptionProceeds,
+                  invested: redemptionInvested,
+                  profit: redemptionProceeds - redemptionInvested,
+                  date: redemptionTransaction.date,
+                  accountId: redemptionTransaction.account_id,
+                } : soldOut ? {
+                  amountLabel: 'Sale amount received',
+                  amount: saleProceeds,
+                  invested: assetMetrics?.totalAcquisitionCost || 0,
+                  profit: assetMetrics?.realizedProfitLoss || 0,
+                  date: saleEvents[0]?.date || '',
+                  accountId: saleEvents[0]?.account_id,
+                } : null;
+                const mainMetrics: { label: string; value: string; tone?: string }[] =
+                  endedSummary ? [
+                    { label: endedSummary.amountLabel, value: formatCurrency(endedSummary.amount) },
+                    {
+                      label: endedSummary.profit >= 0 ? 'Profit' : 'Loss',
+                      value: `${endedSummary.profit > 0 ? '+' : ''}${formatCurrency(endedSummary.profit)}${endedSummary.invested > 0 ? ` (${((endedSummary.profit / endedSummary.invested) * 100).toFixed(1)}%)` : ''}`,
+                      tone: endedSummary.profit >= 0 ? 'text-success' : 'text-destructive',
+                    },
+                    { label: soldOut && !redeemedDateFromNotes(investment.notes) ? 'Sold on' : 'Redeemed on', value: endedSummary.date ? formatDisplayDate(endedSummary.date) : '—' },
+                  ] : investment.type === 'FD' && assetMetrics ? [
+                    { label: 'Deposit', value: formatCurrency(investment.invested) },
+                    { label: 'Interest', value: fdEvent?.annual_interest_rate ? `${fdEvent.annual_interest_rate}% / year` : '—' },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                  ] : investment.type === 'Real Estate' && assetMetrics && assetDetails && (['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(assetDetails.unit_label) || parseRealEstateDetails(investment.notes).area) ? [
+                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    { label: 'Area remaining', value: (() => { const prop = parseRealEstateDetails(investment.notes); const unit = prop.areaUnit || assetDetails.unit_label; const original = assetEvents.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0; const area = prop.area && original > 0 ? prop.area * assetMetrics.remainingQuantity / original : assetMetrics.remainingQuantity; return `${area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${unit === 'Cent' && area !== 1 ? 'cents' : unit === 'Acre' && area !== 1 ? 'acres' : unit}`; })() },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                  ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Custom'].includes(investment.type) ? [
+                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    {
+                      label: investment.type === 'Gold' || investment.type === 'Silver' ? 'Weight'
+                        : investment.type === 'Crypto' ? 'Coins'
+                        : investment.type === 'Stocks' ? 'Shares' : 'Quantity',
+                      value: investment.type === 'Gold' || investment.type === 'Silver' ? `${quantityText} grams`
+                        : investment.type === 'Custom' ? `${quantityText} ${assetDetails?.unit_label || ''}`.trim()
+                        : quantityText,
+                    },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                  ] : [
+                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    { label: 'Current value', value: formatCurrency(investment.current) },
+                    ...(profitLoss !== 0 ? [{
+                      label: profitLoss > 0 ? 'Profit' : 'Loss',
+                      value: profitLossText,
+                      tone: profitLoss > 0 ? 'text-success' : 'text-destructive',
+                    }] : []),
+                  ];
                 return (
                   <div 
                     key={investment.id} 
@@ -1494,49 +1605,85 @@ export const Investments = () => {
                           {assetDetails?.purity && <Badge variant="secondary">{assetDetails.purity}</Badge>}
                           {!canManageInvestment && investmentLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
+                          {soldOut && !redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Sold</Badge>}
                         </div>
-                        <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
-                        <div className="grid grid-cols-3 gap-2 text-sm">
-                          <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">Invested</p>
-                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.invested.toLocaleString('en-IN')}</p>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">Current</p>
-                            <p className="truncate font-medium tabular-nums text-foreground">₹{investment.current.toLocaleString('en-IN')}</p>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">{assetDetails ? 'Unrealized P/L' : 'Profit / Loss'}</p>
-                            <p className={`truncate font-semibold tabular-nums ${investment.current >= investment.invested ? 'text-success' : 'text-destructive'}`}>{formatCurrency(investment.current - investment.invested)}</p>
-                          </div>
+                        <p className={`mb-2 break-words text-base font-semibold leading-snug text-foreground ${redeemedDateFromNotes(investment.notes) || soldOut ? 'text-muted-foreground line-through' : ''}`}>{investment.name}</p>
+                        <div className={`grid gap-2 text-sm ${mainMetrics.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                          {mainMetrics.map(metric => (
+                            <div key={metric.label} className="min-w-0">
+                              <p className="text-xs text-muted-foreground">{metric.label}</p>
+                              <p className={`truncate font-medium tabular-nums ${metric.tone || 'text-foreground'}`}>{metric.value}</p>
+                            </div>
+                          ))}
                         </div>
-                        {assetDetails && assetMetrics && (() => {
-                          const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
+                        {endedSummary && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                              Invested before: <span className="font-semibold tabular-nums text-foreground">{formatCurrency(endedSummary.invested)}</span>
+                            </span>
+                            {endedSummary.accountId && (
+                              <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                                Received in: <span className="font-semibold text-foreground">{data.accounts.find(account => account.id === endedSummary.accountId)?.name || 'Archived account'}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {importedPartialRedeem && !endedSummary && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
+                              Redeemed in import: <span className="font-semibold tabular-nums text-foreground">{formatCurrency(importedPartialRedeem.amount)}</span>
+                              {' '}on {formatDisplayDate(importedPartialRedeem.date)}
+                            </span>
+                          </div>
+                        )}
+                        {assetDetails && assetMetrics && !endedSummary && (() => {
                           const qty = assetMetrics.remainingQuantity;
                           const price = assetMetrics.currentUnitPrice;
+                          const profitChip = profitLoss !== 0 ? [{
+                            label: investment.type === 'FD' && profitLoss > 0 ? 'Interest earned'
+                              : profitLoss > 0 ? 'Profit' : 'Loss',
+                            value: profitLossText,
+                          }] : [];
                           const chips: { label: string; value: string }[] =
                             investment.type === 'Gold' || investment.type === 'Silver' ? [
-                              { label: 'Weight', value: `${qty.toLocaleString('en-IN')} grams` },
                               ...(assetDetails.purity ? [{ label: 'Purity', value: assetDetails.purity }] : []),
-                              ...(price !== null ? [{ label: 'Rate used', value: `₹${price.toLocaleString('en-IN')}/g` }] : []),
+                              ...(price !== null ? [{ label: 'Rate used', value: `₹${Math.round(price).toLocaleString('en-IN')}/g` }] : []),
+                              ...profitChip,
                             ] : investment.type === 'Crypto' ? [
-                              { label: 'Coins', value: qty.toLocaleString('en-IN') },
                               ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
+                              ...profitChip,
                             ] : investment.type === 'Stocks' ? [
-                              { label: 'Shares', value: qty.toLocaleString('en-IN') },
                               ...(price !== null ? [{ label: 'Price per share', value: formatCurrency(price) }] : []),
+                              ...profitChip,
                             ] : investment.type === 'FD' ? [
-                              { label: 'Deposit', value: formatCurrency(qty) },
-                              ...(fdEvent?.annual_interest_rate ? [{ label: 'Interest', value: `${fdEvent.annual_interest_rate}% / year` }] : []),
                               ...(fdEvent?.maturity_date ? [{ label: 'Maturity', value: formatDisplayDate(fdEvent.maturity_date) }] : []),
-                            ] : investment.type === 'Real Estate' ? [
-                              { label: 'Property value', value: formatCurrency(investment.current) },
-                            ] : [
-                              { label: `Quantity (${assetDetails.unit_label})`, value: qty.toLocaleString('en-IN') },
+                              ...profitChip,
+                            ] : investment.type === 'Real Estate' ? (() => {
+                              const property = parseRealEstateDetails(investment.notes);
+                              const remainingUnit = property.areaUnit || assetDetails.unit_label;
+                              const originalQuantity = assetEvents.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
+                              const remainingArea = property.area && originalQuantity > 0
+                                ? property.area * assetMetrics.remainingQuantity / originalQuantity
+                                : assetMetrics.remainingQuantity;
+                              const areaSqft = remainingArea * (AREA_UNIT_TO_SQFT[remainingUnit] || 0);
+                              return [
+                                ...(property.propertyType ? [{ label: 'Type', value: property.propertyType }] : []),
+                                ...(property.location ? [{ label: 'Location', value: property.location }] : []),
+                                ...(!['Sq.ft', 'Cent', 'Acre', 'Sq.yard', 'Ground', 'Hectare'].includes(remainingUnit) && property.area && property.areaUnit ? [{
+                                  label: 'Area',
+                                  value: `${property.area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${property.areaUnit}`,
+                                }] : []),
+                                ...(areaSqft > 0 ? [{ label: 'Current rate', value: `${formatCurrency(investment.current / areaSqft)}/sq.ft` }] : []),
+                              ];
+                            })() : [
                               ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
+                              ...profitChip,
                             ];
-                          if (assetMetrics.realizedProfitLoss !== 0) chips.push({ label: 'Realized P/L', value: formatCurrency(assetMetrics.realizedProfitLoss) });
-                          if (assetMetrics.returnPercentage !== 0) chips.push({ label: 'Total return', value: `${assetMetrics.returnPercentage.toFixed(2)}%` });
+                          if (assetMetrics.realizedProfitLoss !== 0) chips.push({
+                            label: assetMetrics.realizedProfitLoss > 0 ? 'Sale profit' : 'Sale loss',
+                            value: formatCurrency(assetMetrics.realizedProfitLoss),
+                          });
+                          if (chips.length === 0 && !assetMetrics.valuationDate) return null;
                           return (
                             <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label={`${investment.type} details`}>
                               {chips.map(chip => (
@@ -1552,18 +1699,26 @@ export const Investments = () => {
                       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                         {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
-                            <Wallet className="mr-1 h-3 w-3" /> Add purchase
+                            <Wallet className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Add area' : 'Add purchase'}
                           </Button>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'valuation' })}>
                             Update value
                           </Button>
+                          {investment.type === 'Real Estate' && <>
+                            <Button className="h-11" variant="outline" onClick={() => setPropertyMoneyDialog({ investment, mode: 'spending' })}>
+                              Add spending
+                            </Button>
+                            <Button className="h-11" variant="outline" onClick={() => setPropertyMoneyDialog({ investment, mode: 'rent' })}>
+                              Add rent
+                            </Button>
+                          </>}
                         </>}
                         {assetDetails && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
                           className="h-11"
                           variant="outline"
                           onClick={() => setAssetEventDialog({ investment, eventType: 'sale' })}
                         >
-                          <CircleDollarSign className="mr-1 h-3 w-3" /> Sell / withdraw
+                          <CircleDollarSign className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Sell property' : 'Sell / withdraw'}
                         </Button>}
                         {(!assetDetails && investment.type !== 'Mutual Fund' || needsOpeningBalance) && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
@@ -1582,9 +1737,9 @@ export const Investments = () => {
                         {!assetDetails && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
                           variant="outline"
-                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionError(''); }}
+                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionMode('partial'); setRedemptionInvested(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
                         >
-                          <CircleDollarSign className="mr-1 h-3 w-3" /> Withdraw
+                          <CircleDollarSign className="mr-1 h-3 w-3" /> Redeem
                         </Button>}
                         <Button
                           className="h-11"
@@ -1652,8 +1807,16 @@ export const Investments = () => {
                                         </p>
                                       )}
                                     </div>
-                                    {canManageInvestment && !assetDetails && !transaction.notes?.startsWith(statementSnapshotPrefix) && !transaction.notes?.startsWith('Manual redemption:') && <EditDeleteMenu
-                                      onEdit={() => handleEditTransaction(transaction.id, investment)}
+                                    {canManageInvestment && !assetDetails && !transaction.notes?.startsWith(statementSnapshotPrefix) && <EditDeleteMenu
+                                      canDelete={!transaction.notes?.startsWith('Manual redemption:')}
+                                      onEdit={() => {
+                                        if (transaction.notes?.startsWith('Manual redemption:')) {
+                                          setEditingRedemption(transaction);
+                                          setEditingRedemptionDate(transaction.date);
+                                          setEditingRedemptionProceeds(transaction.notes.match(/proceeds=([0-9.]+)/)?.[1] || '');
+                                          setEditingRedemptionAccountId(transaction.account_id ?? null);
+                                        } else handleEditTransaction(transaction.id, investment);
+                                      }}
                                       onDelete={() => handleDeleteTransaction(transaction.id)}
                                       itemName="transaction"
                                       deleteTitle="Delete Transaction"
@@ -1663,10 +1826,18 @@ export const Investments = () => {
                                 </div>
                               ))}
                               {assetEvents.map(assetEvent => {
-                                const eventLabel = assetEvent.event_type === 'opening' ? 'Opening balance'
-                                  : assetEvent.event_type === 'purchase' ? 'Purchase'
-                                    : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
-                                const eventTotal = assetEvent.event_type === 'valuation'
+                                const eventLabel = propertySpendingKind(assetEvent.notes)
+                                  ? propertySpendingLabel(assetEvent.notes)
+                                  : investment.type === 'Real Estate'
+                                  ? assetEvent.event_type === 'opening' ? 'Opening balance'
+                                    : assetEvent.event_type === 'purchase' ? 'Area added'
+                                      : assetEvent.event_type === 'sale' ? 'Property sale' : 'Current value updated'
+                                  : assetEvent.event_type === 'opening' ? 'Opening balance'
+                                    : assetEvent.event_type === 'purchase' ? 'Purchase'
+                                      : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
+                                const eventTotal = propertySpendingKind(assetEvent.notes)
+                                  ? assetEvent.fees
+                                  : assetEvent.event_type === 'valuation'
                                   ? assetEvent.unit_price ?? 0
                                   : assetEvent.event_type === 'opening'
                                     ? assetEvent.total_value ?? 0
@@ -1680,14 +1851,35 @@ export const Investments = () => {
                                     <div className="min-w-0">
                                       <span className="font-medium">{eventLabel}</span>
                                       <p className="text-muted-foreground">{formatDisplayDate(assetEvent.date)}</p>
-                                      {assetEvent.quantity !== null && <p className="text-muted-foreground">{assetEvent.quantity.toLocaleString()} {assetDetails?.unit_label} × {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
-                                      {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'FD' ? 'Value' : 'Price'} per {investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
+                                      {assetEvent.quantity !== null && assetEvent.quantity > 0 && (() => {
+                                        const prop = investment.type === 'Real Estate' ? parseRealEstateDetails(investment.notes) : {};
+                                        const original = assetEvents.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0;
+                                        const scale = prop.area && original > 0 ? prop.area / original : 1;
+                                        const unit = prop.areaUnit || assetDetails?.unit_label;
+                                        return <p className="text-muted-foreground">{(assetEvent.quantity * scale).toLocaleString('en-IN', { maximumFractionDigits: 4 })} {unit} × {formatCurrency((assetEvent.unit_price ?? 0) / scale)}{investment.type === 'Real Estate' ? ` per ${unit}` : ''}</p>;
+                                      })()}
+                                      {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Property value: ${formatCurrency(assetEvent.unit_price ?? 0)}` : `${investment.type === 'FD' ? 'Value' : 'Price'} per ${investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: ${formatCurrency(assetEvent.unit_price ?? 0)}`}</p>}
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
-                                      {(assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">Fees {formatCurrency(assetEvent.fees)} · taxes {formatCurrency(assetEvent.taxes)}</p>}
-                                      {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>Realized P/L {formatCurrency(realizedOnSale)}</p>}
+                                      {!propertySpendingKind(assetEvent.notes) && (assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
+                                      {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
+                                      {assetEvent.account_id && <p className="text-muted-foreground">{assetEvent.event_type === 'sale' ? 'Received in' : 'Paid from'}: {data.accounts.find(account => account.id === assetEvent.account_id)?.name || 'Archived account'}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
-                                    <span className="shrink-0 font-semibold text-investment">{formatCurrency(eventTotal)}</span>
+                                    <div className="flex shrink-0 items-start gap-1">
+                                      <span className="font-semibold text-investment">{formatCurrency(eventTotal)}</span>
+                                      {canManageInvestment && (
+                                        <EditDeleteMenu
+                                          onEdit={() => propertySpendingKind(assetEvent.notes)
+                                            ? setPropertyMoneyDialog({ investment, mode: 'spending', editingEvent: assetEvent })
+                                            : setEditingAssetEvent({ investment, event: assetEvent })}
+                                          onDelete={() => { void deleteInvestmentAssetEvent(assetEvent.id); }}
+                                          canDelete={assetEvent.event_type !== 'opening'}
+                                          itemName="transaction"
+                                          deleteTitle="Delete Transaction"
+                                          deleteDescription="Deleting this transaction will recalculate invested, current value and profit/loss."
+                                        />
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -1741,31 +1933,96 @@ export const Investments = () => {
         investment={assetEventDialog.investment}
         eventType={assetEventDialog.eventType}
       />}
+      {propertyMoneyDialog && <PropertyMoneyForm
+        open
+        onClose={() => setPropertyMoneyDialog(null)}
+        investment={propertyMoneyDialog.investment}
+        mode={propertyMoneyDialog.mode}
+        editingEvent={propertyMoneyDialog.editingEvent}
+      />}
+      {editingAssetEvent && <InvestmentAssetEventForm
+        open
+        onClose={() => setEditingAssetEvent(null)}
+        investment={editingAssetEvent.investment}
+        eventType={editingAssetEvent.event.event_type}
+        editingEvent={editingAssetEvent.event}
+      />}
 
       <Dialog open={!!redemptionTarget} onOpenChange={open => { if (!open && !isRedeeming) setRedemptionTarget(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Record investment withdrawal</DialogTitle>
-            <p className="text-sm text-muted-foreground">{redemptionTarget?.name}. This closes the holding in current portfolio totals and keeps its history.</p>
+            <DialogTitle>Redeem investment</DialogTitle>
+            <p className="text-sm text-muted-foreground">{redemptionTarget?.name} · Invested {formatCurrency(redemptionTarget?.invested || 0)} · Current value {formatCurrency(redemptionTarget?.current || 0)}</p>
           </DialogHeader>
           <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Redeem type">
+              <Button type="button" className="h-11" variant={redemptionMode === 'partial' ? 'default' : 'outline'} onClick={() => setRedemptionMode('partial')}>Partial redeem</Button>
+              <Button type="button" className="h-11" variant={redemptionMode === 'full' ? 'default' : 'outline'} onClick={() => { setRedemptionMode('full'); setRedemptionInvested(String(redemptionTarget?.invested || '')); setRedemptionProceeds(String(redemptionTarget?.current || '')); }}>Full redeem</Button>
+            </div>
             <div className="space-y-2">
-              <Label htmlFor="redemption-date">Withdrawal date</Label>
+              <Label htmlFor="redemption-date">Redeem date</Label>
               <Input id="redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={redemptionDate} onChange={event => setRedemptionDate(event.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="redemption-proceeds">Proceeds received (₹)</Label>
-              <Input id="redemption-proceeds" type="number" min="0" step="0.01" placeholder="Enter withdrawal proceeds" value={redemptionProceeds} onChange={event => setRedemptionProceeds(event.target.value)} />
+              <Label htmlFor="redemption-proceeds">Amount received (₹)</Label>
+              <Input id="redemption-proceeds" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="e.g. 5000" value={redemptionProceeds} onChange={event => {
+                setRedemptionProceeds(event.target.value);
+                if (redemptionMode === 'partial' && redemptionTarget && redemptionTarget.current > 0) {
+                  const received = Number(event.target.value);
+                  if (received > 0) setRedemptionInvested(String(Math.round(Math.min(redemptionTarget.invested, received * redemptionTarget.invested / redemptionTarget.current))));
+                }
+              }} />
             </div>
+            {redemptionMode === 'partial' && <div className="space-y-2">
+              <Label htmlFor="redemption-invested">Invested amount redeemed (₹)</Label>
+              <Input id="redemption-invested" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Auto-calculated, you can change" value={redemptionInvested} onChange={event => setRedemptionInvested(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Remaining invested and current value will reduce. Holding stays active.</p>
+            </div>}
+            <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (optional)" />
             {redemptionError && <p role="alert" className="text-sm text-destructive">{redemptionError}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={isRedeeming} onClick={() => setRedemptionTarget(null)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={isRedeeming} onClick={saveManualRedemption}>{isRedeeming ? 'Saving…' : 'Save withdrawal'}</Button>
+              <Button className="bg-investment text-white" disabled={isRedeeming} onClick={saveManualRedemption}>{isRedeeming ? 'Saving…' : redemptionMode === 'full' ? 'Save full redeem' : 'Save partial redeem'}</Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
       
+      <Dialog open={!!editingRedemption} onOpenChange={open => { if (!open) setEditingRedemption(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit redeem</DialogTitle>
+            <p className="text-sm text-muted-foreground">Link the account where redeem money was received.</p>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-redemption-date">Redeem date</Label>
+              <Input id="edit-redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={editingRedemptionDate} onChange={event => setEditingRedemptionDate(event.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-redemption-proceeds">Proceeds received (₹)</Label>
+              <Input id="edit-redemption-proceeds" type="number" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
+            </div>
+            <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (optional)" />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEditingRedemption(null)}>Cancel</Button>
+              <Button className="bg-investment text-white" onClick={async () => {
+                if (!editingRedemption) return;
+                const proceeds = Number(editingRedemptionProceeds);
+                if (!editingRedemptionDate || !Number.isFinite(proceeds) || proceeds < 0) return;
+                const realized = proceeds + Number(editingRedemption.amount || 0);
+                const saved = await updateInvestmentTransaction(editingRedemption.id, {
+                  date: editingRedemptionDate,
+                  account_id: editingRedemptionAccountId,
+                  notes: `Manual redemption: proceeds=${proceeds}; realized=${realized}`,
+                });
+                if (saved) setEditingRedemption(null);
+              }}>Save changes</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Investment Transaction Form */}
       {currentInvestment && (
         <InvestmentTransactionForm

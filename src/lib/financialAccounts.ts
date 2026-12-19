@@ -4,7 +4,7 @@ export const getDefaultAccountId = (accounts: FinancialAccount[]) =>
   accounts.find(account => account.isActive && account.isDefault)?.id ?? null;
 
 export const getAccountBalances = (
-  data: Pick<FinancialData, 'accounts' | 'income' | 'expenses' | 'savingsTransactions' | 'investmentTransactions' | 'transfers'>,
+  data: Pick<FinancialData, 'accounts' | 'income' | 'expenses' | 'savingsTransactions' | 'investmentTransactions' | 'investmentAssetEvents' | 'transfers'>,
 ) => {
   const balances = new Map(data.accounts.map(account => [account.id, Number(account.openingBalance || 0)]));
   const accountsById = new Map(data.accounts.map(account => [account.id, account]));
@@ -18,7 +18,18 @@ export const getAccountBalances = (
   data.income.forEach(entry => applyTransaction(entry.accountId, Number(entry.amount || 0), entry.date));
   data.expenses.forEach(entry => applyTransaction(entry.accountId, -Number(entry.amount || 0), entry.date));
   data.savingsTransactions.forEach(entry => applyTransaction(entry.account_id, -Number(entry.amount || 0), entry.date));
-  data.investmentTransactions.forEach(entry => applyTransaction(entry.account_id, -Number(entry.amount || 0), entry.date));
+  data.investmentTransactions.forEach(entry => {
+    const proceeds = entry.notes?.match(/Manual redemption: proceeds=([0-9.]+)/)?.[1];
+    applyTransaction(entry.account_id, proceeds ? Number(proceeds) : -Number(entry.amount || 0), entry.date);
+  });
+  (data.investmentAssetEvents || []).forEach(entry => {
+    if (!entry.account_id || entry.event_type === 'valuation') return;
+    const amount = entry.event_type === 'opening'
+      ? Number(entry.total_value || 0)
+      : (Number(entry.quantity || 0) * Number(entry.unit_price || 0))
+        + (entry.event_type === 'purchase' ? Number(entry.fees || 0) + Number(entry.taxes || 0) : -Number(entry.fees || 0) - Number(entry.taxes || 0));
+    applyTransaction(entry.account_id, entry.event_type === 'sale' ? amount : -amount, entry.date);
+  });
   data.transfers.forEach(transfer => {
     applyTransaction(transfer.from_account_id, -Number(transfer.amount || 0), transfer.date);
     applyTransaction(transfer.to_account_id, Number(transfer.amount || 0), transfer.date);
