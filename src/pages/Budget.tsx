@@ -128,12 +128,19 @@ export const Budget = () => {
       let spent = 0;
       
       if (budget.linked_type === 'investment' && budget.linked_id) {
-        spent = data.investmentTransactions
+        const mutualFundAdded = data.investmentTransactions
           .filter(transaction => transaction.investment_id === budget.linked_id &&
             transaction.amount > 0 &&
-            !transaction.notes?.startsWith('Statement snapshot:') &&
             isInSelectedPeriod(transaction.date, budget.period))
           .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
+        const detailedInvestmentAdded = data.investmentAssetEvents
+          .filter(event => event.investment_id === budget.linked_id &&
+            (event.event_type === 'purchase' || event.event_type === 'opening') &&
+            isInSelectedPeriod(event.date, budget.period))
+          .reduce((sum, event) => sum + Math.max(0,
+            Number(event.quantity || 0) * Number(event.unit_price || 0)
+            + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+        spent = mutualFundAdded + detailedInvestmentAdded;
       } else if (budget.linked_type === 'savings') {
         // Read savings activity directly so progress stays accurate even when
         // the database's cached budget.current value has not been refreshed.
@@ -157,7 +164,7 @@ export const Budget = () => {
         spent
       };
     });
-  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
 
   // Calculate expenses that don't have budgets (Others/Unbudgeted)
   const unbudgetedExpensesList = useMemo(() => {
@@ -823,7 +830,7 @@ export const Budget = () => {
                   </p>
                 )}
                 {newBudget.type === 'investment' && (
-                  <p className="mt-1 text-xs text-muted-foreground">Only contributions added during this period count. Imported statement snapshots do not use this budget.</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Amount added during this period counts, including Mutual Fund statement import increase.</p>
                 )}
               </div>
               <div>
