@@ -123,7 +123,7 @@ export const Calendar = () => {
   };
 
   const getDayStyle = (dayInfo: ReturnType<typeof getDayInfo>) => {
-    let baseStyle = "aspect-square min-h-11 w-full rounded-lg flex items-center justify-center transition-all relative text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ";
+    let baseStyle = "h-11 w-full rounded-xl sm:aspect-square sm:h-auto flex items-center justify-center transition-all relative text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ";
     
     if (dayInfo.isSelected && !dayInfo.isToday) {
       baseStyle += "bg-emerald-600 text-white font-bold shadow-md ring-2 ring-emerald-600/30 ";
@@ -173,7 +173,7 @@ export const Calendar = () => {
   const money = (value: number) => `₹${Math.round(value).toLocaleString('en-IN')}`;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-5 sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-3 pb-6 sm:space-y-4 sm:p-6">
       {/* Header with Navigation */}
       <div className="flex items-center justify-between">
         <div>
@@ -196,15 +196,15 @@ export const Calendar = () => {
       </div>
 
       {/* Premium month summary */}
-      <section className="relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#18352e_45%,#214b40_75%,#2da66a)] p-5 text-white shadow-xl">
+      <section className="relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#18352e_45%,#214b40_75%,#2da66a)] p-4 sm:p-5 text-white shadow-xl">
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Money left this month</p>
-        <p className={`mt-1 text-3xl font-extrabold tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Income</p><p className="font-bold tabular-nums">{money(monthTotals.income)}</p></div>
-          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Expenses</p><p className="font-bold tabular-nums">{money(monthTotals.expenses)}</p></div>
-          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">No-spend days</p><p className="font-bold tabular-nums">{monthInsights.noSpendDays}</p></div>
-          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Highest spend</p><p className="font-bold tabular-nums">{money(monthInsights.highest.amount)}</p><p className="text-[11px] text-emerald-100/80">{monthInsights.highest.amount ? format(monthInsights.highest.day, 'd MMM') : '—'}</p></div>
+        <p className={`mt-0.5 text-[28px] leading-8 font-extrabold sm:text-3xl tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>
+        <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2">
+          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">Income</p><p className="font-bold tabular-nums">{money(monthTotals.income)}</p></div>
+          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">Expenses</p><p className="font-bold tabular-nums">{money(monthTotals.expenses)}</p></div>
+          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">No-spend days</p><p className="font-bold tabular-nums">{monthInsights.noSpendDays}</p></div>
+          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">Highest spend</p><p className="font-bold tabular-nums">{money(monthInsights.highest.amount)}</p><p className="text-[11px] text-emerald-100/80">{monthInsights.highest.amount ? format(monthInsights.highest.day, 'd MMM') : '—'}</p></div>
         </div>
         {(() => {
           const monthKey = format(currentDate, 'yyyy-MM');
@@ -218,12 +218,12 @@ export const Calendar = () => {
         })()}
       </section>
 
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-2">
       {/* Calendar Grid */}
       <Card>
-        <CardContent className="p-4">
+        <CardContent className="p-3 sm:p-4">
           {/* Month/Year Header */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-1.5">
             <button type="button" onClick={() => { setPickerYear(currentDate.getFullYear()); setPickerOpen(true); }} className="flex h-10 items-center gap-1 rounded-full px-2 text-lg font-semibold hover:bg-muted" aria-label="Choose month and year">
               {format(currentDate, 'MMMM yyyy')} <ChevronDown className="h-4 w-4 text-muted-foreground" />
             </button>
@@ -233,9 +233,9 @@ export const Calendar = () => {
           </div>
 
           {/* Day Headers */}
-          <div className="grid grid-cols-7 gap-1 mb-4">
+          <div className="grid grid-cols-7 gap-1 mb-1.5">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-              <div key={day} className="text-center text-sm text-muted-foreground font-medium py-2">
+              <div key={day} className="text-center text-[11px] uppercase tracking-wide text-muted-foreground font-semibold py-1.5">
                 {day}
               </div>
             ))}
