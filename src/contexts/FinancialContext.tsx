@@ -31,6 +31,7 @@ interface FinancialContextType {
   addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => Promise<boolean>;
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
   addInvestmentAssetDetails: (details: Omit<InvestmentAssetDetails, 'user_id'>) => Promise<boolean>;
+  updateInvestmentAssetDetails: (investmentId: string, fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>) => Promise<boolean>;
   addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
   updateInvestmentAssetEvent: (eventId: string, event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
   deleteInvestmentAssetEvent: (eventId: string) => Promise<boolean>;
@@ -919,6 +920,22 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         title: 'Could not enable detailed tracking',
         description: getErrorMessage(error),
       });
+      return false;
+    }
+  };
+
+  const updateInvestmentAssetDetails = async (
+    investmentId: string,
+    fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>,
+  ): Promise<boolean> => {
+    try {
+      await investmentAssetDetailsService.update(investmentId, fields);
+      const investmentAssetDetails = await investmentAssetDetailsService.getAll();
+      setData(prev => ({ ...prev, investmentAssetDetails }));
+      return true;
+    } catch (error) {
+      console.error('Error updating investment details:', error);
+      toast({ variant: 'destructive', title: 'Could not update investment details', description: getErrorMessage(error) });
       return false;
     }
   };
@@ -1832,6 +1849,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       addSavingsGoal,
       addInvestment,
       addInvestmentAssetDetails,
+      updateInvestmentAssetDetails,
       addInvestmentAssetEvent,
       updateInvestmentAssetEvent,
       deleteInvestmentAssetEvent,

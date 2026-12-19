@@ -142,6 +142,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         : '');
       setPriceMode('perGram');
       setFees(editingEvent.fees ? String(editingEvent.fees) : '');
+      setAnnualRate(editingEvent.annual_interest_rate !== null && editingEvent.annual_interest_rate !== undefined ? String(editingEvent.annual_interest_rate) : '');
+      setFrequency(editingEvent.compounding_frequency || 'quarterly');
+      setMaturityDate(editingEvent.maturity_date || '');
       setTaxes(editingEvent.taxes ? String(editingEvent.taxes) : '');
       setNotes(stripPropertyMarkers(editingEvent.notes));
       setAutoFilledRate('');
@@ -210,7 +213,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         setErrorMessage(isMetal ? 'Enter the price per gram.' : isRealEstate ? 'Total amount paid must be greater than zero.' : 'Purchase price per unit must be greater than zero.');
         return;
       }
-      if (eventType === 'purchase' && isFd
+      if ((eventType === 'purchase' || eventType === 'opening') && isFd
         && (!Number.isFinite(enteredRate) || enteredRate < 0 || !maturityDate || maturityDate < date)) {
         setErrorMessage('Enter a valid FD interest rate and maturity date.');
         return;
@@ -229,14 +232,14 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         total_value: eventType === 'opening' ? enteredQuantity * enteredUnitPrice : null,
         fees: eventType === 'valuation' || eventType === 'opening' ? 0 : enteredFees,
         taxes: eventType === 'valuation' || eventType === 'opening' ? 0 : enteredTaxes,
-        annual_interest_rate: eventType === 'purchase' && isFd ? enteredRate : null,
-        compounding_frequency: eventType === 'purchase' && isFd ? frequency : null,
-        maturity_date: eventType === 'purchase' && isFd ? maturityDate : null,
+        annual_interest_rate: (eventType === 'purchase' || eventType === 'opening') && isFd ? enteredRate : null,
+        compounding_frequency: (eventType === 'purchase' || eventType === 'opening') && isFd ? frequency : null,
+        maturity_date: (eventType === 'purchase' || eventType === 'opening') && isFd ? maturityDate : null,
         notes: notes.trim() || null,
         account_id: eventType === 'valuation' ? null : accountId,
       };
       const saved = editingEvent
-        ? await updateInvestmentAssetEvent(editingEvent.id, {
+        ? await updateInvestmentAssetEvent(editingEvent.id, isFd && (eventType === 'purchase' || eventType === 'opening') ? eventData : {
             ...eventData,
             annual_interest_rate: editingEvent.annual_interest_rate,
             compounding_frequency: editingEvent.compounding_frequency,
@@ -402,7 +405,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
             </div>}
           </div>}
           </>}
-          {isFd && eventType === 'purchase' && <div className="grid gap-3 sm:grid-cols-2">
+          {isFd && (eventType === 'purchase' || eventType === 'opening') && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="asset-event-rate">Annual interest rate (%)</Label>
               <Input id="asset-event-rate" type="number" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} />

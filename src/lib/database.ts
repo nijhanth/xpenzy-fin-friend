@@ -622,6 +622,14 @@ export const investmentAssetDetailsService = {
     return data || [];
   },
 
+  async update(investmentId: string, fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>): Promise<void> {
+    const { error } = await supabase
+      .from('investment_asset_details')
+      .update(fields)
+      .eq('investment_id', investmentId);
+    if (error) throw error;
+  },
+
   async create(details: Omit<InvestmentAssetDetails, 'user_id'>): Promise<void> {
     const { error } = await supabase.rpc('create_investment_asset_details', {
       target_investment_id: details.investment_id,
@@ -692,6 +700,15 @@ export const investmentAssetEventService = {
       target_total_value: event.total_value ?? null,
     });
     if (error) throw error;
+    const { error: metadataError } = await supabase
+      .from('investment_asset_events')
+      .update({
+        annual_interest_rate: event.annual_interest_rate,
+        compounding_frequency: event.compounding_frequency,
+        maturity_date: event.maturity_date,
+      })
+      .eq('id', eventId);
+    if (metadataError) throw metadataError;
   },
 
   async delete(eventId: string): Promise<void> {

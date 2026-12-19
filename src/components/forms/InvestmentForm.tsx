@@ -27,7 +27,12 @@ const investmentSchema = z.object({
   propertyType: z.string().optional().default(''),
   propertyLocation: z.string().optional().default(''),
   propertyArea: z.string().optional().default(''),
-  propertyAreaUnit: z.string().optional().default('Sq.ft')
+  propertyAreaUnit: z.string().optional().default('Sq.ft'),
+  purity: z.string().optional().default('22K'),
+  customUnit: z.string().optional().default(''),
+  fdRate: z.string().optional().default(''),
+  fdFrequency: z.string().optional().default('quarterly'),
+  fdMaturity: z.string().optional().default('')
 });
 
 type InvestmentFormData = z.infer<typeof investmentSchema>;
@@ -39,7 +44,7 @@ interface InvestmentFormProps {
 }
 
 export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, editingId }) => {
-  const { addInvestment, updateInvestmentEntry, updateInvestmentAssetEvent, updateInvestmentTransaction, data } = useFinancial();
+  const { addInvestment, updateInvestmentEntry, updateInvestmentAssetDetails, updateInvestmentAssetEvent, updateInvestmentTransaction, data } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
   const [relatedReminderId, setRelatedReminderId] = useState('');
@@ -65,7 +70,12 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       propertyType: '',
       propertyLocation: '',
       propertyArea: '',
-      propertyAreaUnit: 'Sq.ft'
+      propertyAreaUnit: 'Sq.ft',
+      purity: '22K',
+      customUnit: '',
+      fdRate: '',
+      fdFrequency: 'quarterly',
+      fdMaturity: ''
     }
   });
 
@@ -85,6 +95,8 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
         setPaidFromAccountId(linkedAccountId);
         setInitialPaidFromAccountId(linkedAccountId);
         const property = parseRealEstateDetails(existingEntry.notes);
+        const assetDetails = data.investmentAssetDetails.find(item => item.investment_id === editingId);
+        const fdEvent = data.investmentAssetEvents.find(event => event.investment_id === editingId && (event.annual_interest_rate !== null || event.maturity_date));
         form.reset({
           type: existingEntry.type as any,
           name: existingEntry.name,
@@ -96,14 +108,19 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
           propertyType: property.propertyType || '',
           propertyLocation: property.location || '',
           propertyArea: property.area ? String(property.area) : '',
-          propertyAreaUnit: property.areaUnit || 'Sq.ft'
+          propertyAreaUnit: property.areaUnit || 'Sq.ft',
+          purity: assetDetails?.purity || '22K',
+          customUnit: assetDetails?.unit_label || '',
+          fdRate: fdEvent?.annual_interest_rate !== null && fdEvent?.annual_interest_rate !== undefined ? String(fdEvent.annual_interest_rate) : '',
+          fdFrequency: fdEvent?.compounding_frequency || 'quarterly',
+          fdMaturity: fdEvent?.maturity_date || ''
         });
       }
     } else if (!editingId) {
       setRelatedReminderId('');
       form.reset();
     }
-  }, [editingId, open, data.investments, data.investmentAssetEvents, data.investmentTransactions, data.accounts, form]);
+  }, [editingId, open, data.investments, data.investmentAssetDetails, data.investmentAssetEvents, data.investmentTransactions, data.accounts, form]);
 
   const onSubmit = async (formData: InvestmentFormData) => {
     const finalType = formData.type === 'Custom' && formData.customType 
@@ -145,8 +162,51 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
 
     if (isEditing && editingId) {
       const existingEntry = data.investments.find(entry => entry.id === editingId);
+      const compatibleTypes: Record<string, string[]> = {
+        Gold: ['Gold', 'Silver'],
+        Silver: ['Gold', 'Silver'],
+        Stocks: ['Stocks', 'Crypto', 'Custom'],
+        Crypto: ['Stocks', 'Crypto', 'Custom'],
+        Custom: ['Stocks', 'Crypto', 'Custom'],
+        FD: ['FD'],
+        'Real Estate': ['Real Estate'],
+        'Mutual Fund': ['Mutual Fund'],
+      };
+      if (existingEntry && !(compatibleTypes[existingEntry.type] || [existingEntry.type]).includes(formData.type)) {
+        toast({
+          variant: 'destructive',
+          title: 'Type cannot be changed this way',
+          description: 'This investment history uses different calculations. Create a new investment for a different type, or change only between Gold/Silver or Stocks/Crypto/Custom.',
+        });
+        return;
+      }
       const saved = await updateInvestmentEntry(editingId, investmentData);
       if (saved === false) return;
+      const assetDetails = data.investmentAssetDetails.find(item => item.investment_id === editingId);
+      if (assetDetails) {
+        const unitLabel = formData.type === 'Gold' || formData.type === 'Silver' ? 'g'
+          : formData.type === 'Stocks' ? 'shares'
+          : formData.type === 'Crypto' ? 'coins'
+          : formData.type === 'Custom' ? formData.customUnit?.trim() || assetDetails.unit_label
+          : formData.type === 'FD' ? 'rupees'
+          : assetDetails.unit_label;
+        await updateInvestmentAssetDetails(editingId, {
+          unit_label: unitLabel,
+          purity: formData.type === 'Gold' ? formData.purity || '22K' : null,
+        });
+      }
+      if (formData.type === 'FD') {
+        const fdEvent = data.investmentAssetEvents.find(event => event.investment_id === editingId && (event.event_type === 'purchase' || event.event_type === 'opening'));
+        if (fdEvent) {
+          const { id: _fdId, user_id: _fdUser, created_at: _fdCreated, ...fdEventData } = fdEvent;
+          await updateInvestmentAssetEvent(fdEvent.id, {
+            ...fdEventData,
+            annual_interest_rate: formData.fdRate?.trim() ? Number(formData.fdRate) : null,
+            compounding_frequency: (formData.fdFrequency || 'quarterly') as any,
+            maturity_date: formData.fdMaturity || null,
+          });
+        }
+      }
       let mappedCount = 0;
       if (paidFromAccountId) {
         const eventsToMap = data.investmentAssetEvents.filter(event =>
@@ -247,6 +307,67 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
                   </FormItem>
                 )}
               />
+            )}
+
+            {isEditing && form.watch('type') === 'Gold' && (
+              <FormField control={form.control} name="purity" render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Gold purity</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value || '22K'}>
+                    <FormControl><SelectTrigger className="h-12"><SelectValue /></SelectTrigger></FormControl>
+                    <SelectContent>
+                      <SelectItem value="24K">24K</SelectItem>
+                      <SelectItem value="22K">22K</SelectItem>
+                      <SelectItem value="18K">18K</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )} />
+            )}
+            {isEditing && form.watch('type') === 'Custom' && (
+              <FormField control={form.control} name="customUnit" render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Quantity unit</FormLabel>
+                  <FormControl><Input className="h-12 text-base" placeholder="e.g. bottles, plots, boxes" {...field} /></FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+            )}
+            {isEditing && form.watch('type') === 'FD' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField control={form.control} name="fdRate" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Interest rate (% / year)</FormLabel>
+                      <FormControl><Input className="h-12 text-base" type="number" min="0" step="any" inputMode="decimal" placeholder="e.g. 7.1" {...field} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="fdFrequency" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Interest calculated</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value || 'quarterly'}>
+                        <FormControl><SelectTrigger className="h-12"><SelectValue /></SelectTrigger></FormControl>
+                        <SelectContent>
+                          <SelectItem value="monthly">Monthly</SelectItem>
+                          <SelectItem value="quarterly">Quarterly</SelectItem>
+                          <SelectItem value="semiannual">Half-yearly</SelectItem>
+                          <SelectItem value="annual">Yearly</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+                <FormField control={form.control} name="fdMaturity" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Maturity date</FormLabel>
+                    <FormControl><Input className="h-12 text-base" type="date" {...field} /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+              </>
             )}
 
             <FormField
