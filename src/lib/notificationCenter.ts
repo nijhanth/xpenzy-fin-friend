@@ -1,4 +1,5 @@
 import { database } from '@/lib/database';
+import type { FinancialData } from '@/types/financial';
 
 export interface NotificationPrefs {
   reminders: boolean; budgets: boolean; daily: boolean; weekly: boolean; monthly: boolean;
@@ -30,7 +31,7 @@ export interface AppNotification {
 const key = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const money = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`;
 
-export async function buildNotifications(data: any, prefs: NotificationPrefs): Promise<AppNotification[]> {
+export async function buildNotifications(data: FinancialData, prefs: NotificationPrefs): Promise<AppNotification[]> {
   const now = new Date(); const today = key(now);
   const tomorrow = new Date(now); tomorrow.setDate(now.getDate()+1);
   const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
@@ -40,19 +41,19 @@ export async function buildNotifications(data: any, prefs: NotificationPrefs): P
   if (prefs.reminders) {
     try {
       const notes = await database.notes.getAll();
-      notes.filter((n:any)=>!n.is_completed).forEach((n:any)=>{
-        const due = String(n.due_date||'').slice(0,10);
-        if (due < today) out.push({id:`reminder-overdue-${n.id}-${today}`,icon:'⚠️',title:`${n.title} overdue`,body:`Was due ${due}.${Number(n.amount)>0?` Amount${amt(Number(n.amount))}.`:''}`,target:'calendar',urgent:true});
-        else if (due===today) out.push({id:`reminder-today-${n.id}`,icon:'🔔',title:`${n.title} due today`,body:Number(n.amount)>0?`Amount${amt(Number(n.amount))}. Tap to open Calendar.`:'Tap to open Calendar.',target:'calendar',urgent:true});
-        else if (due===key(tomorrow)) out.push({id:`reminder-tomorrow-${n.id}`,icon:'🔔',title:`${n.title} due tomorrow`,body:Number(n.amount)>0?`Amount${amt(Number(n.amount))}.`:'Plan for tomorrow.',target:'calendar'});
+      notes.filter(note=>!note.is_completed).forEach(note=>{
+        const due = String(note.due_date||'').slice(0,10);
+        if (due < today) out.push({id:`reminder-overdue-${note.id}-${today}`,icon:'⚠️',title:`${note.title} overdue`,body:`Was due ${due}.${Number(note.amount)>0?` Amount${amt(Number(note.amount))}.`:''}`,target:'calendar',urgent:true});
+        else if (due===today) out.push({id:`reminder-today-${note.id}`,icon:'🔔',title:`${note.title} due today`,body:Number(note.amount)>0?`Amount${amt(Number(note.amount))}. Tap to open Calendar.`:'Tap to open Calendar.',target:'calendar',urgent:true});
+        else if (due===key(tomorrow)) out.push({id:`reminder-tomorrow-${note.id}`,icon:'🔔',title:`${note.title} due tomorrow`,body:Number(note.amount)>0?`Amount${amt(Number(note.amount))}.`:'Plan for tomorrow.',target:'calendar'});
       });
     } catch { /* notes unavailable */ }
   }
 
   if (prefs.budgets) {
     const month = today.slice(0,7);
-    (data.budgets||[]).filter((b:any)=>b.period==='monthly' && (!b.linked_type || b.linked_type==='expenses')).forEach((b:any)=>{
-      const norm=(v?:string)=>(v||'').trim().toLowerCase().replace(/s$/,''); const spent=(data.expenses||[]).filter((e:any)=>(norm(e.category)===norm(b.category)||norm(e.customCategory)===norm(b.category)) && String(e.date).slice(0,7)===month).reduce((s:number,e:any)=>s+Number(e.amount||0),0);
+    data.budgets.filter(b=>b.period==='monthly' && (!b.linked_type || b.linked_type==='expenses')).forEach(b=>{
+      const norm=(v?:string)=>(v||'').trim().toLowerCase().replace(/s$/,''); const spent=data.expenses.filter(e=>(norm(e.category)===norm(b.category)||norm(e.customCategory)===norm(b.category)) && String(e.date).slice(0,7)===month).reduce((sum,e)=>sum+Number(e.amount||0),0);
       const limit=Number(b.limit_amount||0); if(!limit) return;
       const pct=Math.round(spent/limit*100);
       if(pct>=100) out.push({id:`budget-crossed-${b.id}-${month}`,icon:'🎯',title:`${b.category} budget crossed`,body:`${pct}% used.${prefs.hideAmounts?'':` ${money(spent-limit)} over.`}`,target:'budget',urgent:true});
@@ -64,12 +65,12 @@ export async function buildNotifications(data: any, prefs: NotificationPrefs): P
     const [h,m]=prefs.dailyTime.split(':').map(Number);
     const afterTime = now.getHours()>h || (now.getHours()===h && now.getMinutes()>=m);
     const noSpend=loadNoSpendDates();
-    const todayExpenses=(data.expenses||[]).filter((e:any)=>String(e.date).slice(0,10)===today);
-    const yesterdayExpenses=(data.expenses||[]).filter((e:any)=>String(e.date).slice(0,10)===key(yesterday));
+    const todayExpenses=data.expenses.filter(e=>String(e.date).slice(0,10)===today);
+    const yesterdayExpenses=data.expenses.filter(e=>String(e.date).slice(0,10)===key(yesterday));
     if (afterTime && !todayExpenses.length && !noSpend.includes(today)) {
       out.push({id:`daily-missing-${today}`,icon:'🌙',title:'Did you spend anything today?',body:'Add it now so your budget stays correct, or mark no-spend.',target:'expenses',action:'add-expense',actionDate:today});
     } else if (afterTime && todayExpenses.length) {
-      const total=todayExpenses.reduce((s:number,e:any)=>s+Number(e.amount||0),0);
+      const total=todayExpenses.reduce((sum,e)=>sum+Number(e.amount||0),0);
       out.push({id:`daily-summary-${today}`,icon:'🌙',title:prefs.hideAmounts?'Today expenses recorded':`Today recorded: ${money(total)}`,body:'Missed anything? Tap to add.',target:'expenses',action:'add-expense',actionDate:today});
     }
     if (now.getHours()<12 && !yesterdayExpenses.length && !noSpend.includes(key(yesterday))) {
@@ -79,7 +80,7 @@ export async function buildNotifications(data: any, prefs: NotificationPrefs): P
 
   if (prefs.weekly && now.getDay()===0 && now.getHours()>=19) {
     const start=new Date(now); start.setDate(now.getDate()-6);
-    const total=(data.expenses||[]).filter((e:any)=>String(e.date).slice(0,10)>=key(start)).reduce((s:number,e:any)=>s+Number(e.amount||0),0);
+    const total=data.expenses.filter(e=>String(e.date).slice(0,10)>=key(start)).reduce((sum,e)=>sum+Number(e.amount||0),0);
     out.push({id:`weekly-${today}`,icon:'📊',title:'Weekly report ready',body:prefs.hideAmounts?'Tap to see this week.':`This week recorded spending ${money(total)}.`,target:'reports'});
   }
   if (prefs.monthly && now.getDate()===1) {
