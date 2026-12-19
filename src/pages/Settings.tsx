@@ -710,7 +710,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         {colorsOpen && (
           <div className="mt-2 space-y-4 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
             <div className="flex gap-2">
-              <Button variant="outline" className="h-11 flex-1" onClick={() => { const first = getCardConfig('home'); (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((pg) => setCardConfig(pg, first)); setColorTick((t) => t + 1); }}>Apply Home style to all</Button>
+              <Button variant="outline" className="h-11 flex-1" onClick={() => { const first = getCardConfig('home'); (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((pg) => setCardConfig(pg, first)); setColorTick((t) => t + 1); }}>Same style for all pages</Button>
               <Button variant="outline" className="h-11 flex-1" onClick={() => { (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach(resetCardConfig); setColorTick((t) => t + 1); }}>Reset all</Button>
             </div>
             {(Object.keys(CARD_PAGE_LABELS) as CardPage[]).map((page) => {
@@ -777,6 +777,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                       <Button variant="outline" className="h-11 flex-1" onClick={() => setCardDrafts((drafts) => { const next = { ...drafts }; delete next[page]; return next; })}>Cancel</Button>
                     </div>
                   )}
+                  <Button variant="outline" className="h-11 w-full" onClick={() => { (Object.keys(CARD_PAGE_LABELS) as CardPage[]).forEach((pg) => setCardConfig(pg, config)); setCardDrafts({}); setColorTick((t) => t + 1); }}>
+                    Apply this style to all pages
+                  </Button>
                 </div>
               );
             })}
