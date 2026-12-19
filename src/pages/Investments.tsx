@@ -1506,9 +1506,15 @@ export const Investments = () => {
                   .sort((a, b) => a.date.localeCompare(b.date));
                 const latestSnapshot = statementSnapshots[statementSnapshots.length - 1];
                 const previousSnapshot = statementSnapshots[statementSnapshots.length - 2];
-                const importedFullRedeem = redeemedDateFromNotes(investment.notes) && latestSnapshot && previousSnapshot
-                  && latestSnapshot.invested === 0 && latestSnapshot.current === 0 && previousSnapshot.current > 0
-                  ? previousSnapshot : null;
+                const lastNonZeroSnapshot = [...statementSnapshots].reverse().find(snapshot => snapshot.current > 0 || snapshot.invested > 0);
+                const importedFullRedeem = redeemedDateFromNotes(investment.notes) && investment.invested === 0 && investment.current === 0
+                  ? lastNonZeroSnapshot || (Number(investment.initial_invested || 0) > 0 ? {
+                      date: redeemedDateFromNotes(investment.notes) || investment.date,
+                      invested: Number(investment.initial_invested || 0),
+                      current: Number(investment.initial_invested || 0),
+                      units: 0,
+                    } : null)
+                  : null;
                 const importedPartialRedeem = !redeemedDateFromNotes(investment.notes) && latestSnapshot && previousSnapshot
                   && previousSnapshot.invested > latestSnapshot.invested && latestSnapshot.invested >= 0
                   ? {
@@ -1528,7 +1534,7 @@ export const Investments = () => {
                   amount: importedFullRedeem.current,
                   invested: importedFullRedeem.invested,
                   profit: importedFullRedeem.current - importedFullRedeem.invested,
-                  date: redeemedDateFromNotes(investment.notes) || latestSnapshot.date,
+                  date: redeemedDateFromNotes(investment.notes) || latestSnapshot?.date || importedFullRedeem.date,
                   accountId: null,
                 } : redemptionTransaction && redeemedDateFromNotes(investment.notes) ? {
                   amountLabel: 'Redeemed amount',
