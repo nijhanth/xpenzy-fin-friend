@@ -11,7 +11,7 @@ import { loadNotificationPrefs, saveNotificationPrefs } from '@/lib/notification
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 
-export const Security = ({ onNavigate }: { onNavigate?: (screen: string) => void }) => {
+export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigate?: (screen: string) => void; embedded?: boolean; onChangePassword?: () => void }) => {
   const { settings, loading, updateSetting } = useSecuritySettings();
   const { hasPin, lockApp, setAutoLockTimeout } = useAppLock();
   const { user } = useAuth();
@@ -38,8 +38,8 @@ export const Security = ({ onNavigate }: { onNavigate?: (screen: string) => void
   const iconBox = "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary";
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-6 sm:p-6 animate-fade-in">
-      <section className="rounded-[24px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-4 text-white shadow-lg sm:p-5">
+    <div className={embedded ? "space-y-3" : "mx-auto w-full max-w-3xl space-y-3 p-4 pb-6 sm:p-6 animate-fade-in"}>
+      {!embedded && (<section className="rounded-[24px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-4 text-white shadow-lg sm:p-5">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/15"><Shield className="h-5 w-5" /></span>
           <div>
@@ -47,7 +47,7 @@ export const Security = ({ onNavigate }: { onNavigate?: (screen: string) => void
             <p className="text-xs text-white/70">{hasPin ? 'App Lock is ON' : 'App Lock is OFF — set a PIN to protect your data'}</p>
           </div>
         </div>
-      </section>
+      </section>)}
 
       <div className={row}>
         <div className="flex items-center gap-3">
@@ -93,7 +93,7 @@ export const Security = ({ onNavigate }: { onNavigate?: (screen: string) => void
           onCheckedChange={(c) => { setHideAmounts(c); saveNotificationPrefs({ ...loadNotificationPrefs(), hideAmounts: c }); }} />
       </div>
 
-      <button type="button" onClick={() => onNavigate?.('settings')} className={`${row} w-full text-left active:scale-[0.99]`}>
+      <button type="button" onClick={() => onChangePassword ? onChangePassword() : onNavigate?.('settings')} className={`${row} w-full text-left active:scale-[0.99]`}>
         <div className="flex items-center gap-3">
           <span className={iconBox}><KeyRound className="h-5 w-5" /></span>
           <div><p className="font-medium">Change password</p><p className="text-sm text-muted-foreground">{user?.email || 'Account password'}</p></div>

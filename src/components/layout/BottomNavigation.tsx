@@ -23,7 +23,6 @@ const moreItems = [
   { id: 'notes', label: 'Notes', icon: StickyNote },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'subscription', label: 'Subscription', icon: CreditCard },
-  { id: 'security', label: 'Security', icon: Shield },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
