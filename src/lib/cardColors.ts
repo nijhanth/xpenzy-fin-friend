@@ -98,12 +98,12 @@ const withAlpha = (background: string, opacity: number) => {
 
 export const cardStyleFromConfig = (config: CardStyleConfig): CSSProperties => ({
   background: (config.opacity ?? 100) < 100
-    ? `linear-gradient(135deg, rgba(255,255,255,.28), rgba(255,255,255,.06) 45%, rgba(255,255,255,0) 70%), ${withAlpha(cardBackground(config), config.opacity ?? 100)}`
+    ? `linear-gradient(115deg, rgba(255,255,255,.55) 0%, rgba(255,255,255,.12) 28%, rgba(255,255,255,0) 45%, rgba(255,255,255,.18) 78%, rgba(255,255,255,0) 100%), radial-gradient(120% 140% at 0% 0%, rgba(255,255,255,.35), transparent 55%), ${withAlpha(cardBackground(config), Math.max(45, config.opacity ?? 100))}`
     : cardBackground(config),
   backdropFilter: (config.opacity ?? 100) < 100 ? 'blur(18px) saturate(180%)' : undefined,
   WebkitBackdropFilter: (config.opacity ?? 100) < 100 ? 'blur(18px) saturate(180%)' : undefined,
   boxShadow: (config.opacity ?? 100) < 100
-    ? 'inset 0 1px 0 rgba(255,255,255,.45), inset 0 -1px 0 rgba(255,255,255,.12), 0 18px 40px -18px rgba(0,0,0,.45)'
+    ? 'inset 0 1px 0 rgba(255,255,255,.65), inset 1px 0 0 rgba(255,255,255,.25), inset 0 -12px 24px rgba(0,0,0,.12), 0 24px 48px -20px rgba(0,0,0,.5)'
     : undefined,
   color: cardFontColor(config),
   border: config.border ? `${config.borderWidth}px solid ${config.borderHex}` : ((config.opacity ?? 100) < 100 ? '1px solid rgba(255,255,255,.35)' : undefined),
