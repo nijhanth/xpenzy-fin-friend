@@ -429,6 +429,28 @@ export const Savings = () => {
     if (removed) setAssignmentToRemove(null);
   };
 
+  const goalProgress = activeGoals.map((goal) => {
+    const net = Math.max(0, goal.current - getGoalUsedAmount(goal.id));
+    return { goal, net, pct: goal.target > 0 ? Math.min(100, (net / goal.target) * 100) : 0, remaining: Math.max(0, goal.target - net) };
+  }).sort((a, b) => b.pct - a.pct);
+  const nearestGoal = goalProgress.find((g) => g.pct < 100) || goalProgress[0];
+  const ringColors = ['#2563eb', '#f59e0b', '#059669', '#8b5cf6', '#ec4899', '#0891b2'];
+  const monthlySaved = (() => {
+    const months: { label: string; amount: number }[] = [];
+    const now = new Date();
+    let cumulative = 0;
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      cumulative += data.savingsTransactions
+        .filter((t) => String(t.date).startsWith(key) && Number(t.amount) > 0)
+        .reduce((sum, t) => sum + Number(t.amount), 0);
+      months.push({ label: d.toLocaleDateString('en-IN', { month: 'short' }), amount: cumulative });
+    }
+    return months;
+  })();
+  const maxSaved = Math.max(1, ...monthlySaved.map((m) => m.amount));
+
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
@@ -441,9 +463,8 @@ export const Savings = () => {
             <Plus className="mr-1 h-4 w-4" /> New goal
           </Button>
         </div>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Saved in goals</p>
+        <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Saved in goals</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(savingsBalance)}</p>
-        <p className="mt-2 text-[13px] text-white/75">Bank balance {formatCurrency(estimatedBankBalance)} · Unallocated {formatCurrency(availableBankBalance)}</p>
       </section>
 
       <Dialog open={Boolean(goalAmountTarget)} onOpenChange={(open) => { if (!open) setGoalAmountTarget(null); }}>
@@ -477,46 +498,54 @@ export const Savings = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Overall Progress */}
-      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardContent className="p-5 sm:p-6">
-          <div className="mx-auto grid w-full max-w-2xl items-center gap-5 sm:grid-cols-[auto_1fr]">
-            <div className="relative mx-auto h-28 w-28 sm:mx-0 sm:h-32 sm:w-32">
-              {/* Circular Progress */}
-              <svg className="w-full h-full transform -rotate-90" viewBox="0 0 120 120">
-                <circle
-                  cx="60"
-                  cy="60"
-                  r="50"
-                  fill="none"
-                  stroke="hsl(var(--border))"
-                  strokeWidth="8"
-                />
-                <circle
-                  cx="60"
-                  cy="60"
-                  r="50"
-                  fill="none"
-                  stroke="hsl(var(--savings))"
-                  strokeWidth="8"
-                  strokeDasharray={`${2 * Math.PI * 50}`}
-                  strokeDashoffset={`${2 * Math.PI * 50 * (1 - overallProgress / 100)}`}
-                  className="transition-all duration-500"
-                />
-              </svg>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center">
-                  <p className="text-2xl font-bold text-foreground">{Math.round(overallProgress)}%</p>
-                  <p className="text-xs text-muted-foreground">{hasActiveGoals ? 'Active' : 'No active goals'}</p>
+      {nearestGoal && (
+        <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">Nearest goal</p>
+          <p className="mt-1 text-lg font-extrabold">{nearestGoal.goal.name} {Math.round(nearestGoal.pct)}% done</p>
+          <div className="my-3 h-2.5 overflow-hidden rounded-full bg-white/20">
+            <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-700" style={{ width: `${nearestGoal.pct}%` }} />
+          </div>
+          <p className="text-[13px] opacity-90">
+            {nearestGoal.remaining > 0
+              ? `Only ${formatCurrency(nearestGoal.remaining)} left${monthlyContributions > 0 ? ` · at ${formatCurrency(monthlyContributions)}/month, about ${Math.max(1, Math.ceil(nearestGoal.remaining / monthlyContributions))} month${Math.ceil(nearestGoal.remaining / monthlyContributions) === 1 ? '' : 's'}` : ''}`
+              : 'Goal complete. Well done!'}
+          </p>
+        </section>
+      )}
+
+      {goalProgress.length > 0 && (
+        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
+          <CardContent className="p-4">
+            <h2 className="text-[17px] font-bold">Goal rings</h2>
+            <div className="mt-3 flex gap-4 overflow-x-auto pb-1">
+              {goalProgress.slice(0, 6).map(({ goal, net, pct }, i) => (
+                <div key={goal.id} className="shrink-0 text-center">
+                  <svg viewBox="0 0 90 90" className="h-20 w-20 -rotate-90">
+                    <circle cx="45" cy="45" r="36" fill="none" stroke="hsl(var(--muted))" strokeWidth="10" />
+                    <circle cx="45" cy="45" r="36" fill="none" stroke={ringColors[i % ringColors.length]} strokeWidth="10"
+                      strokeLinecap="round" strokeDasharray={`${(pct / 100) * 226} 226`} className="transition-all duration-700" />
+                  </svg>
+                  <p className="-mt-12 text-sm font-extrabold">{Math.round(pct)}%</p>
+                  <p className="mt-7 max-w-[84px] truncate text-[13px] font-semibold">{goal.name}</p>
+                  <p className="text-[11px] text-muted-foreground">{formatCurrency(net)} / {formatCurrency(goal.target)}</p>
                 </div>
-              </div>
+              ))}
             </div>
-            <div className="text-center sm:text-left">
-              <p className="text-lg font-semibold text-foreground">₹{totalSavings.toLocaleString()}</p>
-              <p className="text-sm text-muted-foreground">
-                {hasActiveGoals ? `of ₹${totalTargets.toLocaleString()} active goal` : 'No active goals'}
-              </p>
-            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
+        <CardContent className="p-4">
+          <h2 className="text-[17px] font-bold">Savings growth</h2>
+          <p className="text-xs text-muted-foreground">Last 6 months · {formatCurrency(monthlyContributions)} added this month</p>
+          <svg viewBox="0 0 320 110" className="mt-2 w-full" aria-hidden>
+            <path d={`M10,${100 - (monthlySaved[0].amount / maxSaved) * 84} ${monthlySaved.map((m, i) => `L${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} L310,104 L10,104 Z`} fill="rgba(37,99,235,.16)" />
+            <polyline fill="none" stroke="#2563eb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
+              points={monthlySaved.map((m, i) => `${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} />
+          </svg>
+          <div className="flex justify-between text-[11px] text-muted-foreground">
+            {monthlySaved.map((m, i) => <span key={`${m.label}-${i}`}>{m.label}</span>)}
           </div>
         </CardContent>
       </Card>
