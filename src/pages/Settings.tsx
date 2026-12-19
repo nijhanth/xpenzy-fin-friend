@@ -112,7 +112,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
     if (userId) void loadPreferences();
   }, [setTheme, toast, userId]);
 
-  const updatePreference = async (key: string, value: string | boolean) => {
+  const updatePreference = async (key: string, value: any) => {
     try {
       await database.userPreferences.upsert({ [key]: value });
     } catch (error) {
@@ -485,10 +485,10 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-foreground mb-2">Settings</h1>
-          
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Settings</h1>
+          <p className="mt-1 text-sm text-white/80">Profile, accounts, notifications and security</p>
         </div>
         <UserMenu />
       </div>
@@ -496,7 +496,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       <AccountManagement />
 
       {/* Profile Section */}
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <User className="w-5 h-5" />
@@ -566,7 +566,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <LockKeyhole className="w-5 h-5" />
@@ -589,7 +589,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* Appearance */}
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold">Appearance</CardTitle>
         </CardHeader>
@@ -626,7 +626,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       <NotificationSettings />
 
       {/* AI Personalization */}
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Sparkles className="w-5 h-5" />
@@ -678,7 +678,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* Data & Privacy */}
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Shield className="w-5 h-5" />
@@ -740,7 +740,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <RefreshCw className="w-5 h-5" />
@@ -833,7 +833,7 @@ export const Settings = ({ appUpdate }: SettingsProps) => {
       </Card>
 
       {/* App Info */}
-      <Card className="min-w-0 overflow-hidden bg-gradient-card border-border shadow-card">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardContent className="pt-6 text-center space-y-2">
           <div className="flex items-center gap-3">
             <FinanceLogo className="w-8 h-8 shrink-0" />
