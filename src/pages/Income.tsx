@@ -161,44 +161,32 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   if (isFinancialLoading) return <PageSkeleton label="income" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 animate-fade-in sm:p-6">
-      {/* Header */}
-      <div className="relative isolate flex flex-col gap-5 overflow-hidden rounded-2xl border border-income/15 bg-gradient-to-br from-card via-card to-income/10 p-5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-7">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-income/10 blur-3xl" />
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Income</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">Money coming in, by source.</p>
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
+      <section className="overflow-hidden rounded-[28px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-5 text-white shadow-lg">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Income</h1>
+            <p className="mt-0.5 text-sm text-white/70">Money coming in, by source</p>
+          </div>
+          <Button className="h-11 shrink-0 rounded-full bg-emerald-500 px-4 font-semibold text-white hover:bg-emerald-400" onClick={() => setIsFormOpen(true)}>
+            <Plus className="mr-1 h-4 w-4" /> Add Income
+          </Button>
         </div>
-        <Button size="lg" className="relative h-12 w-full shrink-0 bg-gradient-income text-base shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)}>
-          <Plus className="w-4 h-4 mr-2" />
-          Add Income
-        </Button>
-      </div>
-
-      <BulkAccountMap type="income" />
-      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Income overview">
-        {[
-          { label: 'Total income', value: formatCurrency(totalIncome), icon: WalletCards, tint: 'bg-income/10 text-income' },
-          { label: 'This month', value: formatCurrency(thisMonthIncome), icon: Calendar, tint: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' },
-          { label: 'Average', value: formatCurrency(averageEntry), icon: Calculator, tint: 'bg-violet-500/10 text-violet-600 dark:text-violet-400' },
-          { label: 'Top source', value: topCategory?.category || '—', icon: ArrowUpRight, tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
-        ].map(({ label, value, icon: Icon, tint }) => (
-          <Card key={label} className="border-border/80 shadow-sm">
-            <CardContent className="flex items-center justify-between gap-2 p-4">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
-                <p className="mt-1 truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">{value}</p>
-              </div>
-              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tint}`}><Icon className="h-4 w-4" /></span>
-            </CardContent>
-          </Card>
-        ))}
+        <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-white/60">This month</p>
+        <p className="mt-1 text-4xl font-extrabold tabular-nums">{formatCurrency(thisMonthIncome)}</p>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Total income</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(totalIncome)}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Average</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageEntry)}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top source</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.category || '—'}</p></div>
+        </div>
       </section>
 
+      <BulkAccountMap type="income" />
+
       {/* Charts Section */}
-      <div className="grid gap-5 xl:grid-cols-2">
-        {/* Income by Category Bar Chart - Trade Style */}
-        <Card className="relative overflow-hidden border-border/80 bg-card shadow-sm">
+      <div className="grid gap-3 xl:grid-cols-2">
+        {/* Income by source Bar Chart - Trade Style */}
+        <Card className="relative overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
           {/* Background gradient */}
           <div className="absolute inset-0 bg-gradient-to-br from-income/5 via-transparent to-transparent pointer-events-none" />
           
@@ -218,7 +206,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           </CardHeader>
           <CardContent className="relative pt-0">
             {categoryData.length > 0 ? (
-              <div className="h-72">
+              <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={categoryData} margin={{ top: 20, right: 10, left: 10, bottom: 20 }}>
                     <defs>
@@ -250,7 +238,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                     <Tooltip content={<BarChartTooltip />} cursor={{ fill: 'hsl(var(--muted))', opacity: 0.3 }} />
                     <Bar 
                       dataKey="amount" 
-                      radius={[6, 6, 0, 0]}
+                      radius={[10, 10, 10, 10]}
                       maxBarSize={60}
                     >
                       {categoryData.map((entry, index) => (
@@ -265,7 +253,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                 </ResponsiveContainer>
               </div>
             ) : (
-              <div className="h-72 flex items-center justify-center text-muted-foreground">
+              <div className="h-56 flex items-center justify-center text-muted-foreground">
                 <div className="text-center">
                   <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-muted/50 flex items-center justify-center">
                     <DollarSign className="w-8 h-8 opacity-50" />
@@ -278,8 +266,8 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           </CardContent>
         </Card>
 
-        {/* Income Growth Trend - Trade Style */}
-        <Card className="relative overflow-hidden border-border/80 bg-card shadow-sm">
+        {/* Income growth - Trade Style */}
+        <Card className="relative overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
           {/* Background gradient */}
           <div className="absolute inset-0 bg-gradient-to-br from-income/5 via-transparent to-transparent pointer-events-none" />
           
@@ -296,13 +284,13 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
               </p>
             </div>
             {/* Time Period Selector */}
-            <div className="flex items-center gap-1 bg-muted/50 rounded-lg p-1">
+            <div className="flex items-center gap-1 rounded-full bg-muted/60 p-1">
               {(['7d', '30d', '3m'] as const).map((period) => (
                 <Button
                   key={period}
                   variant={timePeriod === period ? 'default' : 'ghost'}
                   size="sm"
-                  className={`h-7 px-3 text-xs ${
+                  className={`h-9 rounded-full px-3.5 text-xs font-semibold ${
                     timePeriod === period 
                       ? 'bg-income text-white shadow-sm' 
                       : 'text-muted-foreground hover:text-foreground'
@@ -316,7 +304,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           </CardHeader>
           <CardContent className="relative pt-0">
             {growthData.length > 0 ? (
-              <div className="h-64">
+              <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={growthData} margin={{ top: 20, right: 10, left: 10, bottom: 10 }}>
                     <defs>
@@ -395,7 +383,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       </div>
 
       {/* Income Entries List */}
-      <Card className="border-border/80 bg-gradient-card shadow-card">
+      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
             <DollarSign className="w-5 h-5" />
