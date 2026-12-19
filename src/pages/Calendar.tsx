@@ -101,13 +101,16 @@ export const Calendar = () => {
     let baseStyle = "aspect-square min-h-11 w-full rounded-lg flex items-center justify-center transition-all relative text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ";
     
     if (dayInfo.isSelected && !dayInfo.isToday) {
-      baseStyle += "bg-secondary text-secondary-foreground font-semibold ";
+      baseStyle += "bg-emerald-600 text-white font-bold shadow-md ring-2 ring-emerald-600/30 ";
     } else if (!dayInfo.isCurrentMonth) {
       baseStyle += "text-muted-foreground/40 ";
     } else if (dayInfo.isToday) {
       baseStyle += "bg-primary text-primary-foreground shadow-glow font-bold ";
     } else if (dayInfo.hasTransactions) {
-      baseStyle += "bg-accent/20 text-accent-foreground hover:bg-accent/30 font-medium ";
+      baseStyle += dayInfo.expenses >= 5000 ? "bg-rose-500/25 text-rose-900 dark:text-rose-100 font-semibold hover:bg-rose-500/35 "
+        : dayInfo.expenses >= 1000 ? "bg-rose-500/15 text-rose-900 dark:text-rose-100 font-medium hover:bg-rose-500/25 "
+        : dayInfo.expenses > 0 ? "bg-rose-500/[0.07] font-medium hover:bg-rose-500/15 "
+        : "bg-emerald-500/10 font-medium hover:bg-emerald-500/20 ";
     } else {
       baseStyle += "text-foreground hover:bg-secondary/50 ";
     }
@@ -129,8 +132,22 @@ export const Calendar = () => {
     return { income: sumForMonth(data.income), expenses: sumForMonth(data.expenses) };
   }, [data.income, data.expenses, currentDate]);
 
+  const monthInsights = useMemo(() => {
+    const days = eachDayOfInterval({ start: startOfMonth(currentDate), end: endOfMonth(currentDate) });
+    const todayKey = format(new Date(), 'yyyy-MM-dd');
+    const elapsed = days.filter(day => format(day, 'yyyy-MM-dd') <= todayKey);
+    const noSpendDays = elapsed.filter(day => !(dailyTotals[format(day, 'yyyy-MM-dd')]?.expenses > 0)).length;
+    const highest = days.reduce((best, day) => {
+      const amount = dailyTotals[format(day, 'yyyy-MM-dd')]?.expenses || 0;
+      return amount > best.amount ? { day, amount } : best;
+    }, { day: days[0], amount: 0 });
+    return { noSpendDays, highest, net: monthTotals.income - monthTotals.expenses };
+  }, [currentDate, dailyTotals, monthTotals]);
+
+  const money = (value: number) => `₹${Math.round(value).toLocaleString('en-IN')}`;
+
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 sm:p-6">
+    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-5 sm:p-6">
       {/* Header with Navigation */}
       <div className="flex items-center justify-between">
         <div>
@@ -150,30 +167,18 @@ export const Calendar = () => {
         </div>
       </div>
 
-      {/* Month Summary */}
-      <div className="grid grid-cols-2 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <TrendingUp className="w-6 h-6 text-emerald-600 mx-auto mb-2" />
-            <div className="flex items-center justify-center gap-1 text-emerald-600 font-semibold">
-              <IndianRupee className="w-4 h-4" />
-              <span>{monthTotals.income.toLocaleString('en-IN')}</span>
-            </div>
-            <p className="text-sm text-muted-foreground">Month Income</p>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardContent className="p-4 text-center">
-            <TrendingDown className="w-6 h-6 text-red-600 mx-auto mb-2" />
-            <div className="flex items-center justify-center gap-1 text-red-600 font-semibold">
-              <IndianRupee className="w-4 h-4" />
-              <span>{monthTotals.expenses.toLocaleString('en-IN')}</span>
-            </div>
-            <p className="text-sm text-muted-foreground">Month Expenses</p>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Premium month summary */}
+      <section className="relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#18352e_45%,#214b40_75%,#2da66a)] p-5 text-white shadow-xl">
+        <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Money left this month</p>
+        <p className={`mt-1 text-3xl font-extrabold tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Income</p><p className="font-bold tabular-nums">{money(monthTotals.income)}</p></div>
+          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Expenses</p><p className="font-bold tabular-nums">{money(monthTotals.expenses)}</p></div>
+          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">No-spend days</p><p className="font-bold tabular-nums">{monthInsights.noSpendDays}</p></div>
+          <div className="rounded-2xl bg-white/10 p-3"><p className="text-[11px] text-emerald-100/80">Highest spend</p><p className="font-bold tabular-nums">{money(monthInsights.highest.amount)}</p><p className="text-[11px] text-emerald-100/80">{monthInsights.highest.amount ? format(monthInsights.highest.day, 'd MMM') : '—'}</p></div>
+        </div>
+      </section>
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
       {/* Calendar Grid */}
@@ -226,14 +231,22 @@ export const Calendar = () => {
               );
             })}
           </div>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Income day</span>
+            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-red-500" />Expense day</span>
+            <span>Darker pink = higher spending</span>
+          </div>
         </CardContent>
       </Card>
 
       {/* Selected Date Transactions */}
       <Card>
         <CardHeader>
-          <CardTitle>
-            {formatDisplayDate(selectedDate)} Transactions
+          <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+            <span>{formatDisplayDate(selectedDate)}</span>
+            <span className={`text-sm font-bold tabular-nums ${selectedDateTotals.income - selectedDateTotals.expenses < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+              {selectedDateTotals.income - selectedDateTotals.expenses < 0 ? '−' : '+'}{money(Math.abs(selectedDateTotals.income - selectedDateTotals.expenses))} net
+            </span>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -280,31 +293,6 @@ export const Calendar = () => {
         </CardContent>
       </Card>
 
-      </div>
-
-      {/* Selected Date Summary */}
-      <div className="grid grid-cols-2 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <TrendingUp className="w-6 h-6 text-emerald-600 mx-auto mb-2" />
-            <div className="flex items-center justify-center gap-1 text-emerald-600 font-semibold">
-              <IndianRupee className="w-4 h-4" />
-              <span>{selectedDateTotals.income.toLocaleString('en-IN')}</span>
-            </div>
-            <p className="text-sm text-muted-foreground">Day Income</p>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardContent className="p-4 text-center">
-            <TrendingDown className="w-6 h-6 text-red-600 mx-auto mb-2" />
-            <div className="flex items-center justify-center gap-1 text-red-600 font-semibold">
-              <IndianRupee className="w-4 h-4" />
-              <span>{selectedDateTotals.expenses.toLocaleString('en-IN')}</span>
-            </div>
-            <p className="text-sm text-muted-foreground">Day Expenses</p>
-          </CardContent>
-        </Card>
       </div>
 
     </div>
