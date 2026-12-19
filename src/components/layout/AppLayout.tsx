@@ -13,7 +13,12 @@ interface AppLayoutProps {
 
 export const AppLayout = ({ children, className, activeTab, onTabChange, onAddExpense, onAddIncome }: AppLayoutProps) => (
   <div className="relative min-h-screen overflow-x-clip bg-background font-xpenzy">
-    <main className={cn('min-h-screen min-w-0 pb-28 pt-[env(safe-area-inset-top)]', className)}>{children}</main>
+    <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden">
+      <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-emerald-400/25 blur-3xl" />
+      <div className="absolute -right-20 top-24 h-72 w-72 rounded-full bg-amber-400/25 blur-3xl" />
+      <div className="absolute left-1/3 top-96 h-64 w-64 rounded-full bg-rose-400/20 blur-3xl" />
+    </div>
+    <main className={cn('relative min-h-screen min-w-0 pb-28 pt-[env(safe-area-inset-top)]', className)}>{children}</main>
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAddExpense={onAddExpense} onAddIncome={onAddIncome} />
     <FloatingAIAssistant />
   </div>
