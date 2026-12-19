@@ -1842,13 +1842,11 @@ export const FloatingAIAssistant = () => {
                       </div>
                     )}
                     <div className="grid grid-cols-2 gap-2">
-                      {pendingRecordChange.mode !== 'create_investment_holding' && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         {['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) ? 'Budget limit (₹)' : { en: 'Amount (₹)', ta: 'தொகை (₹)', hi: 'राशि (₹)', te: 'మొత్తం (₹)' }[chatLanguage]}
                         <Input type="number" min="0.01" max="1000000000" step="0.01" value={pendingRecordChange.amount}
-                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-9" />
+                          onChange={(event) => setPendingRecordChange((current) => current ? { ...current, amount: Number(event.target.value), ...(current.mode === 'create_savings_goal' ? { target: Number(event.target.value) } : {}) } : current)} className="h-11 text-base font-semibold" />
                       </label>
-                      )}
                       {!['create_budget', 'edit_budget'].includes(pendingRecordChange.mode) && (
                       <label className="space-y-1 text-xs font-medium text-muted-foreground">
                         {{ en: 'Date', ta: 'தேதி', hi: 'तारीख', te: 'తేదీ' }[chatLanguage]}
