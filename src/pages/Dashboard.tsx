@@ -272,7 +272,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       } else if (entry.type === 'expenses') {
         const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
         actual = budgetExpenses
-          .filter((expense) => norm(expense.category) === norm(entry.category) || norm((expense as any).customCategory) === norm(entry.category))
+          .filter((expense) => norm(expense.category) === norm(entry.category) || norm(expense.customCategory) === norm(entry.category))
           .reduce((total, expense) => total + Number(expense.amount || 0), 0);
       }
       return { ...entry, spent: actual };

@@ -1214,18 +1214,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         investmentTransactions: prev.investmentTransactions.filter(t => t.id !== id)
       }));
       
-      // Batch callers (statement import) pass showToast=false and refresh
-      // once at the end; refreshing all investments+budgets per row made
-      // import take minutes and appear stuck.
-      if (showToast) {
-        try {
-          const [updatedInvestments, updatedBudgets] = await Promise.all([
-            investmentService.getAll(), budgetService.getAll(),
-          ]);
-          setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
-        } catch (refreshError) {
-          console.error('Error refreshing investment data:', refreshError);
-        }
+      try {
+        const [updatedInvestments, updatedBudgets] = await Promise.all([
+          investmentService.getAll(), budgetService.getAll(),
+        ]);
+        setData(prev => ({ ...prev, investments: updatedInvestments, budgets: updatedBudgets }));
+      } catch (refreshError) {
+        console.error('Error refreshing investment data:', refreshError);
       }
       
       toast({
