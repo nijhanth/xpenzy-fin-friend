@@ -54,7 +54,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { user } = useAuth();
   const { preferences } = usePrivacy();
   const { theme, setTheme } = useTheme();
-  const { resetFinancialData } = useFinancial();
+  const { resetFinancialData, data: financialData } = useFinancial();
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const userId = user?.id;
   const { toast } = useToast();
   const { requestPermission } = useNotifications();
@@ -554,7 +556,15 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <AccountManagement />
+      <div>
+        <button type="button" onClick={() => setAccountsOpen(!accountsOpen)} aria-expanded={accountsOpen}
+          className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
+          <div><p className="font-medium">Accounts</p>
+          <p className="text-sm text-muted-foreground">{financialData.accounts.filter((a) => a.isActive).length} active account{financialData.accounts.filter((a) => a.isActive).length === 1 ? '' : 's'} · bank, wallet, cash</p></div>
+          <span className="text-lg text-muted-foreground">{accountsOpen ? '⌃' : '›'}</span>
+        </button>
+        {accountsOpen && <div className="mt-2"><AccountManagement /></div>}
+      </div>
 
       <button type="button" onClick={() => onNavigate?.('security')} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
         <div className="flex items-center gap-3">
@@ -578,7 +588,15 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           {['UPI', 'Cash', 'Card', 'Bank Transfer', 'Net Banking'].map((mode) => <option key={mode} value={mode}>{mode}</option>)}
         </select>
       </div>
-      <NotificationSettings />
+      <div>
+        <button type="button" onClick={() => setNotificationsOpen(!notificationsOpen)} aria-expanded={notificationsOpen}
+          className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
+          <div><p className="font-medium">Notifications</p>
+          <p className="text-sm text-muted-foreground">Daily reminder, budget and due alerts</p></div>
+          <span className="text-lg text-muted-foreground">{notificationsOpen ? '⌃' : '›'}</span>
+        </button>
+        {notificationsOpen && <div className="mt-2"><NotificationSettings /></div>}
+      </div>
 
       {/* AI Personalization */}
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
