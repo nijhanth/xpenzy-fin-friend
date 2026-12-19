@@ -328,6 +328,10 @@ export const Investments = () => {
   const [redemptionProceeds, setRedemptionProceeds] = useState('');
   const [redemptionError, setRedemptionError] = useState('');
   const [redemptionAccountId, setRedemptionAccountId] = useState<string | null>(null);
+  const [editingRedemption, setEditingRedemption] = useState<InvestmentTransaction | null>(null);
+  const [editingRedemptionDate, setEditingRedemptionDate] = useState('');
+  const [editingRedemptionProceeds, setEditingRedemptionProceeds] = useState('');
+  const [editingRedemptionAccountId, setEditingRedemptionAccountId] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [growthRange, setGrowthRange] = useState<GrowthRange>('1m');
 
@@ -1725,8 +1729,16 @@ export const Investments = () => {
                                         </p>
                                       )}
                                     </div>
-                                    {canManageInvestment && !assetDetails && !transaction.notes?.startsWith(statementSnapshotPrefix) && !transaction.notes?.startsWith('Manual redemption:') && <EditDeleteMenu
-                                      onEdit={() => handleEditTransaction(transaction.id, investment)}
+                                    {canManageInvestment && !assetDetails && !transaction.notes?.startsWith(statementSnapshotPrefix) && <EditDeleteMenu
+                                      canDelete={!transaction.notes?.startsWith('Manual redemption:')}
+                                      onEdit={() => {
+                                        if (transaction.notes?.startsWith('Manual redemption:')) {
+                                          setEditingRedemption(transaction);
+                                          setEditingRedemptionDate(transaction.date);
+                                          setEditingRedemptionProceeds(transaction.notes.match(/proceeds=([0-9.]+)/)?.[1] || '');
+                                          setEditingRedemptionAccountId(transaction.account_id ?? null);
+                                        } else handleEditTransaction(transaction.id, investment);
+                                      }}
                                       onDelete={() => handleDeleteTransaction(transaction.id)}
                                       itemName="transaction"
                                       deleteTitle="Delete Transaction"
@@ -1777,12 +1789,13 @@ export const Investments = () => {
                                     </div>
                                     <div className="flex shrink-0 items-start gap-1">
                                       <span className="font-semibold text-investment">{formatCurrency(eventTotal)}</span>
-                                      {canManageInvestment && assetEvent.event_type !== 'opening' && (
+                                      {canManageInvestment && (
                                         <EditDeleteMenu
                                           onEdit={() => propertySpendingKind(assetEvent.notes)
                                             ? setPropertyMoneyDialog({ investment, mode: 'spending', editingEvent: assetEvent })
                                             : setEditingAssetEvent({ investment, event: assetEvent })}
                                           onDelete={() => { void deleteInvestmentAssetEvent(assetEvent.id); }}
+                                          canDelete={assetEvent.event_type !== 'opening'}
                                           itemName="transaction"
                                           deleteTitle="Delete Transaction"
                                           deleteDescription="Deleting this transaction will recalculate invested, current value and profit/loss."
@@ -1849,7 +1862,7 @@ export const Investments = () => {
         mode={propertyMoneyDialog.mode}
         editingEvent={propertyMoneyDialog.editingEvent}
       />}
-      {editingAssetEvent && editingAssetEvent.event.event_type !== 'opening' && <InvestmentAssetEventForm
+      {editingAssetEvent && <InvestmentAssetEventForm
         open
         onClose={() => setEditingAssetEvent(null)}
         investment={editingAssetEvent.investment}
@@ -1882,6 +1895,41 @@ export const Investments = () => {
         </DialogContent>
       </Dialog>
       
+      <Dialog open={!!editingRedemption} onOpenChange={open => { if (!open) setEditingRedemption(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit redeem</DialogTitle>
+            <p className="text-sm text-muted-foreground">Link the account where redeem money was received.</p>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-redemption-date">Redeem date</Label>
+              <Input id="edit-redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={editingRedemptionDate} onChange={event => setEditingRedemptionDate(event.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-redemption-proceeds">Proceeds received (₹)</Label>
+              <Input id="edit-redemption-proceeds" type="number" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
+            </div>
+            <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (optional)" />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEditingRedemption(null)}>Cancel</Button>
+              <Button className="bg-investment text-white" onClick={async () => {
+                if (!editingRedemption) return;
+                const proceeds = Number(editingRedemptionProceeds);
+                if (!editingRedemptionDate || !Number.isFinite(proceeds) || proceeds < 0) return;
+                const realized = proceeds + Number(editingRedemption.amount || 0);
+                const saved = await updateInvestmentTransaction(editingRedemption.id, {
+                  date: editingRedemptionDate,
+                  account_id: editingRedemptionAccountId,
+                  notes: `Manual redemption: proceeds=${proceeds}; realized=${realized}`,
+                });
+                if (saved) setEditingRedemption(null);
+              }}>Save changes</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Investment Transaction Form */}
       {currentInvestment && (
         <InvestmentTransactionForm

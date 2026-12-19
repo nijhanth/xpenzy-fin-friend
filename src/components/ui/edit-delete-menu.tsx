@@ -26,6 +26,7 @@ interface EditDeleteMenuProps {
   deleteTitle?: string;
   deleteDescription?: string;
   canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
@@ -36,6 +37,7 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
   deleteTitle = 'Delete Item',
   deleteDescription = 'Are you sure you want to delete this item? This action cannot be undone.',
   canEdit = true,
+  canDelete = true,
 }) => {
   const [showDeleteDialog, setShowDeleteDialog] = React.useState(false);
 
@@ -61,13 +63,13 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
             <Edit className="w-4 h-4 mr-2" />
             Edit
           </DropdownMenuItem>}
-          <DropdownMenuItem 
+          {canDelete && <DropdownMenuItem
             onClick={() => setShowDeleteDialog(true)}
             className="min-h-11 cursor-pointer text-destructive focus:text-destructive"
           >
             <Trash2 className="w-4 h-4 mr-2" />
             Delete
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
 

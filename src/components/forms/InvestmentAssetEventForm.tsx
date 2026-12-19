@@ -12,7 +12,7 @@ import { parseRealEstateDetails, stripPropertyMarkers } from '@/lib/realEstateDe
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
 
-type EditableEventType = 'purchase' | 'sale' | 'valuation';
+type EditableEventType = 'opening' | 'purchase' | 'sale' | 'valuation';
 
 interface InvestmentAssetEventFormProps {
   open: boolean;
@@ -25,6 +25,7 @@ interface InvestmentAssetEventFormProps {
 const today = () => new Date().toISOString().slice(0, 10);
 const toNumber = (value: string) => value.trim() === '' ? NaN : Number(value);
 const titles: Record<EditableEventType, string> = {
+  opening: 'Edit opening balance',
   purchase: 'Add purchase',
   sale: 'Record sale or withdrawal',
   valuation: 'Update manual valuation',
@@ -220,9 +221,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
         date,
         quantity: eventType === 'valuation' ? null : enteredQuantity,
         unit_price: eventType === 'valuation' || eventType === 'sale' ? enteredUnitPrice : effectiveUnitPrice,
-        total_value: null,
-        fees: eventType === 'valuation' ? 0 : enteredFees,
-        taxes: eventType === 'valuation' ? 0 : enteredTaxes,
+        total_value: eventType === 'opening' ? enteredQuantity * enteredUnitPrice : null,
+        fees: eventType === 'valuation' || eventType === 'opening' ? 0 : enteredFees,
+        taxes: eventType === 'valuation' || eventType === 'opening' ? 0 : enteredTaxes,
         annual_interest_rate: eventType === 'purchase' && isFd ? enteredRate : null,
         compounding_frequency: eventType === 'purchase' && isFd ? frequency : null,
         maturity_date: eventType === 'purchase' && isFd ? maturityDate : null,

@@ -689,6 +689,7 @@ export const investmentAssetEventService = {
       target_invested_after: investedAfter,
       target_current_after: currentAfter,
       target_account_id: event.account_id ?? null,
+      target_total_value: event.total_value ?? null,
     });
     if (error) throw error;
   },
