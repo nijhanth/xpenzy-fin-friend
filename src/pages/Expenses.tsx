@@ -263,38 +263,26 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   if (isFinancialLoading) return <PageSkeleton label="transactions" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 pb-8 sm:space-y-6 sm:p-6 animate-fade-in">
-      <div className="relative isolate overflow-hidden rounded-2xl border border-expense/15 bg-gradient-to-br from-card via-card to-expense/10 p-5 shadow-card sm:p-7">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-expense/10 blur-3xl" />
-        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 sm:p-6 animate-fade-in">
+      <section className="overflow-hidden rounded-[28px] bg-gradient-to-br from-[#2a1215] via-[#3a1a1e] to-[#4a2226] p-5 text-white shadow-lg">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">Expenses</h1>
-            <p className="mt-1 text-sm text-muted-foreground">All your spending in one place.</p>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Expenses</h1>
+            <p className="mt-0.5 text-[13px] text-white/70">All your spending in one place</p>
           </div>
-          <Button size="lg" className="h-12 w-full shrink-0 bg-gradient-expense text-base shadow-sm sm:w-auto" onClick={() => setIsFormOpen(true)}>
-            <Plus className="mr-2 h-4 w-4" /> Add expense
+          <Button className="h-11 shrink-0 rounded-full bg-rose-500 px-4 font-semibold text-white hover:bg-rose-400" onClick={() => setIsFormOpen(true)}>
+            <Plus className="mr-1 h-4 w-4" /> Add expense
           </Button>
         </div>
-      </div>
-      <BulkAccountMap type="expense" />
-      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Expense overview">
-        {[
-          { label: "Total spend", value: formatCurrency(totalExpenses), icon: CreditCard, color: "text-rose-600 dark:text-rose-400", tint: "bg-rose-500/10" },
-          { label: "Entries", value: filteredExpenses.length.toLocaleString("en-IN"), icon: ReceiptText, color: "text-sky-600 dark:text-sky-400", tint: "bg-sky-500/10" },
-          { label: "Average", value: formatCurrency(averageTransaction), icon: Calculator, color: "text-violet-600 dark:text-violet-400", tint: "bg-violet-500/10" },
-          { label: "Top category", value: topCategory?.name || "—", icon: ShoppingBag, color: "text-amber-600 dark:text-amber-400", tint: "bg-amber-500/10" },
-        ].map(({ label, value, icon: Icon, color, tint }) => (
-          <Card key={label} className="border-border/80 bg-card shadow-sm">
-            <CardContent className="flex items-center justify-between gap-2 p-4">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p>
-                <p className="mt-1 truncate text-lg font-bold tabular-nums text-foreground sm:text-xl">{value}</p>
-              </div>
-              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tint} ${color}`}><Icon className="h-4 w-4" /></span>
-            </CardContent>
-          </Card>
-        ))}
+        <p className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend</p>
+        <p className="mt-1 text-[32px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Entries</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{filteredExpenses.length.toLocaleString('en-IN')}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Average</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageTransaction)}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top category</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.name || '—'}</p></div>
+        </div>
       </section>
+      <BulkAccountMap type="expense" />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -304,11 +292,11 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             placeholder="Search expenses"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            className="h-12 pl-9 text-base"
+            className="h-12 rounded-full pl-9 text-base"
           />
         </div>
         <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-          <SelectTrigger aria-label="Filter by category" className="h-12 text-base">
+          <SelectTrigger aria-label="Filter by category" className="h-12 rounded-full text-base">
             <SelectValue placeholder="All categories" />
           </SelectTrigger>
           <SelectContent>
