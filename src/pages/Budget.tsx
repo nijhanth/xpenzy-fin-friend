@@ -898,7 +898,13 @@ export const Budget = () => {
               return (
                 <div key={budget.id} className="rounded-[24px] border border-white/10 bg-gradient-to-br from-card to-muted/40 px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.14)]">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-muted/70 text-xl shadow-[inset_0_1px_0_rgba(255,255,255,.35)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                    <span className="relative flex h-14 w-14 shrink-0 items-center justify-center" aria-hidden>
+                      <svg viewBox="0 0 70 70" className="absolute inset-0 h-full w-full -rotate-90">
+                        <circle cx="35" cy="35" r="28" fill="none" stroke="hsl(var(--muted))" strokeWidth="8" />
+                        <circle cx="35" cy="35" r="28" fill="none" stroke={pct > 100 ? '#dc2626' : pct >= 80 ? '#f59e0b' : '#059669'} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${Math.min(100, pct) / 100 * 176} 176`} className="transition-all duration-700" />
+                      </svg>
+                      <span className="text-[13px] font-extrabold tabular-nums">{pct.toFixed(0)}%</span>
+                    </span>
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
                       <p className="truncate text-xs text-muted-foreground">
@@ -910,7 +916,7 @@ export const Budget = () => {
                       <p className={`text-sm font-bold tabular-nums ${leftColor}`}>
                         {remaining >= 0 ? `₹${remaining.toLocaleString('en-IN')} left` : `₹${Math.abs(remaining).toLocaleString('en-IN')} over`}
                       </p>
-                      <p className="text-[11px] text-muted-foreground">{pct.toFixed(0)}% used</p>
+                      <p className="text-[11px] text-muted-foreground">{displayBudgetIcon(budget.icon, budget.category)} {budget.period}</p>
                     </div>
                     <EditDeleteMenu
                       onEdit={() => handleEditBudget(budget)}
@@ -919,9 +925,6 @@ export const Budget = () => {
                       deleteTitle="Delete Budget"
                       deleteDescription="Are you sure you want to delete this budget? This action cannot be undone."
                     />
-                  </div>
-                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, pct)}%`, background: barColor, boxShadow: `0 0 14px ${glow}` }} />
                   </div>
                 </div>
               );
