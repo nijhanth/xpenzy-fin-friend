@@ -8,12 +8,23 @@ import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMont
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import type { ExpenseEntry, IncomeEntry } from '@/types/financial';
+
+interface CalendarReminder {
+  id: string;
+  title: string;
+  amount: number | string | null;
+  due_date: string;
+  category?: string | null;
+  priority?: string | null;
+  is_completed: boolean;
+}
 
 export const Calendar = () => {
   const { data } = useFinancial();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
-  const [reminders, setReminders] = useState<any[]>([]);
+  const [reminders, setReminders] = useState<CalendarReminder[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState(new Date().getFullYear());
 
@@ -26,7 +37,7 @@ export const Calendar = () => {
   }, []);
 
   const remindersByDate = useMemo(() => {
-    const grouped: Record<string, any[]> = {};
+    const grouped: Record<string, CalendarReminder[]> = {};
     reminders.forEach(reminder => {
       const key = String(reminder.due_date || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
@@ -68,8 +79,8 @@ export const Calendar = () => {
   // Group every transaction by its local calendar date (yyyy-MM-dd), so
   // padding days from adjacent months and last-day entries are never hidden.
   const transactionsByDate = useMemo(() => {
-    const grouped: Record<string, any[]> = {};
-    const addEntry = (entry: any, type: 'income' | 'expense') => {
+    const grouped: Record<string, Array<{ type: 'income' | 'expense'; category: string; amount: number; notes: string }>> = {};
+    const addEntry = (entry: IncomeEntry | ExpenseEntry, type: 'income' | 'expense') => {
       const dateKey = String(entry.date || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
       if (!grouped[dateKey]) grouped[dateKey] = [];
@@ -152,7 +163,7 @@ export const Calendar = () => {
   // Calculate month totals by calendar month key, matching the grid.
   const monthTotals = useMemo(() => {
     const monthKey = format(currentDate, 'yyyy-MM');
-    const sumForMonth = (entries: any[]) => entries
+    const sumForMonth = (entries: Array<IncomeEntry | ExpenseEntry>) => entries
       .filter(entry => String(entry.date || '').slice(0, 7) === monthKey)
       .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
     return { income: sumForMonth(data.income), expenses: sumForMonth(data.expenses) };
