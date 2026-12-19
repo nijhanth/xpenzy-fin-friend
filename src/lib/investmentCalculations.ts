@@ -116,10 +116,15 @@ export function calculateInvestmentAssetMetrics(
         throw new Error('Enter a valid purchase cost.');
       }
       const acquisitionCost = grossCost + fees + taxes;
-      remainingQuantity += quantity;
       remainingBasis += acquisitionCost;
       totalAcquisitionCost += acquisitionCost;
-      if (event.unit_price !== null) latestUnitPrice = event.unit_price;
+      if (investment.type === 'Real Estate') {
+        remainingQuantity = 1;
+        latestUnitPrice = (latestUnitPrice ?? 0) + acquisitionCost;
+      } else {
+        remainingQuantity += quantity;
+        if (event.unit_price !== null) latestUnitPrice = event.unit_price;
+      }
 
       if (investment.type === 'FD' && event.annual_interest_rate !== null
         && event.compounding_frequency && event.maturity_date) {
@@ -138,7 +143,7 @@ export function calculateInvestmentAssetMetrics(
       continue;
     }
 
-    if (quantity > remainingQuantity + 1e-8) {
+    if (investment.type !== 'Real Estate' && quantity > remainingQuantity + 1e-8) {
       throw new Error('The withdrawal quantity exceeds the available holding.');
     }
     const unitPrice = Number(event.unit_price);
@@ -147,10 +152,12 @@ export function calculateInvestmentAssetMetrics(
     if (!Number.isFinite(unitPrice) || unitPrice < 0 || fees < 0 || taxes < 0) {
       throw new Error('Enter valid sale proceeds, fees, and taxes.');
     }
-    const basisRemoved = remainingQuantity === 0 ? 0 : remainingBasis * (quantity / remainingQuantity);
-    realizedProfitLoss += quantity * unitPrice - fees - taxes - basisRemoved;
+    const basisRemoved = investment.type === 'Real Estate'
+      ? remainingBasis
+      : remainingQuantity === 0 ? 0 : remainingBasis * (quantity / remainingQuantity);
+    realizedProfitLoss += (investment.type === 'Real Estate' ? unitPrice : quantity * unitPrice) - fees - taxes - basisRemoved;
     remainingBasis -= basisRemoved;
-    remainingQuantity -= quantity;
+    remainingQuantity = investment.type === 'Real Estate' ? 0 : remainingQuantity - quantity;
     latestUnitPrice = unitPrice;
 
     if (investment.type === 'FD') {

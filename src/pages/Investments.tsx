@@ -1597,7 +1597,7 @@ export const Investments = () => {
                       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                         {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
-                            <Wallet className="mr-1 h-3 w-3" /> Add purchase
+                            <Wallet className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Add amount' : 'Add purchase'}
                           </Button>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'valuation' })}>
                             Update value
@@ -1608,7 +1608,7 @@ export const Investments = () => {
                           variant="outline"
                           onClick={() => setAssetEventDialog({ investment, eventType: 'sale' })}
                         >
-                          <CircleDollarSign className="mr-1 h-3 w-3" /> Sell / withdraw
+                          <CircleDollarSign className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Sell property' : 'Sell / withdraw'}
                         </Button>}
                         {(!assetDetails && investment.type !== 'Mutual Fund' || needsOpeningBalance) && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
@@ -1708,9 +1708,13 @@ export const Investments = () => {
                                 </div>
                               ))}
                               {assetEvents.map(assetEvent => {
-                                const eventLabel = assetEvent.event_type === 'opening' ? 'Opening balance'
-                                  : assetEvent.event_type === 'purchase' ? 'Purchase'
-                                    : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
+                                const eventLabel = investment.type === 'Real Estate'
+                                  ? assetEvent.event_type === 'opening' ? 'Opening balance'
+                                    : assetEvent.event_type === 'purchase' ? 'Amount spent'
+                                      : assetEvent.event_type === 'sale' ? 'Property sale' : 'Current value updated'
+                                  : assetEvent.event_type === 'opening' ? 'Opening balance'
+                                    : assetEvent.event_type === 'purchase' ? 'Purchase'
+                                      : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
                                 const eventTotal = assetEvent.event_type === 'valuation'
                                   ? assetEvent.unit_price ?? 0
                                   : assetEvent.event_type === 'opening'
@@ -1725,11 +1729,11 @@ export const Investments = () => {
                                     <div className="min-w-0">
                                       <span className="font-medium">{eventLabel}</span>
                                       <p className="text-muted-foreground">{formatDisplayDate(assetEvent.date)}</p>
-                                      {assetEvent.quantity !== null && <p className="text-muted-foreground">{assetEvent.quantity.toLocaleString()} {assetDetails?.unit_label} × {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
-                                      {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'FD' ? 'Value' : 'Price'} per {investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
+                                      {investment.type !== 'Real Estate' && assetEvent.quantity !== null && <p className="text-muted-foreground">{assetEvent.quantity.toLocaleString()} {assetDetails?.unit_label} × {formatCurrency(assetEvent.unit_price ?? 0)}</p>}
+                                      {assetEvent.event_type === 'valuation' && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Property value: ${formatCurrency(assetEvent.unit_price ?? 0)}` : `${investment.type === 'FD' ? 'Value' : 'Price'} per ${investment.type === 'FD' ? '₹1 principal' : assetDetails?.unit_label}: ${formatCurrency(assetEvent.unit_price ?? 0)}`}</p>}
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
-                                      {(assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">Fees {formatCurrency(assetEvent.fees)} · taxes {formatCurrency(assetEvent.taxes)}</p>}
-                                      {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>Realized P/L {formatCurrency(realizedOnSale)}</p>}
+                                      {(assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
+                                      {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
                                     <span className="shrink-0 font-semibold text-investment">{formatCurrency(eventTotal)}</span>
