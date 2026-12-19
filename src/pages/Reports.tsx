@@ -58,8 +58,9 @@ const ReportTable = ({ title, headers, rows, mobileTitleIndex = 0, mobileSubtitl
   mobileValueIndex?: number;
 }) => {
   const valueIndex = mobileValueIndex ?? headers.length - 1;
+  const collapsible = rows.length > 8;
   return (
-    <Card className="overflow-hidden rounded-2xl border-border/60 bg-card shadow-sm">
+    <Card className="overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-3">
           <CardTitle className="text-base">{title}</CardTitle>
@@ -72,7 +73,7 @@ const ReportTable = ({ title, headers, rows, mobileTitleIndex = 0, mobileSubtitl
         ) : (
           <>
             <div className="divide-y divide-border/60 md:hidden">
-              {rows.map((row, rowIndex) => {
+              {(collapsible ? rows.slice(0, 8) : rows).map((row, rowIndex) => {
                 const details = mobileSubtitleIndices
                   .map(index => {
                     const value = String(row[index] ?? '');
@@ -101,7 +102,7 @@ const ReportTable = ({ title, headers, rows, mobileTitleIndex = 0, mobileSubtitl
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {rows.map((row, rowIndex) => (
+                  {(collapsible ? rows.slice(0, 8) : rows).map((row, rowIndex) => (
                     <TableRow key={`${String(row[0])}-${rowIndex}`}>
                       {row.map((cell, cellIndex) => (
                         <TableCell key={`${headers[cellIndex]}-${cellIndex}`} className={cellIndex === valueIndex ? 'text-right font-semibold' : ''}>
@@ -115,6 +116,7 @@ const ReportTable = ({ title, headers, rows, mobileTitleIndex = 0, mobileSubtitl
             </div>
           </>
         )}
+        {collapsible && <p className="border-t border-border/60 px-4 py-3 text-center text-xs text-muted-foreground">Showing first 8 of {rows.length} rows. Download PDF/CSV for full list.</p>}
       </CardContent>
     </Card>
   );
@@ -584,25 +586,14 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   };
 
   return (
-    <div className="mx-auto min-h-screen max-w-7xl space-y-5 bg-background px-3 pb-28 pt-4 sm:space-y-6 sm:px-6 md:pb-8 animate-fade-in">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="flex items-center gap-3 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-            <div className="rounded-2xl bg-primary p-2.5 shadow-lg shadow-primary/20">
-              <FileText className="h-6 w-6 text-primary-foreground" />
-            </div>
-            Reports
-          </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            {isSnapshotReport ? 'Current balances.' : 'Activity for the selected period.'}
-          </p>
-        </div>
-        <Badge variant="outline" className="w-fit gap-2 rounded-full border-border/70 bg-card px-3 py-1.5 text-xs font-medium shadow-sm">
-          <CalendarIcon className="h-3.5 w-3.5" aria-hidden />
-          {isSnapshotReport ? 'Current balance snapshot' : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`}
-        </Badge>
-      </div>
+    <div className="mx-auto min-h-screen max-w-7xl space-y-3 bg-background px-4 pb-28 pt-4 sm:px-6 md:pb-8 animate-fade-in">
+      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-4 text-white shadow-lg">
+        <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
+        <p className="mt-0.5 text-[13px] text-white/70">{isSnapshotReport ? 'Current balances' : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`}</p>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Money left in period</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(totals.income - totals.expenses)}</p>
+        <p className="mt-2 text-[13px] text-white/75">Income {currency(totals.income)} · Expenses {currency(totals.expenses)} · Wealth {currency(totals.totalWealth)}</p>
+      </section>
 
       <Card className="overflow-hidden rounded-2xl border-border/60 bg-card shadow-sm">
         <CardContent className="space-y-4 p-4 sm:p-5">
@@ -703,6 +694,38 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
               </div>
             </CardContent>
           </Card>
+          {(expensesByCategory.length > 0 || incomeByCategory.length > 0) && (
+            <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
+              <CardContent className="space-y-4 p-4">
+                <h2 className="text-[17px] font-bold">Where money went</h2>
+                {expensesByCategory.slice(0, 6).map((category, index) => {
+                  const max = expensesByCategory[0]?.value || 1;
+                  const pct = Math.round((category.value / Math.max(1, totals.expenses)) * 100);
+                  return (
+                    <div key={category.name}>
+                      <div className="flex justify-between gap-3 text-sm"><span className="truncate font-medium">{category.name}</span><span className="shrink-0 font-bold tabular-nums">{currency(category.value)} · {pct}%</span></div>
+                      <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-700" style={{ width: `${Math.max(3, (category.value / max) * 100)}%`, transitionDelay: `${index * 70}ms` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+                {incomeByCategory.length > 0 && <h2 className="pt-1 text-[17px] font-bold">Where money came from</h2>}
+                {incomeByCategory.slice(0, 4).map((category, index) => {
+                  const max = incomeByCategory[0]?.value || 1;
+                  const pct = Math.round((category.value / Math.max(1, totals.income)) * 100);
+                  return (
+                    <div key={category.name}>
+                      <div className="flex justify-between gap-3 text-sm"><span className="truncate font-medium">{category.name}</span><span className="shrink-0 font-bold tabular-nums">{currency(category.value)} · {pct}%</span></div>
+                      <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-700" style={{ width: `${Math.max(3, (category.value / max) * 100)}%`, transitionDelay: `${index * 70}ms` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          )}
           {/* Charts Row */}
           <div className="space-y-4">
             {(reportType === 'overview' || reportType === 'expenses') && (
