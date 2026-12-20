@@ -530,28 +530,42 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           </div>
           {isLoading ? <div className="mt-4 space-y-3">{[1,2,3].map((i)=><Skeleton key={i} className="h-16 w-full rounded-2xl" />)}</div> : stats.budget > 0 ? (
             <>
-              <div className="mt-4 rounded-2xl border border-amber-500/30 bg-white/70 p-4 dark:bg-white/[0.04]">
-                <div className="flex flex-wrap items-end justify-between gap-2">
-                  <div><p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Remaining' : 'Over budget'}</p><p className={`text-[28px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p></div>
-                  <div className="text-right"><p className="text-lg font-black tabular-nums text-[#b8860b] dark:text-[#d4af37]">{Math.round(budgetUsed)}% used</p><p className="text-xs text-muted-foreground">{inr(stats.rangeSpent)} of {inr(stats.budget)}</p></div>
+              <div className="mt-4 flex items-center gap-4 rounded-2xl border border-amber-500/30 bg-white/70 p-4 dark:bg-white/[0.04]">
+                <div className="relative h-[132px] w-[132px] shrink-0 drop-shadow-[0_12px_24px_rgba(212,175,55,0.35)]" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={[{ name: 'Used', value: budgetUsed }, { name: 'Left', value: Math.max(0, 100 - budgetUsed) }]} dataKey="value" nameKey="name" innerRadius="68%" outerRadius="96%" startAngle={90} endAngle={-270} paddingAngle={budgetUsed > 0 && budgetUsed < 100 ? 3 : 0} stroke="none" cornerRadius={8} isAnimationActive>
+                        <Cell fill={budgetUsed >= 100 ? '#dc2626' : budgetUsed >= 80 ? '#f59e0b' : '#16a34a'} />
+                        <Cell fill="rgba(212,175,55,0.22)" />
+                      </Pie>
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <span className={`text-[26px] font-black leading-none tabular-nums ${budgetUsed >= 100 ? 'text-destructive' : 'text-[#b8860b] dark:text-[#d4af37]'}`}>{Math.round(budgetUsed)}%</span>
+                    <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Used</span>
+                  </div>
                 </div>
-                <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}><div className={`h-full rounded-full transition-all duration-700 ${budgetUsed >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : budgetUsed >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600'}`} style={{ width: `${budgetUsed}%` }} /></div>
-                <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{stats.remaining > 0 ? <>Safe to spend <span className="text-foreground">{inr(budgetSafePerDay)} / day</span> · {budgetDaysLeft} days left</> : 'Budget fully used for this period'}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Remaining' : 'Over budget'}</p>
+                  <p className={`truncate text-[28px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
+                  <p className="mt-1 text-xs tabular-nums text-muted-foreground">{inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
+                  <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{stats.remaining > 0 ? <>Safe to spend <span className="text-foreground">{inr(budgetSafePerDay)} / day</span> · {budgetDaysLeft} days left</> : 'Budget fully used for this period'}</p>
+                </div>
               </div>
               <div className="mt-3 space-y-2">
-                {stats.budgetCategories.length ? <div className={stats.budgetCategories.length > 5 ? 'max-h-[340px] space-y-2 overflow-y-auto pr-1' : 'space-y-2'} role="region" aria-label="Budget progress list" tabIndex={0}>
+                {stats.budgetCategories.length ? <div className={stats.budgetCategories.length > 5 ? 'max-h-[300px] space-y-1.5 overflow-y-auto pr-1' : 'space-y-1.5'} role="region" aria-label="Budget progress list" tabIndex={0}>
                 {stats.budgetCategories.map((item) => {
                 const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0;
                 const left = item.limit - item.spent;
                 const tone = percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600';
                 const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? (item.type === 'savings' ? '🎯' : item.type === 'investment' ? '📈' : '💰') : item.icon;
-                return <div key={`${item.type}:${item.linkedId || item.category}`} className="rounded-2xl border border-amber-500/40 bg-white/80 p-3 shadow-sm dark:bg-white/[0.04]">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[22px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14)] dark:border-white/25 dark:bg-zinc-100" aria-hidden>{icon}</span>
+                return <div key={`${item.type}:${item.linkedId || item.category}`} className="rounded-2xl border border-amber-500/40 bg-white/80 px-3 py-2 shadow-sm dark:bg-white/[0.04]">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-lg leading-none shadow-[0_4px_14px_rgba(0,0,0,.14)] dark:border-white/25 dark:bg-zinc-100" aria-hidden>{icon}</span>
                     <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{inr(item.spent)} / {inr(item.limit)}</p></div>
                     <div className="shrink-0 text-right"><p className={`text-sm font-black tabular-nums ${left < 0 ? 'text-destructive' : percent >= 80 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{left < 0 ? `${inr(Math.abs(left))} over` : `${inr(left)} left`}</p><p className="text-[11px] text-muted-foreground">{Math.round(percent)}% used</p></div>
                   </div>
-                  <div role="progressbar" aria-label={`${item.category} budget used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${tone}`} style={{ width: `${percent}%` }} /></div>
+                  <div role="progressbar" aria-label={`${item.category} budget used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${tone}`} style={{ width: `${percent}%` }} /></div>
                 </div>;
               })}
                 </div> : <p className="text-sm text-muted-foreground">Add category limits to see how spending compares.</p>}
@@ -569,13 +583,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             <div key={label} className="mt-4 space-y-2">
               <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#b8860b] dark:text-[#d4af37]">{label}</div>
               {rows.map((item) => { const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0; const left = item.limit - item.spent; const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? '💰' : item.icon; return (
-                <div key={item.id} className="rounded-2xl border border-amber-500/40 bg-white/80 p-3 dark:bg-white/[0.04]">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-xl leading-none shadow dark:bg-zinc-100" aria-hidden>{icon}</span>
+                <div key={item.id} className="rounded-2xl border border-amber-500/40 bg-white/80 px-3 py-2 dark:bg-white/[0.04]">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-lg leading-none shadow dark:bg-zinc-100" aria-hidden>{icon}</span>
                     <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{inr(item.spent)} / {inr(item.limit)}{label === 'Yearly budget' ? ` · ≈ ${inr(item.limit / 12)}/month` : ''}</p></div>
                     <p className={`shrink-0 text-sm font-black tabular-nums ${left < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{left < 0 ? `${inr(Math.abs(left))} over` : `${inr(left)} left`}</p>
                   </div>
-                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600'}`} style={{ width: `${percent}%` }} /></div>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600'}`} style={{ width: `${percent}%` }} /></div>
                 </div>); })}
             </div>
           ))}
