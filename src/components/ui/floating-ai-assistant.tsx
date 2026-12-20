@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
+import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -209,6 +210,7 @@ export const FloatingAIAssistant = () => {
   const userId = user?.id;
   const [chatLanguage, setChatLanguage] = useState<ChatLanguage>(getSavedChatLanguage);
   const [isOpen, setIsOpen] = useState(false);
+  const keyboardOpen = useKeyboardOpen();
   const [messages, setMessages] = useState<Message[]>(() => [makeWelcomeMessage(chatLanguage)]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -1655,7 +1657,9 @@ export const FloatingAIAssistant = () => {
 
   return (
     <>
-      {!isOpen && (
+      {/* Hide the launcher while the keyboard is open so it never floats
+          over the chart/content; the open chat card itself stays. */}
+      {!isOpen && !keyboardOpen && (
         <Button
           onClick={() => setIsOpen(true)}
           aria-label="Open Xpenzy AI assistant"

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 
 const leftItems = [
   { id: 'dashboard', label: 'Home', icon: Home },
@@ -37,6 +38,7 @@ interface Props {
 export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIncome }: Props) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const keyboardOpen = useKeyboardOpen();
   const inMore = moreItems.some((i) => i.id === activeTab);
 
   const NavBtn = ({ id, label, icon: Icon, active, onClick }: any) => (
@@ -56,7 +58,16 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
 
   return (
     <>
-      <nav aria-label="Main" className="fixed bottom-0 inset-x-0 z-50 bg-card/95 backdrop-blur border-t border-border">
+      <nav
+        aria-label="Main"
+        aria-hidden={keyboardOpen || undefined}
+        className={cn(
+          'fixed bottom-0 inset-x-0 z-50 bg-card/95 backdrop-blur border-t border-border transition-transform duration-200',
+          // Slide the whole bar (incl. centre Add button) away while the
+          // on-screen keyboard is open so it never floats over content.
+          keyboardOpen && 'translate-y-[calc(100%+2rem)] pointer-events-none'
+        )}
+      >
         <div className="max-w-2xl mx-auto flex items-end px-2 pb-[env(safe-area-inset-bottom)]">
           {leftItems.map((i) => (
             <NavBtn key={i.id} {...i} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
