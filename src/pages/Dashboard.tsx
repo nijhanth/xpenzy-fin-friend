@@ -253,13 +253,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       if (otherCategoryTotal > 0) chart.push({ name: 'Other', value: otherCategoryTotal });
       return [type, { categories, chart }];
     })) as Record<'expenses' | 'savings' | 'investment', { categories: Array<{ name: string; value: number }>; chart: Array<{ name: string; value: number }> }>;
-    const budgetGroups = new Map<string, { category: string; type: 'expenses' | 'savings' | 'investment'; linkedId?: string; limit: number }>();
+    const budgetGroups = new Map<string, { category: string; type: 'expenses' | 'savings' | 'investment'; linkedId?: string; limit: number; icon?: string }>();
     monthlyBudgets.forEach((entry) => {
       const type = entry.linked_type || 'expenses';
       const key = `${type}:${entry.linked_id || entry.category}`;
       const existing = budgetGroups.get(key);
       if (existing) existing.limit += budgetLimitForRange(entry);
-      else budgetGroups.set(key, { category: entry.category, type, linkedId: entry.linked_id, limit: budgetLimitForRange(entry) });
+      else budgetGroups.set(key, { category: entry.category, type, linkedId: entry.linked_id, limit: budgetLimitForRange(entry), icon: (entry as any).icon });
     });
     const budgetCategories = Array.from(budgetGroups.values()).map((entry) => {
       let actual = 0;
@@ -308,7 +308,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           else if (type === 'investment' && b.linked_id) spent = data.investmentTransactions.filter((t) => t.investment_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0)
             + (data.investmentAssetEvents || []).filter((e) => e.investment_id === b.linked_id && inRange(e.date, range) && (e.event_type === 'purchase' || e.event_type === 'opening')).reduce((sum, e) => sum + Math.max(0, Number(e.quantity || 0) * Number(e.unit_price || 0) + Number(e.fees || 0) + Number(e.taxes || 0)), 0);
           else { const norm = (v?: string) => (v || '').trim().toLowerCase().replace(/s$/, ''); spent = data.expenses.filter((e) => inRange(e.date, range) && (norm(e.category) === norm(b.category) || norm((e as any).customCategory) === norm(b.category))).reduce((sum, e) => sum + Number(e.amount || 0), 0); }
-          return { id: b.id, category: b.category, type, limit: Number(b.limit_amount || 0), spent };
+          return { id: b.id, category: b.category, type, limit: Number(b.limit_amount || 0), spent, icon: (b as any).icon };
         });
     };
     const weeklyBudgets = periodBudgetRows('weekly');
@@ -408,6 +408,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const firstName = (user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/)[0];
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const budgetUsed = stats.budget > 0 ? Math.min(100, (stats.rangeSpent / stats.budget) * 100) : 0;
+  const budgetDaysLeft = Math.max(1, Math.ceil((new Date(`${budgetDateFilter.range.end}T23:59:59`).getTime() - Date.now()) / 86400000));
+  const budgetSafePerDay = stats.remaining > 0 ? stats.remaining / budgetDaysLeft : 0;
   const activeCategoryDetails = stats.categoryDetails[categoryType];
   const activeCategoryTotal = activeCategoryDetails.chart.reduce((total, entry) => total + entry.value, 0);
   const topCategory = activeCategoryDetails.chart[0];
@@ -518,70 +520,62 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
 
       <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">
-        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div><div className="flex items-center gap-2"><Target className="h-4 w-4 text-primary" /><h2 className="text-[17px] font-bold text-foreground">Monthly budget</h2></div><p className="mt-1 text-xs text-muted-foreground">{budgetDateFilter.label}</p></div>
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 overflow-hidden rounded-[24px] border border-amber-500/40 bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.22),transparent_45%),linear-gradient(145deg,#ffffff,#fbf7ea)] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.12)] dark:border-amber-500/50 dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.25),transparent_45%),linear-gradient(145deg,#1a1710,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)] sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div><p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Budget</p><h2 className="mt-0.5 text-[20px] font-black text-foreground">Monthly budget</h2><p className="mt-0.5 text-xs text-muted-foreground">{budgetDateFilter.label}</p></div>
+            <div className="flex flex-wrap items-center gap-1">
               <DateRangeFilterControl filter={budgetDateFilter} widget="Monthly budget" />
-              <Button variant="ghost" className="h-11 shrink-0 text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
+              <Button variant="ghost" className="h-10 shrink-0 px-2 text-sm text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
             </div>
           </div>
-          {isLoading ? <div className="mt-5 grid gap-5 sm:grid-cols-[8rem_minmax(0,1fr)]"><Skeleton className="mx-auto h-28 w-28 rounded-full" /><div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-10 w-full" />)}</div></div> : stats.budget > 0 ? (
+          {isLoading ? <div className="mt-4 space-y-3">{[1,2,3].map((i)=><Skeleton key={i} className="h-16 w-full rounded-2xl" />)}</div> : stats.budget > 0 ? (
             <>
-              <div className="mt-4 grid items-center gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
-                <div className="relative mx-auto flex h-36 w-36 items-center justify-center rounded-full bg-muted" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
-                  <svg viewBox="0 0 120 120" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden="true">
-                    <circle cx="60" cy="60" r="48" fill="none" stroke="hsl(var(--muted))" strokeWidth="11" />
-                    <circle cx="60" cy="60" r="48" fill="none" className={budgetUsed >= 100 ? 'text-destructive' : budgetUsed >= 80 ? 'text-warning' : 'text-primary'} stroke="currentColor" strokeWidth="11" strokeLinecap="round" strokeDasharray={`${budgetUsed * 3.016} 301.6`} />
-                  </svg>
-                  <div className="relative text-center"><p className="text-2xl font-bold tabular-nums text-foreground">{Math.round(budgetUsed)}%</p><p className="text-[11px] text-muted-foreground">used</p></div>
+              <div className="mt-4 rounded-2xl border border-amber-500/30 bg-white/70 p-4 dark:bg-white/[0.04]">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div><p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Remaining' : 'Over budget'}</p><p className={`text-[28px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p></div>
+                  <div className="text-right"><p className="text-lg font-black tabular-nums text-[#b8860b] dark:text-[#d4af37]">{Math.round(budgetUsed)}% used</p><p className="text-xs text-muted-foreground">{inr(stats.rangeSpent)} of {inr(stats.budget)}</p></div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-muted-foreground">Used in selected range</p>
-                  <p className="mt-1 text-xl font-bold tabular-nums text-foreground">{inr(stats.rangeSpent)}</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{`of ${inr(stats.budget)} total budget`}</p>
-                  <div className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${stats.remaining >= 0 ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive'}`}>
-                    {stats.remaining >= 0 ? <ArrowDownRight className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
-                    {stats.remaining >= 0 ? `${inr(stats.remaining)} budget remaining` : `${inr(Math.abs(stats.remaining))} over budget`}
-                  </div>
-                </div>
+                <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}><div className={`h-full rounded-full transition-all duration-700 ${budgetUsed >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : budgetUsed >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600'}`} style={{ width: `${budgetUsed}%` }} /></div>
+                <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{stats.remaining > 0 ? <>Safe to spend <span className="text-foreground">{inr(budgetSafePerDay)} / day</span> · {budgetDaysLeft} days left</> : 'Budget fully used for this period'}</p>
               </div>
-              <div className="mt-5 border-t border-border/70 pt-4">
-                <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-muted-foreground"><ChartNoAxesColumn className="h-3.5 w-3.5" /> BUDGET PROGRESS</div>
-                {stats.budgetCategories.length ? <div className={stats.budgetCategories.length > 5 ? 'h-[280px] overflow-y-auto pr-2' : 'pr-2'} role="region" aria-label="Budget progress list" tabIndex={0}>
+              <div className="mt-3 space-y-2">
+                {stats.budgetCategories.length ? <div className={stats.budgetCategories.length > 5 ? 'max-h-[340px] space-y-2 overflow-y-auto pr-1' : 'space-y-2'} role="region" aria-label="Budget progress list" tabIndex={0}>
                 {stats.budgetCategories.map((item) => {
                 const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0;
-                const tone = percent >= 100 ? 'bg-destructive' : percent >= 80 ? 'bg-warning' : 'bg-primary';
-                const typeLabel = item.type === 'savings' ? 'Savings' : item.type === 'investment' ? 'Investment' : 'Expense';
-                return <div key={`${item.type}:${item.linkedId || item.category}`} className="flex h-14 flex-col justify-center gap-2">
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <span className="truncate font-medium text-foreground">{item.category} <span className="text-muted-foreground">· {typeLabel}</span></span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">{inr(item.spent)} <span className="text-muted-foreground/60">/ {inr(item.limit)}</span></span>
+                const left = item.limit - item.spent;
+                const tone = percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600';
+                const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? (item.type === 'savings' ? '🎯' : item.type === 'investment' ? '📈' : '💰') : item.icon;
+                return <div key={`${item.type}:${item.linkedId || item.category}`} className="rounded-2xl border border-amber-500/40 bg-white/80 p-3 shadow-sm dark:bg-white/[0.04]">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[22px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14)] dark:border-white/25 dark:bg-zinc-100" aria-hidden>{icon}</span>
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{inr(item.spent)} / {inr(item.limit)}</p></div>
+                    <div className="shrink-0 text-right"><p className={`text-sm font-black tabular-nums ${left < 0 ? 'text-destructive' : percent >= 80 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{left < 0 ? `${inr(Math.abs(left))} over` : `${inr(left)} left`}</p><p className="text-[11px] text-muted-foreground">{Math.round(percent)}% used</p></div>
                   </div>
-                  <div role="progressbar" aria-label={`${item.category} budget used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all ${tone}`} style={{ width: `${percent}%` }} /></div>
+                  <div role="progressbar" aria-label={`${item.category} budget used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${tone}`} style={{ width: `${percent}%` }} /></div>
                 </div>;
               })}
                 </div> : <p className="text-sm text-muted-foreground">Add category limits to see how spending compares.</p>}
               </div>
             </>
           ) : (
-            <div className="mt-5 rounded-xl border border-dashed border-border px-4 py-7 text-center">
-              <Target className="mx-auto h-7 w-7 text-muted-foreground/70" />
-              <p className="mt-2 text-sm font-medium text-foreground">No monthly budget yet</p>
+            <div className="mt-4 rounded-2xl border border-dashed border-amber-500/40 px-4 py-6 text-center">
+              <Target className="mx-auto h-7 w-7 text-[#b8860b]" />
+              <p className="mt-2 text-sm font-bold text-foreground">No monthly budget yet</p>
               <p className="mt-1 text-xs text-muted-foreground">Set expense, savings, or investment limits to see your progress here.</p>
-              <Button variant="outline" className="h-11 mt-3 rounded-lg" onClick={() => onNavigate('budget')}>Create a budget</Button>
+              <Button variant="outline" className="mt-3 h-10 rounded-full" onClick={() => onNavigate('budget')}>Create a budget</Button>
             </div>
           )}
           {([['This week budget', stats.weeklyBudgets], ['Yearly budget', stats.yearlyBudgets]] as const).map(([label, rows]) => rows.length > 0 && (
-            <div key={label} className="mt-5 border-t border-border/70 pt-4">
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">{label.toUpperCase()}</div>
-              {rows.map((item) => { const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0; return (
-                <div key={item.id} className="flex h-12 flex-col justify-center gap-1.5">
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <span className="truncate font-medium text-foreground">{item.category} <span className="text-muted-foreground">· {item.type === 'savings' ? 'Savings' : item.type === 'investment' ? 'Investment' : 'Expense'}{label === 'Yearly budget' ? ` · ≈ ${inr(item.limit / 12)}/month` : ''}</span></span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">{inr(item.spent)} <span className="text-muted-foreground/60">/ {inr(item.limit)}</span></span>
+            <div key={label} className="mt-4 space-y-2">
+              <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#b8860b] dark:text-[#d4af37]">{label}</div>
+              {rows.map((item) => { const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0; const left = item.limit - item.spent; const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? '💰' : item.icon; return (
+                <div key={item.id} className="rounded-2xl border border-amber-500/40 bg-white/80 p-3 dark:bg-white/[0.04]">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-xl leading-none shadow dark:bg-zinc-100" aria-hidden>{icon}</span>
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{inr(item.spent)} / {inr(item.limit)}{label === 'Yearly budget' ? ` · ≈ ${inr(item.limit / 12)}/month` : ''}</p></div>
+                    <p className={`shrink-0 text-sm font-black tabular-nums ${left < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{left < 0 ? `${inr(Math.abs(left))} over` : `${inr(left)} left`}</p>
                   </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all ${percent >= 100 ? 'bg-destructive' : percent >= 80 ? 'bg-warning' : 'bg-primary'}`} style={{ width: `${percent}%` }} /></div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600'}`} style={{ width: `${percent}%` }} /></div>
                 </div>); })}
             </div>
           ))}
