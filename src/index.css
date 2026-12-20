@@ -400,3 +400,6 @@
 @media (prefers-reduced-motion: reduce) {
   .wallet-icon-wiggle { animation: none; }
 }
+
+@keyframes xpenzy-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.landing-page *{animation:none!important;transition:none!important}}

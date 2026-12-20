@@ -19,7 +19,8 @@ import {
   Sparkles,
   ArrowRight,
   CheckCircle,
-  Download
+  Download,
+  Newspaper
 } from 'lucide-react';
 import financeHero from '@/assets/finance-chart-hero.jpg';
 import financeDashboard from '@/assets/finance-dashboard-bg.jpg';
@@ -83,6 +84,11 @@ const Landing = () => {
       description: "Set and track financial goals with intelligent budget recommendations and progress monitoring."
     },
     {
+      icon: Newspaper,
+      title: "Economy News, 15 languages",
+      description: "India and your state economy, gold, stock market and petrol prices — headlines and simple meaning in Tamil, Hindi, Telugu, Malayalam and more."
+    },
+    {
       icon: Zap,
       title: "Backup & privacy",
       description: "Download and restore your backup anytime. No bank linking. Your finance data is yours."
@@ -102,8 +108,8 @@ const Landing = () => {
         <div className="container mx-auto px-4 py-3 sm:px-6 sm:py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <FinanceLogo className="w-10 h-10" />
-              <h1 className="text-2xl font-bold font-poppins tracking-tight">
+              <FinanceLogo className="h-12 w-12 shrink-0 drop-shadow-sm sm:h-14 sm:w-14" />
+              <h1 className="text-[28px] font-bold font-poppins tracking-tight sm:text-3xl">
                 Xpenzy
               </h1>
             </div>
@@ -187,7 +193,7 @@ const Landing = () => {
             </div>
 
             <div className="relative">
-              <div className="hero-art relative z-10">
+              <div className="hero-art relative z-10 [animation:xpenzy-float_5s_ease-in-out_infinite]">
                 <img 
                   src={financeHero} 
                   alt="Financial Dashboard Preview" 
@@ -257,7 +263,7 @@ const Landing = () => {
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
             {features.map((feature, index) => (
-              <Card key={index} style={{ animationDelay: `${index * 90}ms` }} className="feature-card bg-card border-border hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group">
+              <Card key={index} style={{ animationDelay: `${index * 90}ms` }} className={`feature-card bg-card border-border hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group ${index === features.length - 1 ? 'lg:col-start-2' : ''}`}>
                 <CardContent className="p-8">
                   <div className="mb-6">
                     <div className="w-14 h-14 bg-primary/10 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -280,7 +286,7 @@ const Landing = () => {
             <h2 className="mb-3 text-3xl font-bold font-poppins sm:text-4xl">Your money, one clear screen</h2>
             <p className="mx-auto max-w-2xl text-base text-muted-foreground sm:text-xl">Income, expenses, savings, investments and budget remaining — without bank linking.</p>
           </div>
-          <div className="mx-auto w-full max-w-sm rounded-[36px] border border-border bg-card p-3 shadow-2xl">
+          <div className="mx-auto w-full max-w-sm rounded-[36px] border border-border bg-card p-3 shadow-2xl [animation:xpenzy-float_6s_ease-in-out_infinite]">
             <div className="rounded-[28px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-5 text-white">
               <p className="text-xs uppercase tracking-wider text-white/60">Left this month</p>
               <p className="mt-1 text-4xl font-extrabold tabular-nums">₹6,068</p>
@@ -367,12 +373,12 @@ const Landing = () => {
       </section>
 
       {/* Footer */}
-      <footer className="py-16 bg-card border-t border-border">
+      <footer className="bg-card border-t border-border pb-28 pt-16 sm:pb-16">
         <div className="container mx-auto px-6">
           <div className="grid md:grid-cols-4 gap-8">
             <div className="space-y-4">
               <div className="flex items-center gap-3">
-                <FinanceLogo className="w-8 h-8" />
+                <FinanceLogo className="h-11 w-11 shrink-0" />
                 <h3 className="text-xl font-bold font-poppins">Xpenzy</h3>
               </div>
               <p className="text-muted-foreground">
@@ -417,6 +423,19 @@ const Landing = () => {
           </div>
         </div>
       </footer>
+
+      {/* Sticky mobile Start Free bar */}
+      <div className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background/95 px-4 pt-3 backdrop-blur-lg [padding-bottom:calc(env(safe-area-inset-bottom)+12px)] sm:hidden">
+        <div className="mx-auto flex max-w-md items-center gap-3">
+          <Button variant="ghost" onClick={() => navigate('/auth?mode=signin')} className="shrink-0 font-semibold">
+            Sign In
+          </Button>
+          <Button onClick={() => navigate('/auth?mode=signup')} className="h-12 flex-1 bg-primary text-base font-bold hover:bg-primary/90">
+            Start Free — no card needed
+            <ArrowRight className="ml-2 h-5 w-5" />
+          </Button>
+        </div>
+      </div>
     </div>
   );
 };

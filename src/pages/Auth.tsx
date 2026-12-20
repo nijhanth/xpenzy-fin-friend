@@ -101,12 +101,12 @@ const AuthShell = ({
       <div className={`w-full ${wide ? 'max-w-6xl' : 'max-w-md'}`}>
         <div className="text-center mb-7">
           <button type="button" onClick={onHome} className="inline-flex flex-col items-center justify-center hover:opacity-80 transition-opacity">
-            <FinanceLogo className="w-14 h-14 mb-2" />
-            <span className="text-3xl font-bold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent tracking-tight">Xpenzy</span>
+            <FinanceLogo className="w-20 h-20 mb-3 drop-shadow-xl" />
+            <span className="text-4xl font-extrabold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent tracking-tight">Xpenzy</span>
           </button>
           <p className="text-muted-foreground mt-2">Your money, made clearer. <span className="text-primary font-medium">Free, always.</span></p>
         </div>
-        <div className="auth-card rounded-3xl p-6 sm:p-8 bg-card border border-border shadow-2xl shadow-primary/5">{children}</div>
+        <div className="auth-card rounded-[28px] p-7 sm:p-9 bg-card/95 backdrop-blur border border-border/70 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.35)] ring-1 ring-primary/10">{children}</div>
         <p className="text-center mt-5 text-xs text-muted-foreground">Secure account access · No payment details needed</p>
       </div>
     </div>
@@ -543,16 +543,16 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/') }>
         <div className="space-y-4">
-          <h2 className="text-2xl font-semibold text-center text-foreground">Welcome</h2>
+          <h2 className="text-[28px] leading-tight font-bold tracking-tight text-center text-foreground">Welcome</h2>
           <p className="text-center text-muted-foreground text-sm">
             Sign in or create an account to continue
           </p>
-          <Button className="w-full mt-6" onClick={() => goTo('signin')}>
+          <Button className="w-full mt-6 h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" onClick={() => goTo('signin')}>
             Sign In
           </Button>
           <Button
             variant="outline"
-            className="w-full"
+            className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25"
             onClick={() => goTo('signup')}
           >
             Sign Up
@@ -566,20 +566,20 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="entry" />
-        <h2 className="text-2xl font-semibold text-foreground mb-2">Welcome back</h2>
+        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Welcome back</h2>
         <p className="text-sm text-muted-foreground mb-6">Sign in to pick up where you left off.</p>
         <form onSubmit={handleSignIn} className="space-y-5" noValidate>
           <div className="space-y-2">
             <Label htmlFor="login-email">Email</Label>
             <div className="relative">
-              <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Mail className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="login-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="pl-10"
+                className="pl-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="email"
               />
@@ -602,21 +602,21 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
               </button>
             </div>
             <div className="relative">
-              <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Lock className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="login-password"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Your password"
-                className="pl-10 pr-10"
+                className="pl-11 pr-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="current-password"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground"
+                className="absolute right-3.5 top-4 h-4 w-4 text-muted-foreground hover:text-foreground"
               >
                 {showPassword ? <EyeOff /> : <Eye />}
               </button>
@@ -628,7 +628,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
 
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}
 
-          <Button type="submit" className="w-full" disabled={isLoading}>
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading}>
             {isLoading ? 'Signing In...' : 'Sign In'}
           </Button>
 
@@ -651,7 +651,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="entry" />
-        <h2 className="text-2xl font-semibold text-foreground mb-2">Create your free account</h2>
+        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Create your free account</h2>
         <p className="text-sm text-muted-foreground mb-6">Start organizing your finances in just a minute.</p>
         <p className="mb-5 rounded-xl border border-emerald-600/25 bg-emerald-500/[0.06] p-3 text-sm text-foreground">
           You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Paid plans are coming soon.
@@ -660,13 +660,13 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="signup-name">Full Name</Label>
             <div className="relative">
-              <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <User className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="signup-name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Your name"
-                className="pl-10"
+                className="pl-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
               />
             </div>
@@ -676,14 +676,14 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="signup-email">Email</Label>
             <div className="relative">
-              <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Mail className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="signup-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="pl-10"
+                className="pl-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="email"
               />
@@ -694,21 +694,21 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="signup-password">Password</Label>
             <div className="relative">
-              <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Lock className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="signup-password"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="At least 8 characters"
-                className="pl-10 pr-10"
+                className="pl-11 pr-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="new-password"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground"
+                className="absolute right-3.5 top-4 h-4 w-4 text-muted-foreground hover:text-foreground"
               >
                 {showPassword ? <EyeOff /> : <Eye />}
               </button>
@@ -721,21 +721,21 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="confirm-password">Confirm Password</Label>
             <div className="relative">
-              <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Lock className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="confirm-password"
                 type={showConfirmPassword ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter password"
-                className="pl-10 pr-10"
+                className="pl-11 pr-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="new-password"
               />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground"
+                className="absolute right-3.5 top-4 h-4 w-4 text-muted-foreground hover:text-foreground"
               >
                 {showConfirmPassword ? <EyeOff /> : <Eye />}
               </button>
@@ -774,7 +774,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <LegalDialog type={legalDialog} onClose={() => setLegalDialog(null)} />
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}
 
-          <Button type="submit" className="w-full" disabled={isLoading}>
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading}>
             {isLoading ? 'Creating Account...' : 'Create free account'}
           </Button>
 
@@ -803,10 +803,10 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="signup" />
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
-          <Mail className="h-7 w-7 text-primary" />
+        <div className="mx-auto mb-4 flex h-[72px] w-[72px] items-center justify-center rounded-3xl bg-primary/10 ring-1 ring-primary/20">
+          <Mail className="h-9 w-9 text-primary" />
         </div>
-        <h2 className="text-2xl font-semibold text-foreground mb-2 text-center">Enter your email code</h2>
+        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2 text-center">Enter your email code</h2>
         <p className="text-sm text-muted-foreground mb-6 text-center">
           We sent an {EMAIL_OTP_LENGTH}-digit verification code to <span className="font-medium text-foreground">{email}</span>. Enter it below to finish creating your account.
         </p>
@@ -814,22 +814,22 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="flex justify-center">
             <InputOTP maxLength={EMAIL_OTP_LENGTH} value={signupOtp} onChange={setSignupOtp}>
               <InputOTPGroup>
-              <InputOTPSlot index={0} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={1} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={2} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={3} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={4} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={5} className="h-10 w-9 sm:w-10" />
+              <InputOTPSlot index={0} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={1} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={2} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={3} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={4} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={5} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
               </InputOTPGroup>
             </InputOTP>
           </div>
           {errors.signupOtp && <p className="text-sm text-destructive text-center">{errors.signupOtp}</p>}
-          <Button type="submit" className="w-full" disabled={isLoading || signupOtp.length !== EMAIL_OTP_LENGTH}>
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading || signupOtp.length !== EMAIL_OTP_LENGTH}>
             {isLoading ? 'Verifying...' : 'Verify email and continue'}
           </Button>
           <p className="text-center text-sm text-muted-foreground">Didn't get a code?{' '}
             <button type="button" onClick={handleResendSignupOtp} disabled={resendCooldown > 0 || isLoading} className="font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline">
-              {resendCooldown > 0 ? 'Resend in ' + resendCooldown + 's' : 'Resend code'}
+              {resendCooldown > 0 ? `Resend in ${Math.floor(resendCooldown/60)}:${String(resendCooldown%60).padStart(2,'0')}` : 'Resend code'}
             </button>
           </p>
           <p className="text-center text-xs text-muted-foreground">Check spam/promotions too. Only the latest code works.</p>
@@ -846,7 +846,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="signin" />
-        <h2 className="text-2xl font-semibold text-foreground mb-2">Forgot Password</h2>
+        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Forgot Password</h2>
         <p className="text-sm text-muted-foreground mb-6">
           Enter your email and we'll send you a verification code.
         </p>
@@ -854,14 +854,14 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="reset-email">Email</Label>
             <div className="relative">
-              <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Mail className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="reset-email"
                 type="email"
                 value={resetEmail}
                 onChange={(e) => setResetEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="pl-10"
+                className="pl-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
               />
             </div>
@@ -869,7 +869,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
               <p className="text-sm text-destructive">{errors.resetEmail}</p>
             )}
           </div>
-          <Button type="submit" className="w-full" disabled={isLoading}>
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading}>
             {isLoading ? 'Sending...' : 'Send OTP'}
           </Button>
         </form>
@@ -881,7 +881,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="forgot-email" />
-        <h2 className="text-2xl font-semibold text-foreground mb-2">Enter reset code</h2>
+        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Enter reset code</h2>
         <p className="text-sm text-muted-foreground mb-6">
           Enter the {EMAIL_OTP_LENGTH}-digit code sent to <span className="font-medium text-foreground">{resetEmail}</span>.
         </p>
@@ -889,12 +889,12 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="flex justify-center">
             <InputOTP maxLength={EMAIL_OTP_LENGTH} value={otp} onChange={setOtp}>
               <InputOTPGroup>
-              <InputOTPSlot index={0} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={1} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={2} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={3} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={4} className="h-10 w-9 sm:w-10" />
-              <InputOTPSlot index={5} className="h-10 w-9 sm:w-10" />
+              <InputOTPSlot index={0} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={1} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={2} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={3} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={4} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
+              <InputOTPSlot index={5} className="h-14 w-11 sm:w-12 rounded-xl text-xl font-bold border-2" />
               </InputOTPGroup>
             </InputOTP>
           </div>
@@ -902,7 +902,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             <p className="text-sm text-destructive text-center">{errors.otp}</p>
           )}
 
-          <Button type="submit" className="w-full" disabled={isLoading || otp.length !== EMAIL_OTP_LENGTH}>
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading || otp.length !== EMAIL_OTP_LENGTH}>
             {isLoading ? 'Verifying...' : 'Verify Code'}
           </Button>
 
@@ -914,7 +914,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
               disabled={resendCooldown > 0 || isLoading}
               className="text-primary hover:underline font-medium disabled:text-muted-foreground disabled:no-underline disabled:cursor-not-allowed"
             >
-              {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+              {resendCooldown > 0 ? `Resend in ${Math.floor(resendCooldown/60)}:${String(resendCooldown%60).padStart(2,'0')}` : 'Resend OTP'}
             </button>
           </div>
         </form>
@@ -929,7 +929,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <ShieldCheck className="h-5 w-5" />
           <span className="text-sm font-medium">Code verified</span>
         </div>
-        <h2 className="text-2xl font-semibold text-foreground mb-2">Set New Password</h2>
+        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Set New Password</h2>
         <p className="text-sm text-muted-foreground mb-6">
           Choose a strong password you haven't used before.
         </p>
@@ -937,21 +937,21 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="new-password">New Password</Label>
             <div className="relative">
-              <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Lock className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="new-password"
                 type={showPassword ? 'text' : 'password'}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="At least 8 characters"
-                className="pl-10 pr-10"
+                className="pl-11 pr-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="new-password"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground"
+                className="absolute right-3.5 top-4 h-4 w-4 text-muted-foreground hover:text-foreground"
               >
                 {showPassword ? <EyeOff /> : <Eye />}
               </button>
@@ -964,21 +964,21 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="space-y-2">
             <Label htmlFor="confirm-new-password">Confirm Password</Label>
             <div className="relative">
-              <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Lock className="absolute left-3.5 top-4 h-4 w-4 text-muted-foreground" />
               <Input
                 id="confirm-new-password"
                 type={showConfirmPassword ? 'text' : 'password'}
                 value={confirmNewPassword}
                 onChange={(e) => setConfirmNewPassword(e.target.value)}
                 placeholder="Re-enter password"
-                className="pl-10 pr-10"
+                className="pl-11 pr-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
                 autoComplete="new-password"
               />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground"
+                className="absolute right-3.5 top-4 h-4 w-4 text-muted-foreground hover:text-foreground"
               >
                 {showConfirmPassword ? <EyeOff /> : <Eye />}
               </button>
@@ -990,7 +990,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
 
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}
 
-          <Button type="submit" className="w-full" disabled={isLoading}>
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading}>
             {isLoading ? 'Updating...' : 'Update Password'}
           </Button>
         </form>
@@ -1005,14 +1005,14 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary">
             <CheckCircle2 className="h-10 w-10" />
           </div>
-          <h2 className="text-2xl font-semibold text-foreground">
+          <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground">
             Password updated successfully
           </h2>
           <p className="text-sm text-muted-foreground">
             You can now sign in with your new password.
           </p>
           <Button
-            className="w-full mt-2"
+            className="w-full mt-2 h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25"
             onClick={() => {
               setPassword('');
               goTo('signin');
