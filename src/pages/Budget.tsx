@@ -1135,7 +1135,7 @@ export const Budget = () => {
       )}
 
 
-      <AIInsightsCard title="AI budget tips" focus="budget" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI budget tips" focus="budget" autoGenerate isDataLoading={isFinancialLoading} />
     </div>
   );
 };

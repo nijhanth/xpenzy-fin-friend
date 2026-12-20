@@ -363,7 +363,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         onEdit={viewingEntry ? () => { const id = viewingEntry.id; setViewingEntry(null); handleEdit(id); } : undefined}
       />
 
-      <AIInsightsCard title="AI income tips" focus="income" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI income tips" focus="income" autoGenerate isDataLoading={isFinancialLoading} />
       <IncomeForm 
         open={isFormOpen} 
         onClose={() => {

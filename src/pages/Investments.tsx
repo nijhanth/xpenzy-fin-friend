@@ -1895,7 +1895,7 @@ export const Investments = () => {
         </CardContent>
       </Card>
       
-      <AIInsightsCard title="AI investment tips" focus="investments" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI investment tips" focus="investments" autoGenerate isDataLoading={isFinancialLoading} />
       <InvestmentForm
         open={isFormOpen} 
         onClose={() => {

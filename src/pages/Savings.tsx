@@ -32,14 +32,6 @@ import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
 
-const savingsTips = [
-  "Set up automatic transfers to your savings account",
-  "Use the 50/30/20 budgeting rule",
-  "Cut down on subscription services you don't use",
-  "Cook more meals at home instead of ordering out",
-  "Compare prices before making big purchases"
-];
-
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
 }).format(amount);
@@ -627,7 +619,7 @@ export const Savings = () => {
           </CardContent>
         </Card>
       )}
-      <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} />
       <SavingsForm 
         open={isFormOpen} 
         onClose={() => {

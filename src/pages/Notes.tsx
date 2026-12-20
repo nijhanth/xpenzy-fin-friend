@@ -525,7 +525,7 @@ export const Notes = () => {
         focus="notes"
         autoGenerate
         isDataLoading={loading}
-        showLanguageSelector
+        reminders={notes}
       />
 
       <Dialog open={!!linkingNote} onOpenChange={(open) => !open && !linkingExpense && setLinkingNote(null)}>

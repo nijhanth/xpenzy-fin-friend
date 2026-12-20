@@ -34,6 +34,16 @@ const Index = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
   }, [currentScreen]);
 
+  // AI tip action buttons open the related page.
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const screen = (event as CustomEvent<string>).detail;
+      if (screen) { setCurrentScreen(screen); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    };
+    window.addEventListener('xpenzy:navigate', onNavigate);
+    return () => window.removeEventListener('xpenzy:navigate', onNavigate);
+  }, []);
+
   useEffect(() => {
     if (!loading && !user) {
       // Redirect to auth page if not authenticated

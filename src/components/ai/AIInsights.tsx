@@ -1,303 +1,462 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles, Loader2, RefreshCw, TrendingUp, TrendingDown, AlertTriangle, CheckCircle, X } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import React, { useMemo, useState } from 'react';
+import { Sparkles, Loader2, RefreshCw, TrendingUp, AlertTriangle, CheckCircle, ChevronDown, ArrowRight, X } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
-import ReactMarkdown from 'react-markdown';
+import { useFinancial } from '@/contexts/FinancialContext';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 
-const insightLanguages = [
-  { value: 'en', label: 'English' },
-  { value: 'hi', label: 'Hindi' },
-  { value: 'ta', label: 'Tamil' },
-  { value: 'te', label: 'Telugu' },
-] as const;
-type InsightLanguage = (typeof insightLanguages)[number]['value'];
+type Focus = 'expenses' | 'budget' | 'income' | 'savings' | 'investments' | 'notes';
+export interface ReminderTipInput {
+  title: string;
+  amount?: number | string;
+  due_date?: string;
+  category?: string;
+  priority?: string;
+  is_completed?: boolean;
+}
+interface Tip {
+  icon: string;
+  title: string;
+  body: string;
+  detail: string;
+  actionLabel: string;
+  screen: string;
+  tone: 'rose' | 'amber' | 'emerald' | 'sky' | 'violet' | 'teal';
+  priority: number;
+}
 
-export const AIInsightsCard: React.FC<{ title?: string; focus?: 'expenses' | 'budget' | 'income' | 'savings' | 'investments' | 'notes'; autoGenerate?: boolean; isDataLoading?: boolean; showLanguageSelector?: boolean }> = ({
-  title = 'AI Insights', focus = 'expenses', autoGenerate = false, isDataLoading = false, showLanguageSelector = false,
-}) => {
-  const [insights, setInsights] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorState, setErrorState] = useState<'none' | 'no_data' | 'error' | 'language_unavailable'>('none');
-  const [isLocalFunctionUnavailable, setIsLocalFunctionUnavailable] = useState(false);
-  const [period, setPeriod] = useState<'week' | 'month'>('month');
-  const [language, setLanguage] = useState<InsightLanguage>('en');
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isShowingEnglishFallback, setIsShowingEnglishFallback] = useState(false);
+const inr = (value: number) => `₹${Math.round(Math.abs(value)).toLocaleString('en-IN')}`;
+const norm = (value?: string | null) => (value || '').trim().toLowerCase().replace(/s$/, '');
+const dayMs = 86400000;
+const parseDay = (value?: string) => {
+  if (!value) return null;
+  const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+const sameMonth = (value: string, ref: Date) => {
+  const date = parseDay(value);
+  return Boolean(date && date.getFullYear() === ref.getFullYear() && date.getMonth() === ref.getMonth());
+};
+const sumBy = <T,>(items: T[], key: (item: T) => string, amount: (item: T) => number) => {
+  const map = new Map<string, { total: number; count: number }>();
+  items.forEach((item) => {
+    const name = key(item) || 'Other';
+    const row = map.get(name) || { total: 0, count: 0 };
+    row.total += amount(item);
+    row.count += 1;
+    map.set(name, row);
+  });
+  return [...map.entries()].map(([name, row]) => ({ name, ...row })).sort((a, b) => b.total - a.total);
+};
+
+const toneStyles: Record<Tip['tone'], string> = {
+  rose: 'border-l-rose-500 bg-rose-500/10',
+  amber: 'border-l-amber-500 bg-amber-500/10',
+  emerald: 'border-l-emerald-500 bg-emerald-500/10',
+  sky: 'border-l-sky-500 bg-sky-500/10',
+  violet: 'border-l-violet-500 bg-violet-500/10',
+  teal: 'border-l-teal-500 bg-teal-500/10',
+};
+const focusGlow: Record<Focus, string> = {
+  expenses: 'from-rose-500/15',
+  budget: 'from-amber-500/15',
+  income: 'from-emerald-500/15',
+  savings: 'from-sky-500/15',
+  investments: 'from-violet-500/15',
+  notes: 'from-teal-500/15',
+};
+
+/**
+ * Personal tips only: every tip is calculated from the signed-in user's own
+ * records for this page. No weekly/monthly recap, no generic advice.
+ * Tap a tip to expand it, then tap its action to open the related page.
+ */
+export const AIInsightsCard: React.FC<{
+  title?: string;
+  focus?: Focus;
+  autoGenerate?: boolean;
+  isDataLoading?: boolean;
+  showLanguageSelector?: boolean;
+  reminders?: ReminderTipInput[];
+}> = ({ title = 'AI tips for you', focus = 'expenses', isDataLoading = false, reminders = [] }) => {
+  const { data } = useFinancial();
+  const [expanded, setExpanded] = useState<number | null>(0);
   const [isDismissed, setIsDismissed] = useState(false);
-  const [languageCacheSaveFailed, setLanguageCacheSaveFailed] = useState(false);
-  const requestInFlight = useRef(false);
-  const lastAutoRequest = useRef('');
-  const autoInitialized = useRef(false);
 
-  const fetchInsights = useCallback(async (
-    summaryPeriod: 'week' | 'month',
-    outputLanguage: InsightLanguage,
-    options: { forceRefresh?: boolean; generateIfMissing?: boolean } = {},
-  ) => {
-    if (requestInFlight.current) return null;
-    requestInFlight.current = true;
-    setIsLoading(true);
-    setIsRefreshing(Boolean(options.forceRefresh));
-    setErrorState('none');
-    setIsLocalFunctionUnavailable(false);
-    setLanguageCacheSaveFailed(false);
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const session = sessionData?.session;
-      const accessToken = session?.access_token;
-      if (!accessToken) throw new Error('Please sign in');
+  const tips = useMemo<Tip[]>(() => {
+    const now = new Date();
+    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const monthName = now.toLocaleString('en-IN', { month: 'long' });
+    const daysLeft = Math.max(1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1);
+    const out: Tip[] = [];
 
-      const loadCached = async (targetLanguage: InsightLanguage) => {
-        const { data: cached, error: cacheError } = await supabase
-          .from('ai_insights_cache')
-          .select('content')
-          .eq('user_id', session.user.id)
-          .eq('focus', focus)
-          .eq('period', summaryPeriod)
-          .eq('language', targetLanguage)
-          .maybeSingle();
-        if (cacheError) throw cacheError;
-        return cached?.content ?? null;
-      };
+    const monthExpenses = data.expenses.filter((e) => sameMonth(e.date, now));
+    const prevExpenses = data.expenses.filter((e) => sameMonth(e.date, lastMonth));
+    const monthIncome = data.income.filter((e) => sameMonth(e.date, now));
+    const prevIncome = data.income.filter((e) => sameMonth(e.date, lastMonth));
+    const expenseTotal = monthExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const incomeTotal = monthIncome.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const byCategory = sumBy(monthExpenses, (e) => e.customCategory || e.category, (e) => Number(e.amount || 0));
+    const prevByCategory = sumBy(prevExpenses, (e) => e.customCategory || e.category, (e) => Number(e.amount || 0));
 
-      const generateAndSave = async (targetLanguage: InsightLanguage) => {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 30000);
-        let resp: Response;
-        try {
-          resp = await fetch(CHAT_URL, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              apikey: SUPABASE_PUBLISHABLE_KEY,
-              Authorization: `Bearer ${accessToken}`,
-            },
-            body: JSON.stringify({
-              action: 'insights',
-              focus,
-              period: summaryPeriod,
-              language: targetLanguage,
-              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            }),
-            signal: controller.signal,
-          });
-        } finally {
-          clearTimeout(timeout);
-        }
-        if (!resp.ok) {
-          const errBody = await resp.text();
-          console.error('AI insights error:', resp.status, errBody);
-          if (resp.status === 503 && /name resolution failed|failed to connect|could not connect/i.test(errBody)) {
-            setIsLocalFunctionUnavailable(true);
-            throw new Error('local-function-unavailable');
-          }
-          throw new Error(resp.status === 429 ? 'rate-limited' : 'generation-failed');
-        }
-        const result = await resp.json();
-        if (result.language && result.language !== targetLanguage) throw new Error('language-unavailable');
-        const content = (result.content || '').trim();
-        const { error: saveError } = await supabase.from('ai_insights_cache').upsert({
-          user_id: session.user.id,
-          focus,
-          period: summaryPeriod,
-          language: targetLanguage,
-          content,
-          generated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id,focus,period,language' });
-        if (saveError) throw new Error('cache-save-failed');
-        return content;
-      };
-
-      const applyContent = (content: string | null) => {
-        setIsShowingEnglishFallback(false);
-        if (content) {
-          setInsights(content);
-          setErrorState('none');
+    // Current-month budget usage, calculated from records (not cached values).
+    const budgetRows = data.budgets
+      .filter((b) => b.period === 'monthly' && Number(b.limit_amount || 0) > 0)
+      .map((budget) => {
+        let used = 0;
+        if (budget.linked_type === 'savings' && budget.linked_id) {
+          used = data.savingsTransactions.filter((t) => t.savings_goal_id === budget.linked_id && sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
+        } else if (budget.linked_type === 'investment' && budget.linked_id) {
+          used = data.investmentTransactions.filter((t) => t.investment_id === budget.linked_id && sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
         } else {
-          setInsights(null);
-          setErrorState('no_data');
+          used = monthExpenses.filter((e) => norm(e.customCategory || e.category) === norm(budget.category)).reduce((s, e) => s + Number(e.amount || 0), 0);
         }
-      };
+        const limit = Number(budget.limit_amount || 0);
+        return { budget, used, limit, pct: limit ? (used / limit) * 100 : 0 };
+      })
+      .sort((a, b) => b.pct - a.pct);
+    const overBudget = budgetRows.find((row) => row.pct >= 100 && row.budget.linked_type !== 'savings' && row.budget.linked_type !== 'investment');
+    const nearBudget = budgetRows.find((row) => row.pct >= 80 && row.pct < 100 && row.budget.linked_type !== 'savings' && row.budget.linked_type !== 'investment');
 
-      if (!options.forceRefresh) {
-        const cached = await loadCached(outputLanguage);
-        if (cached !== null) {
-          applyContent(cached);
-          return cached || null;
-        }
-        if (outputLanguage !== 'en') {
-          const englishCached = await loadCached('en');
-          if (englishCached !== null) {
-            applyContent(englishCached);
-            if (englishCached) setIsShowingEnglishFallback(true);
-            return englishCached || null;
-          }
-        }
-        if (options.generateIfMissing === false) {
-          setInsights(null);
-          setErrorState('language_unavailable');
-          return null;
-        }
+    if (focus === 'expenses') {
+      if (overBudget) out.push({
+        icon: '🚨', tone: 'rose', priority: 100,
+        title: `${overBudget.budget.category} is over budget`,
+        body: `${inr(overBudget.used)} spent of ${inr(overBudget.limit)} — ${inr(overBudget.used - overBudget.limit)} over (${Math.round(overBudget.pct)}% used).`,
+        detail: `Pause new ${overBudget.budget.category} spending for the remaining ${daysLeft} day${daysLeft === 1 ? '' : 's'} of ${monthName}, or raise this budget if the cost is fixed.`,
+        actionLabel: 'Open Budgets', screen: 'budget',
+      });
+      const top = byCategory[0];
+      if (top && expenseTotal > 0) {
+        const prev = prevByCategory.find((row) => norm(row.name) === norm(top.name))?.total || 0;
+        const change = prev > 0 ? Math.round(((top.total - prev) / prev) * 100) : null;
+        out.push({
+          icon: '🧾', tone: 'amber', priority: 80,
+          title: `${top.name} is your biggest spend`,
+          body: `${inr(top.total)} in ${monthName} · ${Math.round((top.total / expenseTotal) * 100)}% of all spending · ${top.count} ${top.count === 1 ? 'entry' : 'entries'}${change !== null ? ` · ${change >= 0 ? '+' : ''}${change}% vs last month` : ''}.`,
+          detail: change !== null && change > 15
+            ? `${top.name} grew ${change}% over last month (${inr(prev)} → ${inr(top.total)}). Cutting it by 10% saves about ${inr(top.total * 0.1)}.`
+            : `A 10% cut in ${top.name} saves about ${inr(top.total * 0.1)} this month.`,
+          actionLabel: 'View Expenses', screen: 'expenses',
+        });
       }
-
-      if (options.forceRefresh) {
-        const selected = await generateAndSave(outputLanguage);
-        applyContent(selected);
-        return selected || null;
-      }
-
-      const content = await generateAndSave(outputLanguage);
-      applyContent(content);
-      return content || null;
-    } catch (e: any) {
-      console.error('AI insights fetch error:', e);
-      if (e?.message === 'cache-save-failed') setLanguageCacheSaveFailed(true);
-      if (e.name === 'AbortError') {
-        setInsights(null);
-        setErrorState('error');
-      } else {
-        setInsights(null);
-        setErrorState('error');
-      }
-      return null;
-    } finally {
-      requestInFlight.current = false;
-      setIsRefreshing(false);
-      setIsLoading(false);
+      const biggest = [...monthExpenses].sort((a, b) => Number(b.amount) - Number(a.amount))[0];
+      if (biggest && expenseTotal > 0 && Number(biggest.amount) / expenseTotal >= 0.2) out.push({
+        icon: '💸', tone: 'sky', priority: 60,
+        title: `One entry is ${Math.round((Number(biggest.amount) / expenseTotal) * 100)}% of spending`,
+        body: `${biggest.notes?.trim() || biggest.category} · ${inr(Number(biggest.amount))} · ${biggest.date.slice(0, 10)}.`,
+        detail: 'Check this entry is correct and in the right category — one wrong big entry changes every total and budget.',
+        actionLabel: 'Check Expenses', screen: 'expenses',
+      });
+      const budgetedNames = new Set(budgetRows.map((row) => norm(row.budget.category)));
+      const unbudgeted = byCategory.find((row) => !budgetedNames.has(norm(row.name)));
+      if (unbudgeted && budgetRows.length) out.push({
+        icon: '🎯', tone: 'violet', priority: 50,
+        title: `No budget for ${unbudgeted.name}`,
+        body: `${inr(unbudgeted.total)} spent in ${monthName} with no budget watching it.`,
+        detail: `Create a ${unbudgeted.name} budget near ${inr(unbudgeted.total)} so next month you get warned before it grows.`,
+        actionLabel: 'Create Budget', screen: 'budget',
+      });
+      if (incomeTotal > 0 && expenseTotal > 0) out.push({
+        icon: expenseTotal > incomeTotal ? '⚠️' : '💚', tone: expenseTotal > incomeTotal ? 'rose' : 'emerald', priority: 40,
+        title: expenseTotal > incomeTotal ? 'Spending is above income' : 'You are spending within income',
+        body: `${inr(expenseTotal)} spent vs ${inr(incomeTotal)} income in ${monthName} (${Math.round((expenseTotal / incomeTotal) * 100)}% of income).`,
+        detail: expenseTotal > incomeTotal
+          ? `You are ${inr(expenseTotal - incomeTotal)} over income with ${daysLeft} days left. Your biggest category above is the fastest place to slow down.`
+          : `${inr(incomeTotal - expenseTotal)} of income is still unspent with ${daysLeft} days left — safe to spend about ${inr((incomeTotal - expenseTotal) / daysLeft)}/day.`,
+        actionLabel: 'See Reports', screen: 'reports',
+      });
     }
-  }, [focus]);
 
-  const refreshInsights = useCallback((forceRefresh = false, outputLanguage: InsightLanguage = language, summaryPeriod: 'week' | 'month' = period) =>
-    fetchInsights(summaryPeriod, outputLanguage, { forceRefresh }), [fetchInsights, language, period]);
+    if (focus === 'budget') {
+      if (overBudget) out.push({
+        icon: '🚨', tone: 'rose', priority: 100,
+        title: `${overBudget.budget.category} over by ${inr(overBudget.used - overBudget.limit)}`,
+        body: `${inr(overBudget.used)} of ${inr(overBudget.limit)} used (${Math.round(overBudget.pct)}%) in ${monthName}.`,
+        detail: 'Either stop this category for the rest of the month, or edit the budget if this amount is your new normal — an always-red budget stops warning you.',
+        actionLabel: 'Open Budgets', screen: 'budget',
+      });
+      if (nearBudget) out.push({
+        icon: '⏳', tone: 'amber', priority: 85,
+        title: `${nearBudget.budget.category} has only ${inr(nearBudget.limit - nearBudget.used)} left`,
+        body: `${Math.round(nearBudget.pct)}% used · ${daysLeft} days left in ${monthName} · about ${inr((nearBudget.limit - nearBudget.used) / daysLeft)}/day.`,
+        detail: `Keep ${nearBudget.budget.category} under ${inr((nearBudget.limit - nearBudget.used) / daysLeft)} a day and this budget finishes green.`,
+        actionLabel: 'Open Budgets', screen: 'budget',
+      });
+      const totalLimit = budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment').reduce((s, r) => s + r.limit, 0);
+      const totalUsed = budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment').reduce((s, r) => s + r.used, 0);
+      if (totalLimit > 0) out.push({
+        icon: '🛡️', tone: totalUsed > totalLimit ? 'rose' : 'emerald', priority: 70,
+        title: totalUsed > totalLimit ? 'All budgets together are over' : `Safe to spend ${inr(Math.max(0, totalLimit - totalUsed) / daysLeft)}/day`,
+        body: `${inr(totalUsed)} used of ${inr(totalLimit)} total budget · ${inr(Math.abs(totalLimit - totalUsed))} ${totalUsed > totalLimit ? 'over' : 'left'} · ${daysLeft} days to go.`,
+        detail: 'This is only your budgeted categories. Spending outside a budget is not counted here.',
+        actionLabel: 'View Expenses', screen: 'expenses',
+      });
+      const budgetedNames = new Set(budgetRows.map((row) => norm(row.budget.category)));
+      const unbudgeted = byCategory.find((row) => !budgetedNames.has(norm(row.name)));
+      if (unbudgeted) out.push({
+        icon: '🎯', tone: 'violet', priority: 55,
+        title: `${unbudgeted.name} (${inr(unbudgeted.total)}) has no budget`,
+        body: `It is ${expenseTotal ? Math.round((unbudgeted.total / expenseTotal) * 100) : 0}% of ${monthName} spending but nothing is watching it.`,
+        detail: `Add a ${unbudgeted.name} budget around ${inr(unbudgeted.total)} and it will warn you at 80% next time.`,
+        actionLabel: 'Create Budget', screen: 'budget',
+      });
+    }
 
-  const retryInsights = useCallback(async () => {
-    await refreshInsights();
-  }, [refreshInsights]);
+    if (focus === 'income') {
+      const bySource = sumBy(monthIncome, (e) => e.customCategory || e.category, (e) => Number(e.amount || 0));
+      const prevTotal = prevIncome.reduce((s, e) => s + Number(e.amount || 0), 0);
+      if (incomeTotal > 0 && prevTotal > 0) {
+        const change = Math.round(((incomeTotal - prevTotal) / prevTotal) * 100);
+        out.push({
+          icon: change >= 0 ? '📈' : '📉', tone: change >= 0 ? 'emerald' : 'rose', priority: 80,
+          title: `Income ${change >= 0 ? 'up' : 'down'} ${Math.abs(change)}% vs last month`,
+          body: `${inr(incomeTotal)} in ${monthName} vs ${inr(prevTotal)} last month.`,
+          detail: change < 0
+            ? 'If a regular payment is still pending, add it when it arrives. If income really dropped, trim the biggest budget first.'
+            : `That is ${inr(incomeTotal - prevTotal)} extra — moving it to savings now keeps it from quietly becoming spending.`,
+          actionLabel: change < 0 ? 'Open Budgets' : 'Open Savings', screen: change < 0 ? 'budget' : 'savings',
+        });
+      }
+      const topSource = bySource[0];
+      if (topSource && incomeTotal > 0) out.push({
+        icon: '💼', tone: 'sky', priority: 65,
+        title: `${topSource.name} is ${Math.round((topSource.total / incomeTotal) * 100)}% of income`,
+        body: `${inr(topSource.total)} from ${topSource.name} · ${bySource.length} source${bySource.length === 1 ? '' : 's'} in ${monthName}.`,
+        detail: bySource.length === 1
+          ? 'All income comes from one source. A small second source or a bigger emergency goal protects you if this payment is delayed.'
+          : `Other sources add ${inr(incomeTotal - topSource.total)}. Keeping them recorded separately shows which income is regular and which is one-time.`,
+        actionLabel: 'See Reports', screen: 'reports',
+      });
+      const lastIncome = [...data.income].sort((a, b) => b.date.localeCompare(a.date))[0];
+      if (lastIncome) {
+        const days = Math.floor((new Date(now.toDateString()).getTime() - (parseDay(lastIncome.date)?.getTime() || 0)) / dayMs);
+        if (days >= 20) out.push({
+          icon: '🗓️', tone: 'amber', priority: 90,
+          title: `No income added for ${days} days`,
+          body: `Last income: ${lastIncome.customCategory || lastIncome.category} ${inr(Number(lastIncome.amount))} on ${lastIncome.date.slice(0, 10)}.`,
+          detail: 'If salary or another payment arrived, add it so budgets, savings rate and reports stay correct.',
+          actionLabel: 'Open Income', screen: 'income',
+        });
+      }
+      if (incomeTotal > 0 && expenseTotal > 0) out.push({
+        icon: '💚', tone: 'emerald', priority: 50,
+        title: `You kept ${Math.max(0, Math.round(((incomeTotal - expenseTotal) / incomeTotal) * 100))}% of income`,
+        body: `${inr(incomeTotal)} in · ${inr(expenseTotal)} spent · ${inr(incomeTotal - expenseTotal)} left in ${monthName}.`,
+        detail: incomeTotal > expenseTotal
+          ? `Moving even half of the ${inr(incomeTotal - expenseTotal)} left into a goal today locks it away from daily spending.`
+          : 'Spending passed income this month — check the biggest expense category before adding new commitments.',
+        actionLabel: incomeTotal > expenseTotal ? 'Open Savings' : 'View Expenses', screen: incomeTotal > expenseTotal ? 'savings' : 'expenses',
+      });
+    }
 
-  useEffect(() => {
-    if (!autoGenerate || isLoading || isDataLoading) return;
-    const firstLoad = !autoInitialized.current;
-    autoInitialized.current = true;
-    const requestKey = `${period}:${language}`;
-    if (lastAutoRequest.current === requestKey) return;
-    lastAutoRequest.current = requestKey;
-    void fetchInsights(period, language, { generateIfMissing: firstLoad });
-  }, [autoGenerate, fetchInsights, period, language, isLoading, isDataLoading]);
+    if (focus === 'savings') {
+      const active = data.savings.filter((g) => g.status !== 'completed' && Number(g.target || 0) > 0);
+      const available = (g: (typeof active)[number]) => Math.max(0, Number(g.current || 0) - Number(g.used_amount || 0));
+      const nearest = [...active].filter((g) => available(g) < Number(g.target)).sort((a, b) => (Number(a.target) - available(a)) - (Number(b.target) - available(b)))[0];
+      if (nearest) {
+        const left = Number(nearest.target) - available(nearest);
+        const addedThisMonth = data.savingsTransactions.filter((t) => t.savings_goal_id === nearest.id && sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
+        out.push({
+          icon: '🎯', tone: 'sky', priority: 90,
+          title: `${nearest.name} needs only ${inr(left)} more`,
+          body: `${inr(available(nearest))} of ${inr(Number(nearest.target))} saved (${Math.round((available(nearest) / Number(nearest.target)) * 100)}%)${addedThisMonth ? ` · ${inr(addedThisMonth)} added in ${monthName}` : ` · nothing added in ${monthName}`}.`,
+          detail: addedThisMonth > 0
+            ? `At ${inr(addedThisMonth)} a month, ${nearest.name} finishes in about ${Math.max(1, Math.ceil(left / addedThisMonth))} month${Math.ceil(left / addedThisMonth) === 1 ? '' : 's'}.`
+            : `Add ${inr(Math.min(left, Math.max(500, Math.round(left / 3))))} now and this goal is visibly moving again.`,
+          actionLabel: 'Open Savings', screen: 'savings',
+        });
+      }
+      const addedTotal = data.savingsTransactions.filter((t) => sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
+      if (active.length && addedTotal === 0) out.push({
+        icon: '🐷', tone: 'amber', priority: 80,
+        title: `No savings added in ${monthName}`,
+        body: `${active.length} active goal${active.length === 1 ? '' : 's'} waiting · total saved ${inr(active.reduce((s, g) => s + available(g), 0))}.`,
+        detail: incomeTotal > expenseTotal
+          ? `You have ${inr(incomeTotal - expenseTotal)} of income unspent — even ${inr(Math.max(500, (incomeTotal - expenseTotal) * 0.25))} into a goal keeps the habit alive.`
+          : 'Even a small fixed amount on salary day works better than saving whatever is left at month end.',
+        actionLabel: 'Add Savings', screen: 'savings',
+      });
+      const idle = active.find((g) => !data.savingsTransactions.some((t) => t.savings_goal_id === g.id && sameMonth(t.date, now)) && g.id !== nearest?.id);
+      if (idle) out.push({
+        icon: '⏸️', tone: 'violet', priority: 55,
+        title: `${idle.name} got nothing in ${monthName}`,
+        body: `${inr(available(idle))} of ${inr(Number(idle.target))} saved (${Math.round((available(idle) / Number(idle.target)) * 100)}%).`,
+        detail: 'Too many goals split the same money thin. Finish your nearest goal first, then redirect that amount here.',
+        actionLabel: 'Open Savings', screen: 'savings',
+      });
+    }
 
-  const handleLanguageChange = (value: string) => {
-    const nextLanguage = value as InsightLanguage;
-    setLanguage(nextLanguage);
-    setInsights(null);
-    setIsShowingEnglishFallback(false);
-    void fetchInsights(period, nextLanguage, { generateIfMissing: false });
-  };
+    if (focus === 'investments') {
+      const holdings = data.investments.filter((i) => Number(i.current || 0) > 0 || Number(i.invested || 0) > 0);
+      const invested = holdings.reduce((s, i) => s + Number(i.invested || 0), 0);
+      const current = holdings.reduce((s, i) => s + Number(i.current || 0), 0);
+      if (invested > 0) {
+        const gain = current - invested;
+        out.push({
+          icon: gain >= 0 ? '📈' : '📉', tone: gain >= 0 ? 'emerald' : 'rose', priority: 80,
+          title: gain >= 0 ? `Portfolio up ${inr(gain)}` : `Portfolio down ${inr(gain)}`,
+          body: `${inr(current)} current vs ${inr(invested)} invested (${gain >= 0 ? '+' : '−'}${Math.abs((gain / invested) * 100).toFixed(1)}%) across ${holdings.length} holding${holdings.length === 1 ? '' : 's'}.`,
+          detail: 'This includes money you added, not only market growth. Check each holding below for its own gain or loss.',
+          actionLabel: 'Open Investments', screen: 'investments',
+        });
+      }
+      const topHolding = [...holdings].sort((a, b) => Number(b.current || 0) - Number(a.current || 0))[0];
+      if (topHolding && current > 0 && Number(topHolding.current) / current >= 0.5 && holdings.length > 1) out.push({
+        icon: '⚖️', tone: 'amber', priority: 85,
+        title: `${topHolding.name} is ${Math.round((Number(topHolding.current) / current) * 100)}% of your portfolio`,
+        body: `${inr(Number(topHolding.current))} of ${inr(current)} sits in one holding.`,
+        detail: 'One holding carrying most of the portfolio means its ups and downs decide your result. New money into a different type balances this slowly.',
+        actionLabel: 'Open Investments', screen: 'investments',
+      });
+      const lossHolding = [...holdings].filter((i) => Number(i.invested || 0) > 0 && Number(i.current || 0) < Number(i.invested || 0))
+        .sort((a, b) => (Number(a.current) - Number(a.invested)) - (Number(b.current) - Number(b.invested)))[0];
+      if (lossHolding) out.push({
+        icon: '🔍', tone: 'sky', priority: 65,
+        title: `${lossHolding.name} is below invested amount`,
+        body: `${inr(Number(lossHolding.current))} current vs ${inr(Number(lossHolding.invested))} invested · down ${inr(Number(lossHolding.invested) - Number(lossHolding.current))}.`,
+        detail: 'A fall alone is not a reason to sell. Check whether the reason you bought it still holds, and whether its current value is updated.',
+        actionLabel: 'Review Holding', screen: 'investments',
+      });
+      const addedThisMonth = data.investmentTransactions.filter((t) => sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
+      if (holdings.length && addedThisMonth === 0) out.push({
+        icon: '🌱', tone: 'violet', priority: 55,
+        title: `No investment added in ${monthName}`,
+        body: `${holdings.length} holding${holdings.length === 1 ? '' : 's'} · ${inr(current)} current value.`,
+        detail: 'Regular small additions usually beat waiting for the perfect day. Add what fits after budgets and savings.',
+        actionLabel: 'Add Investment', screen: 'investments',
+      });
+    }
+
+    if (focus === 'notes') {
+      const today = new Date(now.toDateString()).getTime();
+      const open = reminders.filter((r) => !r.is_completed && r.due_date);
+      const overdue = open.filter((r) => (parseDay(r.due_date)?.getTime() || 0) < today)
+        .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+      const dueSoon = open.filter((r) => {
+        const due = parseDay(r.due_date)?.getTime() || 0;
+        return due >= today && due <= today + 7 * dayMs;
+      }).sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+      if (overdue[0]) {
+        const days = Math.floor((today - (parseDay(overdue[0].due_date)?.getTime() || today)) / dayMs);
+        out.push({
+          icon: '🚨', tone: 'rose', priority: 100,
+          title: `${overdue[0].title} is ${days} day${days === 1 ? '' : 's'} overdue`,
+          body: `${inr(Number(overdue[0].amount || 0))} · was due ${(overdue[0].due_date || '').slice(0, 10)}${overdue.length > 1 ? ` · ${overdue.length} overdue in total` : ''}.`,
+          detail: 'Pay it and mark it complete, or edit the due date if the bill moved — overdue reminders keep alerting until one of those happens.',
+          actionLabel: 'Open Reminders', screen: 'notes',
+        });
+      }
+      if (dueSoon.length) {
+        const total = dueSoon.reduce((s, r) => s + Number(r.amount || 0), 0);
+        out.push({
+          icon: '🔔', tone: 'amber', priority: 85,
+          title: `${dueSoon.length} payment${dueSoon.length === 1 ? '' : 's'} due in 7 days · ${inr(total)}`,
+          body: `Next: ${dueSoon[0].title} ${inr(Number(dueSoon[0].amount || 0))} on ${(dueSoon[0].due_date || '').slice(0, 10)}.`,
+          detail: incomeTotal > 0
+            ? `That is ${Math.round((total / incomeTotal) * 100)}% of ${monthName} income (${inr(incomeTotal)}). Keep this amount aside so daily spending does not eat it.`
+            : 'Keep this amount aside in your account so daily spending does not eat it before the due dates.',
+          actionLabel: 'Open Reminders', screen: 'notes',
+        });
+      }
+      if (!overdue.length && !dueSoon.length && open.length) {
+        const next = [...open].sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''))[0];
+        out.push({
+          icon: '✅', tone: 'emerald', priority: 60,
+          title: 'Nothing due in the next 7 days',
+          body: `Next payment: ${next.title} ${inr(Number(next.amount || 0))} on ${(next.due_date || '').slice(0, 10)}.`,
+          detail: 'All clear for this week. Adding bills as soon as they arrive keeps this list trustworthy.',
+          actionLabel: 'Open Reminders', screen: 'notes',
+        });
+      }
+    }
+
+    return out.sort((a, b) => b.priority - a.priority).slice(0, 3);
+  }, [data, focus, reminders]);
 
   if (isDismissed) {
     return (
-      <Card>
+      <Card className="rounded-[24px]">
         <CardContent className="flex items-center justify-between gap-4 py-4">
-          <p className="text-sm text-muted-foreground">AI recap hidden.</p>
-          <Button variant="ghost" size="sm" onClick={() => setIsDismissed(false)}>Show recap</Button>
+          <p className="text-sm text-muted-foreground">AI tips hidden.</p>
+          <Button variant="ghost" size="sm" onClick={() => setIsDismissed(false)}>Show tips</Button>
         </CardContent>
       </Card>
     );
   }
 
+  const emptyAction: Record<Focus, { text: string; label: string; screen: string }> = {
+    expenses: { text: 'Add a few expenses and your biggest category, budget risk and safe-to-spend will appear here.', label: 'Open Expenses', screen: 'expenses' },
+    budget: { text: 'Create a budget and you will see over-limit, near-limit and safe-to-spend tips from your own numbers.', label: 'Create Budget', screen: 'budget' },
+    income: { text: 'Add income and you will see source, change and kept-percentage tips from your own records.', label: 'Open Income', screen: 'income' },
+    savings: { text: 'Create a savings goal and your nearest-goal tip will appear here.', label: 'Open Savings', screen: 'savings' },
+    investments: { text: 'Add an investment and gain, concentration and addition tips will appear here.', label: 'Open Investments', screen: 'investments' },
+    notes: { text: 'Add a reminder with a due date and overdue / due-soon tips will appear here.', label: 'Add Reminder', screen: 'notes' },
+  };
+
   return (
-    <Card className="glass-card bg-gradient-card border-border shadow-elevated backdrop-blur-xl overflow-hidden">
-      <CardHeader className="pb-2">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle className="text-lg font-semibold flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-primary" />
-            {title}
-            <Badge variant="secondary" className="text-xs">Smart</Badge>
-          </CardTitle>
-          <div className="flex w-full items-center justify-between gap-1 sm:w-auto sm:justify-end" role="group" aria-label="AI summary actions">
-            {insights && !isLoading && (
-              <Button variant="ghost" size="icon" aria-label="Dismiss AI recap" onClick={() => setIsDismissed(true)}>
-                <X className="h-4 w-4" />
-              </Button>
-            )}
-            {(['week', 'month'] as const).map((value) => (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={period === value ? 'secondary' : 'ghost'}
-                aria-pressed={period === value}
-                disabled={isLoading}
-                onClick={() => {
-                  setPeriod(value);
-                  setInsights(null);
-                  setErrorState('none');
-                }}
-              >
-                This {value}
-              </Button>
-            ))}
-            <Button variant="ghost" size="icon" aria-label={`Refresh ${language} insight`} title={`Refresh ${language} insight`} onClick={() => void refreshInsights(true)} disabled={isLoading}>
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            </Button>
+    <Card className={`overflow-hidden rounded-[24px] border border-[#e3e8e3] bg-gradient-to-br ${focusGlow[focus]} via-transparent to-transparent shadow-[0_18px_40px_rgba(0,0,0,0.10)] dark:border-white/10 dark:shadow-[0_18px_40px_rgba(0,0,0,0.45)]`}>
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">AI Tips · For You</p>
+            <h3 className="mt-0.5 flex items-center gap-2 text-[20px] font-black leading-tight text-foreground">
+              <Sparkles className="h-5 w-5 text-[#b8860b] dark:text-[#d4af37]" /> {title}
+            </h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">From your own records · tap a tip for detail</p>
           </div>
+          <Button variant="ghost" size="icon" aria-label="Hide AI tips" className="shrink-0" onClick={() => setIsDismissed(true)}>
+            <X className="h-4 w-4" />
+          </Button>
         </div>
-      </CardHeader>
-      <CardContent>
-        {!autoGenerate && !insights && !isLoading && errorState === 'none' && (
-          <div className="text-center py-6">
-            <Sparkles className="w-10 h-10 mx-auto mb-3 text-primary/50" />
-            <p className="text-sm text-muted-foreground mb-3">Get AI-powered insights about your spending</p>
-            <Button onClick={() => void refreshInsights()} className="bg-gradient-primary" disabled={isLoading}>
-              <Sparkles className="w-4 h-4 mr-2" /> Generate {period === 'week' ? 'weekly' : 'monthly'} recap
-            </Button>
-          </div>
-        )}
-        {!insights && !isLoading && errorState === 'no_data' && (
-          <div className="text-center py-6">
-            <TrendingDown className="w-10 h-10 mx-auto mb-3 text-muted-foreground/50" />
-            <p className="text-sm text-muted-foreground mb-1 font-medium">{focus === 'notes' ? 'No reminder tips to show yet' : focus === 'budget' ? 'No budget tips to show yet' : focus === 'savings' ? 'No savings tips to show yet' : focus === 'investments' ? 'No investment tips to show yet' : focus === 'income' ? 'No income tips to show yet' : 'No expense tips to show yet'}</p>
-            <p className="text-xs text-muted-foreground">{focus === 'notes' ? 'Add reminders with due dates and status to get suggestions. If your reminders do not support a useful tip, none will be shown.' : focus === 'budget' ? 'Add budget, spending, savings-goal, or investment-contribution records. If the data does not support a useful tip, none will be shown.' : focus === 'savings' ? 'Add a savings goal, savings contribution, or savings budget. If the data does not support a useful tip, none will be shown.' : focus === 'investments' ? 'Add investment holdings, contributions, or investment budgets. If the data does not support a useful tip, none will be shown.' : focus === 'income' ? 'Add income records with amounts, sources, and dates. If the records do not support a useful tip, none will be shown.' : 'Add expense records to get suggestions. If the records do not support a useful tip, none will be shown.'}</p>
-          </div>
-        )}
-        {!insights && !isLoading && errorState === 'error' && (
-          <div className="text-center py-6">
-            <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-yellow-500/60" />
-            <p className="text-sm text-muted-foreground mb-3">{'AI tips are temporarily unavailable. Please try again later.'}</p>
-            <Button onClick={() => void retryInsights()} variant="outline" size="sm" disabled={isLoading}>
-              <RefreshCw className="w-4 h-4 mr-2" /> Retry
-            </Button>
-          </div>
-        )}
-        {!insights && !isLoading && errorState === 'language_unavailable' && (
-          <div className="text-center py-6">
-            <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-yellow-500/60" />
-            <p className="text-sm text-muted-foreground">No saved insight is available for this language and period. Use Refresh to generate it in the selected language.</p>
-          </div>
-        )}
-        {(isLoading || (autoGenerate && isDataLoading)) && (
+
+        {isDataLoading ? (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="w-6 h-6 animate-spin text-primary mr-2" />
-            <span className="text-sm text-muted-foreground">{isDataLoading ? 'Preparing your records...' : isRefreshing ? 'Refreshing selected language...' : 'Loading saved insights...'}</span>
+            <Loader2 className="mr-2 h-6 w-6 animate-spin text-primary" />
+            <span className="text-sm text-muted-foreground">Reading your records...</span>
+          </div>
+        ) : tips.length ? (
+          <div className="mt-3 space-y-2.5">
+            {tips.map((tip, index) => {
+              const isOpen = expanded === index;
+              return (
+                <div key={`${tip.title}-${index}`} className={`rounded-2xl border border-border/60 border-l-4 ${toneStyles[tip.tone]} bg-white/70 shadow-sm dark:bg-white/5`}>
+                  <button type="button" aria-expanded={isOpen} onClick={() => setExpanded(isOpen ? null : index)} className="w-full px-3.5 py-3 text-left">
+                    <span className="flex items-start gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-lg shadow-sm dark:bg-zinc-100" aria-hidden>{tip.icon}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-foreground">{tip.title}</span>
+                        <span className={`mt-0.5 block text-[13px] leading-relaxed text-muted-foreground ${isOpen ? '' : 'line-clamp-2'}`}>{tip.body}</span>
+                        {isOpen && <span className="mt-1.5 block text-[13px] leading-relaxed text-foreground/80">{tip.detail}</span>}
+                      </span>
+                      <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="px-3.5 pb-3 pl-[4.25rem]">
+                      <Button size="sm" className="h-9 rounded-full px-4 text-[13px] font-bold"
+                        onClick={() => window.dispatchEvent(new CustomEvent('xpenzy:navigate', { detail: tip.screen }))}>
+                        {tip.actionLabel} <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="py-6 text-center">
+            <Sparkles className="mx-auto mb-3 h-10 w-10 text-primary/50" />
+            <p className="mx-auto max-w-sm text-sm text-muted-foreground">{emptyAction[focus].text}</p>
+            <Button size="sm" className="mt-4 h-10 rounded-full px-5 font-bold"
+              onClick={() => window.dispatchEvent(new CustomEvent('xpenzy:navigate', { detail: emptyAction[focus].screen }))}>
+              {emptyAction[focus].label} <ArrowRight className="ml-1 h-4 w-4" />
+            </Button>
           </div>
         )}
-        {insights && !isLoading && (
-          <div className="prose prose-sm dark:prose-invert max-w-none [&>p]:my-1 [&>ul]:my-1 [&>h2]:text-base [&>h3]:text-sm">
-            <ReactMarkdown>{insights}</ReactMarkdown>
-          </div>
-        )}
-        {isShowingEnglishFallback && <p role="status" className="mt-3 text-xs text-muted-foreground">Showing the saved English insight. Use Refresh to generate it in the selected language.</p>}
-        {languageCacheSaveFailed && <p role="status" className="mt-3 text-xs text-muted-foreground">This language’s insight could not be saved. Use Refresh to try again.</p>}
-        {showLanguageSelector && <div className="mt-5 flex items-center justify-end gap-3 border-t border-border/70 pt-4">
-          <label htmlFor="ai-insights-language" className="text-xs font-medium text-muted-foreground">Translate to</label>
-          <Select value={language} onValueChange={handleLanguageChange} disabled={isLoading}>
-            <SelectTrigger id="ai-insights-language" className="h-9 w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>{insightLanguages.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-          </Select>
-        </div>}
       </CardContent>
     </Card>
   );

@@ -746,7 +746,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         onEdit={viewingEntry ? () => { const id = viewingEntry.id; setViewingEntry(null); handleEdit(id); } : undefined}
       />
 
-      <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} />
       
       <Dialog open={!!moveEntries} onOpenChange={(open) => { if (!open && !moveBusyRef.current) setMoveEntries(null); }}>
         <DialogContent className="bg-background border-border">
