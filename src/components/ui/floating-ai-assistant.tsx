@@ -422,6 +422,23 @@ export const FloatingAIAssistant = () => {
   const [draftAccountId, setDraftAccountId] = useState<string | null>(null);
   const [pendingRecordChange, setPendingRecordChange] = useState<PendingRecordChange | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState('');
+  // Double-tap guard for every AI confirmation flow (typed/voice pending
+  // card and screenshot draft card). The ref locks synchronously on the
+  // first tap — before any await or re-render — so a second tap, a spoken
+  // "confirm", or a typed "yes" during the save can never save twice.
+  // The state only drives the disabled "Saving…" button UI.
+  const [isConfirmSaving, setIsConfirmSaving] = useState(false);
+  const confirmSavingRef = useRef(false);
+  const beginConfirmSave = (): boolean => {
+    if (confirmSavingRef.current) return false;
+    confirmSavingRef.current = true;
+    setIsConfirmSaving(true);
+    return true;
+  };
+  const endConfirmSave = () => {
+    confirmSavingRef.current = false;
+    setIsConfirmSaving(false);
+  };
   const [tokenUsage, setTokenUsage] = useState<{ used: number; limit: number | null }>({ used: 0, limit: null });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1613,7 +1630,7 @@ export const FloatingAIAssistant = () => {
   };
 
   const confirmPendingRecordChange = async () => {
-    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    if (!pendingRecordChangeRef.current || !user || isLoading || confirmSavingRef.current) return;
     stopSpeaking();
     const change = pendingRecordChangeRef.current;
     const supportedModes: PendingRecordChange['mode'][] = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_savings_goal', 'create_savings_contribution', 'create_investment_holding', 'create_investment_contribution', 'create_budget', 'edit_budget'];
@@ -1660,6 +1677,9 @@ export const FloatingAIAssistant = () => {
       return;
     }
 
+    // Lock instantly (synchronously, before any await) so double-taps and
+    // voice/typed confirms during the save are ignored.
+    if (!beginConfirmSave()) return;
     setIsLoading(true);
     try {
       if (change.mode === 'create_expense') {
@@ -1839,12 +1859,13 @@ export const FloatingAIAssistant = () => {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the change.');
     } finally {
+      endConfirmSave();
       setIsLoading(false);
     }
   };
 
   const cancelPendingRecordChange = async () => {
-    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    if (!pendingRecordChangeRef.current || !user || isLoading || confirmSavingRef.current) return;
     stopSpeaking();
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
@@ -1862,7 +1883,7 @@ export const FloatingAIAssistant = () => {
   };
 
   const saveTransactionDraft = async () => {
-    if (!transactionDraft || !user) return;
+    if (!transactionDraft || !user || confirmSavingRef.current) return;
     const { transactionType, amount, date, category, paymentMode, description } = transactionDraft;
     if (transactionType === 'unknown') {
       toast.error('Choose the correct section before saving.');
@@ -1889,6 +1910,9 @@ export const FloatingAIAssistant = () => {
       return;
     }
 
+    // Lock instantly (synchronously, before any await) so a double-tap on
+    // Confirm cannot insert the screenshot transaction twice.
+    if (!beginConfirmSave()) return;
     try {
       if (transactionType === 'expense') {
         const saved = await addExpense({
@@ -1989,6 +2013,8 @@ export const FloatingAIAssistant = () => {
     } catch (error) {
       console.error('Could not save AI transaction draft:', error);
       toast.error(error instanceof Error ? `Could not save transaction: ${error.message}` : 'Could not save transaction.');
+    } finally {
+      endConfirmSave();
     }
   };
 
@@ -2160,7 +2186,7 @@ export const FloatingAIAssistant = () => {
                   </div>
                 ))}
                 {pendingRecordChange && (
-                  <section className="space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5" aria-label="Confirm financial record change">
+                  <section className={cn('space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5', isConfirmSaving && 'pointer-events-none opacity-80')} aria-label="Confirm financial record change" aria-busy={isConfirmSaving}>
                     <div>
                       <h3 className="text-sm font-semibold leading-5">{{ en: 'Review before saving', ta: 'சேமிப்பதற்கு முன் சரிபார்க்கவும்', hi: 'सेव करने से पहले देखें', te: 'సేవ్ చేయడానికి ముందు చూడండి' }[chatLanguage]}</h3>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
@@ -2305,18 +2331,20 @@ export const FloatingAIAssistant = () => {
                       </p>
                     )}
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
-                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
-                        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}
+                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading || isConfirmSaving}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
+                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading || isConfirmSaving} aria-busy={isConfirmSaving}>
+                        {isConfirmSaving
+                          ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{{ en: 'Saving…', ta: 'சேமிக்கிறது…', hi: 'सेव हो रहा है…', te: 'సేవ్ అవుతోంది…' }[chatLanguage]}</>
+                          : <>{isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}</>}
                       </Button>
                     </div>
                   </section>
                 )}
                 {transactionDraft && (
-                  <section className="rounded-xl border border-primary/25 bg-background p-3" aria-label="Review transaction draft">
+                  <section className={cn('rounded-xl border border-primary/25 bg-background p-3', isConfirmSaving && 'pointer-events-none opacity-80')} aria-label="Review transaction draft" aria-busy={isConfirmSaving}>
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold">Review transaction</h3>
-                      <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setTransactionDraft(null); setSelectedTargetId(''); }}>Discard</Button>
+                      <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { if (!confirmSavingRef.current) { setTransactionDraft(null); setSelectedTargetId(''); } }} disabled={isConfirmSaving}>Discard</Button>
                     </div>
                     <div className="space-y-2.5">
                       <label className="block space-y-1 text-xs font-medium text-muted-foreground">
@@ -2432,8 +2460,8 @@ export const FloatingAIAssistant = () => {
                       <p className="rounded-md bg-muted/60 p-2 text-xs">
                         <span className="font-semibold">Account:</span> {accountLabelFor(draftAccountId)}
                       </p>
-                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || transactionDraft.transactionType === 'unknown'}>
-                        Confirm and save
+                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || isConfirmSaving || transactionDraft.transactionType === 'unknown'} aria-busy={isConfirmSaving}>
+                        {isConfirmSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : 'Confirm and save'}
                       </Button>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">Check the amount, section, and date. Savings and investment deposits require an existing goal or holding.</p>
                     </div>
