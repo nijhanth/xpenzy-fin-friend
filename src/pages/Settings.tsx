@@ -41,6 +41,7 @@ import { Security } from './Security';
 import { CARD_COLORS, CARD_PAGE_LABELS, cardStyleFromConfig, getCardConfig, resetCardConfig, setCardConfig, type CardPage } from '@/lib/cardColors';
 import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
 import { AccountManagement } from '@/components/settings/AccountManagement';
+import { DeleteAccountDialog } from '@/components/settings/DeleteAccountDialog';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -92,6 +93,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
+  const [showDeleteAccountDialog, setShowDeleteAccountDialog] = useState(false);
   const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
   const [isResettingData, setIsResettingData] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
@@ -941,13 +943,23 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
           <div className="rounded-xl border border-destructive/30 p-4">
             <p className="font-medium text-foreground">Delete account</p>
-            <Button variant="destructive" className="mt-3 w-full justify-start h-12" asChild>
-              <a href={`mailto:support@xpenzy.in?subject=${encodeURIComponent('Delete my Xpenzy account')}&body=${encodeURIComponent(`Please delete my Xpenzy account (${user?.email || 'my account email'}) and all my data. I understand this cannot be undone.`)}`}>
-                <Trash2 className="w-4 h-4 mr-3" />
-                Request account deletion
-              </a>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Permanently delete your login and all your data. We confirm with a code emailed to you.
+            </p>
+            <Button
+              variant="destructive"
+              className="mt-3 w-full justify-start h-12"
+              onClick={() => setShowDeleteAccountDialog(true)}
+            >
+              <Trash2 className="w-4 h-4 mr-3" />
+              Delete account
             </Button>
           </div>
+          <DeleteAccountDialog
+            open={showDeleteAccountDialog}
+            onOpenChange={setShowDeleteAccountDialog}
+            email={user?.email}
+          />
         </CardContent>)}
       </Card>
 
