@@ -35,6 +35,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { database } from '@/lib/database';
+import { isWaitingEnabled, setWaitingEnabled } from '@/lib/waitingApprovals';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Security } from './Security';
@@ -77,6 +78,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { requestPermission } = useNotifications();
   
   const [pushNotifications, setPushNotifications] = useState(true);
+  const [waitingApprovals, setWaitingApprovals] = useState(() => isWaitingEnabled());
   const [aiMemoryEnabled, setAiMemoryEnabled] = useState(true);
   const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>([]);
   const [isUpdatingAIMemory, setIsUpdatingAIMemory] = useState(false);
@@ -707,6 +709,28 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             <button key={value} type="button" onClick={() => setTheme(value)} className={`rounded-full px-3 py-2 text-sm font-medium ${theme === value ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>{label}</button>
           ))}
         </div>
+      </div>
+      <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-medium">📩 Waiting Approvals</p>
+            <p className="text-sm text-muted-foreground">Bank SMS entries wait for your OK before adding</p>
+          </div>
+          <Switch
+            checked={waitingApprovals}
+            onCheckedChange={(value) => { setWaitingApprovals(value); setWaitingEnabled(value); }}
+            aria-label="Waiting Approvals"
+          />
+        </div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Permission note: the web app cannot read your SMS automatically. Copy the bank SMS and
+          paste it in More → Waiting Approvals. Nothing is added without your approval.
+        </p>
+        {onNavigate && (
+          <button type="button" onClick={() => onNavigate('waiting')} className="mt-3 h-10 rounded-full bg-muted px-4 text-sm font-medium">
+            Open Waiting Approvals
+          </button>
+        )}
       </div>
       <div>
         <button type="button" onClick={() => setColorsOpen(!colorsOpen)} aria-expanded={colorsOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm">

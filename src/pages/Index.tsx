@@ -16,6 +16,7 @@ import { Settings } from './Settings';
 import { Subscription } from './Subscription';
 import { Dashboard } from './Dashboard';
 import { News } from './News';
+import { WaitingApprovals } from './WaitingApprovals';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
@@ -74,6 +75,8 @@ const Index = () => {
         return <Budget />;
       case 'news':
         return <News />;
+      case 'waiting':
+        return <WaitingApprovals />;
       case 'reports':
         return <Reports initialReportType={reportType} />;
       case 'subscription':

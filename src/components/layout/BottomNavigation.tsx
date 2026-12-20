@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Home, List, Target, MoreHorizontal, Wallet, PiggyBank, TrendingUp,
-  BarChart3, Calendar, StickyNote, Shield, Settings, CreditCard, Plus, ReceiptText, Newspaper,
+  BarChart3, Calendar, StickyNote, Shield, Settings, CreditCard, Plus, ReceiptText, Newspaper, Inbox,
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import { WAITING_EVENT, pendingCount } from '@/lib/waitingApprovals';
 
 const leftItems = [
   { id: 'dashboard', label: 'Home', icon: Home },
@@ -23,6 +24,7 @@ const moreItems = [
   { id: 'notes', label: 'Notes', icon: StickyNote },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'news', label: 'News', icon: Newspaper },
+  { id: 'waiting', label: 'Waiting Approvals', icon: Inbox },
   { id: 'subscription', label: 'Subscription', icon: CreditCard },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -37,20 +39,35 @@ interface Props {
 export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIncome }: Props) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [waiting, setWaiting] = useState(() => pendingCount());
+  useEffect(() => {
+    const sync = () => setWaiting(pendingCount());
+    window.addEventListener(WAITING_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WAITING_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const inMore = moreItems.some((i) => i.id === activeTab);
 
-  const NavBtn = ({ id, label, icon: Icon, active, onClick }: any) => (
+  const NavBtn = ({ id, label, icon: Icon, active, onClick, badge = 0 }: any) => (
     <button
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'flex flex-col items-center justify-center gap-1 flex-1 py-2 rounded-xl text-xs transition-colors',
+        'relative flex flex-col items-center justify-center gap-1 flex-1 py-2 rounded-xl text-xs transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         active ? 'text-primary font-semibold' : 'text-muted-foreground hover:text-foreground'
       )}
     >
       <Icon className="w-5 h-5" aria-hidden />
       <span>{label}</span>
+      {badge > 0 && (
+        <span className="absolute right-3 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-black" aria-label={`${badge} waiting approvals`}>
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
     </button>
   );
 
@@ -76,7 +93,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
           {rightItems.map((i) => (
             <NavBtn key={i.id} {...i} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
           ))}
-          <NavBtn id="more" label="More" icon={MoreHorizontal} active={inMore} onClick={() => setMoreOpen(true)} />
+          <NavBtn id="more" label="More" icon={MoreHorizontal} active={inMore} badge={waiting} onClick={() => setMoreOpen(true)} />
         </div>
       </nav>
 
@@ -115,12 +132,17 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
                 key={id}
                 onClick={() => { onTabChange(id); setMoreOpen(false); }}
                 className={cn(
-                  'flex flex-col items-center gap-2 p-3 rounded-xl text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'relative flex flex-col items-center gap-2 p-3 rounded-xl text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   activeTab === id ? 'bg-secondary text-primary font-medium' : 'hover:bg-muted'
                 )}
               >
                 <Icon className="w-5 h-5" aria-hidden />
                 {label}
+                {id === 'waiting' && waiting > 0 && (
+                  <span className="absolute right-2 top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-black" aria-label={`${waiting} pending`}>
+                    {waiting > 99 ? '99+' : waiting}
+                  </span>
+                )}
               </button>
             ))}
           </div>
