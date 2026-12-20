@@ -63,7 +63,7 @@ const AppRoutes = () => {
 
   return (
     <Routes>
-      <Route path="/" element={<Landing />} />
+      <Route path="/" element={typeof window !== "undefined" && window.location.hostname.startsWith("admin.") ? <Navigate to="/admin" replace /> : <Landing />} />
       <Route path="/app" element={
         <AppLockWrapper>
           <Index />
