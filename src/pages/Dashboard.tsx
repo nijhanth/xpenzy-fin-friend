@@ -117,7 +117,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { toast } = useToast();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const [moneyInfoExpanded, setMoneyInfoExpanded] = useState(false);
+  const [openInfo, setOpenInfo] = useState<'left' | 'income' | 'expenses' | 'savings' | 'investments' | null>(null);
+  const toggleInfo = (id: NonNullable<typeof openInfo>) => setOpenInfo((open) => (open === id ? null : id));
   const accountBalances = useMemo(() => getAccountBalances(data), [data]);
   const activeAccounts = data.accounts.filter((item) => item.isActive);
   const totalAccountBalance = activeAccounts.reduce((total, item) => total + (accountBalances.get(item.id) || 0), 0);
@@ -512,11 +513,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-[13px] font-medium text-white/70">
                 Left this month
-                <button type="button" onClick={() => setMoneyInfoExpanded((expanded) => !expanded)} aria-expanded={moneyInfoExpanded} aria-controls="left-this-month-info" aria-label="How left this month is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                <button type="button" onClick={() => toggleInfo('left')} aria-expanded={openInfo === 'left'} aria-controls="left-this-month-info" aria-label="How left this month is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
                   <Info className="h-4 w-4" aria-hidden />
                 </button>
               </p>
-              {moneyInfoExpanded && (
+              {openInfo === 'left' && (
                 <p id="left-this-month-info" className="mt-1 max-w-[17rem] text-[11px] leading-4 text-white/65">
                   Income − expenses − savings added − investments added.
                   <span className="block">Savings added {isLoading ? '—' : inr(stats.monthSavingsContributions)} · Investments added {isLoading ? '—' : inr(stats.monthInvestmentContributions)} · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'}</span>
@@ -535,15 +536,36 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             </button>
           </div>
           <div className="relative mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/15 pt-3 sm:gap-x-8">
-            {[
-              { label: 'Income', value: stats.received, icon: TrendingUp },
-              { label: 'Expenses', value: stats.spent, icon: TrendingDown },
-              { label: 'Savings', value: stats.savings, icon: PiggyBank },
-              { label: 'Investments', value: stats.investments, icon: CircleDollarSign },
-            ].map(({ label, value, icon: Icon }) => (
-              <div key={label} className="min-w-0">
-                <p className="flex items-center gap-1.5 text-xs text-white/70"><Icon className="h-3.5 w-3.5 shrink-0" aria-hidden /> <span className="truncate">{label}</span></p>
+            {([
+              {
+                id: 'income' as const, label: 'Income', value: stats.received, icon: TrendingUp,
+                info: `This month ${isLoading ? '—' : inr(stats.received)} · ${stats.monthIncome.length} ${stats.monthIncome.length === 1 ? 'entry' : 'entries'}`,
+              },
+              {
+                id: 'expenses' as const, label: 'Expenses', value: stats.spent, icon: TrendingDown,
+                info: `This month ${isLoading ? '—' : inr(stats.spent)} · ${stats.monthExpenses.length} ${stats.monthExpenses.length === 1 ? 'entry' : 'entries'}`,
+              },
+              {
+                id: 'savings' as const, label: 'Savings', value: stats.savings, icon: PiggyBank,
+                info: `Added this month ${isLoading ? '—' : inr(stats.monthSavingsContributions)} · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · Total saved ${isLoading ? '—' : inr(stats.savings)}`,
+              },
+              {
+                id: 'investments' as const, label: 'Investments', value: stats.investments, icon: CircleDollarSign,
+                info: `Added this month ${isLoading ? '—' : inr(stats.monthInvestmentContributions)} · ${data.investments.length} ${data.investments.length === 1 ? 'holding' : 'holdings'} · Total value ${isLoading ? '—' : inr(stats.investments)}`,
+              },
+            ]).map(({ id, label, value, icon: Icon, info }) => (
+              <div key={id} className="min-w-0">
+                <p className="flex items-center gap-1.5 text-xs text-white/70">
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{label}</span>
+                  <button type="button" onClick={() => toggleInfo(id)} aria-expanded={openInfo === id} aria-controls={`home-${id}-info`} aria-label={`${label} details`} title={`${label} details`} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                    <Info className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </p>
                 <p className="mt-0.5 truncate text-base font-semibold tabular-nums sm:text-lg">{isLoading ? '\u2014' : inr(value)}</p>
+                {openInfo === id && (
+                  <p id={`home-${id}-info`} className="mt-1 text-[11px] leading-4 text-white/65">{info}</p>
+                )}
               </div>
             ))}
           </div>
