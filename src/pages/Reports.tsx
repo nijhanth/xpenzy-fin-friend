@@ -2,7 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useCardGradient } from '@/lib/cardColors';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, Calendar as CalendarIcon, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, type LucideIcon } from 'lucide-react';
+import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, type LucideIcon } from 'lucide-react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth, startOfDay, endOfDay, subMonths, startOfYear, endOfYear, subDays, addDays, addMonths, differenceInCalendarDays } from 'date-fns';
@@ -31,23 +31,21 @@ const ReportKpi = ({ title, value, detail, icon: Icon, tone }: {
   title: string; value: string; detail: string; icon: LucideIcon; tone: 'green' | 'red' | 'blue' | 'violet' | 'amber';
 }) => {
   const tones = {
-    green: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-    red: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
-    blue: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    violet: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-    amber: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    green: 'from-emerald-400/30 to-teal-400/10 text-emerald-200',
+    red: 'from-rose-400/30 to-orange-400/10 text-rose-200',
+    blue: 'from-sky-400/30 to-blue-500/10 text-sky-200',
+    violet: 'from-violet-400/30 to-fuchsia-400/10 text-violet-200',
+    amber: 'from-amber-300/35 to-orange-400/10 text-amber-200',
   };
   return (
-    <Card className="overflow-hidden rounded-xl border-border/60 bg-card shadow-sm transition-shadow duration-200 hover:shadow-md">
-      <CardContent className="p-3 sm:p-4">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground sm:text-xs">{title}</p>
-          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tones[tone]}`}><Icon className="h-4 w-4" /></span>
-        </div>
-        <p className="mt-3 truncate text-[clamp(1rem,4vw,1.5rem)] font-bold leading-tight tracking-tight text-foreground">{value}</p>
-        <p className="mt-1 truncate text-[11px] text-muted-foreground sm:text-xs">{detail}</p>
-      </CardContent>
-    </Card>
+    <div className={`min-w-[8.5rem] flex-1 rounded-2xl border border-white/15 bg-gradient-to-br p-2.5 shadow-inner backdrop-blur-sm ${tones[tone]}`}>
+      <div className="flex items-center gap-1.5">
+        <Icon className="h-3.5 w-3.5 shrink-0" />
+        <p className="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-white/65">{title}</p>
+      </div>
+      <p className="mt-1 truncate text-base font-extrabold leading-tight tabular-nums text-white">{value}</p>
+      <p className="truncate text-[10px] text-white/60">{detail}</p>
+    </div>
   );
 };
 
@@ -757,79 +755,85 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     }
   };
 
+  // KPIs live inside the hero strip; Money left is the hero amount, so it is not repeated as a tile.
+  const heroKpis = reportType === 'overview'
+    ? [...kpis.filter(kpi => kpi.title !== 'Money left'),
+       { title: 'Wealth', value: currency(totals.totalWealth), detail: 'Savings + investments', icon: Wallet, tone: 'violet' as const }]
+    : kpis;
+
   return (
-    <div className="mx-auto min-h-screen max-w-7xl space-y-3 bg-background px-4 pb-28 pt-4 sm:px-6 md:pb-8 animate-fade-in">
+    <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-28 pt-3 sm:px-6 md:pb-8 animate-fade-in">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
-        <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
-        <p className="mt-0.5 text-[13px] text-white/70">{isSnapshotReport ? 'Current balances' : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`}</p>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Money left in period</p>
-        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(totals.income - totals.expenses)}</p>
-        <p className="mt-2 text-[13px] text-white/75">Income {currency(totals.income)} · Expenses {currency(totals.expenses)} · Wealth {currency(totals.totalWealth)}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
+            <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Money left</p>
+            <p className="text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(totals.income - totals.expenses)}</p>
+          </div>
+          <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/85 backdrop-blur-sm">
+            {isSnapshotReport ? 'Current balances' : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`}
+          </span>
+        </div>
+        <div aria-label={`${reportType} key metrics`} className="mt-3 flex gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {heroKpis.map(kpi => <ReportKpi key={kpi.title} {...kpi} />)}
+        </div>
       </section>
 
-      <Card className="overflow-hidden rounded-2xl border-border/60 bg-card shadow-sm">
-        <CardContent className="space-y-4 p-4 sm:p-5">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1" role="group" aria-label="Report type">
+      {/* One-row toolbar: report tabs + date chips in a single scroll row. Period is shown once, in the hero. */}
+      <div className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
+        <div className="flex items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Report type">
             {reportTypes.map(type => {
               const TypeIcon = type.icon;
               const selected = reportType === type.id;
-              return <Button key={type.id} type="button" aria-pressed={selected} variant="ghost" className={'h-11 shrink-0 gap-2 rounded-xl px-3 ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-4 w-4" />{type.label}</Button>;
+              return <Button key={type.id} type="button" aria-pressed={selected} variant="ghost" className={'h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-3.5 w-3.5" />{type.label}</Button>;
             })}
           </div>
-          {isSnapshotReport ? (
-            <p className="border-t border-border/60 pt-4 text-sm text-muted-foreground">
-              Showing current {reportType} balances. Date filter does not apply here.
-            </p>
-          ) : (
-          <div className="space-y-3 border-t border-border/60 pt-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2"><CalendarIcon className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold">Date range</h2></div>
-              {dateRange !== 'thisMonth' && (
-                <button type="button" onClick={() => selectPreset('thisMonth')} className="text-xs font-semibold text-primary underline-offset-2 hover:underline">Reset to this month</button>
-              )}
-            </div>
-            <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Date range">
-              {[
-                { label: 'This month', value: 'thisMonth' as DateRange },
-                { label: 'Last month', value: 'lastMonth' as DateRange },
-                { label: 'Last 7 days', value: 'last7Days' as DateRange },
-                { label: 'Last 30 days', value: 'last30Days' as DateRange },
-                { label: 'Last 90 days', value: 'last90Days' as DateRange },
-                { label: 'This year (Jan–Dec)', value: 'thisYear' as DateRange },
-                { label: 'Custom', value: 'custom' as DateRange },
-              ].map(option => {
-                const selected = dateRange === option.value;
-                return (
-                  <button key={option.value} type="button" aria-pressed={selected} onClick={() => selectPreset(option.value)}
-                    className={'h-11 shrink-0 rounded-full px-4 text-sm font-semibold transition-colors ' + (selected
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'border border-border bg-background text-foreground hover:bg-muted')}>
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-            {dateRange === 'custom' && (
-              <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
-                <label className="min-w-0 space-y-1 text-xs font-semibold text-foreground">From
-                  <input type="date" value={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : ''} max={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : undefined}
-                    onChange={event => setCustomStartDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined)}
-                    className="block h-12 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" />
-                </label>
-                <label className="min-w-0 space-y-1 text-xs font-semibold text-foreground">To
-                  <input type="date" value={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : ''} min={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : undefined}
-                    onChange={event => setCustomEndDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined)}
-                    className="block h-12 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" />
-                </label>
+          {!isSnapshotReport && (
+            <>
+              <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
+              <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Date range">
+                {[
+                  { label: 'This month', value: 'thisMonth' as DateRange },
+                  { label: 'Last month', value: 'lastMonth' as DateRange },
+                  { label: '7 days', value: 'last7Days' as DateRange },
+                  { label: '30 days', value: 'last30Days' as DateRange },
+                  { label: '90 days', value: 'last90Days' as DateRange },
+                  { label: 'This year', value: 'thisYear' as DateRange },
+                  { label: 'Custom', value: 'custom' as DateRange },
+                ].map(option => {
+                  const selected = dateRange === option.value;
+                  return (
+                    <button key={option.value} type="button" aria-pressed={selected} onClick={() => selectPreset(option.value)}
+                      className={'h-9 shrink-0 rounded-full px-3 text-[13px] font-semibold transition-colors ' + (selected
+                        ? 'bg-foreground text-background shadow-sm'
+                        : 'border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground')}>
+                      {option.label}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-            {customInvalid
-              ? <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">Pick a From date and a To date (From must be before To). Showing the last valid range until then.</p>
-              : <p className="text-sm text-muted-foreground">Showing <span className="font-semibold text-foreground">{formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}</span> · updates instantly, same for every tab</p>}
-          </div>
+            </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+        {!isSnapshotReport && dateRange === 'custom' && (
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="min-w-0 space-y-1 text-[11px] font-semibold text-foreground">From
+              <input type="date" value={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : ''} max={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : undefined}
+                onChange={event => setCustomStartDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined)}
+                className="block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" />
+            </label>
+            <label className="min-w-0 space-y-1 text-[11px] font-semibold text-foreground">To
+              <input type="date" value={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : ''} min={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : undefined}
+                onChange={event => setCustomEndDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined)}
+                className="block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" />
+            </label>
+          </div>
+        )}
+        {!isSnapshotReport && customInvalid && (
+          <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-400">Pick a From date and a To date (From must be before To).</p>
+        )}
+      </div>
 
       {!hasData ? (
         <Card className="bg-gradient-card border-border/50 shadow-card">
@@ -845,25 +849,6 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         </Card>
       ) : (
         <>
-          {/* Report-specific KPIs */}
-          <section aria-label={`${reportType} key metrics`} className={`grid grid-cols-2 gap-3 ${kpis.length >= 4 ? 'lg:grid-cols-4' : ''}`}>
-            {kpis.map(kpi => <ReportKpi key={kpi.title} {...kpi} />)}
-          </section>
-          {reportType === 'overview' && (
-            <section aria-label="Current balances" className="grid grid-cols-2 gap-3 rounded-xl border border-border/60 bg-card p-3 shadow-sm sm:grid-cols-3">
-              {[
-                ['Available savings', currency(totals.savings)],
-                ['Current investments', currency(totals.investments)],
-                ['Current wealth', currency(totals.totalWealth)],
-              ].map(([label, value]) => (
-                <div key={label} className="min-w-0">
-                  <p className="truncate text-[11px] font-medium text-muted-foreground">{label}</p>
-                  <p className="mt-1 truncate text-sm font-bold tracking-tight">{value}</p>
-                </div>
-              ))}
-            </section>
-          )}
-
           {/* Premium breakdowns: every type, chart + amount / % / count */}
           <div className="grid gap-3 lg:grid-cols-2">
             {(reportType === 'overview' || reportType === 'expenses') && (
@@ -1004,7 +989,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
               <div>
                 <h2 className="font-semibold">Download {reportTypes.find(type => type.id === reportType)?.label.toLowerCase()} report</h2>
                 <p className="text-xs text-muted-foreground">
-                  {isSnapshotReport ? `Current balances as of ${formatDisplayDate(new Date())}.` : `For ${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}.`} Excel (CSV), JSON and PDF include every breakdown above: category, source, goals, investment type, payment mode and account wise, with amount, % and count.
+                  Excel (CSV), JSON and PDF include every breakdown above: category, source, goals, investment type, payment mode and account wise, with amount, % and count.
                 </p>
               </div>
               <div className="grid w-full grid-cols-3 gap-2 sm:w-auto">
