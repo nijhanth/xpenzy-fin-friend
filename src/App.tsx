@@ -87,7 +87,7 @@ const App = () => (
       <PrivacyProvider>
         <FinancialProvider>
           <NotificationProvider>
-            <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="vite-ui-theme">
+            <ThemeProvider attribute="class" defaultTheme="light" enableSystem storageKey="vite-ui-theme">
               <TooltipProvider>
                 <Toaster />
                 <Sonner />
