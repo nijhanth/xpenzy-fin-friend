@@ -92,7 +92,7 @@ const AuthShell = ({
   onHome: () => void;
   wide?: boolean;
 }) => (
-  <div className="min-h-screen min-h-[100svh] relative overflow-x-hidden bg-[radial-gradient(ellipse_at_top_left,_hsl(var(--primary)/.16),_transparent_42%),linear-gradient(135deg,hsl(var(--background)),hsl(var(--secondary)/.55))] font-poppins">
+  <div className="min-h-screen min-h-[100svh] relative overflow-x-hidden bg-[radial-gradient(ellipse_at_top_left,_hsl(var(--primary)/.16),_transparent_42%),linear-gradient(135deg,hsl(var(--background)),hsl(var(--secondary)/.55))] font-inter">
     <div
       className={`relative z-10 min-h-screen min-h-[100svh] flex ${
         wide ? 'items-start' : 'items-center'
@@ -101,10 +101,10 @@ const AuthShell = ({
       <div className={`w-full ${wide ? 'max-w-6xl' : 'max-w-md'}`}>
         <div className="text-center mb-7">
           <button type="button" onClick={onHome} className="inline-flex flex-col items-center justify-center hover:opacity-80 transition-opacity">
-            <FinanceLogo className="w-20 h-20 mb-3 drop-shadow-xl" />
-            <span className="text-4xl font-extrabold bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent tracking-tight">Xpenzy</span>
+            <FinanceLogo className="w-[72px] h-[72px] mb-3 drop-shadow-lg" />
+            <span className="text-[32px] leading-none font-bold text-foreground tracking-[-0.02em]">Xpenzy</span>
           </button>
-          <p className="text-muted-foreground mt-2">Your money, made clearer. <span className="text-primary font-medium">Free, always.</span></p>
+          <p className="text-[15px] text-muted-foreground mt-2.5">Your money, made clearer. <span className="text-primary font-semibold">Free, always.</span></p>
         </div>
         <div className="auth-card rounded-[28px] p-7 sm:p-9 bg-card/95 backdrop-blur border border-border/70 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.35)] ring-1 ring-primary/10">{children}</div>
         <p className="text-center mt-5 text-xs text-muted-foreground">Secure account access · No payment details needed</p>
@@ -543,7 +543,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/') }>
         <div className="space-y-4">
-          <h2 className="text-[28px] leading-tight font-bold tracking-tight text-center text-foreground">Welcome</h2>
+          <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-center text-foreground">Welcome</h2>
           <p className="text-center text-muted-foreground text-sm">
             Sign in or create an account to continue
           </p>
@@ -566,7 +566,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="entry" />
-        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Welcome back</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Welcome back</h2>
         <p className="text-sm text-muted-foreground mb-6">Sign in to pick up where you left off.</p>
         <form onSubmit={handleSignIn} className="space-y-5" noValidate>
           <div className="space-y-2">
@@ -651,7 +651,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="entry" />
-        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Create your free account</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Create your free account</h2>
         <p className="text-sm text-muted-foreground mb-6">Start organizing your finances in just a minute.</p>
         <p className="mb-5 rounded-xl border border-emerald-600/25 bg-emerald-500/[0.06] p-3 text-sm text-foreground">
           You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Paid plans are coming soon.
@@ -806,7 +806,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
         <div className="mx-auto mb-4 flex h-[72px] w-[72px] items-center justify-center rounded-3xl bg-primary/10 ring-1 ring-primary/20">
           <Mail className="h-9 w-9 text-primary" />
         </div>
-        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2 text-center">Enter your email code</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2 text-center">Enter your email code</h2>
         <p className="text-sm text-muted-foreground mb-6 text-center">
           We sent an {EMAIL_OTP_LENGTH}-digit verification code to <span className="font-medium text-foreground">{email}</span>. Enter it below to finish creating your account.
         </p>
@@ -846,7 +846,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="signin" />
-        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Forgot Password</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Forgot Password</h2>
         <p className="text-sm text-muted-foreground mb-6">
           Enter your email and we'll send you a verification code.
         </p>
@@ -881,7 +881,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="forgot-email" />
-        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Enter reset code</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Enter reset code</h2>
         <p className="text-sm text-muted-foreground mb-6">
           Enter the {EMAIL_OTP_LENGTH}-digit code sent to <span className="font-medium text-foreground">{resetEmail}</span>.
         </p>
@@ -929,7 +929,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <ShieldCheck className="h-5 w-5" />
           <span className="text-sm font-medium">Code verified</span>
         </div>
-        <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground mb-2">Set New Password</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Set New Password</h2>
         <p className="text-sm text-muted-foreground mb-6">
           Choose a strong password you haven't used before.
         </p>
@@ -1005,7 +1005,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary">
             <CheckCircle2 className="h-10 w-10" />
           </div>
-          <h2 className="text-[28px] leading-tight font-bold tracking-tight text-foreground">
+          <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground">
             Password updated successfully
           </h2>
           <p className="text-sm text-muted-foreground">
