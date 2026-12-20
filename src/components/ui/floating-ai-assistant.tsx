@@ -374,6 +374,20 @@ export const FloatingAIAssistant = () => {
   pendingRecordChangeRef.current = pendingRecordChange;
   voiceNameRef.current = voiceName;
 
+  // Which account money moves from/to must be visible before confirming and
+  // in the saved message — never leave the user guessing where it deducted.
+  const accountNameFor = (accountId?: string | null) =>
+    accountId ? financialData.accounts.find((account) => account.id === accountId)?.name : undefined;
+  const accountLabelFor = (accountId?: string | null) => {
+    const account = accountId ? financialData.accounts.find((item) => item.id === accountId) : undefined;
+    if (!account) return 'Not specified';
+    const parts = [account.name];
+    if (account.bankName && account.bankName !== account.name) parts.push(account.bankName);
+    if (account.lastFour) parts.push(`••${account.lastFour}`);
+    return parts.join(' · ');
+  };
+  const ACCOUNT_MODES: PendingRecordChange['mode'][] = ['create_expense', 'create_income', 'edit_expense', 'edit_income', 'create_savings_contribution', 'create_investment_contribution'];
+
   const stopSpeaking = () => {
     speakSessionRef.current += 1;
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -837,6 +851,8 @@ export const FloatingAIAssistant = () => {
         && new Date(`${extracted.date}T00:00:00Z`).toISOString().slice(0, 10) === extracted.date
         ? extracted.date
         : '';
+      const effectiveDraftAccountId = draftAccountId ?? getDefaultAccountId(financialData.accounts);
+      if (!draftAccountId && effectiveDraftAccountId) setDraftAccountId(effectiveDraftAccountId);
       setTransactionDraft({
         transactionType: recognizedType,
         amount: typeof extracted.amount === 'number' && Number.isFinite(extracted.amount) ? extracted.amount : 0,
@@ -863,6 +879,7 @@ export const FloatingAIAssistant = () => {
             `- **Payment method:** ${recognizedMode}`,
           ]
           : []),
+        `- **Account:** ${accountLabelFor(effectiveDraftAccountId)}`,
       ].join('\n');
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
@@ -1110,9 +1127,7 @@ export const FloatingAIAssistant = () => {
         : change.date === localIso(-1) ? `${yesterdayWord}, ${readable}`
         : change.date === localIso(1) ? `${tomorrowWord}, ${readable}` : readable;
     }
-    const accountName = change.accountId
-      ? (financialData.accounts as Array<{ id: string; name?: string }>).find((account) => account.id === change.accountId)?.name
-      : undefined;
+    const accountName = accountNameFor(change.accountId);
     const parts: string[] = [];
     const updatedWord = { en: 'Updated.', ta: 'மாற்றப்பட்டது.', hi: 'बदल दिया।', te: 'మార్చాను.' }[language];
     if (updated) parts.push(updatedWord);
@@ -1125,7 +1140,11 @@ export const FloatingAIAssistant = () => {
     if (change.paymentMode && ['create_expense', 'create_income', 'edit_expense', 'edit_income'].includes(change.mode)) {
       parts.push({ en: `Payment ${change.paymentMode}.`, ta: `பணம் செலுத்தும் முறை ${change.paymentMode}.`, hi: `भुगतान ${change.paymentMode}।`, te: `చెల్లింపు ${change.paymentMode}.` }[language]);
     }
-    if (accountName) parts.push({ en: `Account ${accountName}.`, ta: `கணக்கு ${accountName}.`, hi: `खाता ${accountName}।`, te: `ఖాతా ${accountName}.` }[language]);
+    if (ACCOUNT_MODES.includes(change.mode)) {
+      parts.push(accountName
+        ? { en: `Account ${accountName}.`, ta: `கணக்கு ${accountName}.`, hi: `खाता ${accountName}।`, te: `ఖాతా ${accountName}.` }[language]
+        : { en: 'Account not specified.', ta: 'கணக்கு குறிப்பிடப்படவில்லை.', hi: 'खाता नहीं चुना गया।', te: 'ఖాతా ఎంచుకోలేదు.' }[language]);
+    }
     if (change.targetName && !name.includes(change.targetName)) parts.push(`To ${change.targetName}.`);
     if (change.notes?.trim()) parts.push({ en: `Notes ${change.notes.trim()}.`, ta: `குறிப்பு ${change.notes.trim()}.`, hi: `नोट ${change.notes.trim()}।`, te: `గమనిక ${change.notes.trim()}.` }[language]);
     parts.push({
@@ -1264,17 +1283,19 @@ export const FloatingAIAssistant = () => {
       const amount = Number((text.replace(/,/g, '').match(/(?:₹|rs\.?|rupees?)?\s*(\d+(?:\.\d+)?)/) || [])[1] || 0);
       const date = /yesterday/.test(text) ? iso(new Date(Date.now() - 86400000)) : iso(today);
       const paymentMode = /cash/.test(text) ? 'Cash' : /card/.test(text) ? 'Card' : 'UPI';
+      const offlineAccountId = getDefaultAccountId(financialData.accounts);
+      const offlineAccount = accountLabelFor(offlineAccountId);
       const catMap: [RegExp, string][] = [[/grocer|vegetable|milk|rice/, 'Groceries'], [/food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee/, 'Food'], [/petrol|diesel|fuel/, 'Petrol'], [/rent/, 'Rent'], [/recharge|mobile|jio|airtel/, 'Recharge'], [/electric|current bill/, 'Electricity'], [/travel|bus|train|auto|taxi|cab/, 'Transport'], [/medicine|medical|hospital/, 'Healthcare'], [/shop|cloth|dress/, 'Shopping'], [/salary/, 'Salary']];
       const category = (catMap.find(([re]) => re.test(text)) || [null, 'Other'])[1] as string;
       let reply = '';
       const monthExpenses = financialData.expenses.filter((e) => e.date.startsWith(month));
       const monthIncome = financialData.income.filter((e) => e.date.startsWith(month));
       if (amount > 0 && /(received|salary|income|got|credited)/.test(text)) {
-        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData.accounts) });
-        reply = ok ? `Saved offline: ${category} income ${inr(amount)}. It will sync when internet returns.` : 'Could not save offline income.';
+        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: offlineAccountId });
+        reply = ok ? `Saved offline: ${category} income ${inr(amount)}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline income.';
       } else if (amount > 0 && /(spent|spend|paid|pay|bought|buy|expense)/.test(text)) {
-        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData.accounts) });
-        reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. It will sync when internet returns.` : 'Could not save offline expense.';
+        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: offlineAccountId });
+        reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline expense.';
       } else if (/(spent|spend|expense)/.test(text)) {
         const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === iso(today)) : monthExpenses;
         reply = `You spent ${inr(list.reduce((a, e) => a + e.amount, 0))} ${/today/.test(text) ? 'today' : 'this month'} (${list.length} entries, from saved offline data).`;
@@ -1395,11 +1416,11 @@ export const FloatingAIAssistant = () => {
               const rawChange = delta.pendingRecordChange as PendingRecordChange;
               originalPendingRef.current = rawChange;
               const change = applyLearnedDefaults(rawChange, outgoingText);
-              pendingChangeForSpeech = change;
-              setPendingRecordChange({
+              pendingChangeForSpeech = {
                 ...change,
-                ...(['create_expense','create_income','edit_expense','edit_income','create_savings_contribution','create_investment_contribution'].includes(change.mode) ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
-              });
+                ...(ACCOUNT_MODES.includes(change.mode) ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
+              };
+              setPendingRecordChange(pendingChangeForSpeech);
             }
             if (content) {
               assistantContent += content;
@@ -1560,6 +1581,7 @@ export const FloatingAIAssistant = () => {
           date: change.date,
           payment_mode: change.paymentMode,
           notes: change.notes.trim(),
+          account_id: change.accountId ?? null,
           user_id: user.id,
         });
         if (error) throw error;
@@ -1600,7 +1622,7 @@ export const FloatingAIAssistant = () => {
       } else if (change.mode === 'create_savings_contribution') {
         const saved = await addSavingsTransaction({
           savings_goal_id: change.targetId!, amount: change.amount, date: change.date,
-          notes: change.notes.trim(), user_id: user.id,
+          notes: change.notes.trim(), account_id: change.accountId ?? null, user_id: user.id,
         });
         if (!saved) return;
       } else if (change.mode === 'create_investment_holding') {
@@ -1614,7 +1636,7 @@ export const FloatingAIAssistant = () => {
       } else if (change.mode === 'create_investment_contribution') {
         const { error } = await supabase.from('investment_transactions').insert({
           investment_id: change.targetId!, amount: change.amount, date: change.date,
-          notes: change.notes.trim(), profit_loss: 0, user_id: user.id,
+          notes: change.notes.trim(), account_id: change.accountId ?? null, profit_loss: 0, user_id: user.id,
         });
         if (error) throw error;
         await refreshInvestmentTransactions();
@@ -1629,6 +1651,7 @@ export const FloatingAIAssistant = () => {
           date: change.date,
           payment_mode: change.paymentMode,
           notes: change.notes.trim(),
+          account_id: change.accountId ?? null,
         }).eq('id', change.id).eq('user_id', user.id).select('id').maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('That income record is no longer available. No changes were saved.');
@@ -1640,6 +1663,7 @@ export const FloatingAIAssistant = () => {
           date: change.date,
           payment_mode: change.paymentMode,
           notes: change.notes.trim(),
+          account_id: change.accountId ?? null,
         }).eq('id', change.id).eq('user_id', user.id).select('id').maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('That expense record is no longer available. No changes were saved.');
@@ -1655,7 +1679,10 @@ export const FloatingAIAssistant = () => {
         create_investment_holding: 'investment holding', create_investment_contribution: 'investment contribution',
         create_budget: 'budget', edit_budget: 'budget',
       };
-      const finalSuccessText = change.mode === 'create_budget' || change.mode === 'edit_budget'
+      const savedAccountSuffix = ACCOUNT_MODES.includes(change.mode)
+        ? ` Account: ${accountLabelFor(change.accountId)}.`
+        : '';
+      const finalSuccessText = (change.mode === 'create_budget' || change.mode === 'edit_budget'
         ? `${change.mode === 'edit_budget' ? 'Updated' : 'Created'} your ${change.budgetPeriod} ${change.budgetType === 'investment' ? 'investment' : change.budgetType === 'savings' ? 'savings' : 'expense'} budget for ${change.category} to INR ${change.amount.toLocaleString('en-IN')}.`
         : change.mode === 'create_income' || change.mode.startsWith('edit_')
         ? successText
@@ -1663,17 +1690,23 @@ export const FloatingAIAssistant = () => {
           ? `Created the ${change.name} savings goal with a target of INR ${Number(change.target).toLocaleString('en-IN')}.`
           : change.mode === 'create_investment_holding'
             ? `Created the ${change.investmentType === 'Custom' ? change.customType : change.investmentType} investment holding ${change.name}.`
-            : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`;
+            : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`) + savedAccountSuffix;
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       learnFromConfirmed(change);
       setPendingRecordChange(null);
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
       if (voiceReplyRef.current || conversationModeRef.current) {
+        const spokenAccountName = ACCOUNT_MODES.includes(change.mode) ? accountNameFor(change.accountId) : undefined;
+        const spokenAccount: Record<ChatLanguage, string> = !ACCOUNT_MODES.includes(change.mode)
+          ? { en: '', ta: '', hi: '', te: '' }
+          : spokenAccountName
+            ? { en: ` Account ${spokenAccountName}.`, ta: ` கணக்கு ${spokenAccountName}.`, hi: ` खाता ${spokenAccountName}।`, te: ` ఖాతా ${spokenAccountName}.` }
+            : { en: ' Account not specified.', ta: ' கணக்கு குறிப்பிடப்படவில்லை.', hi: ' खाता नहीं चुना गया।', te: ' ఖాతా ఎంచుకోలేదు.' };
         const spokenByLanguage: Record<ChatLanguage, string> = {
-          en: `Saved. ${change.category || change.name || changeLabels[change.mode]} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} rupees.`,
-          ta: `சேமிக்கப்பட்டது. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} ரூபாய்.`,
-          hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।`,
-          te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.`,
+          en: `Saved. ${change.category || change.name || changeLabels[change.mode]} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} rupees.${spokenAccount.en}`,
+          ta: `சேமிக்கப்பட்டது. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} ரூபாய்.${spokenAccount.ta}`,
+          hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।${spokenAccount.hi}`,
+          te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.${spokenAccount.te}`,
         };
         void speakReply(spokenByLanguage[chatLanguageRef.current]);
       }
@@ -1771,6 +1804,7 @@ export const FloatingAIAssistant = () => {
           amount,
           date,
           notes: description.trim(),
+          account_id: draftAccountId,
           user_id: user.id,
         });
         if (error) throw error;
@@ -1804,6 +1838,7 @@ export const FloatingAIAssistant = () => {
         `- **Date:** ${new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`,
         ...(category.trim() ? [`- **Category:** ${category.trim()}`] : []),
         ...(transactionType === 'expense' || transactionType === 'income' ? [`- **Payment method:** ${paymentMode}`] : []),
+        `- **Account:** ${accountLabelFor(draftAccountId)}`,
         ...(targetName ? [`- **${transactionType === 'savings' ? 'Savings goal' : 'Investment'}:** ${targetName}`] : []),
         ...(description.trim() ? [`- **Description:** ${description.trim()}`] : []),
       ].join('\n');
@@ -1813,6 +1848,16 @@ export const FloatingAIAssistant = () => {
         content: savedDetails,
       };
       setMessages((previous) => [...previous, assistantMessage].slice(-MAX_HISTORY_MESSAGES));
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        const spokenAccountName = accountNameFor(draftAccountId);
+        const spokenByLanguage: Record<ChatLanguage, string> = {
+          en: `Saved. ${category.trim() || transactionType} ${amount.toLocaleString('en-IN')} rupees.${spokenAccountName ? ` Account ${spokenAccountName}.` : ' Account not specified.'}`,
+          ta: `சேமிக்கப்பட்டது. ${category.trim()} ${amount.toLocaleString('en-IN')} ரூபாய்.${spokenAccountName ? ` கணக்கு ${spokenAccountName}.` : ' கணக்கு குறிப்பிடப்படவில்லை.'}`,
+          hi: `सेव हो गया। ${category.trim()} ${amount.toLocaleString('en-IN')} रुपये।${spokenAccountName ? ` खाता ${spokenAccountName}।` : ' खाता नहीं चुना गया।'}`,
+          te: `సేవ్ అయింది. ${category.trim()} ${amount.toLocaleString('en-IN')} రూపాయలు.${spokenAccountName ? ` ఖాతా ${spokenAccountName}.` : ' ఖాతా ఎంచుకోలేదు.'}`,
+        };
+        void speakReply(spokenByLanguage[chatLanguageRef.current]);
+      }
       await persistWithNotice(assistantMessage, user.id);
       toast.success(`${transactionType[0].toUpperCase()}${transactionType.slice(1)} transaction saved.`);
       setTransactionDraft(null);
@@ -2129,6 +2174,12 @@ export const FloatingAIAssistant = () => {
                       </label>
                       )}
                     </div>
+                    {ACCOUNT_MODES.includes(pendingRecordChange.mode) && (
+                      <p className="rounded-md bg-muted/60 p-2 text-xs">
+                        <span className="font-semibold">{{ en: 'Account:', ta: 'கணக்கு:', hi: 'खाता:', te: 'ఖాతా:' }[chatLanguage]}</span>{' '}
+                        {accountLabelFor(pendingRecordChange.accountId)}
+                      </p>
+                    )}
                     <div className="flex gap-2">
                       <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
                       <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
@@ -2254,6 +2305,9 @@ export const FloatingAIAssistant = () => {
                           className="h-9"
                         />
                       </label>
+                      <p className="rounded-md bg-muted/60 p-2 text-xs">
+                        <span className="font-semibold">Account:</span> {accountLabelFor(draftAccountId)}
+                      </p>
                       <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || transactionDraft.transactionType === 'unknown'}>
                         Confirm and save
                       </Button>
