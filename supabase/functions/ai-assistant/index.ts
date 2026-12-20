@@ -1340,10 +1340,51 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
     const implicitExpenseStatement = !implicitExpenseText.includes("?")
       && implicitExpenseText.split(/\s+/).length <= 12
       && /\d/.test(implicitExpenseText)
-      && /(?:₹|rs\.?|rupees?|inr)\s*[\d,]+|[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b|\b(bread|omelette|omlet|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b[^\n]*\d|\d[^\n]*\b(bread|omelette|omlet|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b/i.test(implicitExpenseText)
+      && /(?:₹|rs\.?|rupees?|inr)\s*[\d,]+|[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b|\b(bread|omelette|omlet|curd|milk|egg|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b[^\n]*\d|\d[^\n]*\b(bread|omelette|omlet|curd|milk|egg|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b/i.test(implicitExpenseText)
       && /[a-z\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f]{2,}/i.test(implicitExpenseText.replace(/\b(?:rs|rupees?|inr|upi|cash|card|for|today|yesterday)\b/gi, ""))
       && !/\b(how|what|why|when|which|show|list|total|balance|budget|income|salary|savings?|investment|goal|price|rate|limit|target|edit|delete|change|update|remove|compare|tip|advice|received|credited)\b/i.test(implicitExpenseText);
     if (explicitExpenseCommand || spendWithAmount || implicitExpenseStatement) selectedToolNames.add("create_expense");
+    // Local fallback if the forced create_expense tool returns empty content
+    // with no tool call ("Curd 10 rs" -> "I couldn't generate a response").
+    const parseLocalExpense = () => {
+      const text = latestChatText.trim();
+      const amountMatch = text.match(/(?:₹|rs\.?|rupees?|inr)\s*([\d,]+(?:\.\d+)?)/i)
+        || text.match(/([\d,]+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?|inr)\b/i)
+        || text.match(/\b(?:spent|spend|paid|pay|bought|buy|purchased|purchase)\b[^0-9]{0,30}?([\d,]+(?:\.\d+)?)/i)
+        || text.match(/([\d,]+(?:\.\d+)?)\s*$/);
+      const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, "")) : 0;
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
+      const item = text
+        .replace(/(?:₹|rs\.?|rupees?|inr)\s*[\d,]+(?:\.\d+)?/gi, " ")
+        .replace(/[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b/gi, " ")
+        .replace(/\b(i|we|add|record|log|save|enter|create|expense|spent|spend|paid|pay|bought|buy|purchased|purchase|for|today|yesterday|upi|cash|card|bank transfer|net banking|please)\b/gi, " ")
+        .replace(/\b[\d,]+(?:\.\d+)?\s*$/, " ")
+        .replace(/\s+/g, " ").trim().slice(0, 100);
+      const lower = text.toLowerCase();
+      const categoryMap: [RegExp, string][] = [
+        [/curd|milk|grocer|vegetable|fruit|banana|rice|egg|atta|dal|oil|sugar/, "Groceries"],
+        [/bread|omelette|omlet|food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee|snack|biryani|biriyani/, "Food"],
+        [/petrol|diesel|fuel/, "Petrol"], [/rent/, "Rent"],
+        [/recharge|mobile|jio|airtel/, "Recharge"], [/electric|current bill/, "Electricity"],
+        [/travel|bus|train|auto|taxi|cab|metro/, "Transport"],
+        [/medicine|medical|hospital|pharmacy/, "Healthcare"],
+        [/shop|cloth|dress|amazon|flipkart/, "Shopping"], [/gym/, "Gym"],
+        [/emi|loan/, "EMI"], [/insurance/, "Insurance"], [/bill/, "Bills"],
+      ];
+      const title = item.replace(/\b\w/g, (letter) => letter.toUpperCase());
+      const category = categoryMap.find(([re]) => re.test(lower))?.[1] || title || "Other";
+      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+      const today = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
+      const date = /yesterday/i.test(text)
+        ? new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
+        : today;
+      return {
+        mode: "create_expense", amount, category, date,
+        paymentMode: /cash/i.test(text) ? "Cash" : /card/i.test(text) ? "Card"
+          : /net\s*bank/i.test(text) ? "Net Banking" : /bank\s*transfer/i.test(text) ? "Bank Transfer" : "UPI",
+        notes: title || category,
+      };
+    };
     const incomeWithAmount = ML.income.test(toolIntentText) && ML.amount.test(toolIntentText)
       && (ML.received.test(toolIntentText) || ML.action.test(toolIntentText));
     if ((toolActionWords && ML.income.test(toolIntentText)) || incomeWithAmount) selectedToolNames.add("create_income");
@@ -1388,6 +1429,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
     const [quotaResponse, response] = await Promise.all([
       enforceTokenLimit(action === "transcribe_voice" ? 2000 : action === "extract_transaction" ? 2500 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN)),
       (async () => {
+        const forcedToolChat = action === "chat" && (spendWithAmount || implicitExpenseStatement || incomeWithAmount);
         const callGemini = () => fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
           method: "POST",
           headers: {
@@ -1395,15 +1437,15 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
             "Content-Type": "application/json",
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(45_000),
+          signal: AbortSignal.timeout(forcedToolChat ? 25_000 : 45_000),
         });
-        if (action !== "extract_transaction") return callGemini();
+        if (action !== "extract_transaction" && !forcedToolChat) return callGemini();
         try {
           const first = await callGemini();
           if (first.status < 500) return first;
           await first.body?.cancel().catch(() => undefined);
         } catch (error) {
-          console.error("Gemini screenshot extraction failed, retrying once:", error);
+          console.error("Gemini call failed, retrying once:", error);
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
         return callGemini();
@@ -1652,6 +1694,8 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
           || typeof notes !== "string" || notes.length > 500
           || !paymentModes.includes(paymentMode)
           || !validDate) {
+          const local = parseLocalExpense();
+          if (local) return chatReply("Review this expense entry below. Nothing has been saved yet; confirm to add it.", {}, local);
           throw new Error("The requested expense needs a valid positive amount, category, date, and payment method.");
         }
 
@@ -1867,6 +1911,12 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       }
 
       const content = choice?.message?.content || "";
+      // Forced tool returned empty content and no tool call: fall back to a
+      // local parse so the Review card still appears.
+      if (!content.trim() && (spendWithAmount || implicitExpenseStatement)) {
+        const local = parseLocalExpense();
+        if (local) return chatReply("Review this expense entry below. Nothing has been saved yet; confirm to add it.", {}, local);
+      }
       const reply = content.trim()
         || (rememberedPreference
           ? "Got it. I’ll keep that preference in mind for future chats."

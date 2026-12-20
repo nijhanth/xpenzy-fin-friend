@@ -305,6 +305,62 @@ const parsePlainTextConfirmation = (content: string, userText: string): PendingR
   };
 };
 
+// Last-resort local parse for short expense statements ("Curd 10 rs",
+// "Bought Curd 10 rs"). Used when the forced create_expense tool returns an
+// empty reply, errors, or times out — the user still gets the Review card
+// instead of "I couldn't generate a response" or a hanging chat.
+const parseLocalExpenseStatement = (text: string): PendingRecordChange | null => {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.includes('?') || !isExplicitExpenseCreationRequest(trimmed)) return null;
+  if (/\b(budget|income|salary|savings?|investment|goal|received|credited|edit|delete|change|update|remove)\b/i.test(trimmed)) return null;
+  const amountMatch = trimmed.match(/(?:₹|rs\.?|rupees?|inr)\s*([\d,]+(?:\.\d+)?)/i)
+    || trimmed.match(/([\d,]+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?|inr)\b/i)
+    || trimmed.match(/\b(?:spent|spend|paid|pay|bought|buy|purchase[d]?)\b[^0-9]{0,30}?([\d,]+(?:\.\d+)?)/i)
+    || trimmed.match(/([\d,]+(?:\.\d+)?)\s*$/);
+  const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
+  const item = trimmed
+    .replace(/(?:₹|rs\.?|rupees?|inr)\s*[\d,]+(?:\.\d+)?/gi, ' ')
+    .replace(/[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b/gi, ' ')
+    .replace(/\b(i|we|add|record|log|save|enter|create|expense|spent|spend|paid|pay|bought|buy|purchased|purchase|for|today|yesterday|upi|cash|card|bank transfer|net banking|please)\b/gi, ' ')
+    .replace(/\b[\d,]+(?:\.\d+)?\s*$/, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+  const lower = trimmed.toLowerCase();
+  const categoryMap: [RegExp, string][] = [
+    [/curd|milk|grocer|vegetable|fruit|banana|rice|egg|atta|dal|oil|sugar/, 'Groceries'],
+    [/bread|omelette|omlet|food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee|snack|biryani|biriyani/, 'Food'],
+    [/petrol|diesel|fuel/, 'Petrol'],
+    [/rent/, 'Rent'],
+    [/recharge|mobile|jio|airtel|vi\b/, 'Recharge'],
+    [/electric|current bill/, 'Electricity'],
+    [/travel|bus|train|auto|taxi|cab|metro/, 'Transport'],
+    [/medicine|medical|hospital|pharmacy/, 'Healthcare'],
+    [/shop|cloth|dress|amazon|flipkart/, 'Shopping'],
+    [/gym/, 'Gym'],
+    [/emi|loan/, 'EMI'],
+    [/insurance/, 'Insurance'],
+    [/bill/, 'Bills'],
+  ];
+  const category = categoryMap.find(([re]) => re.test(lower))?.[1]
+    || (item ? item.replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Other');
+  const localIso = (offsetDays: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + offsetDays);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+  return {
+    mode: 'create_expense',
+    amount,
+    category,
+    date: /yesterday/i.test(trimmed) ? localIso(-1) : localIso(0),
+    paymentMode: /cash/i.test(trimmed) ? 'Cash' : /card/i.test(trimmed) ? 'Card'
+      : /net\s*bank/i.test(trimmed) ? 'Net Banking' : /bank\s*transfer/i.test(trimmed) ? 'Bank Transfer' : 'UPI',
+    notes: (item ? item.replace(/\b\w/g, (letter) => letter.toUpperCase()) : category).slice(0, 500),
+  };
+};
+
 export const FloatingAIAssistant = () => {
   const {
     data: financialData,
@@ -1323,6 +1379,29 @@ export const FloatingAIAssistant = () => {
     }
 
     let assistantContent = '';
+    let pendingChangeForSpeech: PendingRecordChange | null = null;
+    const assistantId = crypto.randomUUID();
+    let clearChatTimeout: (() => void) | null = null;
+    // Empty/error/timeout reply to a short expense statement still shows the
+    // Review card from a local parse instead of "couldn't generate".
+    const showLocalExpenseCard = (): boolean => {
+      if (pendingChangeForSpeech) return false;
+      const localChange = parseLocalExpenseStatement(outgoingText);
+      if (!localChange) return false;
+      originalPendingRef.current = localChange;
+      const change = applyLearnedDefaults(localChange, outgoingText);
+      pendingChangeForSpeech = {
+        ...change,
+        accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+      };
+      setPendingRecordChange(pendingChangeForSpeech);
+      pendingRecordChangeRef.current = pendingChangeForSpeech;
+      assistantContent = 'Review this expense entry below. Nothing has been saved yet; confirm to add it.';
+      setMessages((prev) => (prev.some((message) => message.id === assistantId)
+        ? prev.map((message) => message.id === assistantId ? { ...message, content: assistantContent } : message)
+        : [...prev, { id: assistantId, role: 'assistant' as const, content: assistantContent }].slice(-MAX_HISTORY_MESSAGES)));
+      return true;
+    };
 
     try {
       void persistWithNotice(userMsg, user.id);
@@ -1341,21 +1420,49 @@ export const FloatingAIAssistant = () => {
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 
-      const resp = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          action: 'chat',
-          voice: voiceReplyRef.current || conversationModeRef.current,
-          language: chatLanguage,
-          messages: limitContext(currentMessages).map(({ role, content }) => ({ role, content })),
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        }),
-      });
+      // 30s timeout so a hung AI call cannot spin forever; one retry on a
+      // network drop / gateway 5xx (short expense statements skip the retry
+      // and fall back to the local Review card in the catch below).
+      const fetchChat = async () => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 30_000);
+        clearChatTimeout = () => window.clearTimeout(timer);
+        try {
+          return await fetch(CHAT_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: 'chat',
+              voice: voiceReplyRef.current || conversationModeRef.current,
+              language: chatLanguage,
+              messages: limitContext(currentMessages).map(({ role, content }) => ({ role, content })),
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            }),
+            signal: controller.signal,
+          });
+        } catch (fetchError) {
+          window.clearTimeout(timer);
+          throw fetchError;
+        }
+      };
+      let resp: Response;
+      try {
+        resp = await fetchChat();
+        if ([502, 503, 504].includes(resp.status) && !parseLocalExpenseStatement(outgoingText)) {
+          await resp.body?.cancel().catch(() => undefined);
+          clearChatTimeout?.();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          resp = await fetchChat();
+        }
+      } catch (fetchError) {
+        if (parseLocalExpenseStatement(outgoingText)) throw fetchError;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        resp = await fetchChat();
+      }
 
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
@@ -1380,8 +1487,6 @@ export const FloatingAIAssistant = () => {
 
       const decoder = new TextDecoder();
       let buffer = '';
-      let pendingChangeForSpeech: PendingRecordChange | null = null;
-      const assistantId = crypto.randomUUID();
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1459,6 +1564,13 @@ export const FloatingAIAssistant = () => {
         }
       }
 
+      // Forced tool sometimes returns empty content with no tool call, which
+      // the server reports as "I couldn't generate a response".
+      if (!pendingChangeForSpeech
+        && (!assistantContent.trim() || /couldn'?t generate a response/i.test(assistantContent))) {
+        showLocalExpenseCard();
+      }
+
       if (assistantContent) {
         if (voiceReplyRef.current || conversationModeRef.current) {
           if (pendingChangeForSpeech) {
@@ -1472,6 +1584,15 @@ export const FloatingAIAssistant = () => {
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
       const isTokenLimit = /monthly.{0,40}limit|ai tokens?|tokens? remain/i.test(errorMessage);
+      // Timeout / network / service error on a short expense statement:
+      // show the local Review card instead of an error message.
+      if (!isTokenLimit && showLocalExpenseCard()) {
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply(buildConfirmationSpeech(pendingChangeForSpeech as PendingRecordChange));
+        }
+        await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        return;
+      }
       const errorMessageEntry: Message = {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -1479,11 +1600,14 @@ export const FloatingAIAssistant = () => {
           ? `⚠️ ${errorMessage}`
           : errorMessage === 'Failed to fetch'
           ? 'Sorry, I could not reach the AI service. The ai-assistant Supabase function may not be deployed. Please try again after deployment.'
+          : /abort/i.test(errorMessage)
+          ? 'AI took too long to reply. Please try again.'
           : `Sorry, I encountered an error: ${errorMessage}. Please try again.`,
       };
       setMessages(prev => [...prev, errorMessageEntry].slice(-MAX_HISTORY_MESSAGES));
       await persistWithNotice(errorMessageEntry, user.id);
     } finally {
+      clearChatTimeout?.();
       setIsLoading(false);
     }
   };
