@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { NotificationCenter } from '@/components/ui/notification-center';
 import {
@@ -29,16 +29,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
   Cell,
   Pie,
   PieChart,
   ResponsiveContainer,
   Tooltip,
-  XAxis,
-  YAxis,
 } from 'recharts';
 
 const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
@@ -127,7 +122,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const [categoryType, setCategoryType] = useState<'expenses' | 'savings' | 'investment'>('expenses');
   const budgetDateFilter = useDateRangeFilter();
   const categoryDateFilter = useDateRangeFilter();
-  const cashFlowDateFilter = useDateRangeFilter('this_year');
+  const [flowPeriod, setFlowPeriod] = useState<'last4' | 'this_year' | 'last_year'>('last4');
+  const [selectedFlowMonth, setSelectedFlowMonth] = useState<string | null>(null);
+  const [flowInView, setFlowInView] = useState(false);
+  const flowCardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = flowCardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') { setFlowInView(true); return; }
+    const observer = new IntersectionObserver(([entry]) => setFlowInView(entry.isIntersecting), { threshold: 0.25 });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const activityDateFilter = useDateRangeFilter('this_week');
   const topExpensesDateFilter = useDateRangeFilter();
   const now = new Date();
@@ -139,9 +144,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     const monthExpenses = data.expenses.filter((entry) => entry.date?.startsWith(monthKey));
     const monthIncome = data.income.filter((entry) => entry.date?.startsWith(monthKey));
     const inRange = (date: string | undefined, range: DateRangeFilter['range']) => Boolean(date && date >= range.start && date <= range.end);
-    const cashFlowRange = cashFlowDateFilter.preset === 'this_year'
+    const cashFlowRange = flowPeriod === 'this_year'
       ? { start: `${year}-01-01`, end: `${year}-12-31` }
-      : cashFlowDateFilter.range;
+      : flowPeriod === 'last_year'
+        ? { start: `${year - 1}-01-01`, end: `${year - 1}-12-31` }
+        : { start: toDateKey(new Date(year, month - 4, 1)), end: toDateKey(new Date(year, month, 0)) };
     const budgetExpenses = data.expenses.filter((entry) => inRange(entry.date, budgetDateFilter.range));
     const categoryExpenses = data.expenses.filter((entry) => inRange(entry.date, categoryDateFilter.range));
     const cashFlowExpenses = data.expenses.filter((entry) => inRange(entry.date, cashFlowRange));
@@ -396,13 +403,32 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       investments,
       dailyAverage: (spent + monthInvestmentContributions) / Math.max(dayOfMonth, 1),
     };
-  }, [data, monthKey, month, year, dayOfMonth, budgetDateFilter.range, categoryDateFilter.range, cashFlowDateFilter.preset, cashFlowDateFilter.range, activityDateFilter.range, topExpensesDateFilter.range]);
+  }, [data, monthKey, month, year, dayOfMonth, budgetDateFilter.range, categoryDateFilter.range, flowPeriod, activityDateFilter.range, topExpensesDateFilter.range]);
 
   const firstName = (user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/)[0];
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const budgetUsed = stats.budget > 0 ? Math.min(100, (stats.rangeSpent / stats.budget) * 100) : 0;
   const activeCategoryDetails = stats.categoryDetails[categoryType];
   const activeCategoryTotal = activeCategoryDetails.chart.reduce((total, entry) => total + entry.value, 0);
+  const topCategory = activeCategoryDetails.chart[0];
+  const flowMax = Math.max(1, ...stats.monthlyMoneyBreakdown.flatMap((item) => [item.income, item.expenses, item.setAside]));
+  const selectedFlow = stats.monthlyMoneyBreakdown.find((item) => item.monthKey === selectedFlowMonth)
+    || stats.monthlyMoneyBreakdown[stats.monthlyMoneyBreakdown.length - 1];
+  const savedPercent = selectedFlow && selectedFlow.income > 0 ? Math.round((selectedFlow.setAside / selectedFlow.income) * 100) : null;
+  const categoryEmoji = (name: string) => {
+    const n = name.toLowerCase();
+    if (n.includes('rent') || n.includes('home') || n.includes('house')) return '🏠';
+    if (n.includes('gym') || n.includes('fitness') || n.includes('health') || n.includes('medical')) return '🏋️';
+    if (n.includes('grocer') || n.includes('food') || n.includes('dining')) return '🛒';
+    if (n.includes('petrol') || n.includes('fuel') || n.includes('transport') || n.includes('travel')) return '⛽';
+    if (n.includes('bill') || n.includes('electric') || n.includes('mobile') || n.includes('internet')) return '💡';
+    if (n.includes('shop')) return '🛍️';
+    if (n.includes('gold') || n.includes('invest') || n.includes('mutual') || n.includes('stock')) return '📈';
+    if (n.includes('saving') || n.includes('emergency') || n.includes('goal')) return '🐷';
+    if (n.includes('insurance')) return '🛡️';
+    if (n.includes('other')) return '✨';
+    return '•';
+  };
   const dateLabel = now.toLocaleDateString('en-IN', {
     weekday: 'short',
     day: 'numeric',
@@ -561,31 +587,32 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           ))}
         </div>
 
-        <div className="min-w-0 overflow-hidden rounded-[22px] border border-[#d9e2d9] bg-[linear-gradient(145deg,#ffffff,#f3f6f3)] p-4 shadow-[0_14px_35px_rgba(0,0,0,0.12)] dark:border-[rgba(212,175,55,0.45)] dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.22),transparent_45%),linear-gradient(145deg,#161616,#050505)] dark:shadow-[0_14px_35px_rgba(0,0,0,0.45),0_0_24px_rgba(212,175,55,0.12)] sm:p-5">
+        <div className="min-w-0 overflow-hidden rounded-[24px] border border-[#e3e8e3] bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.28),transparent_45%),linear-gradient(145deg,#ffffff,#f4f7f4)] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.14)] dark:border-[rgba(212,175,55,0.5)] dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.30),transparent_45%),linear-gradient(145deg,#171717,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)] sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div><p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#b8860b] dark:text-[#d4af37]">Breakdown</p><h2 className="mt-0.5 text-[17px] font-bold text-foreground">Spending by category</h2><p className="mt-1 text-xs text-muted-foreground">{categoryType === 'expenses' ? 'Expense' : categoryType === 'savings' ? 'Savings' : 'Investment'} breakdown | {categoryDateFilter.label}</p></div>
+            <div><p className="text-[11px] font-semibold uppercase tracking-[0.25em] font-extrabold text-[#b8860b] dark:text-[#d4af37]">Breakdown</p><h2 className="mt-0.5 text-[20px] font-black text-foreground">Spending by category</h2><p className="mt-1 text-xs text-muted-foreground">{categoryType === 'expenses' ? 'Expense' : categoryType === 'savings' ? 'Savings' : 'Investment'} breakdown | {categoryDateFilter.label}</p></div>
             <div className="flex flex-wrap items-center gap-2">
               <DateRangeFilterControl filter={categoryDateFilter} widget="Spending by category" />
               <button onClick={() => onNavigate(categoryType === 'expenses' ? 'expenses' : categoryType === 'savings' ? 'savings' : 'investments')} className="min-h-11 px-2 text-xs font-semibold text-primary hover:underline">View all</button>
             </div>
           </div>
-          <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Category type">
+          <div className="mt-4 flex gap-2" role="tablist" aria-label="Category type">
             {([
               { id: 'expenses', label: 'Expense' },
               { id: 'savings', label: 'Savings' },
               { id: 'investment', label: 'Investment' },
             ] as const).map(({ id, label }) => (
-              <button key={id} type="button" role="tab" aria-selected={categoryType === id} onClick={() => setCategoryType(id)} className={`min-h-11 rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${categoryType === id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}>
+              <button key={id} type="button" role="tab" aria-selected={categoryType === id} onClick={() => setCategoryType(id)} className={`min-h-11 flex-1 rounded-full px-3 py-2 text-[13px] transition-colors ${categoryType === id ? 'bg-[#16a34a] font-bold text-white shadow-[0_8px_20px_rgba(22,163,74,0.35)] dark:bg-[#22c55e]' : 'bg-[#eef2ee] text-muted-foreground hover:text-foreground dark:bg-white/10'}`}>
                 {label}
               </button>
             ))}
           </div>
           {isLoading ? <Skeleton className="mt-5 h-56 w-full" /> : activeCategoryDetails.chart.length ? (
+            <>
             <div className="mt-3 flex min-w-0 flex-col items-center gap-4 sm:flex-row">
-              <div className="relative h-44 w-full min-w-0 sm:w-1/2">
+              <div className="relative h-52 w-full min-w-0 drop-shadow-[0_16px_28px_rgba(20,83,45,0.30)] dark:drop-shadow-[0_0_28px_rgba(34,197,94,0.35)] sm:w-[52%]">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie data={activeCategoryDetails.chart} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={3} stroke="none">
+                    <Pie data={activeCategoryDetails.chart} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="92%" paddingAngle={3} stroke="none">
                       {activeCategoryDetails.chart.map((entry, index) => <Cell key={entry.name} fill={chartColors[index % chartColors.length]} />)}
                     </Pie>
                     <Tooltip formatter={(value: number) => inr(value)} />
@@ -593,60 +620,88 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Total</span>
-                  <span className="text-base font-extrabold tabular-nums text-foreground">{inr(activeCategoryTotal)}</span>
+                  <span className="text-xl font-black tabular-nums text-foreground">{inr(activeCategoryTotal)}</span>
                 </div>
               </div>
               <ul className="w-full sm:w-1/2" aria-label={`${categoryType} categories`}>
                 {activeCategoryDetails.chart.map((entry, index) => (
-                  <li key={entry.name} className="flex h-10 items-center justify-between gap-3 text-xs">
-                    <span className="flex min-w-0 items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: chartColors[index % chartColors.length] }} /><span className="truncate">{entry.name}</span></span>
-                    <span className="shrink-0 font-medium tabular-nums text-foreground">{inr(entry.value)} <span className="text-muted-foreground">· {activeCategoryTotal > 0 ? Math.round((entry.value / activeCategoryTotal) * 100) : 0}%</span></span>
+                  <li key={entry.name} className="flex min-h-11 items-center justify-between gap-3 border-b border-[#e8ece8] py-2 text-[13px] last:border-b-0 dark:border-white/10">
+                    <span className="flex min-w-0 items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: chartColors[index % chartColors.length] }} /><span className="truncate"><span aria-hidden>{categoryEmoji(entry.name)}</span> {entry.name}</span></span>
+                    <span className="shrink-0 font-bold tabular-nums text-foreground">{inr(entry.value)} <span className="text-muted-foreground">· {activeCategoryTotal > 0 ? Math.round((entry.value / activeCategoryTotal) * 100) : 0}%</span></span>
                   </li>
                 ))}
               </ul>
             </div>
+            {topCategory && (
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[linear-gradient(135deg,#052e16,#14532d)] px-4 py-3 text-sm text-white dark:border dark:border-[#22c55e]/60">
+                <span className="min-w-0 truncate">💡 Top {categoryType === 'expenses' ? 'spend' : categoryType === 'savings' ? 'saving' : 'investment'}: {topCategory.name}</span>
+                <span className="shrink-0 font-bold text-[#f5d76e]">{activeCategoryTotal > 0 ? Math.round((topCategory.value / activeCategoryTotal) * 100) : 0}% of {categoryType === 'expenses' ? 'expenses' : categoryType}</span>
+              </div>
+            )}
+            </>
           ) : (
             <div className="mt-5 flex h-56 items-center justify-center rounded-xl bg-muted/40 px-4 text-center text-sm text-muted-foreground">No {categoryType === 'expenses' ? 'expenses' : categoryType === 'savings' ? 'savings contributions' : 'investment contributions'} in this date range.</div>
           )}
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-6 lg:col-span-2">
+        <div ref={flowCardRef} className="min-w-0 overflow-hidden rounded-[24px] border border-[#e3e8e3] bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.28),transparent_45%),linear-gradient(145deg,#ffffff,#f4f7f4)] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.14)] dark:border-[rgba(212,175,55,0.5)] dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.30),transparent_45%),linear-gradient(145deg,#171717,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)] sm:p-6 lg:col-span-2">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0"><h2 className="text-[17px] font-bold text-foreground">Monthly money breakdown</h2><p className="mt-1 text-xs text-muted-foreground">{cashFlowDateFilter.preset === 'this_year' ? year : cashFlowDateFilter.label}</p></div>
-            <DateRangeFilterControl filter={cashFlowDateFilter} widget="Monthly money breakdown" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Monthly flow</p>
+              <h2 className="mt-0.5 text-[20px] font-black text-foreground">Monthly money breakdown</h2>
+              <p className="mt-1 text-xs text-muted-foreground">Income · Expenses · Saved{flowPeriod === 'last_year' ? ` · ${year - 1}` : flowPeriod === 'this_year' ? ` · ${year}` : ''}</p>
+            </div>
+            <div className="flex gap-2" role="tablist" aria-label="Monthly flow period">
+              {([
+                { id: 'last4', label: 'Last 4 months' },
+                { id: 'this_year', label: 'This year' },
+                { id: 'last_year', label: 'Last year' },
+              ] as const).map(({ id, label }) => (
+                <button key={id} type="button" role="tab" aria-selected={flowPeriod === id} onClick={() => { setFlowPeriod(id); setSelectedFlowMonth(null); }} className={`min-h-11 rounded-full px-3 py-2 text-[13px] transition-colors ${flowPeriod === id ? 'bg-[#16a34a] font-bold text-white shadow-[0_8px_20px_rgba(22,163,74,0.35)] dark:bg-[#22c55e]' : 'bg-[#eef2ee] text-muted-foreground hover:text-foreground dark:bg-white/10'}`}>{label}</button>
+              ))}
+            </div>
           </div>
           {isLoading ? <Skeleton className="mt-5 h-48 w-full" /> : stats.monthlyMoneyBreakdown.some((item) => item.income || item.expenses || item.setAside || item.withdrawals) ? (
-            <div className="mt-5 min-w-0 rounded-2xl border border-border/70 bg-gradient-to-b from-muted/30 to-muted/5 p-3 sm:p-5">
-              <div className="mb-4 grid grid-cols-2 justify-center gap-2 sm:flex sm:flex-wrap sm:justify-end">
-                <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground"><span className="h-2 w-2 rounded-full bg-emerald-600" />Income</span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground"><span className="h-2 w-2 rounded-full bg-rose-600" />Expenses</span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground"><span className="h-2 w-2 rounded-full bg-violet-600" />Saved & invested</span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground"><span className="h-2 w-2 rounded-full bg-amber-500" />Withdrawals</span>
-              </div>
-              <div className="-mx-1 min-w-0 max-w-full overflow-x-auto overscroll-x-contain sm:mx-0" role="region" aria-label="Monthly money breakdown chart; scroll horizontally to view all months" tabIndex={0}>
-                <div className="h-52 min-w-0 sm:h-64" style={{ minWidth: stats.monthlyMoneyBreakdown.length > 6 ? 480 : '100%' }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={stats.monthlyMoneyBreakdown} margin={{ top: 12, right: 12, left: 4, bottom: 0 }} barCategoryGap="28%" barGap={4}>
-                      <CartesianGrid strokeDasharray="3 5" vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.65} />
-                      <XAxis dataKey="month" interval={0} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} dy={10} minTickGap={8} />
-                      <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(value: number) => `${String.fromCharCode(8377)}${Math.abs(value) >= 1000 ? `${Math.round(value / 1000)}k` : value}`} width={52} />
-                      <Tooltip
-                        cursor={{ fill: 'hsl(var(--muted))', fillOpacity: 0.35 }}
-                        formatter={(value: number, name: string) => [inr(value), name === 'income' ? 'Income' : name === 'expenses' ? 'Expenses' : name === 'setAside' ? 'Saved & invested' : 'Withdrawals']}
-                        contentStyle={{ borderRadius: 12, border: '1px solid hsl(var(--border))', backgroundColor: 'hsl(var(--popover))', boxShadow: '0 12px 28px -14px rgba(15,23,42,0.4)', padding: '9px 12px' }}
-                        labelStyle={{ color: 'hsl(var(--foreground))', fontWeight: 600, marginBottom: 5 }}
-                        itemStyle={{ color: 'hsl(var(--muted-foreground))', fontSize: 12, padding: '2px 0' }}
-                      />
-                      <Bar dataKey="income" name="income" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      <Bar dataKey="expenses" name="expenses" fill="#e11d48" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      <Bar dataKey="setAside" name="setAside" fill="#7c3aed" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      <Bar dataKey="withdrawals" name="withdrawals" fill="#f59e0b" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                    </BarChart>
-                  </ResponsiveContainer>
+            <>
+              <div className={flowPeriod === 'last4' ? 'mt-5' : '-mx-1 mt-5 overflow-x-auto overscroll-x-contain pb-1 sm:mx-0'} role="region" aria-label="Monthly money breakdown chart" tabIndex={flowPeriod === 'last4' ? undefined : 0}>
+                <div className="flex items-end gap-2 sm:gap-4" style={flowPeriod === 'last4' ? undefined : { minWidth: 720 }}>
+                  {stats.monthlyMoneyBreakdown.map((item, monthIndex) => {
+                    const isSelected = selectedFlow?.monthKey === item.monthKey;
+                    const bars = [
+                      { key: 'income', value: item.income, className: 'bg-[linear-gradient(180deg,#86efac,#16a34a_60%,#14532d)] shadow-[0_8px_18px_rgba(22,163,74,0.35)]' },
+                      { key: 'expenses', value: item.expenses, className: 'bg-[linear-gradient(180deg,#fda4af,#f43f5e_60%,#881337)] shadow-[0_8px_18px_rgba(244,63,94,0.30)]' },
+                      { key: 'setAside', value: item.setAside, className: 'bg-[linear-gradient(180deg,#fde68a,#d4af37_60%,#92400e)] shadow-[0_8px_18px_rgba(212,175,55,0.40)]' },
+                    ];
+                    return (
+                      <button key={item.monthKey} type="button" onClick={() => setSelectedFlowMonth(item.monthKey)} aria-pressed={isSelected} aria-label={`${item.month}: Income ${inr(item.income)}, Expenses ${inr(item.expenses)}, Saved ${inr(item.setAside)}`} className={`min-w-0 flex-1 rounded-2xl px-1 pb-1 pt-2 transition-colors ${isSelected ? 'bg-[#16a34a]/10 ring-1 ring-[#16a34a]/40 dark:bg-white/10' : 'hover:bg-black/5 dark:hover:bg-white/5'}`}>
+                        <span className="flex h-36 items-end justify-center gap-[3px] sm:h-44">
+                          {bars.map((bar, barIndex) => (
+                            <span key={bar.key} className={`block w-[15px] rounded-t-lg sm:w-[18px] ${bar.className}`} style={{ height: flowInView ? `${Math.max(bar.value > 0 ? 4 : 0, (bar.value / flowMax) * 100)}%` : '0%', transition: `height 1.1s cubic-bezier(0.2,0.9,0.25,1.15) ${(monthIndex * 3 + barIndex) * 70}ms` }} />
+                          ))}
+                        </span>
+                        <span className={`mt-2 block text-xs ${isSelected ? 'font-black text-foreground' : 'text-muted-foreground'}`}>{item.month}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-              {stats.monthlyMoneyBreakdown.length > 6 && <p className="mt-2 text-center text-[11px] text-muted-foreground sm:hidden">Swipe the chart sideways to view every month.</p>}
-            </div>
+              {flowPeriod !== 'last4' && <p className="mt-1 text-center text-[11px] text-muted-foreground sm:hidden">Swipe sideways to view every month.</p>}
+              {selectedFlow && (
+                <>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#eef4ee] px-4 py-3 text-[13px] dark:bg-white/10">
+                    <span className="font-black text-foreground">{selectedFlow.month}</span>
+                    <span>🟢 Income <b className="tabular-nums">{inr(selectedFlow.income)}</b></span>
+                    <span>🔴 Exp <b className="tabular-nums">{inr(selectedFlow.expenses)}</b></span>
+                    <span>🟡 Saved <b className="tabular-nums">{inr(selectedFlow.setAside)}</b></span>
+                    {selectedFlow.withdrawals > 0 && <span>Withdrawals <b className="tabular-nums">{inr(selectedFlow.withdrawals)}</b></span>}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-[linear-gradient(135deg,#052e16,#14532d)] px-4 py-3 text-sm text-white dark:border dark:border-[#22c55e]/60">
+                    <span>💡 {savedPercent !== null ? `Saved ${savedPercent}% of income in ${selectedFlow.month}` : `Saved ${inr(selectedFlow.setAside)} in ${selectedFlow.month}`}</span>
+                    <span className="shrink-0 font-bold text-[#f5d76e]">{savedPercent !== null && savedPercent >= 20 ? 'Good month' : savedPercent !== null && savedPercent > 0 ? 'Keep going' : 'Start saving'}</span>
+                  </div>
+                </>
+              )}
+            </>
           ) : (
             <div className="mt-5 flex h-48 items-center justify-center rounded-xl bg-muted/40 px-4 text-center text-sm text-muted-foreground">Add income, expenses, savings, or investment records to compare monthly totals.</div>
           )}
