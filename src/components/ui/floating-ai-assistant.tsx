@@ -21,6 +21,65 @@ const MAX_CONTEXT_TOKENS = 6000;
 const CHARACTERS_PER_ESTIMATED_TOKEN = 3;
 const MAX_RECEIPT_IMAGE_BYTES = 3 * 1024 * 1024;
 const RECEIPT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// iPhone screenshots are large PNGs; a near-3 MB upload is ~4 MB of JSON and
+// Safari often drops it ("Load failed"). Downscale + re-encode to JPEG first.
+const RECEIPT_IMAGE_MAX_DIMENSION = 1600;
+const RECEIPT_IMAGE_TARGET_CHARS = 1_000_000; // ~750 KB of JPEG
+
+const readFileAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(new Error('Could not read the selected image.'));
+  reader.onload = () => {
+    if (typeof reader.result !== 'string') {
+      reject(new Error('Could not read the selected image.'));
+      return;
+    }
+    resolve(reader.result);
+  };
+  reader.readAsDataURL(file);
+});
+
+const compressReceiptImage = async (file: File): Promise<string> => {
+  let bitmap: ImageBitmap | HTMLImageElement;
+  let objectUrl = '';
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    objectUrl = URL.createObjectURL(file);
+    bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('decode failed'));
+      img.src = objectUrl;
+    });
+  }
+  try {
+    const width = 'naturalWidth' in bitmap ? bitmap.naturalWidth : bitmap.width;
+    const height = 'naturalHeight' in bitmap ? bitmap.naturalHeight : bitmap.height;
+    if (!width || !height) throw new Error('decode failed');
+    let scale = Math.min(1, RECEIPT_IMAGE_MAX_DIMENSION / Math.max(width, height));
+    let quality = 0.85;
+    let dataUrl = '';
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('decode failed');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= RECEIPT_IMAGE_TARGET_CHARS) break;
+      quality = Math.max(0.5, quality - 0.15);
+      scale *= 0.8;
+    }
+    return dataUrl;
+  } finally {
+    if ('close' in bitmap) bitmap.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+};
 const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking'] as const;
 const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Gift', 'Investment', 'Business', 'Custom'] as const;
 
@@ -665,28 +724,28 @@ export const FloatingAIAssistant = () => {
   };
 
   const selectImage = async (file: File) => {
-    if (!RECEIPT_IMAGE_TYPES.includes(file.type)) {
-      toast.error('Choose a JPEG, PNG, or WebP screenshot.');
+    const isImage = file.type.startsWith('image/') || /\.(heic|heif)$/i.test(file.name);
+    if (!isImage) {
+      toast.error('Choose a screenshot image (JPEG, PNG, WebP, or HEIC).');
       return;
     }
-    if (file.size > MAX_RECEIPT_IMAGE_BYTES) {
-      toast.error('Screenshot must be 3 MB or smaller.');
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error('That image is too large. Choose a screenshot under 15 MB.');
       return;
     }
 
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('Could not read the selected image.'));
-        reader.onload = () => {
-          if (typeof reader.result !== 'string') {
-            reject(new Error('Could not read the selected image.'));
-            return;
-          }
-          resolve(reader.result);
-        };
-        reader.readAsDataURL(file);
-      });
+      let dataUrl: string;
+      try {
+        dataUrl = await compressReceiptImage(file);
+      } catch {
+        // Browser could not decode it (e.g. HEIC on some devices): fall back to
+        // the original only when the AI service accepts that type and size.
+        if (!RECEIPT_IMAGE_TYPES.includes(file.type) || file.size > MAX_RECEIPT_IMAGE_BYTES) {
+          throw new Error('This image could not be opened. Please take a screenshot and choose that instead.');
+        }
+        dataUrl = await readFileAsDataUrl(file);
+      }
       setImageDataUrl(dataUrl);
       setTransactionDraft(null);
       setSelectedTargetId('');
@@ -721,21 +780,48 @@ export const FloatingAIAssistant = () => {
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 
-      const response = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          action: 'extract_transaction',
-          image: { mimeType, data: imageData },
-          input: prompt,
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not read the screenshot.');
+      const requestExtraction = async () => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 60_000);
+        try {
+          const response = await fetch(CHAT_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: 'extract_transaction',
+              image: { mimeType, data: imageData },
+              input: prompt,
+            }),
+            signal: controller.signal,
+          });
+          const text = await response.text();
+          let result: any = null;
+          try { result = text ? JSON.parse(text) : null; } catch { result = null; }
+          if (!response.ok) {
+            const failure = new Error(result?.error || 'AI could not read the screenshot right now. Please try again.') as Error & { status?: number };
+            failure.status = response.status;
+            throw failure;
+          }
+          if (!result) throw new Error('AI sent an empty reply. Please try again.');
+          return result;
+        } finally {
+          window.clearTimeout(timer);
+        }
+      };
+      let result: any;
+      try {
+        result = await requestExtraction();
+      } catch (firstError) {
+        const status = (firstError as { status?: number })?.status;
+        const retryable = status === undefined || status >= 502;
+        if (!retryable) throw firstError;
+        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        result = await requestExtraction();
+      }
 
       const extracted = result.draft;
       if (!extracted || typeof extracted !== 'object') throw new Error('AI returned no transaction draft.');
@@ -786,7 +872,13 @@ export const FloatingAIAssistant = () => {
       setMessages((previous) => [...previous, assistantMessage].slice(-MAX_HISTORY_MESSAGES));
       await persistWithNotice(assistantMessage, user.id);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not read the screenshot.';
+      const rawMessage = error instanceof Error ? error.message : '';
+      const isNetworkFailure = error instanceof TypeError
+        || (error instanceof Error && error.name === 'AbortError')
+        || /load failed|failed to fetch|network/i.test(rawMessage);
+      const message = isNetworkFailure
+        ? 'Connection dropped while reading the screenshot. Your screenshot is still attached — check your internet and tap the ✨ button to retry.'
+        : rawMessage || 'Could not read the screenshot. Your screenshot is still attached — tap the ✨ button to retry.';
       toast.error(message);
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
@@ -2233,7 +2325,7 @@ export const FloatingAIAssistant = () => {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/*,.heic,.heif"
                     className="hidden"
                     aria-label="Upload payment screenshot"
                     disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || Boolean(pendingRecordChange)}

@@ -1386,15 +1386,28 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
     }
 
     const [quotaResponse, response] = await Promise.all([
-      enforceTokenLimit(action === "transcribe_voice" ? 2000 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN)),
-      fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${GEMINI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      }),
+      enforceTokenLimit(action === "transcribe_voice" ? 2000 : action === "extract_transaction" ? 2500 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN)),
+      (async () => {
+        const callGemini = () => fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${GEMINI_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(45_000),
+        });
+        if (action !== "extract_transaction") return callGemini();
+        try {
+          const first = await callGemini();
+          if (first.status < 500) return first;
+          await first.body?.cancel().catch(() => undefined);
+        } catch (error) {
+          console.error("Gemini screenshot extraction failed, retrying once:", error);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return callGemini();
+      })(),
     ]);
     if (quotaResponse) return quotaResponse;
 
@@ -1411,6 +1424,8 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       return new Response(JSON.stringify({
         error: response.status === 401 || response.status === 403
           ? "Gemini rejected the API key or model access. Check GEMINI_API_KEY and Gemini API availability."
+          : action === "extract_transaction"
+          ? "AI could not read the screenshot right now. Please wait a minute and try again."
           : "Gemini service error. Check the Edge Function logs for details.",
       }), {
         status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
