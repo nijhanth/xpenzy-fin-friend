@@ -21,21 +21,32 @@ const TROY_OUNCE_GRAMS = 31.1034768;
 const CACHE_MS = 5 * 60 * 1000;
 let cache: { at: number; body: string } | null = null;
 
-async function fetchQuote(symbol: string) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=15m&range=1d`;
+async function fetchSeries(symbol: string, range: string) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=15m&range=${range}`;
   const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-  if (!response.ok) throw new Error(`Quote failed for ${symbol}: ${response.status}`);
+  if (!response.ok) return { json: null, series: [] as number[] };
   const json = await response.json();
+  const closes = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
+  const series = Array.isArray(closes)
+    ? closes.filter((value: unknown) => typeof value === "number" && Number.isFinite(value)).slice(-40)
+    : [];
+  return { json, series };
+}
+
+async function fetchQuote(symbol: string) {
+  const { json, series: intradaySeries } = await fetchSeries(symbol, "1d");
   const meta = json?.chart?.result?.[0]?.meta;
   const price = Number(meta?.regularMarketPrice);
   if (!Number.isFinite(price) || price <= 0) throw new Error(`No price for ${symbol}`);
   const previousClose = Number(meta?.chartPreviousClose ?? meta?.previousClose);
   const change = Number.isFinite(previousClose) && previousClose > 0 ? price - previousClose : null;
   const changePercent = change !== null ? (change / previousClose) * 100 : Number(meta?.regularMarketChangePercent);
-  const closes = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
-  const series = Array.isArray(closes)
-    ? closes.filter((value: unknown) => typeof value === "number" && Number.isFinite(value)).slice(-40)
-    : [];
+  // Gold/silver futures return no intraday closes on weekends/holidays
+  // (range=1d has an empty quote), which left their cards with no graph.
+  // Fall back to the last 5 days so every swipe card always has a sparkline.
+  const series = intradaySeries.length >= 2
+    ? intradaySeries
+    : (await fetchSeries(symbol, "5d")).series;
   return {
     price,
     change,
