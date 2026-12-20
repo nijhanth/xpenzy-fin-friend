@@ -53,15 +53,30 @@ const getConfirmationEmailErrorMessage = (message: string) =>
     : message;
 
 const getPendingSignupEmail = () => {
-  try { return window.sessionStorage.getItem(PENDING_SIGNUP_EMAIL_KEY) || ''; } catch { return ''; }
+  try { return window.localStorage.getItem(PENDING_SIGNUP_EMAIL_KEY) || window.sessionStorage.getItem(PENDING_SIGNUP_EMAIL_KEY) || ''; } catch { return ''; }
 };
 
 const savePendingSignupEmail = (value: string) => {
-  try { window.sessionStorage.setItem(PENDING_SIGNUP_EMAIL_KEY, value); } catch { /* Storage may be unavailable in private browsing. */ }
+  try { window.localStorage.setItem(PENDING_SIGNUP_EMAIL_KEY, value); } catch { /* Storage may be unavailable in private browsing. */ }
+  try { window.sessionStorage.setItem(PENDING_SIGNUP_EMAIL_KEY, value); } catch { /* ignore */ }
 };
 
 const clearPendingSignupEmail = () => {
-  try { window.sessionStorage.removeItem(PENDING_SIGNUP_EMAIL_KEY); } catch { /* Storage may be unavailable in private browsing. */ }
+  try { window.localStorage.removeItem(PENDING_SIGNUP_EMAIL_KEY); } catch { /* ignore */ }
+  try { window.sessionStorage.removeItem(PENDING_SIGNUP_EMAIL_KEY); } catch { /* ignore */ }
+};
+
+const isAlreadyRegisteredError = (error: any) => {
+  const code = String(error?.code || '').toLowerCase();
+  const message = String(error?.message || '').toLowerCase();
+  return code === 'user_already_exists' || code === 'email_exists' || code === 'identity_already_exists'
+    || message.includes('user already registered') || message.includes('already registered')
+    || message.includes('email already exists') || message.includes('user already exists');
+};
+const isEmailNotConfirmedError = (error: any) => {
+  const code = String(error?.code || '').toLowerCase();
+  const message = String(error?.message || '').toLowerCase();
+  return code === 'email_not_confirmed' || message.includes('email not confirmed') || message.includes('not confirmed');
 };
 
 interface AuthProps {
@@ -137,7 +152,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     if (hasSupabaseConfig) return true;
     const message = import.meta.env.DEV
       ? 'Local development is isolated from live data. Start a local Supabase instance or set VITE_DEV_SUPABASE_URL and VITE_DEV_SUPABASE_PUBLISHABLE_KEY to a separate development project, then restart the dev server.'
-      : 'Supabase is not configured for this deployment. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the Cloudflare Pages environment, then rebuild.';
+      : 'Supabase is not configured for this Lovable deployment. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the project environment, then rebuild and publish.';
     setErrors({ [field]: message });
     return false;
   };
@@ -173,6 +188,51 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     setView(next);
   };
 
+  const openSignupOtp = (targetEmail: string, notice?: string) => {
+    setSignupOtp('');
+    savePendingSignupEmail(targetEmail.trim());
+    goTo('signup-otp');
+    if (notice) setErrors({ signupOtp: notice });
+  };
+
+  // Resend signup verification. Returns: 'sent' | 'confirmed' | 'rate-limited' | 'error'
+  const resendSignupVerification = async (targetEmail: string) => {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: targetEmail.trim(),
+      options: { emailRedirectTo: window.location.origin + '/?confirmed=1' },
+    });
+    if (!error) return { status: 'sent' as const, message: '' };
+    const code = String((error as any).code || '');
+    const message = String(error.message || '');
+    if (message.toLowerCase().includes('already confirmed') || code === 'user_already_exists') {
+      return { status: 'confirmed' as const, message: 'This email is already verified. Please sign in.' };
+    }
+    if (code === 'over_email_send_rate_limit' || message.toLowerCase().includes('rate limit') || message.toLowerCase().includes('too many')) {
+      return { status: 'rate-limited' as const, message: 'A code was sent recently. Enter that code, or wait a while and resend.' };
+    }
+    return { status: 'error' as const, message: getConfirmationEmailErrorMessage(message) };
+  };
+
+  const guideExistingSignup = async (targetEmail: string) => {
+    const result = await resendSignupVerification(targetEmail);
+    if (result.status === 'confirmed') {
+      clearPendingSignupEmail();
+      goTo('signin');
+      setErrors({ form: result.message });
+      toast({ title: 'Already verified', description: result.message });
+      return;
+    }
+    startCooldown(120);
+    openSignupOtp(targetEmail, result.status === 'sent' ? undefined : result.message);
+    toast({
+      title: result.status === 'sent' ? 'Account already started' : 'Verify your email',
+      description: result.status === 'sent'
+        ? 'This email already signed up but is not verified. We sent a new code — enter it to finish.'
+        : result.message,
+    });
+  };
+
   // ---------- Sign In ----------
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -187,6 +247,10 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     setIsLoading(true);
     try {
       const { error } = await signIn(email.trim(), password);
+      if (error && isEmailNotConfirmedError(error)) {
+        await guideExistingSignup(email.trim());
+        return;
+      }
       if (error) {
         const message = typeof error.message === 'string' ? error.message : '';
         const normalizedMessage = message.toLowerCase();
@@ -231,9 +295,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     setIsLoading(true);
     try {
       const { error, user: signupUser, session } = await signUp(email.trim(), password, displayName.trim());
-      const isExistingSignup = Boolean(
-        error?.message.toLowerCase().includes('user already registered') || signupUser?.identities?.length === 0,
-      );
+      const isExistingSignup = Boolean(isAlreadyRegisteredError(error) || signupUser?.identities?.length === 0);
 
       if (error && !isExistingSignup) {
         const code = 'code' in error ? String(error.code) : '';
@@ -256,29 +318,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
       }
 
       if (isExistingSignup) {
-        const { error: resendError } = await supabase.auth.resend({
-          type: 'signup',
-          email: email.trim(),
-          options: { emailRedirectTo: window.location.origin + '/?confirmed=1' },
-        });
-        if (resendError) {
-          const code = 'code' in resendError ? String(resendError.code) : '';
-          const isConfirmed = resendError.message.toLowerCase().includes('already confirmed');
-          const friendly = isConfirmed
-            ? 'This email is already confirmed. Sign in or reset your password.'
-            : code === 'over_email_send_rate_limit'
-              ? 'A code was requested recently. Wait a while before trying again.'
-              : getConfirmationEmailErrorMessage(resendError.message);
-          setErrors({ form: friendly });
-        toast({ variant: 'destructive', title: 'Could not resend code', description: friendly });
-          return;
-        }
-
-        setSignupOtp('');
-        savePendingSignupEmail(email.trim());
-        startCooldown(120);
-        goTo('signup-otp');
-        toast({ title: 'Check your email', description: 'If this signup is still unverified, a new code has been sent.' });
+        await guideExistingSignup(email.trim());
         return;
       }
 
@@ -311,7 +351,11 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     }
     setIsLoading(true);
     try {
-      const { error } = await supabase.auth.verifyOtp({ email: email.trim(), token: signupOtp, type: 'email' });
+      let { error } = await supabase.auth.verifyOtp({ email: email.trim(), token: signupOtp, type: 'signup' });
+      if (error) {
+        const fallback = await supabase.auth.verifyOtp({ email: email.trim(), token: signupOtp, type: 'email' });
+        if (!fallback.error) error = null;
+      }
       if (error) {
         setErrors({ signupOtp: 'That code is invalid or expired. Request a new code and try again.' });
         toast({ variant: 'destructive', title: 'Email verification failed', description: error.message });
@@ -330,28 +374,41 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
 
   const handleResendSignupOtp = async () => {
     if (resendCooldown > 0 || isLoading) return;
+    if (!emailSchema.safeParse(email).success) { setErrors({ signupOtp: 'Enter a valid email first.' }); return; }
     setIsLoading(true);
     setErrors({});
     try {
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email: email.trim(),
-        options: { emailRedirectTo: window.location.origin + '/?confirmed=1' },
-      });
-      if (error) {
-        const message = getConfirmationEmailErrorMessage(error.message);
-        setErrors({ signupOtp: message });
-        toast({ variant: 'destructive', title: 'Could not resend code', description: message });
+      const result = await resendSignupVerification(email.trim());
+      if (result.status === 'confirmed') {
+        clearPendingSignupEmail();
+        goTo('signin');
+        setErrors({ form: result.message });
+        toast({ title: 'Already verified', description: result.message });
         return;
       }
       startCooldown(120);
-      toast({ title: 'New code sent', description: 'Check your inbox and spam folder.' });
+      if (result.status === 'sent') {
+        toast({ title: 'New code sent', description: 'Check your inbox and spam folder.' });
+      } else {
+        setErrors({ signupOtp: result.message });
+        toast({ variant: 'destructive', title: 'Could not resend code', description: result.message });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Check your connection and try again.';
       setErrors({ signupOtp: message });
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleVerifyExistingSignup = async () => {
+    if (!emailSchema.safeParse(email).success) {
+      setErrors({ email: 'Enter your signup email, then tap verify.' });
+      return;
+    }
+    setIsLoading(true);
+    try { await guideExistingSignup(email.trim()); }
+    finally { setIsLoading(false); }
   };
 
   // ---------- Forgot Password: Send OTP ----------
@@ -722,6 +779,12 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
           </Button>
 
           <p className="text-center text-sm text-muted-foreground">
+            Already signed up but email not verified?{' '}
+            <button type="button" onClick={handleVerifyExistingSignup} disabled={isLoading} className="text-primary hover:underline font-medium disabled:opacity-50">
+              Resend code &amp; verify
+            </button>
+          </p>
+          <p className="text-center text-sm text-muted-foreground">
             Already have an account?{' '}
             <button
               type="button"
@@ -768,6 +831,11 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             <button type="button" onClick={handleResendSignupOtp} disabled={resendCooldown > 0 || isLoading} className="font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline">
               {resendCooldown > 0 ? 'Resend in ' + resendCooldown + 's' : 'Resend code'}
             </button>
+          </p>
+          <p className="text-center text-xs text-muted-foreground">Check spam/promotions too. Only the latest code works.</p>
+          <p className="text-center text-sm text-muted-foreground">
+            Already verified?{' '}
+            <button type="button" onClick={() => { clearPendingSignupEmail(); goTo('signin'); }} className="text-primary hover:underline font-medium">Sign in</button>
           </p>
         </form>
       </AuthShell>
