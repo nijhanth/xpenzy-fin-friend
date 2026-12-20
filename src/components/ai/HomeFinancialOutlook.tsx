@@ -1,22 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, Lightbulb, Loader2 } from 'lucide-react';
+import { ChevronDown, Lightbulb } from 'lucide-react';
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis } from 'recharts';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { supabase } from '@/integrations/supabase/client';
 import { useFinancial } from '@/contexts/FinancialContext';
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const toDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-const isRssStory = (value: unknown): value is RssStory =>
-  typeof value === 'object'
-  && value !== null
-  && (!('headline' in value) || typeof value.headline === 'string')
-  && (!('sourceTitle' in value) || typeof value.sourceTitle === 'string')
-  && (!('publisherUrl' in value) || typeof value.publisherUrl === 'string')
-  && (!('sourceUrl' in value) || typeof value.sourceUrl === 'string');
-type Source = { title: string; url: string };
-type RssStory = { headline?: string; sourceTitle?: string; publisherUrl?: string; sourceUrl?: string };
 type Language = 'en' | 'hi' | 'ta' | 'te';
 type RecordTip =
   | { kind: 'income_surplus'; amount: number }
@@ -88,23 +78,18 @@ const localCopy = {
   },
 } as const;
 
-export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinancialLoading?: boolean }) => {
+export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading = false }: { isFinancialLoading?: boolean }) => {
   const { data } = useFinancial();
   const now = new Date();
   const year = now.getFullYear();
   const currentMonth = now.getMonth();
   const todayKey = toDateKey(now);
   const annualReturn = 0;
-  const [latestHeadline, setLatestHeadline] = useState('');
   const [language, setLanguage] = useState<Language>('en');
   const [chartInView, setChartInView] = useState(false);
   const [chartRun, setChartRun] = useState(0);
   const chartRef = useRef<HTMLDivElement>(null);
   const copy = localCopy[language];
-  const [sources, setSources] = useState<Source[]>([]);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [expandedTip, setExpandedTip] = useState<number | null>(0);
 
   const incomeProjection = useMemo(() => {
@@ -244,36 +229,6 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
   };
   const tipBorder = ['border-l-green-500', 'border-l-[#d4af37]', 'border-l-sky-500'];
 
-  useEffect(() => {
-    if (isFinancialLoading) return;
-    let cancelled = false;
-    const load = async () => {
-      setIsLoading(true);
-      setErrorMessage('');
-      try {
-        const { data: response, error } = await supabase.functions.invoke('ai-assistant', { body: { action: 'india_economy_news_rss' } });
-        if (error) throw error;
-        if (!Array.isArray(response?.stories)) throw new Error('The RSS response was empty.');
-        if (cancelled) return;
-        const stories = response.stories.filter(isRssStory);
-        setLatestHeadline(stories[0]?.headline || '');
-        setSources(stories.flatMap((story): Source[] => {
-          const url = story.publisherUrl || story.sourceUrl;
-          return story.sourceTitle && url && /^https:\/\//.test(url)
-            ? [{ title: story.sourceTitle, url }]
-            : [];
-        }));
-      } catch (error) {
-        if (!cancelled) {
-          setErrorMessage(error instanceof Error ? error.message : 'Could not load news headlines.');
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    };
-    void load();
-    return () => { cancelled = true; };
-  }, [isFinancialLoading]);
 
   return <Card className="overflow-hidden rounded-[24px] border border-[#e3e8e3] bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.28),transparent_45%),linear-gradient(145deg,#ffffff,#f4f7f4)] shadow-[0_18px_40px_rgba(0,0,0,0.14)] dark:border-[rgba(212,175,55,0.5)] dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.30),transparent_45%),linear-gradient(145deg,#171717,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)]">
     <CardContent className="p-4 sm:p-5">
@@ -336,28 +291,16 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
             );
           })}
         </div>
-        <button type="button" onClick={() => setSourcesOpen(open => !open)} aria-expanded={sourcesOpen} className="mt-3 flex w-full items-center justify-between rounded-full bg-muted/70 px-4 py-2.5 text-xs font-semibold text-foreground transition hover:bg-muted">
-          <span>Based on your records · Sources</span>
-          <ChevronDown className={`h-4 w-4 transition-transform ${sourcesOpen ? 'rotate-180' : ''}`} />
-        </button>
-        {sourcesOpen && (
-          <div className="mt-3 space-y-3 rounded-2xl border border-border/60 bg-white/60 p-3.5 dark:bg-white/5">
-            {latestHeadline && <p className="text-sm text-muted-foreground">{copy.latest}{latestHeadline}</p>}
-            {!latestHeadline && !isLoading && !errorMessage && <p className="text-sm text-muted-foreground">{copy.noHeadline}</p>}
-            <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-muted-foreground">{copy.disclaimer}</div>
-            {isLoading && <div className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {copy.loading}</div>}
-            {errorMessage && <p role="alert" className="flex items-center gap-2 text-sm text-muted-foreground"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> {copy.error} ({errorMessage})</p>}
-            {sources.length > 0 && <div><p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Web sources</p><ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{sources.map((source, index) => <li key={`${source.url}-${index}`}><a href={source.url} target="_blank" rel="noreferrer" className="text-xs text-primary underline-offset-4 hover:underline">{source.title}</a></li>)}</ul></div>}
-            <p className="text-[11px] text-muted-foreground">{copy.averageIncome} {formatCurrency(incomeProjection.totalIncome / incomeProjection.activeMonths)}. {copy.averageSurplus} {formatCurrency(incomeProjection.averageMonthlySurplus)}.</p>
-            <div className="flex items-center justify-end gap-3 border-t border-border/70 pt-3">
-              <label htmlFor="finance-tip-language" className="text-xs font-medium text-muted-foreground">{copy.translate}</label>
-              <Select value={language} onValueChange={value => setLanguage(value as Language)}>
-                <SelectTrigger id="finance-tip-language" className="h-9 w-40"><SelectValue /></SelectTrigger>
-                <SelectContent>{languages.map(option => <SelectItem key={option.code} value={option.code}>{option.label}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted/50 px-3.5 py-2.5">
+          <p className="text-[11px] text-muted-foreground">{copy.averageIncome} {formatCurrency(incomeProjection.totalIncome / incomeProjection.activeMonths)}. {copy.averageSurplus} {formatCurrency(incomeProjection.averageMonthlySurplus)}.</p>
+          <div className="flex items-center gap-2">
+            <label htmlFor="finance-tip-language" className="text-xs font-medium text-muted-foreground">{copy.translate}</label>
+            <Select value={language} onValueChange={value => setLanguage(value as Language)}>
+              <SelectTrigger id="finance-tip-language" className="h-9 w-32"><SelectValue /></SelectTrigger>
+              <SelectContent>{languages.map(option => <SelectItem key={option.code} value={option.code}>{option.label}</SelectItem>)}</SelectContent>
+            </Select>
           </div>
-        )}
+        </div>
       </div>
     </CardContent>
   </Card>;

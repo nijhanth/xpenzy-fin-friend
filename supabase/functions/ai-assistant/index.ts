@@ -766,9 +766,16 @@ Summary for ${finData.month}:
     } else if (action === "india_economy_news_rss") {
       const raw = input && typeof input === "object" ? input as Record<string, unknown> : {};
       const state = typeof raw.state === "string" ? raw.state.replace(/[^\p{L}\s&,'-]/gu, "").trim().slice(0, 80) : "";
-      const query = state && state !== "National / not applicable"
-        ? `India economy ${state} RBI inflation GDP when:7d`
-        : "India economy RBI inflation GDP rupee when:7d";
+      const topic = typeof raw.topic === "string" ? raw.topic : "top";
+      const topicQueries: Record<string, string> = {
+        top: "India economy RBI inflation GDP rupee when:7d",
+        india: "India economy RBI inflation GDP rupee when:7d",
+        state: state ? `India economy ${state} prices jobs schemes when:7d` : "India economy states prices jobs when:7d",
+        gold: "India gold silver price today when:7d",
+        stock: "Sensex Nifty stock market India today when:7d",
+        petrol: state ? `petrol diesel price ${state} India today when:7d` : "petrol diesel price India today when:7d",
+      };
+      const query = topicQueries[topic] || topicQueries.top;
       const feedUrl = new URL("https://news.google.com/rss/search");
       feedUrl.searchParams.set("q", query);
       feedUrl.searchParams.set("hl", "en-IN");
