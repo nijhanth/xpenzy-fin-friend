@@ -101,6 +101,21 @@ const inr = (value: number, digits = 0) =>
   value.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 const cleanHeadline = (headline: string) => headline.replace(/\s+-\s+[^-]{2,60}$/, '').trim();
+const isEnglishHeadline = (headline: string) => !/[^\u0000-\u024F]/.test(headline) && /[A-Za-z]{3,}/.test(headline);
+const translateHeadline = async (headline: string, code: string): Promise<string> => {
+  const cacheKey = `xpenzy-news-tr-${code}-${headline}`;
+  try { const cached = localStorage.getItem(cacheKey); if (cached) return cached; } catch { /* optional */ }
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(headline)}`;
+    const response = await fetch(url);
+    if (!response.ok) return headline;
+    const data = await response.json();
+    const translated = Array.isArray(data?.[0]) ? data[0].map((part: unknown) => Array.isArray(part) ? String(part[0] || '') : '').join('').trim() : '';
+    if (!translated) return headline;
+    try { localStorage.setItem(cacheKey, translated); } catch { /* optional */ }
+    return translated;
+  } catch { return headline; }
+};
 
 const timeAgo = (iso?: string | null) => {
   if (!iso) return '';
@@ -236,6 +251,21 @@ export const News = () => {
 
   const breaking = visible.find((story) => isCrisis(story.headline)) || visible[0];
   const rest = visible.filter((story) => story !== breaking).slice(0, 9);
+  const [translated, setTranslated] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (lang === 'en' || lang === 'tanglish' || lang === 'hinglish') { setTranslated({}); return; }
+    let cancelled = false;
+    const headlines = [...new Set(visible.map((s) => cleanHeadline(s.headline)).filter(isEnglishHeadline))];
+    if (!headlines.length) { setTranslated({}); return; }
+    Promise.all(headlines.map(async (h) => [h, await translateHeadline(h, lang)] as const))
+      .then((pairs) => { if (!cancelled) setTranslated(Object.fromEntries(pairs)); })
+      .catch(() => { if (!cancelled) setTranslated({}); });
+    return () => { cancelled = true; };
+  }, [visible, lang]);
+  const displayHeadline = (story: Story) => {
+    const clean = cleanHeadline(story.headline);
+    return translated[clean] || clean;
+  };
   const extractPrice = (kind: 'petrol' | 'diesel') => {
     const all = [...petrolStories, ...visible];
     for (const story of all) {
@@ -372,7 +402,7 @@ export const News = () => {
                 <small className="font-extrabold uppercase tracking-wide">
                   {isCrisis(breaking.headline) ? t.breaking : t.topStory}
                 </small>
-                <span className="mt-1.5 block text-[21px] font-black leading-snug">{cleanHeadline(breaking.headline)}</span>
+                <span className="mt-1.5 block text-[21px] font-black leading-snug">{displayHeadline(breaking)}</span>
                 <span className="mt-1.5 block text-[13px] text-white/85">{meaningFor(breaking, tab, state, lang)}</span>
                 <small className="mt-2 flex items-center gap-1 text-white/70">
                   {breaking.sourceTitle || 'News source'}{breaking.publishedAt ? ` · ${timeAgo(breaking.publishedAt)}` : ''}
@@ -444,7 +474,7 @@ export const News = () => {
                       <small className="font-extrabold uppercase tracking-wide text-[#b8860b] dark:text-[#d4af37]">
                         {categoryFor(story, tab, state, lang)}
                       </small>
-                      <span className="block font-bold leading-snug">{cleanHeadline(story.headline)}</span>
+                      <span className="block font-bold leading-snug">{displayHeadline(story)}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">{meaningFor(story, tab, state, lang)}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">
                         {story.sourceTitle || 'News source'}{story.publishedAt ? ` · ${timeAgo(story.publishedAt)}` : ''}
