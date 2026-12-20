@@ -24,7 +24,7 @@ export const RecurringSplit: React.FC = () => {
     if (!due.length) return;
     (async () => {
       for (const r of due) {
-        await addExpense({ amount: r.amount, category: r.category, description: r.name, date: today.toISOString().slice(0, 10), payment_method: 'UPI' } as any);
+        await addExpense({ amount: r.amount, category: r.category, subcategory: '', notes: r.name, date: today.toISOString().slice(0, 10), paymentMode: 'UPI' });
       }
       const next = load().map(r => due.some(d => d.id === r.id) ? { ...r, lastRun: ym } : r);
       localStorage.setItem(KEY, JSON.stringify(next)); setRules(next);
@@ -43,7 +43,7 @@ export const RecurringSplit: React.FC = () => {
   const share = Number(splitTotal) > 0 && Number(people) > 0 ? Number(splitTotal) / Number(people) : 0;
   const addShare = async () => {
     if (!share) return;
-    await addExpense({ amount: Math.round(share * 100) / 100, category: splitName.trim() || 'Split bill', description: `Split ₹${splitTotal} / ${people} people`, date: new Date().toISOString().slice(0, 10), payment_method: 'UPI' } as any);
+    await addExpense({ amount: Math.round(share * 100) / 100, category: splitName.trim() || 'Split bill', subcategory: '', notes: `Split ₹${splitTotal} / ${people} people`, date: new Date().toISOString().slice(0, 10), paymentMode: 'UPI' });
     setOpen(null); toast({ title: 'Your share added', description: `₹${share.toFixed(2)} expense recorded.` });
   };
 
