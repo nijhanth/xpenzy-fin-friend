@@ -402,6 +402,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const budgetUsed = stats.budget > 0 ? Math.min(100, (stats.rangeSpent / stats.budget) * 100) : 0;
   const activeCategoryDetails = stats.categoryDetails[categoryType];
+  const activeCategoryTotal = activeCategoryDetails.chart.reduce((total, entry) => total + entry.value, 0);
   const dateLabel = now.toLocaleDateString('en-IN', {
     weekday: 'short',
     day: 'numeric',
@@ -560,9 +561,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           ))}
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
+        <div className="min-w-0 overflow-hidden rounded-[22px] border border-[#d9e2d9] bg-[linear-gradient(145deg,#ffffff,#f3f6f3)] p-4 shadow-[0_14px_35px_rgba(0,0,0,0.12)] dark:border-[rgba(212,175,55,0.45)] dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.22),transparent_45%),linear-gradient(145deg,#161616,#050505)] dark:shadow-[0_14px_35px_rgba(0,0,0,0.45),0_0_24px_rgba(212,175,55,0.12)] sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div><h2 className="text-[17px] font-bold text-foreground">Spending by category</h2><p className="mt-1 text-xs text-muted-foreground">{categoryType === 'expenses' ? 'Expense' : categoryType === 'savings' ? 'Savings' : 'Investment'} breakdown | {categoryDateFilter.label}</p></div>
+            <div><p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#b8860b] dark:text-[#d4af37]">Breakdown</p><h2 className="mt-0.5 text-[17px] font-bold text-foreground">Spending by category</h2><p className="mt-1 text-xs text-muted-foreground">{categoryType === 'expenses' ? 'Expense' : categoryType === 'savings' ? 'Savings' : 'Investment'} breakdown | {categoryDateFilter.label}</p></div>
             <div className="flex flex-wrap items-center gap-2">
               <DateRangeFilterControl filter={categoryDateFilter} widget="Spending by category" />
               <button onClick={() => onNavigate(categoryType === 'expenses' ? 'expenses' : categoryType === 'savings' ? 'savings' : 'investments')} className="min-h-11 px-2 text-xs font-semibold text-primary hover:underline">View all</button>
@@ -581,7 +582,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           </div>
           {isLoading ? <Skeleton className="mt-5 h-56 w-full" /> : activeCategoryDetails.chart.length ? (
             <div className="mt-3 flex min-w-0 flex-col items-center gap-4 sm:flex-row">
-              <div className="h-44 w-full min-w-0 sm:w-1/2">
+              <div className="relative h-44 w-full min-w-0 sm:w-1/2">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie data={activeCategoryDetails.chart} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={3} stroke="none">
@@ -590,12 +591,16 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     <Tooltip formatter={(value: number) => inr(value)} />
                   </PieChart>
                 </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Total</span>
+                  <span className="text-base font-extrabold tabular-nums text-foreground">{inr(activeCategoryTotal)}</span>
+                </div>
               </div>
-              <ul className={`w-full sm:w-1/2 ${activeCategoryDetails.categories.length > 5 ? 'h-[200px] overflow-y-auto pr-2' : ''}`} aria-label={`${categoryType} categories`}>
-                {activeCategoryDetails.categories.map((entry, index) => (
+              <ul className="w-full sm:w-1/2" aria-label={`${categoryType} categories`}>
+                {activeCategoryDetails.chart.map((entry, index) => (
                   <li key={entry.name} className="flex h-10 items-center justify-between gap-3 text-xs">
                     <span className="flex min-w-0 items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: chartColors[index % chartColors.length] }} /><span className="truncate">{entry.name}</span></span>
-                    <span className="shrink-0 font-medium tabular-nums text-foreground">{inr(entry.value)}</span>
+                    <span className="shrink-0 font-medium tabular-nums text-foreground">{inr(entry.value)} <span className="text-muted-foreground">· {activeCategoryTotal > 0 ? Math.round((entry.value / activeCategoryTotal) * 100) : 0}%</span></span>
                   </li>
                 ))}
               </ul>
