@@ -373,11 +373,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         id: `income-${entry.id}`,
         type: 'income' as const,
         title: entry.notes?.trim() || entry.category,
-        detail: 'Income',
+        detail: entry.category,
         date: entry.date,
         amount: Number(entry.amount || 0),
       })),
-    ].sort((a, b) => b.date.localeCompare(a.date));
+    ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
     const savings = data.savings.reduce((total, goal) => total + Number(goal.current || 0), 0);
     const investments = data.investments.reduce((total, investment) => total + Number(investment.current || investment.invested || 0), 0);
 
@@ -428,9 +428,29 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     if (n.includes('gold') || n.includes('invest') || n.includes('mutual') || n.includes('stock')) return '📈';
     if (n.includes('saving') || n.includes('emergency') || n.includes('goal')) return '🐷';
     if (n.includes('insurance')) return '🛡️';
+    if (n.includes('salary') || n.includes('income') || n.includes('business')) return '💼';
+    if (n.includes('interest') || n.includes('dividend')) return '🏦';
+    if (n.includes('emi') || n.includes('loan')) return '🧾';
+    if (n.includes('subscription') || n.includes('entertain') || n.includes('movie')) return '🎬';
+    if (n.includes('education') || n.includes('school') || n.includes('course')) return '🎓';
+    if (n.includes('gift')) return '🎁';
     if (n.includes('other')) return '✨';
-    return '•';
+    return '💰';
   };
+  const categoryTone = (name: string) => {
+    const tones = [
+      'bg-amber-500/15 ring-amber-500/30',
+      'bg-emerald-500/15 ring-emerald-500/30',
+      'bg-sky-500/15 ring-sky-500/30',
+      'bg-violet-500/15 ring-violet-500/30',
+      'bg-rose-500/15 ring-rose-500/30',
+      'bg-teal-500/15 ring-teal-500/30',
+    ];
+    let hash = 0;
+    for (const ch of name.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return tones[hash % tones.length];
+  };
+  const topExpensesTotal = stats.topExpenses.reduce((total, e) => total + Number(e.amount || 0), 0);
   const dateLabel = now.toLocaleDateString('en-IN', {
     weekday: 'short',
     day: 'numeric',
@@ -464,7 +484,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-8 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
+    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-28 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
       <header className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">
@@ -717,10 +737,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
 
       <section className="grid gap-4 lg:grid-cols-2" aria-label="Expense and transaction activity">
-      <section className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div><h2 className="text-[17px] font-bold text-foreground">Recent activity</h2><p className="mt-1 text-xs text-muted-foreground">Income and expenses | {activityDateFilter.label}</p></div>
-          <div className="flex flex-wrap items-center gap-2">
+      <section className="overflow-hidden rounded-[24px] border border-border/80 bg-card shadow-[0_18px_45px_-28px_rgba(0,0,0,0.45)]">
+        <div className="border-b border-border/70 bg-[linear-gradient(135deg,rgba(22,163,74,0.10),transparent_55%)] px-4 py-3 sm:px-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0"><h2 className="text-[17px] font-black tracking-tight text-foreground">Recent activity</h2><p className="mt-0.5 truncate text-xs text-muted-foreground">Latest 5 · {activityDateFilter.label}</p></div>
+            <Button variant="ghost" className="h-9 shrink-0 rounded-full px-3 text-[13px] font-bold text-primary" onClick={() => onNavigate('expenses')}>See all <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
+          </div>
+          <div className="mt-2.5">
             <DateRangeFilterControl
               filter={activityDateFilter}
               widget="Recent activity"
@@ -731,19 +754,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 { value: 'custom', label: 'Custom range' },
               ]}
             />
-            <Button variant="ghost" className="h-11 shrink-0" onClick={() => onNavigate('expenses')}>See all <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
           </div>
         </div>
         {isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}</div> : stats.activity.length ? (
-          <ul className="max-h-[28rem] divide-y divide-border/70 overflow-y-auto overscroll-contain">
+          <ul className="divide-y divide-border/60">
             {stats.activity.map((entry) => {
               const isIncome = entry.type === 'income';
               return <li key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${isIncome ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}`}>{isIncome ? <TrendingUp className="h-4 w-4" /> : <ReceiptText className="h-4 w-4" />}</span>
-                  <div className="min-w-0"><p className="truncate text-base font-semibold text-foreground">{entry.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{entry.detail} · {new Date(`${entry.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p></div>
+                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 ${categoryTone(entry.detail)}`} aria-hidden>{categoryEmoji(entry.detail)}</span>
+                  <div className="min-w-0"><p className="truncate text-[15px] font-bold text-foreground">{entry.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{entry.detail} · {new Date(`${entry.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p></div>
                 </div>
-                <p className={`shrink-0 text-base font-bold tabular-nums ${isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground'}`}>{isIncome ? '+' : '−'}{inr(entry.amount)}</p>
+                <p className={`shrink-0 text-[15px] font-extrabold tabular-nums ${isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{isIncome ? '+' : '−'}{inr(entry.amount)}</p>
               </li>;
             })}
           </ul>
@@ -755,9 +777,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <button onClick={() => onNavigate('expenses')} className="flex items-center justify-center gap-2 border-l border-border/70 min-h-11 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingDown className="h-3.5 w-3.5 text-rose-600" /> View expenses</button>
         </div>
       </section>
-      <section className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-3 sm:px-5">
-          <div><h2 className="text-[17px] font-bold text-foreground">Top 5 expenses</h2><p className="mt-1 text-xs text-muted-foreground">Largest individual expenses | {topExpensesDateFilter.label}</p></div>
+      <section className="overflow-hidden rounded-[24px] border border-border/80 bg-card shadow-[0_18px_45px_-28px_rgba(0,0,0,0.45)]">
+        <div className="border-b border-border/70 bg-[linear-gradient(135deg,rgba(212,175,55,0.14),transparent_55%)] px-4 py-3 sm:px-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0"><h2 className="text-[17px] font-black tracking-tight text-foreground">Top 5 expenses</h2><p className="mt-0.5 truncate text-xs text-muted-foreground">Largest spends · {topExpensesDateFilter.label}</p></div>
+            <Button variant="ghost" className="h-9 shrink-0 rounded-full px-3 text-[13px] font-bold text-primary" onClick={() => onNavigate('expenses')}>See all <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
+          </div>
+          <div className="mt-2.5">
           <DateRangeFilterControl
             filter={topExpensesDateFilter}
             widget="Top 5 expenses"
@@ -770,25 +796,41 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               { value: 'custom', label: 'Custom range' },
             ]}
           />
+          </div>
         </div>
         {isLoading ? (
           <div className="space-y-3 p-5">{[1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-14 w-full" />)}</div>
         ) : stats.topExpenses.length ? (
           <ol className="divide-y divide-border/70">
-            {stats.topExpenses.map((expense, index) => (
-              <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-xs font-semibold tabular-nums text-rose-600 dark:text-rose-400">{String(index + 1).padStart(2, '0')}</span>
-                  <div className="min-w-0"><p className="truncate text-sm font-medium text-foreground">{expense.notes?.trim() || expense.category}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{expense.category} · {new Date(`${expense.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p></div>
+            {stats.topExpenses.map((expense, index) => {
+              const amount = Number(expense.amount || 0);
+              const share = topExpensesTotal > 0 ? Math.round((amount / topExpensesTotal) * 100) : 0;
+              const rankTone = index === 0 ? 'bg-[linear-gradient(135deg,#f5d76e,#d4af37)] text-[#3a2a00]' : index === 1 ? 'bg-[linear-gradient(135deg,#e5e7eb,#9ca3af)] text-[#1f2937]' : index === 2 ? 'bg-[linear-gradient(135deg,#f0b27a,#b45309)] text-white' : 'bg-muted text-muted-foreground';
+              return (
+              <li key={expense.id} className="px-4 py-3 sm:px-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 ${categoryTone(expense.category)}`} aria-hidden>{categoryEmoji(expense.category)}</span>
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 truncate text-[15px] font-bold text-foreground"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black tabular-nums ${rankTone}`}>{index + 1}</span><span className="truncate">{expense.notes?.trim() || expense.category}</span></p>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{expense.category} · {new Date(`${expense.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-[15px] font-extrabold tabular-nums text-rose-600 dark:text-rose-400">−{inr(amount)}</p>
+                    <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground">{share}% of top 5</p>
+                  </div>
                 </div>
-                <p className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{inr(Number(expense.amount || 0))}</p>
+                <div className="ml-14 mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${share}% of top 5 total`}>
+                  <div className="h-full rounded-full bg-[linear-gradient(90deg,#fda4af,#f43f5e)]" style={{ width: `${Math.max(share, 3)}%` }} />
+                </div>
               </li>
-            ))}
+              );
+            })}
           </ol>
         ) : (
           <div className="px-4 py-8 text-center sm:px-5"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No expenses in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another period to see your largest expenses.</p></div>
         )}
-        <div className="border-t border-border/70 bg-muted/20 px-5 py-3 sm:px-6"><button onClick={() => onNavigate('expenses')} className="min-h-11 text-xs font-semibold text-primary hover:underline">View all expenses <ArrowRight className="ml-1 inline h-3.5 w-3.5" aria-hidden /></button></div>
       </section>
       </section>
       <HomeFinancialOutlook isFinancialLoading={isLoading} />
