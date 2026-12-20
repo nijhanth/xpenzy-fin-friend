@@ -105,6 +105,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [expandedTip, setExpandedTip] = useState<number | null>(0);
 
   const incomeProjection = useMemo(() => {
     const months = Array.from({ length: currentMonth + 1 }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`);
@@ -321,12 +322,19 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
         <h3 className="mt-0.5 flex items-center gap-2 text-[20px] font-black text-foreground"><Lightbulb className="h-5 w-5 text-[#b8860b] dark:text-[#d4af37]" /> For you</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">{copy.tipsTitle}</p>
         <div className="mt-3 space-y-2.5">
-          {recordTips.slice(0, 3).map((tip, index) => (
-            <div key={index} className={`rounded-2xl border border-border/60 border-l-4 ${tipBorder[index % 3]} bg-white/70 px-3.5 py-3 shadow-sm dark:bg-white/5`}>
-              <p className="text-sm font-bold text-foreground">{tipTitle(tip)}</p>
-              <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{translateRecordTip(tip)}</p>
-            </div>
-          ))}
+          {recordTips.slice(0, 3).map((tip, index) => {
+            const expanded = expandedTip === index;
+            return (
+              <button key={index} type="button" onClick={() => setExpandedTip(expanded ? null : index)} aria-expanded={expanded} className={`w-full rounded-2xl border border-border/60 border-l-4 ${tipBorder[index % 3]} bg-white/70 px-3.5 py-3 text-left shadow-sm transition hover:bg-white dark:bg-white/5 dark:hover:bg-white/10`}>
+                <span className="flex items-start justify-between gap-3">
+                  <span className="text-sm font-bold text-foreground">{tipTitle(tip)}</span>
+                  <ChevronDown className={`mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                </span>
+                <span className={`mt-0.5 block text-[13px] leading-relaxed text-muted-foreground ${expanded ? '' : 'line-clamp-2'}`}>{translateRecordTip(tip)}</span>
+                <span className="mt-1.5 block text-xs font-bold text-green-700 dark:text-green-300">{expanded ? 'Show less' : 'Read more'}</span>
+              </button>
+            );
+          })}
         </div>
         <button type="button" onClick={() => setSourcesOpen(open => !open)} aria-expanded={sourcesOpen} className="mt-3 flex w-full items-center justify-between rounded-full bg-muted/70 px-4 py-2.5 text-xs font-semibold text-foreground transition hover:bg-muted">
           <span>Based on your records · Sources</span>
