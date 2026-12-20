@@ -916,7 +916,7 @@ export const Budget = () => {
               return (
                 <div key={budget.id} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,.7),rgba(245,158,11,.25)_55%)] text-xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
                       <p className="truncate text-xs text-muted-foreground">
