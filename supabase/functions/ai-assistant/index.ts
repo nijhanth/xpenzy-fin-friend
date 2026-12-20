@@ -784,6 +784,15 @@ Summary for ${finData.month}:
         hi: { hl: "hi-IN", ceid: "IN:hi" },
         ta: { hl: "ta-IN", ceid: "IN:ta" },
         te: { hl: "te-IN", ceid: "IN:te" },
+        ml: { hl: "ml-IN", ceid: "IN:ml" },
+        kn: { hl: "kn-IN", ceid: "IN:kn" },
+        bn: { hl: "bn-IN", ceid: "IN:bn" },
+        mr: { hl: "mr-IN", ceid: "IN:mr" },
+        gu: { hl: "gu-IN", ceid: "IN:gu" },
+        pa: { hl: "pa-IN", ceid: "IN:pa" },
+        or: { hl: "or-IN", ceid: "IN:or" },
+        as: { hl: "as-IN", ceid: "IN:as" },
+        ur: { hl: "ur-IN", ceid: "IN:ur" },
       };
       const lang = langMap[langRaw] || langMap.en;
       feedUrl.searchParams.set("hl", lang.hl);
