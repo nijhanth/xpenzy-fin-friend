@@ -117,7 +117,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { toast } = useToast();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const [moneyInfoOpen, setMoneyInfoOpen] = useState(false);
+  const [moneyInfoExpanded, setMoneyInfoExpanded] = useState(false);
   const accountBalances = useMemo(() => getAccountBalances(data), [data]);
   const activeAccounts = data.accounts.filter((item) => item.isActive);
   const totalAccountBalance = activeAccounts.reduce((total, item) => total + (accountBalances.get(item.id) || 0), 0);
@@ -512,10 +512,16 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-[13px] font-medium text-white/70">
                 Left this month
-                <button type="button" onClick={() => setMoneyInfoOpen(true)} aria-label="How left this month is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                <button type="button" onClick={() => setMoneyInfoExpanded((expanded) => !expanded)} aria-expanded={moneyInfoExpanded} aria-controls="left-this-month-info" aria-label="How left this month is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
                   <Info className="h-4 w-4" aria-hidden />
                 </button>
               </p>
+              {moneyInfoExpanded && (
+                <p id="left-this-month-info" className="mt-1 max-w-[17rem] text-[11px] leading-4 text-white/65">
+                  Income − expenses − savings added − investments added.
+                  <span className="block">Savings added {isLoading ? '—' : inr(stats.monthSavingsContributions)} · Investments added {isLoading ? '—' : inr(stats.monthInvestmentContributions)} · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'}</span>
+                </p>
+              )}
               {isLoading ? <Skeleton className="mt-2 h-10 w-40 bg-white/15" /> : (
                 <p className="mt-0.5 text-[32px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
               )}
@@ -837,49 +843,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
       </section>
       <HomeFinancialOutlook isFinancialLoading={isLoading} />
-      <Dialog open={moneyInfoOpen} onOpenChange={setMoneyInfoOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold tracking-tight">Left this month</DialogTitle>
-            <DialogDescription className="text-[13px] leading-5">Income − expenses − savings added − investments added</DialogDescription>
-          </DialogHeader>
-          <div className="divide-y divide-border rounded-lg border border-border">
-            {[
-              { label: 'Income', detail: 'This month', value: stats.received, sign: '' },
-              { label: 'Expenses', detail: 'This month', value: stats.spent, sign: '\u2212' },
-              { label: 'Savings added', detail: 'This month', value: stats.monthSavingsContributions, sign: '\u2212' },
-              { label: 'Investments added', detail: 'This month', value: stats.monthInvestmentContributions, sign: '\u2212' },
-            ].map((row) => (
-              <div key={row.label} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-[15px] font-semibold leading-5 tracking-tight">{row.label}</p>
-                  <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{row.detail}</p>
-                </div>
-                <p className="shrink-0 text-base font-bold tracking-tight tabular-nums">{isLoading ? '\u2014' : `${row.sign}${inr(row.value)}`}</p>
-              </div>
-            ))}
-            <div className="flex items-center justify-between gap-3 bg-muted/50 px-4 py-3">
-              <p className="text-[15px] font-bold tracking-tight">Left this month</p>
-              <p className="shrink-0 text-lg font-extrabold tracking-tight tabular-nums">{isLoading ? '\u2014' : inr(stats.net)}</p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-border px-4 py-3">
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><PiggyBank className="h-3.5 w-3.5 shrink-0" aria-hidden /> Savings total</p>
-              <p className="mt-1 truncate text-base font-bold tabular-nums">{isLoading ? '\u2014' : inr(stats.savings)}</p>
-              <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{inr(stats.monthSavingsContributions)} added this month · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'} · total saved</p>
-            </div>
-            <div className="rounded-lg border border-border px-4 py-3">
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CircleDollarSign className="h-3.5 w-3.5 shrink-0" aria-hidden /> Investments total</p>
-              <p className="mt-1 truncate text-base font-bold tabular-nums">{isLoading ? '\u2014' : inr(stats.investments)}</p>
-              <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{inr(stats.monthInvestmentContributions)} added this month · total value</p>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => setMoneyInfoOpen(false)}>Close</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <Dialog open={accountsOpen} onOpenChange={setAccountsOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
