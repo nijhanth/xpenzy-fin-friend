@@ -133,7 +133,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const activityDateFilter = useDateRangeFilter('this_week');
   const topExpensesDateFilter = useDateRangeFilter();
   const now = new Date();
   const year = now.getFullYear();
@@ -156,8 +155,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     const cashFlowSavingsTransactions = data.savingsTransactions.filter((entry) => inRange(entry.date, cashFlowRange) && !entry.notes?.startsWith('Existing balance adjustment:') && !entry.notes?.startsWith('Existing balance allocation:'));
     const cashFlowInvestmentTransactions = data.investmentTransactions.filter((entry) =>
       inRange(entry.date, cashFlowRange) && !entry.notes?.startsWith('Statement snapshot:'));
-    const activityExpenses = data.expenses.filter((entry) => inRange(entry.date, activityDateFilter.range));
-    const activityIncome = data.income.filter((entry) => inRange(entry.date, activityDateFilter.range));
+    const activityExpenses = data.expenses;
+    const activityIncome = data.income;
     const topExpenses = data.expenses
       .filter((entry) => inRange(entry.date, topExpensesDateFilter.range))
       .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0) || b.date.localeCompare(a.date))
@@ -403,7 +402,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       investments,
       dailyAverage: (spent + monthInvestmentContributions) / Math.max(dayOfMonth, 1),
     };
-  }, [data, monthKey, month, year, dayOfMonth, budgetDateFilter.range, categoryDateFilter.range, flowPeriod, activityDateFilter.range, topExpensesDateFilter.range]);
+  }, [data, monthKey, month, year, dayOfMonth, budgetDateFilter.range, categoryDateFilter.range, flowPeriod, topExpensesDateFilter.range]);
 
   const firstName = (user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/)[0];
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
@@ -740,20 +739,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       <section className="overflow-hidden rounded-[24px] border border-border/80 bg-card shadow-[0_18px_45px_-28px_rgba(0,0,0,0.45)]">
         <div className="border-b border-border/70 bg-[linear-gradient(135deg,rgba(22,163,74,0.10),transparent_55%)] px-4 py-3 sm:px-5">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0"><h2 className="text-[17px] font-black tracking-tight text-foreground">Recent activity</h2><p className="mt-0.5 truncate text-xs text-muted-foreground">Latest 5 · {activityDateFilter.label}</p></div>
+            <div className="min-w-0"><h2 className="text-[17px] font-black tracking-tight text-foreground">Recent activity</h2><p className="mt-0.5 truncate text-xs text-muted-foreground">Latest 5 income & expenses</p></div>
             <Button variant="ghost" className="h-9 shrink-0 rounded-full px-3 text-[13px] font-bold text-primary" onClick={() => onNavigate('expenses')}>See all <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
-          </div>
-          <div className="mt-2.5">
-            <DateRangeFilterControl
-              filter={activityDateFilter}
-              widget="Recent activity"
-              options={[
-                { value: 'this_week', label: 'This week' },
-                { value: 'this_month', label: 'This month' },
-                { value: 'this_year', label: 'This year' },
-                { value: 'custom', label: 'Custom range' },
-              ]}
-            />
           </div>
         </div>
         {isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}</div> : stats.activity.length ? (
@@ -770,7 +757,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             })}
           </ul>
         ) : (
-          <div className="px-4 py-8 text-center sm:px-5"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No activity in this range</p><p className="mt-1 text-sm text-muted-foreground">Choose another date range or add a transaction.</p><Button variant="outline" className="mt-4 h-11 rounded-xl" onClick={onAdd}><Plus className="mr-2 h-4 w-4" />Add an expense</Button></div>
+          <div className="px-4 py-8 text-center sm:px-5"><ReceiptText className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden /><p className="mt-3 font-medium text-foreground">No activity yet</p><p className="mt-1 text-sm text-muted-foreground">Add your first income or expense.</p><Button variant="outline" className="mt-4 h-11 rounded-xl" onClick={onAdd}><Plus className="mr-2 h-4 w-4" />Add an expense</Button></div>
         )}
         <div className="grid grid-cols-2 border-t border-border/70 bg-muted/20">
           <button onClick={onAddIncome} className="flex items-center justify-center gap-2 min-h-11 px-3 py-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"><TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Add income</button>
