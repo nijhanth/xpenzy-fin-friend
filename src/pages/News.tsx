@@ -41,12 +41,34 @@ const TABS: Array<{ id: Tab; label: string }> = [
 ];
 
 const PETROL_BRANDS = [
-  { name: 'IndianOil', short: 'IO', className: 'bg-orange-500 text-white' },
-  { name: 'HP Petrol', short: 'HP', className: 'bg-blue-600 text-white' },
-  { name: 'Bharat Petroleum', short: 'BP', className: 'bg-green-600 text-white' },
-  { name: 'Shell', short: 'S', className: 'bg-yellow-400 text-black' },
-  { name: 'Nayara', short: 'N', className: 'bg-violet-600 text-white' },
+  { name: 'IndianOil', short: 'IO', domain: 'iocl.com', className: 'bg-orange-500 text-white' },
+  { name: 'HP Petrol', short: 'HP', domain: 'hindustanpetroleum.com', className: 'bg-blue-600 text-white' },
+  { name: 'Bharat Petroleum', short: 'BP', domain: 'bharatpetroleum.in', className: 'bg-green-600 text-white' },
+  { name: 'Shell', short: 'S', domain: 'shell.in', className: 'bg-yellow-400 text-black', premium: true },
+  { name: 'Nayara', short: 'N', domain: 'nayaraenergy.com', className: 'bg-violet-600 text-white' },
 ];
+
+type NewsLang = 'en' | 'hi' | 'ta' | 'te' | 'tanglish' | 'hinglish';
+const NEWS_LANGS: Array<{ id: NewsLang; label: string }> = [
+  { id: 'en', label: 'English' }, { id: 'hi', label: 'हिन्दी' }, { id: 'ta', label: 'தமிழ்' },
+  { id: 'te', label: 'తెలుగు' }, { id: 'tanglish', label: 'Tanglish' }, { id: 'hinglish', label: 'Hinglish' },
+];
+const STR: Record<NewsLang, Record<string, string>> = {
+  en: { title:'Economy News', sub:'{t.sub}', top:'Top', india:'India', gold:'Gold', stock:'Stock', petrol:'Petrol', myState:'My state', loading:'{t.loading}', error:'News could not be loaded. Check internet and try again.', none:'{t.none}', breaking:'🔴 Breaking · Crisis watch', topStory:'⭐ Top story', crisis:'🔴 Crisis watch', market:'Market', economy:'India Economy', common:'Common price for all brands', vary:'⚠️ Price may vary by dealer and area. Shell premium petrol may cost more. Confirm at the pump.', footer:'{t.footer}', delayed:'delayed' },
+  hi: { title:'अर्थव्यवस्था समाचार', sub:'आसान मतलब, कोई उलझन नहीं · दरें विलंबित/संकेतात्मक', top:'मुख्य', india:'भारत', gold:'सोना', stock:'शेयर', petrol:'पेट्रोल', myState:'मेरा राज्य', loading:'ताज़ा समाचार लोड हो रहे हैं…', error:'समाचार लोड नहीं हुए। इंटरनेट जाँचकर फिर कोशिश करें।', none:'इस भाग में हाल के समाचार नहीं मिले।', breaking:'🔴 ब्रेकिंग · संकट निगरानी', topStory:'⭐ मुख्य समाचार', crisis:'🔴 संकट निगरानी', market:'बाज़ार', economy:'भारत अर्थव्यवस्था', common:'सभी ब्रांड के लिए समान कीमत', vary:'⚠️ कीमत डीलर और क्षेत्र के अनुसार बदल सकती है। Shell प्रीमियम पेट्रोल महँगा हो सकता है। पंप पर पुष्टि करें।', footer:'शीर्षक Google News RSS से। पूरी रिपोर्ट के लिए समाचार पर टैप करें। यह जानकारी है, वित्तीय सलाह नहीं।', delayed:'विलंबित' },
+  ta: { title:'பொருளாதார செய்திகள்', sub:'எளிய விளக்கம், குழப்பம் இல்லை · விலைகள் தாமதமானவை', top:'முக்கியம்', india:'இந்தியா', gold:'தங்கம்', stock:'பங்கு', petrol:'பெட்ரோல்', myState:'என் மாநிலம்', loading:'சமீபத்திய செய்திகள் ஏற்றப்படுகின்றன…', error:'செய்திகளை ஏற்ற முடியவில்லை. இணையத்தைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.', none:'இந்தப் பிரிவில் சமீபத்திய செய்திகள் இல்லை.', breaking:'🔴 அவசரம் · நெருக்கடி கண்காணிப்பு', topStory:'⭐ முக்கிய செய்தி', crisis:'🔴 நெருக்கடி கண்காணிப்பு', market:'சந்தை', economy:'இந்திய பொருளாதாரம்', common:'எல்லா பிராண்டுகளுக்கும் பொது விலை', vary:'⚠️ விலை டீலர் மற்றும் பகுதியைப் பொறுத்து மாறலாம். Shell பிரீமியம் பெட்ரோல் அதிகமாக இருக்கலாம். பம்பில் உறுதிப்படுத்தவும்.', footer:'தலைப்புகள் Google News RSS இலிருந்து. முழு அறிக்கைக்கு செய்தியைத் தட்டவும். இது தகவல் மட்டுமே, நிதி ஆலோசனை அல்ல.', delayed:'தாமதம்' },
+  te: { title:'ఆర్థిక వార్తలు', sub:'సులభమైన అర్థం, గందరగోళం లేదు · ధరలు ఆలస్యం/సూచనాత్మకం', top:'ప్రధానం', india:'భారతదేశం', gold:'బంగారం', stock:'షేర్లు', petrol:'పెట్రోల్', myState:'నా రాష్ట్రం', loading:'తాజా వార్తలు లోడ్ అవుతున్నాయి…', error:'వార్తలు లోడ్ కాలేదు. ఇంటర్నెట్ చూసి మళ్లీ ప్రయత్నించండి.', none:'ఈ విభాగంలో తాజా వార్తలు లేవు.', breaking:'🔴 బ్రేకింగ్ · సంక్షోభ పర్యవేక్షణ', topStory:'⭐ ప్రధాన వార్త', crisis:'🔴 సంక్షోభ పర్యవేక్షణ', market:'మార్కెట్', economy:'భారత ఆర్థిక వ్యవస్థ', common:'అన్ని బ్రాండ్‌లకు ఉమ్మడి ధర', vary:'⚠️ ధర డీలర్ మరియు ప్రాంతం బట్టి మారవచ్చు. Shell ప్రీమియం పెట్రోల్ ఎక్కువ ఉండవచ్చు. పంప్ వద్ద నిర్ధారించండి.', footer:'శీర్షికలు Google News RSS నుండి. పూర్తి నివేదిక కోసం వార్తను నొక్కండి. ఇది సమాచారం మాత్రమే, ఆర్థిక సలహా కాదు.', delayed:'ఆలస్యం' },
+  tanglish: { title:'Economy News', sub:'Simple meaning, confusion illa · Rates delayed', top:'Top', india:'India', gold:'Gold', stock:'Stock', petrol:'Petrol', myState:'En state', loading:'Latest news load aagudhu…', error:'News load aagala. Internet check panni again try pannunga.', none:'Indha section la recent news illa.', breaking:'🔴 Breaking · Crisis watch', topStory:'⭐ Top story', crisis:'🔴 Crisis watch', market:'Market', economy:'India Economy', common:'Ella brand kum common price', vary:'⚠️ Price dealer / area poruthu maaralam. Shell premium petrol adhigam irukkalam. Pump la confirm pannunga.', footer:'Headlines Google News RSS. Full report ku story tap pannunga. Idhu information dhaan, financial advice illa.', delayed:'delayed' },
+  hinglish: { title:'Economy News', sub:'Simple matlab, confusion nahi · Rates delayed', top:'Top', india:'India', gold:'Gold', stock:'Stock', petrol:'Petrol', myState:'Mera state', loading:'Latest news load ho rahi hai…', error:'News load nahi hui. Internet check karke phir try karo.', none:'Is section mein recent news nahi mili.', breaking:'🔴 Breaking · Crisis watch', topStory:'⭐ Top story', crisis:'🔴 Crisis watch', market:'Market', economy:'India Economy', common:'Sab brand ke liye common price', vary:'⚠️ Price dealer / area se badal sakta hai. Shell premium petrol mehenga ho sakta hai. Pump par confirm karo.', footer:'Headlines Google News RSS se. Full report ke liye story tap karo. Yeh information hai, financial advice nahi.', delayed:'delayed' },
+};
+const MEANING: Record<NewsLang, Record<string, string>> = {
+  en: { rbi:'Meaning: Loan EMI and FD rates may change. Check your EMI budget.', inflation:'Meaning: Daily expenses may go up. Keep emergency money ready.', gold:'Meaning: Your gold/silver investment value may change. See Investments.', stock:'Meaning: Mutual fund and stock values may move. Do not panic on one day.', petrol:'Meaning: Travel and delivery costs may change. Price varies by dealer.', rupee:'Meaning: Imported items and foreign travel may cost more or less.', tax:'Meaning: Check tax dates and keep your records ready.', state:'Meaning: This may affect prices, jobs or schemes in {state}.', general:'Meaning: This may affect prices, income or investments in India.' },
+  hi: { rbi:'मतलब: लोन EMI और FD दरें बदल सकती हैं। अपना EMI बजट जाँचें।', inflation:'मतलब: रोज़ का खर्च बढ़ सकता है। आपातकालीन पैसे तैयार रखें।', gold:'मतलब: आपके सोने/चाँदी निवेश का मूल्य बदल सकता है। Investments देखें।', stock:'मतलब: म्यूचुअल फंड और शेयर मूल्य बदल सकते हैं। एक दिन में घबराएँ नहीं।', petrol:'मतलब: यात्रा और डिलीवरी खर्च बदल सकता है। कीमत डीलर अनुसार बदलती है।', rupee:'मतलब: आयातित सामान और विदेश यात्रा महँगी या सस्ती हो सकती है।', tax:'मतलब: कर तिथियाँ जाँचें और रिकॉर्ड तैयार रखें।', state:'मतलब: यह {state} में कीमतों, नौकरियों या योजनाओं को प्रभावित कर सकता है।', general:'मतलब: यह भारत में कीमतों, आय या निवेश को प्रभावित कर सकता है।' },
+  ta: { rbi:'விளக்கம்: கடன் EMI மற்றும் FD வட்டி மாறலாம். உங்கள் EMI பட்ஜெட்டைச் சரிபார்க்கவும்.', inflation:'விளக்கம்: தினசரி செலவுகள் அதிகரிக்கலாம். அவசரப் பணத்தைத் தயாராக வைக்கவும்.', gold:'விளக்கம்: உங்கள் தங்கம்/வெள்ளி முதலீட்டு மதிப்பு மாறலாம். Investments பார்க்கவும்.', stock:'விளக்கம்: மியூச்சுவல் ஃபண்ட் மற்றும் பங்கு மதிப்புகள் மாறலாம். ஒரு நாளில் பதற்றமடைய வேண்டாம்.', petrol:'விளக்கம்: பயணம் மற்றும் டெலிவரி செலவுகள் மாறலாம். விலை டீலரைப் பொறுத்து மாறும்.', rupee:'விளக்கம்: இறக்குமதி பொருட்கள் மற்றும் வெளிநாட்டு பயணம் அதிகம்/குறைவாக இருக்கலாம்.', tax:'விளக்கம்: வரி தேதிகளைச் சரிபார்த்து பதிவுகளைத் தயாராக வைக்கவும்.', state:'விளக்கம்: இது {state} இல் விலைகள், வேலைகள் அல்லது திட்டங்களைப் பாதிக்கலாம்.', general:'விளக்கம்: இது இந்தியாவில் விலைகள், வருமானம் அல்லது முதலீடுகளைப் பாதிக்கலாம்.' },
+  te: { rbi:'అర్థం: లోన్ EMI మరియు FD వడ్డీ మారవచ్చు. మీ EMI బడ్జెట్ చూడండి.', inflation:'అర్థం: రోజువారీ ఖర్చులు పెరగవచ్చు. అత్యవసర డబ్బు సిద్ధంగా ఉంచండి.', gold:'అర్థం: మీ బంగారం/వెండి పెట్టుబడి విలువ మారవచ్చు. Investments చూడండి.', stock:'అర్థం: మ్యూచువల్ ఫండ్ మరియు షేర్ విలువలు మారవచ్చు. ఒక రోజులో భయపడకండి.', petrol:'అర్థం: ప్రయాణం మరియు డెలివరీ ఖర్చులు మారవచ్చు. ధర డీలర్ బట్టి మారుతుంది.', rupee:'అర్థం: దిగుమతి వస్తువులు మరియు విదేశీ ప్రయాణం ఎక్కువ/తక్కువ కావచ్చు.', tax:'అర్థం: పన్ను తేదీలు చూసి రికార్డులు సిద్ధంగా ఉంచండి.', state:'అర్థం: ఇది {state} లో ధరలు, ఉద్యోగాలు లేదా పథకాలను ప్రభావితం చేయవచ్చు.', general:'అర్థం: ఇది భారతదేశంలో ధరలు, ఆదాయం లేదా పెట్టుబడులను ప్రభావితం చేయవచ్చు.' },
+  tanglish: { rbi:'Meaning: Loan EMI / FD rate maaralam. EMI budget check pannunga.', inflation:'Meaning: Daily selavu adhigam aagalam. Emergency money ready vechukkonga.', gold:'Meaning: Unga gold/silver investment value maaralam. Investments paarunga.', stock:'Meaning: Mutual fund / stock value maaralam. Oru naal la bayapadaadheenga.', petrol:'Meaning: Travel / delivery cost maaralam. Price dealer poruthu maarum.', rupee:'Meaning: Import items / foreign travel cost maaralam.', tax:'Meaning: Tax dates check panni records ready vechukkonga.', state:'Meaning: Idhu {state} la price, job, scheme affect pannalam.', general:'Meaning: Idhu India la price, income, investment affect pannalam.' },
+  hinglish: { rbi:'Matlab: Loan EMI / FD rate badal sakta hai. EMI budget check karo.', inflation:'Matlab: Roz ka kharcha badh sakta hai. Emergency paisa ready rakho.', gold:'Matlab: Aapke gold/silver investment ki value badal sakti hai. Investments dekho.', stock:'Matlab: Mutual fund / stock value badal sakti hai. Ek din mein ghabrao mat.', petrol:'Matlab: Travel / delivery cost badal sakta hai. Price dealer se badalta hai.', rupee:'Matlab: Import items / foreign travel cost badal sakta hai.', tax:'Matlab: Tax dates check karke records ready rakho.', state:'Matlab: Yeh {state} mein price, job, scheme ko affect kar sakta hai.', general:'Matlab: Yeh India mein price, income, investment ko affect kar sakta hai.' },
+};
 
 const inr = (value: number, digits = 0) =>
   value.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -65,17 +87,17 @@ const timeAgo = (iso?: string | null) => {
 const isCrisis = (text: string) =>
   /(crisis|crash|fall|falls|drop|plunge|inflation|rate hike|raise rates|recession|default|war|shock|slump|layoff|unemployment)/i.test(text);
 
-const meaningFor = (story: Story, tab: Tab, state: string) => {
+const meaningFor = (story: Story, tab: Tab, state: string, lang: NewsLang = 'en') => { const m = MEANING[lang];
   const text = story.headline.toLowerCase();
-  if (/(rbi|repo|interest rate|rate hike|raise rates)/.test(text)) return 'Meaning: Loan EMI and FD rates may change. Check your EMI budget.';
-  if (/(inflation|price rise|costlier|food price)/.test(text)) return 'Meaning: Daily expenses may go up. Keep emergency money ready.';
-  if (/(gold|silver)/.test(text) || tab === 'gold') return 'Meaning: Your gold/silver investment value may change. See Investments.';
-  if (/(sensex|nifty|stock|market|shares)/.test(text) || tab === 'stock') return 'Meaning: Mutual fund and stock values may move. Do not panic on one day.';
-  if (/(petrol|diesel|fuel|lpg)/.test(text) || tab === 'petrol') return 'Meaning: Travel and delivery costs may change. Price varies by dealer.';
-  if (/(rupee|dollar|usd)/.test(text)) return 'Meaning: Imported items and foreign travel may cost more or less.';
-  if (/(tax|gst|itr)/.test(text)) return 'Meaning: Check tax dates and keep your records ready.';
-  if (tab === 'state') return `Meaning: This may affect prices, jobs or schemes in ${state}.`;
-  return 'Meaning: This may affect prices, income or investments in India.';
+  if (/(rbi|repo|interest rate|rate hike|raise rates)/.test(text)) return m.rbi;
+  if (/(inflation|price rise|costlier|food price)/.test(text)) return m.inflation;
+  if (/(gold|silver)/.test(text) || tab === 'gold') return m.gold;
+  if (/(sensex|nifty|stock|market|shares)/.test(text) || tab === 'stock') return m.stock;
+  if (/(petrol|diesel|fuel|lpg)/.test(text) || tab === 'petrol') return m.petrol;
+  if (/(rupee|dollar|usd)/.test(text)) return m.rupee;
+  if (/(tax|gst|itr)/.test(text)) return m.tax;
+  if (tab === 'state') return m.state.replace('{state}', state);
+  return m.general;
 };
 
 const emojiFor = (story: Story, tab: Tab) => {
@@ -90,13 +112,13 @@ const emojiFor = (story: Story, tab: Tab) => {
   return '📰';
 };
 
-const categoryFor = (story: Story, tab: Tab, state: string) => {
-  if (isCrisis(story.headline)) return '🔴 Crisis watch';
+const categoryFor = (story: Story, tab: Tab, state: string, lang: NewsLang = 'en') => {
+  if (isCrisis(story.headline)) return STR[lang].crisis;
   if (tab === 'state') return state.toUpperCase();
-  if (tab === 'gold') return 'Gold';
-  if (tab === 'stock') return 'Market';
-  if (tab === 'petrol') return `Petrol · ${state}`;
-  return 'India Economy';
+  if (tab === 'gold') return STR[lang].gold;
+  if (tab === 'stock') return STR[lang].market;
+  if (tab === 'petrol') return `${STR[lang].petrol} · ${state}`;
+  return STR[lang].economy;
 };
 
 const matchesTab = (story: Story, tab: Tab) => {
@@ -117,6 +139,16 @@ export const News = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [lang, setLang] = useState<NewsLang>(() => {
+    try {
+      const saved = localStorage.getItem('xpenzy-news-language');
+      if (saved && NEWS_LANGS.some((l) => l.id === saved)) return saved as NewsLang;
+      const app = localStorage.getItem('xpenzy-ai-chat-language');
+      return app === 'hi' || app === 'ta' || app === 'te' ? app : 'en';
+    } catch { return 'en'; }
+  });
+  const t = STR[lang];
+  const changeLang = (value: NewsLang) => { setLang(value); try { localStorage.setItem('xpenzy-news-language', value); } catch { /* optional */ } };
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +174,7 @@ export const News = () => {
             input: {
               state: tab === 'state' || tab === 'petrol' ? state : undefined,
               topic: tab,
+              language: lang === 'tanglish' ? 'ta' : lang === 'hinglish' ? 'hi' : lang,
             },
           },
         });
@@ -153,7 +186,7 @@ export const News = () => {
       } catch {
         if (!cancelled) {
           setStories([]);
-          setError('News could not be loaded. Check internet and try again.');
+          setError(STR[lang].error);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -161,7 +194,7 @@ export const News = () => {
     };
     void load();
     return () => { cancelled = true; };
-  }, [tab, state, reloadKey]);
+  }, [tab, state, reloadKey, lang]);
 
   const visible = useMemo(() => {
     const filtered = stories.filter((story) => matchesTab(story, tab));
@@ -205,10 +238,10 @@ export const News = () => {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h1 className="flex items-center gap-2 text-[22px] font-black leading-tight">
-                <Newspaper className="h-6 w-6 text-green-700 dark:text-green-300" /> Economy News
+                <Newspaper className="h-6 w-6 text-green-700 dark:text-green-300" /> {t.title}
               </h1>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Simple meaning, no confusion · Rates delayed/indicative
+                {t.sub}
                 {rates?.asOf ? ` · ${new Date(rates.asOf).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}
               </p>
             </div>
@@ -235,14 +268,24 @@ export const News = () => {
                     : 'border-transparent text-muted-foreground hover:text-foreground',
                 )}
               >
-                {item.id === 'state' ? state : item.label}
+                {item.id === 'state' ? state : t[item.id]}
+              </button>
+            ))}
+          </div>
+
+          <div className="scrollbar-hide mt-3 flex gap-2 overflow-x-auto" role="group" aria-label="News language">
+            {NEWS_LANGS.map((l) => (
+              <button key={l.id} type="button" onClick={() => changeLang(l.id)} aria-pressed={lang === l.id}
+                className={cn('shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  lang === l.id ? 'bg-green-600 text-white' : 'bg-muted text-muted-foreground hover:text-foreground')}>
+                {l.label}
               </button>
             ))}
           </div>
 
           {(tab === 'state' || tab === 'petrol') && (
             <label className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-muted/60 px-3.5 py-2.5 text-sm">
-              <span className="font-semibold">My state</span>
+              <span className="font-semibold">{t.myState}</span>
               <select
                 value={state}
                 onChange={(event) => changeState(event.target.value)}
@@ -256,7 +299,7 @@ export const News = () => {
 
           {loading && (
             <div className="flex items-center justify-center gap-2 py-14 text-sm text-muted-foreground" role="status">
-              <Loader2 className="h-5 w-5 animate-spin" /> Loading latest news…
+              <Loader2 className="h-5 w-5 animate-spin" /> {t.loading}
             </div>
           )}
 
@@ -268,7 +311,7 @@ export const News = () => {
           )}
 
           {!loading && !error && !breaking && (
-            <p className="py-14 text-center text-sm text-muted-foreground">No recent news found for this section.</p>
+            <p className="py-14 text-center text-sm text-muted-foreground">{t.none}</p>
           )}
 
           {!loading && breaking && (
@@ -285,10 +328,10 @@ export const News = () => {
                 )}
               >
                 <small className="font-extrabold uppercase tracking-wide">
-                  {isCrisis(breaking.headline) ? '🔴 Breaking · Crisis watch' : '⭐ Top story'}
+                  {isCrisis(breaking.headline) ? t.breaking : t.topStory}
                 </small>
                 <span className="mt-1.5 block text-[21px] font-black leading-snug">{cleanHeadline(breaking.headline)}</span>
-                <span className="mt-1.5 block text-[13px] text-white/85">{meaningFor(breaking, tab, state)}</span>
+                <span className="mt-1.5 block text-[13px] text-white/85">{meaningFor(breaking, tab, state, lang)}</span>
                 <small className="mt-2 flex items-center gap-1 text-white/70">
                   {breaking.sourceTitle || 'News source'}{breaking.publishedAt ? ` · ${timeAgo(breaking.publishedAt)}` : ''}
                   <ExternalLink className="h-3 w-3" />
@@ -300,12 +343,12 @@ export const News = () => {
                   <div className="rounded-[18px] bg-gradient-to-br from-[#052e16] to-[#14532d] p-3.5 text-white">
                     <small>🥇 GOLD 22K</small>
                     <div className="text-xl font-black">₹{inr(rates.gold.perGram22k)}/g</div>
-                    <small className="text-white/75">24K ₹{inr(rates.gold.perGram24k)}/g · delayed</small>
+                    <small className="text-white/75">24K ₹{inr(rates.gold.perGram24k)}/g · {t.delayed}</small>
                   </div>
                   <div className="rounded-[18px] bg-gradient-to-br from-[#172554] to-[#1d4ed8] p-3.5 text-white">
                     <small>📈 SENSEX</small>
                     <div className="text-xl font-black">{inr(rates.sensex.value)}</div>
-                    <small className="text-white/75">Nifty {inr(rates.nifty.value)} · delayed</small>
+                    <small className="text-white/75">Nifty {inr(rates.nifty.value)} · {t.delayed}</small>
                   </div>
                 </div>
               )}
@@ -313,25 +356,31 @@ export const News = () => {
               {tab === 'petrol' && (
                 <div className="mt-3 rounded-[18px] border border-border bg-muted/40 p-4 dark:bg-white/5">
                   <div className="flex items-center justify-between gap-3">
-                    <strong>⛽ Petrol · {state}</strong>
-                    <small className="text-muted-foreground">
-                      {reportedPetrol ? `Reported ₹${inr(reportedPetrol, 2)}/L in news` : 'Brand-wise live price not available'}
-                    </small>
+                    <strong>⛽ {t.petrol} · {state}</strong>
+                    <small className="text-muted-foreground">{t.common}</small>
                   </div>
+                  {reportedPetrol && (
+                    <div className="mt-2 text-2xl font-black">₹{inr(reportedPetrol, 2)}<span className="text-sm font-bold text-muted-foreground">/L</span></div>
+                  )}
                   <div className="mt-3 space-y-2">
                     {PETROL_BRANDS.map((brand) => (
                       <div key={brand.name} className="flex items-center gap-3 rounded-xl bg-white/70 px-3 py-2 text-sm dark:bg-white/5">
-                        <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-black', brand.className)} aria-hidden>
+                        <span className={cn('relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-black', brand.className)} aria-hidden>
                           {brand.short}
+                          <img
+                            src={`https://www.google.com/s2/favicons?domain=${brand.domain}&sz=64`}
+                            alt=""
+                            loading="lazy"
+                            className="absolute inset-0 h-full w-full bg-white object-contain p-1"
+                            onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                          />
                         </span>
-                        <span className="flex-1 font-semibold">{brand.name}</span>
-                        <span className="text-xs text-muted-foreground">Check at pump</span>
+                        <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}</span>
+                        <span className="font-black">{reportedPetrol ? `₹${inr(reportedPetrol, 2)}/L` : '—'}</span>
                       </div>
                     ))}
                   </div>
-                  <p className="mt-2.5 text-[11px] text-muted-foreground">
-                    ⚠️ Petrol/diesel price may vary by dealer and area. Brand-wise prices are not shown without a verified live source — confirm at the pump.
-                  </p>
+                  <p className="mt-2.5 text-[11px] text-muted-foreground">{t.vary}</p>
                 </div>
               )}
 
@@ -346,10 +395,10 @@ export const News = () => {
                   >
                     <span className="min-w-0 flex-1">
                       <small className="font-extrabold uppercase tracking-wide text-[#b8860b] dark:text-[#d4af37]">
-                        {categoryFor(story, tab, state)}
+                        {categoryFor(story, tab, state, lang)}
                       </small>
                       <span className="block font-bold leading-snug">{cleanHeadline(story.headline)}</span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground">{meaningFor(story, tab, state)}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">{meaningFor(story, tab, state, lang)}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">
                         {story.sourceTitle || 'News source'}{story.publishedAt ? ` · ${timeAgo(story.publishedAt)}` : ''}
                       </span>
@@ -362,7 +411,7 @@ export const News = () => {
               </div>
 
               <p className="mt-3 text-center text-[11px] text-muted-foreground">
-                Headlines from Google News RSS. Tap a story to read the full report at the source. This is information, not financial advice.
+                {t.footer}
               </p>
             </>
           )}

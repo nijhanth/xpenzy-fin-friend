@@ -778,9 +778,17 @@ Summary for ${finData.month}:
       const query = topicQueries[topic] || topicQueries.top;
       const feedUrl = new URL("https://news.google.com/rss/search");
       feedUrl.searchParams.set("q", query);
-      feedUrl.searchParams.set("hl", "en-IN");
+      const langRaw = typeof raw.language === "string" ? raw.language : "en";
+      const langMap: Record<string, { hl: string; ceid: string }> = {
+        en: { hl: "en-IN", ceid: "IN:en" },
+        hi: { hl: "hi-IN", ceid: "IN:hi" },
+        ta: { hl: "ta-IN", ceid: "IN:ta" },
+        te: { hl: "te-IN", ceid: "IN:te" },
+      };
+      const lang = langMap[langRaw] || langMap.en;
+      feedUrl.searchParams.set("hl", lang.hl);
       feedUrl.searchParams.set("gl", "IN");
-      feedUrl.searchParams.set("ceid", "IN:en");
+      feedUrl.searchParams.set("ceid", lang.ceid);
       const feedResponse = await fetch(feedUrl, { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
       if (!feedResponse.ok) {
         return new Response(JSON.stringify({ error: `India news RSS returned HTTP ${feedResponse.status}.` }), {
