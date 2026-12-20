@@ -420,6 +420,24 @@ export const Budget = () => {
       linked_id: newBudget.linkedId
     };
 
+    const normName = (value?: string) => (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const duplicate = data.budgets.find((budget) => budget.id !== editingBudget?.id
+      && normName(budget.category) === normName(budgetData.category)
+      && budget.period === budgetData.period
+      && (budget.linked_type || 'expenses') === (budgetData.linked_type || 'expenses')
+      && (budget.linked_id || null) === (budgetData.linked_id || null)
+      && (budget.year ?? null) === (budgetData.year ?? null)
+      && (budget.month ?? null) === (budgetData.month ?? null)
+      && (budget.week ?? null) === (budgetData.week ?? null));
+    if (duplicate) {
+      toast({
+        title: 'Budget already exists',
+        description: `A ${budgetData.period} budget for ${budgetData.category} already exists for this period. Edit that budget instead of creating a duplicate.`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
     if (editingBudget) {
       const updated = await updateBudget(editingBudget.id, budgetData);
       if (!updated) return;
@@ -433,7 +451,7 @@ export const Budget = () => {
       if (!savedBudget) return;
       toast({
         title: "Budget Added",
-        description: `Budget for ${newBudget.name} has been created with current spending of ₹${currentSpent.toLocaleString()}`,
+        description: `Budget for ${newBudget.name} has been created with current spending of ₹${currentSpent.toLocaleString('en-IN')}`,
       });
     }
     

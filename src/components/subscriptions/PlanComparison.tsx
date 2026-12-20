@@ -338,7 +338,7 @@ export const PlanComparison = ({
 
         <Card className={`relative rounded-md overflow-hidden border-amber-400/40 bg-gradient-to-br from-amber-300/[0.14] to-card shadow-sm ${currentPlan === 'standard' ? 'ring-2 ring-amber-500/20' : ''}`}>
           <div className="h-1 bg-gradient-to-r from-yellow-400 to-amber-300" />
-          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{formatPercent(standardDiscountPercent)}% OFF · first {standardDiscountDurationLabel}</div>}
+          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{`${formatPercent(standardDiscountPercent)}% OFF · first ${standardDiscountDurationLabel}`}</div>}
           <CardHeader className="flex-row items-start justify-between gap-4 px-3 pb-0 pr-32 pt-3 sm:px-4 sm:pb-0 sm:pr-32 sm:pt-4">
             <div className="space-y-1">
               <Badge className="border-amber-600/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">Standard plan</Badge>

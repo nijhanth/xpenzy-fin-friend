@@ -487,7 +487,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-6" style={cardGradient}>
           <div className="relative flex items-start justify-between gap-4">
             <div>
-              <p className="text-[13px] font-medium text-white/70">Left this month after expenses, savings &amp; investments</p>
+              <p className="text-[13px] font-medium text-white/70">Left this month = income − expenses − savings added − investments added</p>
               {isLoading ? <Skeleton className="mt-3 h-11 w-44 bg-white/15" /> : (
                 <p className="mt-1 text-[32px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
               )}
@@ -504,8 +504,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             {[
               { label: 'Income', value: stats.received, detail: 'This month', icon: TrendingUp },
               { label: 'Expenses', value: stats.spent, detail: 'This month', icon: TrendingDown },
-              { label: 'Savings total', value: stats.savings, detail: `${inr(stats.monthSavingsContributions)} added this month · ${data.savings.length} goals`, icon: PiggyBank },
-              { label: 'Investments total', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month`, icon: CircleDollarSign },
+              { label: 'Savings total', value: stats.savings, detail: `${inr(stats.monthSavingsContributions)} added this month · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · total saved`, icon: PiggyBank },
+              { label: 'Investments total', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month · total value`, icon: CircleDollarSign },
             ].map(({ label, value, detail, icon: Icon }) => (
               <div key={label} className="min-w-0">
                 <p className="flex items-start gap-1.5 text-xs leading-5 text-white/70"><Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{label}</span></p>
@@ -539,7 +539,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-muted-foreground">Used in selected range</p>
                   <p className="mt-1 text-xl font-bold tabular-nums text-foreground">{inr(stats.rangeSpent)}</p>
-                  <p className="mt-1 text-sm text-muted-foreground">of {inr(stats.budget)} total budget</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{`of ${inr(stats.budget)} total budget`}</p>
                   <div className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${stats.remaining >= 0 ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive'}`}>
                     {stats.remaining >= 0 ? <ArrowDownRight className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
                     {stats.remaining >= 0 ? `${inr(stats.remaining)} budget remaining` : `${inr(Math.abs(stats.remaining))} over budget`}

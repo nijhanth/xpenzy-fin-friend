@@ -155,9 +155,20 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
     return months;
   }, [data.income]);
   const bestMonth = monthlyData.reduce((best, m) => (m.amount > best.amount ? m : best), monthlyData[0] || { label: '—', amount: 0 });
-  const firstHalf = monthlyData.slice(0, 3).reduce((sum, m) => sum + m.amount, 0);
-  const secondHalf = monthlyData.slice(3).reduce((sum, m) => sum + m.amount, 0);
-  const growthPct = firstHalf > 0 ? Math.round(((secondHalf - firstHalf) / firstHalf) * 100) : 0;
+  // Compare complete months only: current month is partial, so including it
+  // made "income up/down %" wrong. Last 3 complete vs previous 3 complete.
+  const completeMonths = useMemo(() => {
+    const months: number[] = [];
+    for (let i = 6; i >= 1; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      months.push(data.income.filter((e) => e.date.startsWith(key)).reduce((sum, e) => sum + e.amount, 0));
+    }
+    return months;
+  }, [data.income]);
+  const firstHalf = completeMonths.slice(0, 3).reduce((sum, amount) => sum + amount, 0);
+  const secondHalf = completeMonths.slice(3).reduce((sum, amount) => sum + amount, 0);
+  const growthPct = firstHalf > 0 ? Math.round(((secondHalf - firstHalf) / firstHalf) * 100) : null;
   const avgMonth = monthlyData.length ? monthlyData.reduce((sum, m) => sum + m.amount, 0) / monthlyData.length : 0;
   const maxMonth = Math.max(1, ...monthlyData.map((m) => m.amount));
   const donutColors = ['#059669', '#f59e0b', '#3b82f6', '#8b5cf6', '#ec4899', '#64748b'];
@@ -211,7 +222,9 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">Income insight</p>
         <p className="mt-1 text-lg font-extrabold">
-          {growthPct >= 0 ? `Income up ${growthPct}% in 6 months` : `Income down ${Math.abs(growthPct)}% in 6 months`}
+          {growthPct === null
+            ? (secondHalf > 0 ? 'Income started in the last 3 months' : 'Add income to see growth')
+            : growthPct >= 0 ? `Income up ${growthPct}% (last 3 complete months vs previous 3)` : `Income down ${Math.abs(growthPct)}% (last 3 complete months vs previous 3)`}
         </p>
         <svg viewBox="0 0 300 50" className="mt-2 w-full" aria-hidden>
           <polyline fill="none" stroke="#34d399" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
@@ -284,7 +297,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
             <DollarSign className="w-5 h-5" />
-            Income history <Badge variant="secondary">{data.income.length} entries</Badge>
+            Income history <Badge variant="secondary">{data.income.length} {data.income.length === 1 ? 'entry' : 'entries'}</Badge>
           </CardTitle>
           <Button variant="outline" className="h-11" onClick={onViewReport}>
             <BarChart3 className="w-4 h-4 mr-2" />

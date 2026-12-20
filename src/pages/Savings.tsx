@@ -588,10 +588,10 @@ export const Savings = () => {
                         {canManageGoal && <Button
                           variant="default"
                           onClick={() => handleAddMoney(goal.id, goal.name)}
-                          className="h-11 bg-savings px-3 text-white hover:bg-savings/90"
+                          className="h-11 bg-savings px-3 text-white hover:bg-savings/90" aria-label={`Add money to ${goal.name}`}
                         >
                           <Wallet className="h-4 w-4 sm:mr-1" />
-                          <span className="hidden sm:inline">Add money</span>
+                          <span>Add money</span>
                         </Button>}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>

@@ -166,8 +166,8 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                       step="1"
                     />
                   </FormControl>
-                  <p className="text-xs text-muted-foreground">
-                    Available to add: {formatCurrency(availableBalance)}. Estimated bank balance after transfer: {formatCurrency(remainingBalance)}.
+                  <p className={`text-xs ${availableBalance < 1 ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
+                    {availableBalance < 1 ? 'No available bank balance yet. Add an account opening balance or income first, then add money to this goal. ' : ''}Available to add: {formatCurrency(availableBalance)}. Estimated bank balance after transfer: {formatCurrency(remainingBalance)}.
                   </p>
                   <FormMessage />
                 </FormItem>
@@ -225,7 +225,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               <Button type="button" variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-savings text-white" disabled={availableBalance < 1 || form.formState.isSubmitting}>
+              <Button type="submit" className="bg-savings text-white" disabled={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? 'Saving…' : editingId ? 'Update Transaction' : 'Add Money'}
               </Button>
             </div>

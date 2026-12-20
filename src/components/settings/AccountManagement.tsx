@@ -194,6 +194,31 @@ export const AccountManagement = () => {
     return item ? `${item.name} · ${item.bankName}` : 'Archived account';
   };
 
+  const handleDeleteAccount = async (item: FinancialAccount) => {
+    if (!window.confirm(`Delete ${item.name}? It will be archived and removed from new transactions. Past transactions and balances stay in history, and you can restore it later.`)) return;
+    try {
+      const { id: _id, ...rest } = item;
+      await updateAccount(item.id, { ...rest, isActive: false, isDefault: false });
+      if (item.isDefault) {
+        const replacement = data.accounts.find((accountItem) => accountItem.id !== item.id && accountItem.isActive);
+        await setDefaultAccount(replacement?.id ?? null);
+      }
+      toast({ title: 'Account deleted', description: `${item.name} is archived. Past transactions remain in history.` });
+    } catch (error) {
+      toast({ title: 'Could not delete account', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    }
+  };
+
+  const handleRestoreAccount = async (item: FinancialAccount) => {
+    try {
+      const { id: _id, ...rest } = item;
+      await updateAccount(item.id, { ...rest, isActive: true });
+      toast({ title: 'Account restored', description: `${item.name} is available for new transactions again.` });
+    } catch (error) {
+      toast({ title: 'Could not restore account', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    }
+  };
+
   const handleSetDefault = async (id: string) => {
     try {
       await setDefaultAccount(id);
@@ -258,6 +283,15 @@ export const AccountManagement = () => {
                     <Button variant="ghost" size="icon" aria-label={`Edit ${item.name}`} onClick={() => beginEdit(item)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
+                    {item.isActive ? (
+                      <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${item.name}`} title="Delete account" onClick={() => { void handleDeleteAccount(item); }}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    ) : (
+                      <Button variant="ghost" size="sm" aria-label={`Restore ${item.name}`} onClick={() => { void handleRestoreAccount(item); }}>
+                        Restore
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}

@@ -278,7 +278,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </div>
         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
-        <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} entries · Avg/entry {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
+        <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} {filteredExpenses.length === 1 ? 'entry' : 'entries'} · Avg/entry {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
       </section>
       <RecurringSplit />
       <BulkAccountMap type="expense" />
@@ -452,7 +452,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           </div>
           <div className="h-56 sm:h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={graphData.points} margin={{ top: 14, right: 8, left: 2, bottom: 2 }}>
+              <AreaChart key={`${graphPeriod}-${graphData.total}-${graphData.points.map((point) => point.amount).join(',')}`} data={graphData.points} margin={{ top: 14, right: 8, left: 2, bottom: 2 }}>
                 <defs>
                   <linearGradient id="expenseSpendingGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="hsl(0 84% 60%)" stopOpacity={0.38} />

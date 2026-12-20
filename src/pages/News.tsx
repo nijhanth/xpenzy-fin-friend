@@ -230,7 +230,19 @@ export const News = () => {
           // Always get English petrol headlines for price extraction
           try { const en = await fetchFeed('en', 'petrol'); if (en.length) setPetrolStories(en); } catch { /* keep */ }
         }
-        if (!cancelled) setStories(list);
+        const cacheKey = `xpenzy-news-cache-${tab}-${lang}-${state}`;
+        if (list.length) {
+          try { localStorage.setItem(cacheKey, JSON.stringify(list)); } catch { /* optional */ }
+        } else {
+          try {
+            const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]');
+            if (Array.isArray(cached) && cached.length) list = cached;
+          } catch { /* optional */ }
+        }
+        if (!cancelled) {
+          setStories(list);
+          if (!list.length) setError(STR[lang].error);
+        }
       } catch {
         if (!cancelled) {
           setStories([]);
@@ -378,12 +390,16 @@ export const News = () => {
           {!loading && error && (
             <div className="mt-4 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm" role="alert">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <span>{error}</span>
+              <span className="flex-1">{error}</span>
+              <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="shrink-0 rounded-full bg-amber-600 px-3 py-1.5 text-xs font-bold text-white">Retry</button>
             </div>
           )}
 
           {!loading && !error && !breaking && (
-            <p className="py-14 text-center text-sm text-muted-foreground">{t.none}</p>
+            <div className="py-14 text-center">
+              <p className="text-sm text-muted-foreground">{t.none}</p>
+              <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="mt-3 rounded-full bg-green-600 px-4 py-2 text-sm font-bold text-white">Retry</button>
+            </div>
           )}
 
           {!loading && breaking && (
