@@ -229,7 +229,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
           <CardContent className="p-4">
             <h2 className="text-[17px] font-bold">Income growth</h2>
             <p className="text-xs text-muted-foreground">Last 6 months · best month in gold</p>
-            <div className="mt-4 flex h-36 items-end gap-2">
+            <div className={`mt-4 flex items-end gap-2 ${totalIncome ? "h-36" : "h-16"}`}>
               {monthlyData.map((m, i) => (
                 <div key={`${m.label}-${i}`} className="flex flex-1 flex-col items-center gap-1">
                   <span className="text-[10px] font-bold tabular-nums">{m.amount ? formatCurrency(m.amount) : ''}</span>

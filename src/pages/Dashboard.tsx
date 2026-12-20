@@ -403,9 +403,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const budgetUsed = stats.budget > 0 ? Math.min(100, (stats.rangeSpent / stats.budget) * 100) : 0;
   const activeCategoryDetails = stats.categoryDetails[categoryType];
   const dateLabel = now.toLocaleDateString('en-IN', {
-    weekday: 'long',
+    weekday: 'short',
     day: 'numeric',
-    month: 'long',
+    month: 'short',
     year: 'numeric',
   });
 

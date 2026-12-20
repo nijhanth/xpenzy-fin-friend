@@ -539,7 +539,7 @@ export const Savings = () => {
         <CardContent className="p-4">
           <h2 className="text-[17px] font-bold">Savings growth</h2>
           <p className="text-xs text-muted-foreground">Last 6 months · {formatCurrency(monthlyContributions)} added this month</p>
-          <svg viewBox="0 0 320 110" className="mt-2 w-full" aria-hidden>
+          <svg viewBox="0 0 320 110" className={`mt-2 w-full ${savingsBalance ? "" : "h-16"}`} aria-hidden>
             <path d={`M10,${100 - (monthlySaved[0].amount / maxSaved) * 84} ${monthlySaved.map((m, i) => `L${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} L310,104 L10,104 Z`} fill="rgba(37,99,235,.16)" />
             <polyline fill="none" stroke="#2563eb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
               points={monthlySaved.map((m, i) => `${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} />
