@@ -14,6 +14,7 @@ import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
+import { parseExpenseTextStatement, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -244,122 +245,21 @@ const getChatHistoryError = (action: 'load' | 'save', error: { message: string }
   new Error(`Could not ${action} chat history: ${error.message}`);
 
 const isExplicitExpenseCreationRequest = (message: string) =>
-  (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
+  parseExpenseTextStatement(message) !== null
+  || (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
     && /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|karchu)/i.test(message))
   || (/(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|வாங்கின|खर्च किया|खरीदा|ఖర్చు చేశ|కొన్న|selavu pannen|vanginen|kharcha kiya|konnanu)/i.test(message)
-    && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message))
-  // Short transaction statements have no spend verb: "Bread omlet 50 rs for dinner".
-  || (!message.includes('?')
-    && message.trim().split(/\s+/).length <= 12
-    && /(?:₹|rs\.?|rupees?|inr)\s*[\d,]+|[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b/i.test(message)
-    && /[a-z\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f]{2,}/i.test(message.replace(/\b(?:rs|rupees?|inr|upi|cash|card|for|today|yesterday)\b/gi, ''))
-    && !/\b(how|what|why|when|which|show|list|total|balance|budget|income|salary|savings?|investment|goal|price|rate|limit|target|edit|delete|change|update|remove|compare|tip|advice)\b/i.test(message));
+    && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message));
 
-// Safety net: if the AI ever replies with a plain Amount/Date/Category list
-// asking to confirm (instead of the structured action), turn that text into
-// the same editable Review card the screenshot flow shows.
-const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null => {
-  if (!/(would you like me to (?:record|add|save)|shall i (?:record|add|save)|please confirm|confirm if|record this (?:expense|income)|add this (?:expense|income))/i.test(content)) return null;
-  const field = (labels: string[]) => {
-    for (const label of labels) {
-      const match = content.match(new RegExp(`^\\s*(?:[-*•]\\s*)?\\*{0,2}${label}\\*{0,2}\\s*:\\s*\\*{0,2}(.+?)\\*{0,2}\\s*$`, 'im'));
-      if (match?.[1]?.trim()) return match[1].trim();
-    }
-    return '';
-  };
-  const amount = Number(field(['Amount']).replace(/[^\d.]/g, ''));
-  const category = field(['Category']).slice(0, 100);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !category) return null;
-  const rawDate = field(['Date']);
-  const months: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-  let date = '';
-  const iso = rawDate.match(/(\d{4})-(\d{2})-(\d{2})/);
-  const dmy = rawDate.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-  const named = rawDate.match(/(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})/) || rawDate.match(/([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})/);
-  if (iso) date = iso[0];
-  else if (dmy) date = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-  else if (named) {
-    const dayFirst = /^\d/.test(named[1]);
-    const month = months[(dayFirst ? named[2] : named[1]).slice(0, 3).toLowerCase()];
-    if (month !== undefined) date = `${named[3]}-${String(month + 1).padStart(2, '0')}-${String(dayFirst ? named[1] : named[2]).padStart(2, '0')}`;
-  }
-  if (!date || Number.isNaN(Date.parse(`${date}T00:00:00Z`))
-    || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
-    const now = new Date();
-    date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  }
-  const rawPayment = field(['Payment method', 'Payment mode', 'Payment']);
-  const paymentMode = PAYMENT_MODES.find((mode) => mode.toLowerCase() === rawPayment.toLowerCase())
-    || (/cash/i.test(rawPayment) ? 'Cash' : /card/i.test(rawPayment) ? 'Card'
-      : /net\s*bank/i.test(rawPayment) ? 'Net Banking' : /bank/i.test(rawPayment) ? 'Bank Transfer' : 'UPI');
-  const notes = (field(['Description', 'Notes', 'Note']) || userText).slice(0, 500);
-  const isIncome = /\b(income|salary|received|credited)\b/i.test(`${content} ${userText}`)
-    && !/\bexpense\b/i.test(content);
-  return {
-    mode: isIncome ? 'create_income' : 'create_expense',
-    amount,
-    category,
-    date,
-    paymentMode,
-    notes,
-  };
-};
+// Text expense formats are parsed locally first ("Zepto 254", "254 Zepto",
+// "Paid 254 to Zeptonow via GPay", "Zepto 254 on 10 Dec"). This guarantees
+// the editable confirmation card even if the AI would reply in plain text,
+// return empty content, or time out.
+const parseLocalExpenseStatement = (text: string): PendingRecordChange | null =>
+  parseExpenseTextStatement(text);
 
-// Last-resort local parse for short expense statements ("Curd 10 rs",
-// "Bought Curd 10 rs"). Used when the forced create_expense tool returns an
-// empty reply, errors, or times out — the user still gets the Review card
-// instead of "I couldn't generate a response" or a hanging chat.
-const parseLocalExpenseStatement = (text: string): PendingRecordChange | null => {
-  const trimmed = text.trim();
-  if (!trimmed || trimmed.includes('?') || !isExplicitExpenseCreationRequest(trimmed)) return null;
-  if (/\b(budget|income|salary|savings?|investment|goal|received|credited|edit|delete|change|update|remove)\b/i.test(trimmed)) return null;
-  const amountMatch = trimmed.match(/(?:₹|rs\.?|rupees?|inr)\s*([\d,]+(?:\.\d+)?)/i)
-    || trimmed.match(/([\d,]+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?|inr)\b/i)
-    || trimmed.match(/\b(?:spent|spend|paid|pay|bought|buy|purchase[d]?)\b[^0-9]{0,30}?([\d,]+(?:\.\d+)?)/i)
-    || trimmed.match(/([\d,]+(?:\.\d+)?)\s*$/);
-  const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0;
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
-  const item = trimmed
-    .replace(/(?:₹|rs\.?|rupees?|inr)\s*[\d,]+(?:\.\d+)?/gi, ' ')
-    .replace(/[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b/gi, ' ')
-    .replace(/\b(i|we|add|record|log|save|enter|create|expense|spent|spend|paid|pay|bought|buy|purchased|purchase|for|today|yesterday|upi|cash|card|bank transfer|net banking|please)\b/gi, ' ')
-    .replace(/\b[\d,]+(?:\.\d+)?\s*$/, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 100);
-  const lower = trimmed.toLowerCase();
-  const categoryMap: [RegExp, string][] = [
-    [/curd|milk|grocer|vegetable|fruit|banana|rice|egg|atta|dal|oil|sugar/, 'Groceries'],
-    [/bread|omelette|omlet|food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee|snack|biryani|biriyani/, 'Food'],
-    [/petrol|diesel|fuel/, 'Petrol'],
-    [/rent/, 'Rent'],
-    [/recharge|mobile|jio|airtel|vi\b/, 'Recharge'],
-    [/electric|current bill/, 'Electricity'],
-    [/travel|bus|train|auto|taxi|cab|metro/, 'Transport'],
-    [/medicine|medical|hospital|pharmacy/, 'Healthcare'],
-    [/shop|cloth|dress|amazon|flipkart/, 'Shopping'],
-    [/gym/, 'Gym'],
-    [/emi|loan/, 'EMI'],
-    [/insurance/, 'Insurance'],
-    [/bill/, 'Bills'],
-  ];
-  const category = categoryMap.find(([re]) => re.test(lower))?.[1]
-    || (item ? item.replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Other');
-  const localIso = (offsetDays: number) => {
-    const date = new Date();
-    date.setDate(date.getDate() + offsetDays);
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  };
-  return {
-    mode: 'create_expense',
-    amount,
-    category,
-    date: /yesterday/i.test(trimmed) ? localIso(-1) : localIso(0),
-    paymentMode: /cash/i.test(trimmed) ? 'Cash' : /card/i.test(trimmed) ? 'Card'
-      : /net\s*bank/i.test(trimmed) ? 'Net Banking' : /bank\s*transfer/i.test(trimmed) ? 'Bank Transfer' : 'UPI',
-    notes: (item ? item.replace(/\b\w/g, (letter) => letter.toUpperCase()) : category).slice(0, 500),
-  };
-};
+const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null =>
+  parseAiPlainTextConfirmation(content, userText);
 
 export const FloatingAIAssistant = () => {
   const {
@@ -1157,12 +1057,25 @@ export const FloatingAIAssistant = () => {
     const correctedCategory = learned.category[change.category.trim().toLowerCase()];
     const category = correctedCategory || change.category;
     const key = category.trim().toLowerCase();
-    const userMentionedPayment = /(cash|upi|card|bank transfer|net banking)/i.test(userText);
+    const userMentionedPayment = /(cash|upi|gpay|google pay|phonepe|bhim|paytm|card|bank transfer|net banking|neft|imps|rtgs)/i.test(userText);
+    const lowerText = userText.toLowerCase();
+    const endingDigits = userText.match(/(?:ending|ends with|last digits?|x{2,}|\*{2,}|•{2,})\s*(\d{2,4})\b/i)?.[1];
+    const mentionedAccounts = financialData.accounts.filter((account) => {
+      if (account.isActive === false) return false;
+      const nameMatch = [account.name, account.bankName]
+        .filter(Boolean)
+        .some((name) => lowerText.includes(name.toLowerCase()));
+      const digitsMatch = Boolean(endingDigits && account.lastFour
+        && (account.lastFour.endsWith(endingDigits) || endingDigits.endsWith(account.lastFour)));
+      return nameMatch || digitsMatch;
+    });
+    const mentionedAccountId = mentionedAccounts.length === 1 ? mentionedAccounts[0].id : undefined;
     return {
       ...change,
       category,
       paymentMode: !userMentionedPayment && learned.payment[key] ? learned.payment[key] : change.paymentMode,
-      accountId: change.mode === 'create_expense' && learned.account[key] ? learned.account[key] : change.accountId,
+      accountId: mentionedAccountId
+        || (change.mode === 'create_expense' && learned.account[key] ? learned.account[key] : change.accountId),
     };
   };
 
@@ -1422,18 +1335,28 @@ export const FloatingAIAssistant = () => {
 
     try {
       void persistWithNotice(userMsg, user.id);
-      if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
-        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
-      }
-      const [expenseLimit, sessionResult] = await Promise.all([
-        isExplicitExpenseCreationRequest(userMsg.content) ? getMonthlyExpenseLimitReached() : Promise.resolve(null),
-        supabase.auth.getSession(),
-      ]);
+      const expenseLimit = isExplicitExpenseCreationRequest(userMsg.content)
+        ? await getMonthlyExpenseLimitReached()
+        : null;
       if (expenseLimit !== null) {
         await appendExpenseLimitMessage(expenseLimit, user.id);
         return;
       }
-      const { data: sessionData } = sessionResult;
+      // Clear text expense formats do not depend on the AI response format:
+      // show the confirmation card immediately. This also avoids token use,
+      // empty replies, plain-text confirmations, and timeouts for entries
+      // such as "Zepto 254" or "Paid 254 to Zeptonow via GPay".
+      if (showLocalExpenseCard()) {
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply(buildConfirmationSpeech(pendingChangeForSpeech as PendingRecordChange));
+        }
+        await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        return;
+      }
+      if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
+        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 

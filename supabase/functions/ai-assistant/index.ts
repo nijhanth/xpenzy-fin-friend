@@ -1337,51 +1337,117 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
     // Without this, no tool was offered and the AI replied with a plain
     // Amount/Date/Category list instead of the Review confirmation card.
     const implicitExpenseText = latestChatText.trim();
-    const implicitExpenseStatement = !implicitExpenseText.includes("?")
-      && implicitExpenseText.split(/\s+/).length <= 12
+    const implicitExpenseStatement = implicitExpenseText.length <= 240
+      && implicitExpenseText.split(/\s+/).length <= 14
       && /\d/.test(implicitExpenseText)
-      && /(?:₹|rs\.?|rupees?|inr)\s*[\d,]+|[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b|\b(bread|omelette|omlet|curd|milk|egg|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b[^\n]*\d|\d[^\n]*\b(bread|omelette|omlet|curd|milk|egg|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b/i.test(implicitExpenseText)
-      && /[a-z\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f]{2,}/i.test(implicitExpenseText.replace(/\b(?:rs|rupees?|inr|upi|cash|card|for|today|yesterday)\b/gi, ""))
-      && !/\b(how|what|why|when|which|show|list|total|balance|budget|income|salary|savings?|investment|goal|price|rate|limit|target|edit|delete|change|update|remove|compare|tip|advice|received|credited)\b/i.test(implicitExpenseText);
+      && !/^(?:how|what|why|when|which|where|who|show|list|tell|give|check)\b/i.test(implicitExpenseText)
+      && (!implicitExpenseText.includes("?") || ML.spendVerb.test(implicitExpenseText) || ML.action.test(implicitExpenseText))
+      && /[a-z\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f]{2,}/i.test(implicitExpenseText.replace(/\b(?:rs|rupees?|inr|upi|gpay|phonepe|bhim|paytm|cash|card|for|today|yesterday)\b/gi, ""))
+      && !/\b(?:budget|savings?|investment|goal|target|balance|income|salary|received|credited|refund|edit|delete|change|update|remove|correct|reminder|due date|price|rate|limit|how much|total spent|spending total)\b/i.test(implicitExpenseText);
     if (explicitExpenseCommand || spendWithAmount || implicitExpenseStatement) selectedToolNames.add("create_expense");
-    // Local fallback if the forced create_expense tool returns empty content
-    // with no tool call ("Curd 10 rs" -> "I couldn't generate a response").
+    // Local fallback for every clear text format ("Zepto 254", "254 Zepto",
+    // "Paid 254 to Zeptonow via GPay", "Zepto 254 on 10 Dec"). It is used if
+    // Gemini returns plain text, empty content, invalid tool arguments, or
+    // no tool call, so the editable Review card still appears.
     const parseLocalExpense = () => {
-      const text = latestChatText.trim();
-      const amountMatch = text.match(/(?:₹|rs\.?|rupees?|inr)\s*([\d,]+(?:\.\d+)?)/i)
-        || text.match(/([\d,]+(?:\.\d+)?)\s*(?:₹|rs\.?|rupees?|inr)\b/i)
-        || text.match(/\b(?:spent|spend|paid|pay|bought|buy|purchased|purchase)\b[^0-9]{0,30}?([\d,]+(?:\.\d+)?)/i)
-        || text.match(/([\d,]+(?:\.\d+)?)\s*$/);
-      const amount = amountMatch ? Number(amountMatch[1].replace(/,/g, "")) : 0;
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
-      const item = text
-        .replace(/(?:₹|rs\.?|rupees?|inr)\s*[\d,]+(?:\.\d+)?/gi, " ")
-        .replace(/[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b/gi, " ")
-        .replace(/\b(i|we|add|record|log|save|enter|create|expense|spent|spend|paid|pay|bought|buy|purchased|purchase|for|today|yesterday|upi|cash|card|bank transfer|net banking|please)\b/gi, " ")
-        .replace(/\b[\d,]+(?:\.\d+)?\s*$/, " ")
+      const text = latestChatText.trim().replace(/\s+/g, " ");
+      if (!implicitExpenseStatement && !spendWithAmount && !explicitExpenseCommand) return null;
+      const monthNames: Record<string, number> = { jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3, may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11 };
+      const monthPattern = Object.keys(monthNames).sort((a, b) => b.length - a.length).join("|");
+      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+      const today = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
+      const currentYear = Number(today.slice(0, 4));
+      const makeDate = (year: number, monthIndex: number, day: number) => {
+        const parsed = new Date(Date.UTC(year, monthIndex, day));
+        return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === monthIndex && parsed.getUTCDate() === day
+          ? `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}` : "";
+      };
+      let date = /yesterday/i.test(text)
+        ? new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
+        : /tomorrow/i.test(text)
+          ? new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+          : today;
+      let dateSpan: [number, number] | null = null;
+      const datePatterns: Array<[RegExp, (m: RegExpMatchArray) => string]> = [
+        [/\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/, (m) => makeDate(Number(m[1]), Number(m[2]) - 1, Number(m[3]))],
+        [new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s,-]+(${monthPattern})(?:[\\s,-]+(\\d{2,4}))?\\b`, "i"), (m) => makeDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : currentYear, monthNames[m[2].toLowerCase()], Number(m[1]))],
+        [new RegExp(`\\b(${monthPattern})[\\s,-]+(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,-]+(\\d{2,4}))?\\b`, "i"), (m) => makeDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : currentYear, monthNames[m[1].toLowerCase()], Number(m[2]))],
+        [/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/, (m) => makeDate(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[2]) - 1, Number(m[1]))],
+      ];
+      for (const [pattern, parse] of datePatterns) {
+        const match = text.match(pattern);
+        if (match?.index !== undefined && parse(match)) {
+          date = parse(match);
+          dateSpan = [match.index, match.index + match[0].length];
+          break;
+        }
+      }
+      let searchable = dateSpan ? `${text.slice(0, dateSpan[0])}${" ".repeat(dateSpan[1] - dateSpan[0])}${text.slice(dateSpan[1])}` : text;
+      searchable = searchable
+        .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b/gi, (value) => " ".repeat(value.length))
+        .replace(/\b(?:ending|ends?\s+with|last\s*(?:4|four|digits?)?|a\/c|account|card)\s*(?:no\.?|number)?\s*[:#-]?\s*(?:x{2,}|\*{2,}|•{2,})?\s*\d{2,4}\b/gi, (value) => " ".repeat(value.length))
+        .replace(/(?:x{3,}|\*{3,}|•{3,})\s*\d{2,4}\b/gi, (value) => " ".repeat(value.length));
+      const candidates: Array<{ amount: number; start: number; end: number; score: number }> = [];
+      for (const pattern of [/(?:₹|rs\.?|inr|rupees?)\s*([\d,]+(?:\.\d{1,2})?)/gi, /([\d,]+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|inr|rupees?|\/-)\b/gi]) {
+        for (const match of searchable.matchAll(pattern)) {
+          if (match.index !== undefined) candidates.push({ amount: Number(match[1].replace(/,/g, "")), start: match.index, end: match.index + match[0].length, score: 120 });
+        }
+      }
+      for (const match of searchable.matchAll(/(?<![\w.])([\d,]+(?:\.\d{1,2})?)(?![\w.])/g)) {
+        if (match.index === undefined) continue;
+        const raw = match[1];
+        const amount = Number(raw.replace(/,/g, ""));
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) continue;
+        const before = searchable.slice(Math.max(0, match.index - 28), match.index).toLowerCase();
+        const after = searchable.slice(match.index + match[0].length, match.index + match[0].length + 24).toLowerCase();
+        let score = searchable.trim().split(/\s+/).length <= 14 ? 15 : 0;
+        if (match.index === 0) score += 25;
+        if (match.index + match[0].length >= searchable.trimEnd().length) score += 35;
+        if (/\.\d{2}$/.test(raw)) score += 20;
+        if (raw.includes(",")) score += 12;
+        if (/\b(?:paid|pay|spent|spend|bought|buy|purchased|purchase|sent|transfer(?:red)?|amount|total|for|to|of)\s*$/.test(before)) score += 35;
+        if (/^\s*(?:for|to|at|via|using|on|today|yesterday|tomorrow|cash|upi|card|gpay|phonepe|bhim|paytm)\b/.test(after)) score += 18;
+        if (/^\s*(?:kg|g|gm|grams?|l|litres?|liters?|ml|pcs?|pieces?|packs?|items?|nos?|%)\b/.test(after)) score -= 90;
+        if (/\b(?:txn|transaction|order|ref|reference|id|phone|mobile|otp|pin)\s*(?:id|no\.?|number)?\s*[:#-]?\s*$/.test(before)) score -= 120;
+        if (raw.replace(/[,.]/g, "").length >= 8 && !raw.includes(",")) score -= 120;
+        if (/^(?:19|20)\d{2}$/.test(raw) && !raw.includes(".")) score -= 100;
+        candidates.push({ amount, start: match.index, end: match.index + match[0].length, score });
+      }
+      const amountMatch = candidates.sort((a, b) => b.score - a.score || b.amount - a.amount)[0];
+      if (!amountMatch || amountMatch.score < 10) return null;
+      let item = `${text.slice(0, amountMatch.start)} ${text.slice(amountMatch.end)}`;
+      if (dateSpan) item = item.replace(text.slice(dateSpan[0], dateSpan[1]), " ");
+      item = item
+        .replace(/\b(?:txn|transaction|order|ref|reference)\s*(?:id|no\.?|number)?\s*[:#-]?\s*[\w-]{4,}\b/gi, " ")
+        .replace(/\bamount\b/gi, " ")
+        .replace(/\b(?:please|add|record|log|save|enter|create|expense|spent|spend|paid|pay|bought|buy|purchased|purchase|sent|send|transferred|transfer|for|to|at|via|using|through|on|today|yesterday|tomorrow)\b/gi, " ")
+        .replace(/\b(?:gpay|google pay|phonepe|bhim|paytm|amazon pay|upi|cash|credit card|debit card|card|bank transfer|net banking|neft|imps|rtgs)\b/gi, " ")
+        .replace(/\b(?:ending|ends with|last digits?|account|a\/c)\b[^a-z]*\d{0,4}\b/gi, " ")
+        .replace(/(?:x{2,}|\*{2,}|•{2,})\s*\d{2,4}\b/gi, " ")
+        .replace(/\b(?:icici|hdfc|sbi|axis|kotak|pnb|canara|indian bank|bank of baroda|bob)\s*(?:bank)?\b/gi, " ")
+        .replace(/[₹|•·:;,()[\]{}_-]+/g, " ")
         .replace(/\s+/g, " ").trim().slice(0, 100);
       const lower = text.toLowerCase();
       const categoryMap: [RegExp, string][] = [
-        [/curd|milk|grocer|vegetable|fruit|banana|rice|egg|atta|dal|oil|sugar/, "Groceries"],
-        [/bread|omelette|omlet|food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee|snack|biryani|biriyani/, "Food"],
-        [/petrol|diesel|fuel/, "Petrol"], [/rent/, "Rent"],
-        [/recharge|mobile|jio|airtel/, "Recharge"], [/electric|current bill/, "Electricity"],
-        [/travel|bus|train|auto|taxi|cab|metro/, "Transport"],
-        [/medicine|medical|hospital|pharmacy/, "Healthcare"],
-        [/shop|cloth|dress|amazon|flipkart/, "Shopping"], [/gym/, "Gym"],
-        [/emi|loan/, "EMI"], [/insurance/, "Insurance"], [/bill/, "Bills"],
+        [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|vegetables?|fruits?|banana|curd|milk|rice|atta|dal|eggs?)\b/, "Groceries"],
+        [/\b(?:swiggy|zomato|restaurant|hotel|food|lunch|dinner|breakfast|bread|omelette|omlet|biryani|biriyani|tea|coffee|snacks?)\b/, "Food"],
+        [/\b(?:spotify|netflix|prime video|hotstar|youtube premium|entertainment|movie)\b/, "Entertainment"],
+        [/\b(?:petrol|diesel|fuel)\b/, "Petrol"],
+        [/\b(?:uber|ola|rapido|metro|bus|train|auto|taxi|cab|travel|flight)\b/, "Transport"],
+        [/\b(?:amazon|flipkart|myntra|ajio|shopping|clothes?|dress|shoes?)\b/, "Shopping"],
+        [/\b(?:recharge|mobile|jio|airtel|vodafone|vi)\b/, "Recharge"],
+        [/\b(?:electricity|electric|current bill|water bill|gas bill|broadband|wifi|internet)\b/, "Bills"],
+        [/\b(?:medicine|medical|hospital|pharmacy|doctor|health)\b/, "Healthcare"],
+        [/\b(?:school|college|course|tuition|books?|education)\b/, "Education"],
+        [/\brent\b/, "Rent"], [/\bgym\b/, "Gym"], [/\binsurance\b/, "Insurance"],
+        [/\b(?:emi|loan)\b/, "EMI"], [/\btax\b/, "Tax"], [/\bgift\b/, "Gift"], [/\bbill\b/, "Bills"],
       ];
       const title = item.replace(/\b\w/g, (letter) => letter.toUpperCase());
       const category = categoryMap.find(([re]) => re.test(lower))?.[1] || title || "Other";
-      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-      const today = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
-      const date = /yesterday/i.test(text)
-        ? new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-        : today;
       return {
-        mode: "create_expense", amount, category, date,
+        mode: "create_expense", amount: amountMatch.amount, category, date,
         paymentMode: /cash/i.test(text) ? "Cash" : /card/i.test(text) ? "Card"
-          : /net\s*bank/i.test(text) ? "Net Banking" : /bank\s*transfer/i.test(text) ? "Bank Transfer" : "UPI",
+          : /net\s*bank/i.test(text) ? "Net Banking" : /bank\s*transfer|neft|imps|rtgs/i.test(text) ? "Bank Transfer" : "UPI",
         notes: title || category,
       };
     };
@@ -1671,7 +1737,14 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       }
 
       if (toolCall?.function?.name === "create_expense") {
-        const args = JSON.parse(toolCall.function.arguments);
+        let args: any = {};
+        try {
+          args = JSON.parse(toolCall.function.arguments || "{}");
+        } catch {
+          const local = parseLocalExpense();
+          if (local) return chatReply("Review this expense entry below. Nothing has been saved yet; confirm to add it.", {}, local);
+          throw new Error("The requested expense needs a valid positive amount, category, date, and payment method.");
+        }
         const amount = Number(args.amount);
         const category = typeof args.category === "string" ? args.category.trim() : "";
         const notes = typeof args.notes === "string" ? args.notes.trim() : "";
@@ -1911,9 +1984,9 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       }
 
       const content = choice?.message?.content || "";
-      // Forced tool returned empty content and no tool call: fall back to a
-      // local parse so the Review card still appears.
-      if (!content.trim() && (spendWithAmount || implicitExpenseStatement)) {
+      // No tool call (plain-text confirmation, empty content, or another
+      // format): fall back to a local parse so the Review card still appears.
+      if ((spendWithAmount || implicitExpenseStatement || explicitExpenseCommand)) {
         const local = parseLocalExpense();
         if (local) return chatReply("Review this expense entry below. Nothing has been saved yet; confirm to add it.", {}, local);
       }

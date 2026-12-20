@@ -1,0 +1,259 @@
+export interface AiExpenseTextDraft {
+  mode: 'create_expense' | 'create_income';
+  amount: number;
+  category: string;
+  date: string;
+  paymentMode: string;
+  notes: string;
+}
+
+const MONTHS: Record<string, number> = {
+  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
+  may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8,
+  september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,
+};
+const MONTH_PATTERN = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|');
+
+const isoDate = (year: number, monthIndex: number, day: number): string | null => {
+  if (!Number.isInteger(year) || !Number.isInteger(monthIndex) || !Number.isInteger(day)) return null;
+  if (year < 1900 || year > 2100 || monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) return null;
+  const date = new Date(Date.UTC(year, monthIndex, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== monthIndex || date.getUTCDate() !== day) return null;
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
+const localIso = (base: Date, offsetDays = 0) => {
+  const date = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offsetDays);
+  return isoDate(date.getFullYear(), date.getMonth(), date.getDate()) || '';
+};
+
+interface DateMatch { date: string; start: number; end: number }
+
+export const findTextDate = (text: string, now = new Date()): DateMatch | null => {
+  const patterns: Array<{ regex: RegExp; parse: (match: RegExpMatchArray) => string | null }> = [
+    {
+      regex: /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/,
+      parse: (m) => isoDate(Number(m[1]), Number(m[2]) - 1, Number(m[3])),
+    },
+    {
+      regex: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s,-]+(${MONTH_PATTERN})(?:[\\s,-]+(\\d{2,4}))?\\b`, 'i'),
+      parse: (m) => isoDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear(), MONTHS[m[2].toLowerCase()], Number(m[1])),
+    },
+    {
+      regex: new RegExp(`\\b(${MONTH_PATTERN})[\\s,-]+(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,-]+(\\d{2,4}))?\\b`, 'i'),
+      parse: (m) => isoDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])),
+    },
+    {
+      // Indian day-first numeric dates: 10/12/2026, 10-12-26.
+      regex: /\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/,
+      parse: (m) => isoDate(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[2]) - 1, Number(m[1])),
+    },
+  ];
+  for (const { regex, parse } of patterns) {
+    const match = text.match(regex);
+    if (match?.index !== undefined) {
+      const date = parse(match);
+      if (date) return { date, start: match.index, end: match.index + match[0].length };
+    }
+  }
+  const relative = text.match(/\b(today|yesterday|tomorrow)\b/i);
+  if (relative?.index !== undefined) {
+    const offset = /yesterday/i.test(relative[1]) ? -1 : /tomorrow/i.test(relative[1]) ? 1 : 0;
+    return { date: localIso(now, offset), start: relative.index, end: relative.index + relative[0].length };
+  }
+  return null;
+};
+
+const maskSpan = (text: string, start: number, end: number) =>
+  `${text.slice(0, start)}${' '.repeat(Math.max(0, end - start))}${text.slice(end)}`;
+
+interface AmountMatch { amount: number; start: number; end: number; score: number }
+
+const findAmount = (text: string, dateMatch: DateMatch | null): AmountMatch | null => {
+  let searchable = dateMatch ? maskSpan(text, dateMatch.start, dateMatch.end) : text;
+  // Times and account/card endings are not amounts.
+  searchable = searchable
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b/gi, (value) => ' '.repeat(value.length))
+    .replace(/\b(?:ending|ends?\s+with|last\s*(?:4|four|digits?)?|a\/c|account|card)\s*(?:no\.?|number)?\s*[:#-]?\s*(?:x{2,}|\*{2,}|•{2,})?\s*\d{2,4}\b/gi, (value) => ' '.repeat(value.length))
+    .replace(/(?:x{3,}|\*{3,}|•{3,})\s*\d{2,4}\b/gi, (value) => ' '.repeat(value.length));
+
+  const candidates: AmountMatch[] = [];
+  const addCandidate = (raw: string, start: number, end: number, score: number) => {
+    const amount = Number(raw.replace(/,/g, ''));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return;
+    candidates.push({ amount, start, end, score });
+  };
+
+  const currencyPatterns = [
+    /(?:₹|rs\.?|inr|rupees?)\s*([\d,]+(?:\.\d{1,2})?)/gi,
+    /([\d,]+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|inr|rupees?|\/-)\b/gi,
+  ];
+  for (const pattern of currencyPatterns) {
+    for (const match of searchable.matchAll(pattern)) {
+      if (match.index === undefined) continue;
+      addCandidate(match[1], match.index, match.index + match[0].length, 120);
+    }
+  }
+
+  for (const match of searchable.matchAll(/(?<![\w.])([\d,]+(?:\.\d{1,2})?)(?![\w.])/g)) {
+    if (match.index === undefined) continue;
+    const raw = match[1];
+    const digits = raw.replace(/[,.]/g, '');
+    const amount = Number(raw.replace(/,/g, ''));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) continue;
+    const before = searchable.slice(Math.max(0, match.index - 28), match.index).toLowerCase();
+    const after = searchable.slice(match.index + match[0].length, match.index + match[0].length + 24).toLowerCase();
+    let score = searchable.trim().split(/\s+/).length <= 14 ? 15 : 0;
+    if (match.index === 0) score += 25;
+    if (match.index + match[0].length >= searchable.trimEnd().length) score += 35;
+    if (/\.\d{2}$/.test(raw)) score += 20;
+    if (raw.includes(',')) score += 12;
+    if (/\b(?:paid|pay|spent|spend|bought|buy|purchased|purchase|sent|transfer(?:red)?|amount|total|for|to|of)\s*$/.test(before)) score += 35;
+    if (/^\s*(?:for|to|at|via|using|on|today|yesterday|tomorrow|cash|upi|card|gpay|phonepe|bhim|paytm)\b/.test(after)) score += 18;
+    if (/^\s*(?:kg|g|gm|grams?|l|litres?|liters?|ml|pcs?|pieces?|packs?|items?|nos?|%)\b/.test(after)) score -= 90;
+    if (/\b(?:txn|transaction|order|ref|reference|id|phone|mobile|otp|pin)\s*(?:id|no\.?|number)?\s*[:#-]?\s*$/.test(before)) score -= 120;
+    if (digits.length >= 8 && !raw.includes(',')) score -= 120; // transaction / phone-like
+    if (/^(?:19|20)\d{2}$/.test(raw) && !raw.includes('.')) score -= 100; // bare year
+    if (amount < 1) score -= 50;
+    candidates.push({ amount, start: match.index, end: match.index + match[0].length, score });
+  }
+
+  return candidates.sort((a, b) => b.score - a.score || b.amount - a.amount)[0] || null;
+};
+
+const CATEGORY_MAP: Array<[RegExp, string]> = [
+  [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|vegetables?|fruits?|banana|curd|milk|rice|atta|dal|eggs?)\b/i, 'Groceries'],
+  [/\b(?:swiggy|zomato|restaurant|hotel|food|lunch|dinner|breakfast|bread|omelette|omlet|biryani|biriyani|tea|coffee|snacks?)\b/i, 'Food'],
+  [/\b(?:spotify|netflix|prime video|hotstar|youtube premium|entertainment|movie)\b/i, 'Entertainment'],
+  [/\b(?:petrol|diesel|fuel)\b/i, 'Petrol'],
+  [/\b(?:uber|ola|rapido|metro|bus|train|auto|taxi|cab|travel|flight)\b/i, 'Transport'],
+  [/\b(?:amazon|flipkart|myntra|ajio|shopping|clothes?|dress|shoes?)\b/i, 'Shopping'],
+  [/\b(?:recharge|mobile|jio|airtel|vodafone|vi)\b/i, 'Recharge'],
+  [/\b(?:electricity|electric|current bill|water bill|gas bill|broadband|wifi|internet)\b/i, 'Bills'],
+  [/\b(?:medicine|medical|hospital|pharmacy|doctor|health)\b/i, 'Healthcare'],
+  [/\b(?:school|college|course|tuition|books?|education)\b/i, 'Education'],
+  [/\brent\b/i, 'Rent'],
+  [/\bgym\b/i, 'Gym'],
+  [/\binsurance\b/i, 'Insurance'],
+  [/\b(?:emi|loan)\b/i, 'EMI'],
+  [/\btax\b/i, 'Tax'],
+  [/\bgift\b/i, 'Gift'],
+  [/\bbill\b/i, 'Bills'],
+];
+
+export const inferExpenseCategory = (text: string, fallback = '') =>
+  CATEGORY_MAP.find(([pattern]) => pattern.test(text))?.[1] || fallback;
+
+export const detectPaymentMode = (text: string): string => {
+  if (/\bcash\b/i.test(text)) return 'Cash';
+  if (/\b(?:credit card|debit card|card)\b/i.test(text)) return 'Card';
+  if (/\bnet\s*banking\b/i.test(text)) return 'Net Banking';
+  if (/\b(?:bank transfer|neft|imps|rtgs)\b/i.test(text)) return 'Bank Transfer';
+  return 'UPI'; // UPI / GPay / PhonePe / BHIM / Paytm and the app default.
+};
+
+const titleCase = (value: string) => value
+  .replace(/\b\w/g, (letter) => letter.toUpperCase())
+  .replace(/\b(?:Upi|Gpay|Phonepe|Bhim|Icici|Hdfc|Sbi|Atm|Emi)\b/g, (word) => word.toUpperCase() === 'GPAY' ? 'GPay' : word.toUpperCase() === 'PHONEPE' ? 'PhonePe' : word.toUpperCase());
+
+const cleanItem = (text: string, amount: AmountMatch, dateMatch: DateMatch | null) => {
+  let item = maskSpan(text, amount.start, amount.end);
+  if (dateMatch) item = maskSpan(item, dateMatch.start, dateMatch.end);
+  item = item
+    .replace(/\b(?:txn|transaction|order|ref|reference)\s*(?:id|no\.?|number)?\s*[:#-]?\s*[\w-]{4,}\b/gi, ' ')
+    .replace(/\bamount\b/gi, ' ')
+    .replace(/\b(?:please|add|record|log|save|enter|create|expense|spent|spend|paid|pay|bought|buy|purchased|purchase|sent|send|transferred|transfer|for|to|at|via|using|through|on|today|yesterday|tomorrow)\b/gi, ' ')
+    .replace(/\b(?:gpay|google pay|phonepe|bhim|paytm|amazon pay|upi|cash|credit card|debit card|card|bank transfer|net banking|neft|imps|rtgs)\b/gi, ' ')
+    .replace(/\b(?:ending|ends with|last digits?|account|a\/c)\b[^a-z]*\d{0,4}\b/gi, ' ')
+    .replace(/(?:x{2,}|\*{2,}|•{2,})\s*\d{2,4}\b/gi, ' ')
+    .replace(/\b(?:icici|hdfc|sbi|axis|kotak|pnb|canara|indian bank|bank of baroda|bob)\s*(?:bank)?\b/gi, ' ')
+    .replace(/[₹|•·:;,()[\]{}_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+  return titleCase(item);
+};
+
+const EXCLUDED = /\b(?:budget|savings?|investment|goal|target|balance|income|salary|received|credited|refund|edit|delete|change|update|remove|correct|reminder|due date|price|rate|limit|how much|total spent|spending total)\b/i;
+const QUESTION = /^(?:how|what|why|when|which|where|who|show|list|tell|give|check)\b/i;
+const SPEND_VERB = /\b(?:spent|spend|paid|pay|bought|buy|purchased|purchase|sent|send|transferred|transfer)\b/i;
+const ACTION = /\b(?:add|record|log|save|enter|create)\b/i;
+
+export const parseExpenseTextStatement = (text: string, now = new Date()): AiExpenseTextDraft | null => {
+  const trimmed = text.trim().replace(/\s+/g, ' ');
+  if (!trimmed || trimmed.length > 240) return null;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const explicit = ACTION.test(trimmed) || SPEND_VERB.test(trimmed);
+  if (QUESTION.test(trimmed)) return null;
+  if (trimmed.includes('?') && !explicit) return null;
+  if (EXCLUDED.test(trimmed)) return null;
+  // A short item + amount statement is an expense even without a verb or
+  // currency word: "Zepto 254", "254 Zepto", "GPay Zepto 254".
+  if (!explicit && words.length > 14) return null;
+
+  const dateMatch = findTextDate(trimmed, now);
+  const amountMatch = findAmount(trimmed, dateMatch);
+  if (!amountMatch) return null;
+  const item = cleanItem(trimmed, amountMatch, dateMatch);
+  if (!item && !explicit) return null;
+  if (!explicit && amountMatch.score < 10) return null;
+
+  const category = inferExpenseCategory(`${item} ${trimmed}`, item || 'Other');
+  return {
+    mode: 'create_expense',
+    amount: amountMatch.amount,
+    category,
+    date: dateMatch?.date || localIso(now),
+    paymentMode: detectPaymentMode(trimmed),
+    notes: (item || category).slice(0, 500),
+  };
+};
+
+export const isExpenseTextStatement = (text: string) => parseExpenseTextStatement(text) !== null;
+
+const plainField = (content: string, labels: string[]) => {
+  for (const label of labels) {
+    const pattern = new RegExp(
+      `(?:^|[\\n|;])\\s*(?:[-*•]\\s*)?\\*{0,2}${label}\\*{0,2}\\s*(?:[:=\\-])\\s*\\*{0,2}([^\\n|;]+?)\\*{0,2}(?=\\s*(?:\\n|\\||;|$|\\b(?:amount|date|category|payment(?: method| mode)?|description|merchant|notes?)\\b\\s*[:=\\-]))`,
+      'im',
+    );
+    const match = content.match(pattern);
+    if (match?.[1]?.trim()) return match[1].trim().replace(/\*+$/g, '').trim();
+  }
+  return '';
+};
+
+// Safety net for an AI reply that describes the entry in text instead of
+// returning the structured action. Accepts list, inline, and table formats,
+// with or without a category / confirmation sentence.
+export const parsePlainTextConfirmation = (
+  content: string,
+  userText: string,
+  now = new Date(),
+): AiExpenseTextDraft | null => {
+  const amountText = plainField(content, ['Amount', 'Total']);
+  const description = plainField(content, ['Description', 'Merchant', 'Payee', 'Item', 'Notes', 'Note']);
+  const categoryText = plainField(content, ['Category']);
+  const dateText = plainField(content, ['Date']);
+  const paymentText = plainField(content, ['Payment method', 'Payment mode', 'Payment']);
+  const hasConfirmWording = /(?:would you like me to|shall i|please confirm|confirm if|record this|add this|save this|is this correct)/i.test(content);
+  const structuredFields = [amountText, description, categoryText, dateText, paymentText].filter(Boolean).length;
+  if (!amountText || (!hasConfirmWording && structuredFields < 3)) return null;
+
+  const amount = Number(amountText.replace(/,/g, '').match(/[\d]+(?:\.\d{1,2})?/)?.[0] || 0);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
+  const local = parseExpenseTextStatement(userText, now);
+  const notes = (description || local?.notes || userText).slice(0, 500);
+  const category = (categoryText || inferExpenseCategory(`${notes} ${userText}`, local?.category || 'Other')).slice(0, 100);
+  const date = findTextDate(dateText, now)?.date || local?.date || localIso(now);
+  const isIncome = /\b(?:income|salary|received|credited)\b/i.test(`${content} ${userText}`)
+    && !/\bexpense\b/i.test(content);
+  return {
+    mode: isIncome ? 'create_income' : 'create_expense',
+    amount,
+    category,
+    date,
+    paymentMode: detectPaymentMode(paymentText || userText),
+    notes,
+  };
+};
