@@ -773,10 +773,10 @@ export const Budget = () => {
       </Sheet>
 
       {/* Add Budget Button */}
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 text-primary" />Category budgets</h2>
-        <div className="flex shrink-0 items-center gap-2">
-        <Button variant="outline" className="h-12 px-3 text-base" onClick={openCopyDialog}>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 shrink-0 text-primary" />Category budgets</h2>
+        <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
+        <Button variant="outline" className="h-10 flex-1 px-3 text-sm sm:flex-none" onClick={openCopyDialog}>
           <Copy className="w-4 h-4 mr-1.5" />
           Copy
         </Button>
@@ -857,8 +857,8 @@ export const Budget = () => {
         </Dialog>
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogTrigger asChild>
-            <Button className="h-12 shrink-0 px-4 text-base">
-              <Plus className="w-4 h-4 mr-2" />
+            <Button className="h-10 flex-1 px-3 text-sm sm:flex-none sm:px-4">
+              <Plus className="w-4 h-4 mr-1.5 shrink-0" />
               Add Budget
             </Button>
           </DialogTrigger>
