@@ -352,7 +352,7 @@ export const Notes = () => {
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient} aria-label="Reminder summary">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Notes & Reminders</h1>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reminders</h1>
             <p className="mt-0.5 text-[13px] text-white/70">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
           </div>
           <Button className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
@@ -521,7 +521,7 @@ export const Notes = () => {
       </section>
 
       <AIInsightsCard
-        title="AI Notes & Reminder Tips"
+        title="AI Reminder Tips"
         focus="notes"
         autoGenerate
         isDataLoading={loading}

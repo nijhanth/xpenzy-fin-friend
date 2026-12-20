@@ -592,7 +592,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       setResetPassword('');
       toast({
         title: "Financial data reset",
-        description: "Your accounts, transactions, savings, investments, budgets, notes, and AI history have been deleted.",
+        description: "Your accounts, transactions, savings, investments, budgets, reminders, and AI history have been deleted.",
       });
     } catch (error) {
       console.error('Error resetting data:', error);
@@ -1038,7 +1038,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             <div className="space-y-3 text-sm">
               <p>Expenses: <strong>{restorePreview.expenses?.length || 0}</strong> · Income: <strong>{restorePreview.income?.length || 0}</strong></p>
               <p>Budgets: <strong>{restorePreview.budgets?.length || 0}</strong> · Savings goals: <strong>{restorePreview.savings?.length || 0}</strong> · Investments: <strong>{restorePreview.investments?.length || 0}</strong></p>
-              <p>Accounts: <strong>{restorePreview.accounts?.length || 0}</strong> · Notes: <strong>{restorePreview.notes?.length || 0}</strong></p>
+              <p>Accounts: <strong>{restorePreview.accounts?.length || 0}</strong> · Reminders: <strong>{restorePreview.notes?.length || 0}</strong></p>
               {restorePreview.exportedAt && <p className="text-muted-foreground">Backup date: {new Date(restorePreview.exportedAt).toLocaleDateString('en-IN')}</p>}
               <Button className="h-12 w-full" disabled={isRestoring} onClick={() => void confirmRestore()}>
                 {isRestoring ? 'Restoring…' : 'Yes, restore backup'}
@@ -1241,7 +1241,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           <AlertDialogHeader>
             <AlertDialogTitle>Reset your financial data?</AlertDialogTitle>
             <AlertDialogDescription>
-              This cannot be undone. It permanently deletes your accounts and opening balances, transactions, savings goals, investments, budgets, notes, account transfers, and AI chat history and memories. Your login, profile, and app preferences will remain. To reset privacy display preferences instead, use Privacy &amp; Security below.
+              This cannot be undone. It permanently deletes your accounts and opening balances, transactions, savings goals, investments, budgets, reminders, account transfers, and AI chat history and memories. Your login, profile, and app preferences will remain. To reset privacy display preferences instead, use Privacy &amp; Security below.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-2">

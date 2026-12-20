@@ -24,7 +24,7 @@ type AdminUser = {
 };
 type Overview = { users: AdminUser[] };
 type PlanLimit = { plan: "free" | "standard" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
-const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Notes", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens", "split-bills": "Split Bills", "backup-restore": "Backup & Restore", "google-drive-backup": "Google Drive Backup", "offline-mode": "Offline Mode", "push-notifications": "Push Notifications" };
+const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Reminders", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens", "split-bills": "Split Bills", "backup-restore": "Backup & Restore", "google-drive-backup": "Google Drive Backup", "offline-mode": "Offline Mode", "push-notifications": "Push Notifications" };
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 

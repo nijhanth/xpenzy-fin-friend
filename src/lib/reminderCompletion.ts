@@ -38,7 +38,7 @@ export const completeLinkedReminder = async (reminderId: string) => {
     toast.success('Expense saved and reminder marked complete');
   } catch (error) {
     toast.error('Expense saved, but the reminder could not be completed', {
-      description: error instanceof Error ? error.message : 'Please mark it complete from Notes & Reminders.',
+      description: error instanceof Error ? error.message : 'Please mark it complete from Reminders.',
     });
   }
 };

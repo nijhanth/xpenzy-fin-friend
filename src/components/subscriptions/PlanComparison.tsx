@@ -43,7 +43,7 @@ const configurableFeatureGroups: Array<{ label: string; keys: string[] }> = [
   { label: 'Savings', keys: ['savings-goals', 'savings'] },
   { label: 'Investments', keys: ['investment-tracking', 'investments'] },
   { label: 'Calendar', keys: ['calendar-reminders', 'calendar'] },
-  { label: 'Notes', keys: ['financial-notes', 'notes'] },
+  { label: 'Reminders', keys: ['financial-notes', 'notes'] },
   { label: 'Reports', keys: ['basic-reports', 'reports'] },
   { label: 'AI Tokens', keys: ['ai-tokens', 'ai_tokens', 'ai-tokens-usage', 'ai-token', 'ai-insights', 'ai-assistant'] },
 ];

@@ -48,7 +48,7 @@ export const useNoteReminders = () => {
           const isWithinCurrentMinute = timeDiff > 0 && timeDiff < 60000; // 60 seconds
 
           if (isWithinCurrentMinute) {
-            showNotification('Note Reminder', {
+            showNotification('Reminder', {
               body: `${note.title} - Due on ${dueDate.toLocaleDateString()}`,
               tag: `note-${note.id}`,
             });

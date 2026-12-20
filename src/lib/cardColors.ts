@@ -16,7 +16,7 @@ export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | '
 
 export const CARD_PAGE_LABELS: Record<CardPage, string> = {
   home: 'Home', expenses: 'Expenses', income: 'Income', budget: 'Budgets',
-  savings: 'Savings', investments: 'Investments', reports: 'Reports', notes: 'Notes', calendar: 'Calendar',
+  savings: 'Savings', investments: 'Investments', reports: 'Reports', notes: 'Reminders', calendar: 'Calendar',
 };
 
 const DEFAULTS: Record<CardPage, string> = {
