@@ -110,7 +110,21 @@ const showMonthlyLimitReached = (feature: string, limit: number, toast: ReturnTy
   });
 };
 
-const getMonthlyExpenseLimitReached = async (): Promise<number | null> => {
+// Limit checks are several Supabase round trips with no built-in timeout.
+// If one hangs (network/auth lock), every caller awaiting it stalls forever
+// — e.g. the AI chat never showed its confirmation card and isLoading stuck.
+// Cap the wait: on timeout treat as "no limit reached"; the database
+// trigger remains authoritative when the record is actually saved.
+const withLimitTimeout = (check: Promise<number | null>): Promise<number | null> =>
+  Promise.race([
+    check,
+    new Promise<null>((resolve) => { setTimeout(() => resolve(null), 6000); }),
+  ]);
+
+const getMonthlyExpenseLimitReached = (): Promise<number | null> =>
+  withLimitTimeout(getMonthlyExpenseLimitReachedUnchecked());
+
+const getMonthlyExpenseLimitReachedUnchecked = async (): Promise<number | null> => {
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError) throw authError;
   if (!authData.user) return null;
@@ -163,7 +177,10 @@ const getMonthlyExpenseLimitReached = async (): Promise<number | null> => {
   return (count ?? 0) >= limit ? limit : null;
 };
 
-const getActiveSavingsGoalLimitReached = async (): Promise<number | null> => {
+const getActiveSavingsGoalLimitReached = (): Promise<number | null> =>
+  withLimitTimeout(getActiveSavingsGoalLimitReachedUnchecked());
+
+const getActiveSavingsGoalLimitReachedUnchecked = async (): Promise<number | null> => {
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError) throw authError;
   if (!authData.user) return null;

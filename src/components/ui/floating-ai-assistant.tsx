@@ -697,7 +697,7 @@ export const FloatingAIAssistant = () => {
       content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. I can’t add another expense until it resets next month.`,
     };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
-    await persistWithNotice(message, userId);
+    void persistWithNotice(message, userId);
   };
 
   const appendSavingsGoalLimitMessage = async (limit: number, userId: string) => {
@@ -707,7 +707,7 @@ export const FloatingAIAssistant = () => {
       content: `Your plan allows ${limit} active savings ${limit === 1 ? 'goal' : 'goals'}. Close an active goal before creating another.`,
     };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
-    await persistWithNotice(message, userId);
+    void persistWithNotice(message, userId);
   };
 
   const selectImage = async (file: File) => {
@@ -1210,7 +1210,14 @@ export const FloatingAIAssistant = () => {
       return;
     }
     const outgoingText = (textOverride ?? inputValue).trim();
-    if (!outgoingText || isLoading || isHistoryLoading || !user) return;
+    if (!outgoingText || !user) return;
+    // A clear text expense must never be blocked by a stuck loading/history
+    // state from an earlier AI call; it is handled locally below.
+    const localChange = parseLocalExpenseStatement(outgoingText);
+    if ((isLoading || isHistoryLoading) && !localChange) return;
+    if (localChange && (isLoading || isHistoryLoading) && !pendingRecordChangeRef.current) {
+      setIsLoading(false);
+    }
     const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
     const isShortPhrase = phraseWords.length <= 5;
     const isCancelPhrase = isShortPhrase && /(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)/.test(phraseWords.join(' '));
@@ -1255,6 +1262,36 @@ export const FloatingAIAssistant = () => {
     const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
     const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
       .slice(-MAX_HISTORY_MESSAGES);
+
+    // Instant local confirmation card for clear text expenses ("Zepto 254",
+    // "Curd 10 rs"): shown synchronously, BEFORE any await/network — no
+    // monthly-limit check, history persist, session, or AI call may delay
+    // or block it. The limit is re-checked at confirm/save time, and chat
+    // history is persisted fire-and-forget.
+    if (localChange) {
+      originalPendingRef.current = localChange;
+      const change = applyLearnedDefaults(localChange, outgoingText);
+      const pendingChange: PendingRecordChange = {
+        ...change,
+        accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+      };
+      const assistantMsg: Message = {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        content: 'Review this expense entry below. Nothing has been saved yet; confirm to add it.',
+      };
+      setMessages([...currentMessages, assistantMsg].slice(-MAX_HISTORY_MESSAGES));
+      setInputValue('');
+      setPendingRecordChange(pendingChange);
+      pendingRecordChangeRef.current = pendingChange;
+      void persistWithNotice(userMsg, user.id);
+      void persistWithNotice(assistantMsg, user.id);
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        void speakReply(buildConfirmationSpeech(pendingChange));
+      }
+      return;
+    }
+
     setMessages(currentMessages);
     setInputValue('');
     setIsLoading(true);
@@ -1339,7 +1376,7 @@ export const FloatingAIAssistant = () => {
         ? await getMonthlyExpenseLimitReached()
         : null;
       if (expenseLimit !== null) {
-        await appendExpenseLimitMessage(expenseLimit, user.id);
+        void appendExpenseLimitMessage(expenseLimit, user.id);
         return;
       }
       // Clear text expense formats do not depend on the AI response format:
@@ -1350,7 +1387,7 @@ export const FloatingAIAssistant = () => {
         if (voiceReplyRef.current || conversationModeRef.current) {
           void speakReply(buildConfirmationSpeech(pendingChangeForSpeech as PendingRecordChange));
         }
-        await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        void persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
         return;
       }
       if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
@@ -1519,7 +1556,7 @@ export const FloatingAIAssistant = () => {
             void speakReply(assistantContent);
           }
         }
-        await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        void persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
       }
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
@@ -1530,7 +1567,7 @@ export const FloatingAIAssistant = () => {
         if (voiceReplyRef.current || conversationModeRef.current) {
           void speakReply(buildConfirmationSpeech(pendingChangeForSpeech as PendingRecordChange));
         }
-        await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        void persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
         return;
       }
       const errorMessageEntry: Message = {
@@ -1545,7 +1582,7 @@ export const FloatingAIAssistant = () => {
           : `Sorry, I encountered an error: ${errorMessage}. Please try again.`,
       };
       setMessages(prev => [...prev, errorMessageEntry].slice(-MAX_HISTORY_MESSAGES));
-      await persistWithNotice(errorMessageEntry, user.id);
+      void persistWithNotice(errorMessageEntry, user.id);
     } finally {
       clearChatTimeout?.();
       setIsLoading(false);
