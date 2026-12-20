@@ -31,6 +31,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { BulkAccountMap } from '@/components/ui/bulk-account-map';
+import { RecurringSplit } from '@/components/expenses/RecurringSplit';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
@@ -279,6 +280,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
         <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} entries · Avg/entry {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
       </section>
+      <RecurringSplit />
       <BulkAccountMap type="expense" />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
         <div className="relative">
