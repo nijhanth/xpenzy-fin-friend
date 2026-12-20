@@ -287,7 +287,9 @@ export const FloatingAIAssistant = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
   const [isClearingMemories, setIsClearingMemories] = useState(false);
-  const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(false);
+  const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(() => {
+    try { return window.localStorage.getItem('xpenzy-ai-data-use-accepted') === 'yes'; } catch { return false; }
+  });
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [voiceReply, setVoiceReply] = useState(() => {
@@ -311,10 +313,32 @@ export const FloatingAIAssistant = () => {
   const warnedOldVoiceServerRef = useRef(false);
   const voiceAudioCacheRef = useRef(new Map<string, string>());
   const originalPendingRef = useRef<PendingRecordChange | null>(null);
-  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(() => {
-    try { return JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{"payment":{},"account":{},"category":{}}'); }
-    catch { return { payment: {}, account: {}, category: {} }; }
-  });
+  // NOTE: useRef does NOT call an initializer function (unlike useState).
+  // Passing `() => ({...})` here stored the function itself, so
+  // learnedRef.current.category was undefined and applyLearnedDefaults
+  // threw on every text expense — Send looked completely dead with the
+  // text stuck in the box and no toast. Invoke it and validate the shape.
+  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>((() => {
+    const empty = { payment: {}, account: {}, category: {} };
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{}');
+      const record = (value: unknown): Record<string, string> =>
+        value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : {};
+      return { payment: record(parsed?.payment), account: record(parsed?.account), category: record(parsed?.category) };
+    } catch { return empty; }
+  })());
+  // Self-heal if the cache shape is ever wrong again: never let a bad
+  // learned-preferences object break sending.
+  const getLearned = () => {
+    const current = learnedRef.current as Partial<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }> | null;
+    if (!current || typeof current !== 'object'
+      || !current.payment || typeof current.payment !== 'object'
+      || !current.account || typeof current.account !== 'object'
+      || !current.category || typeof current.category !== 'object') {
+      learnedRef.current = { payment: {}, account: {}, category: {} };
+    }
+    return learnedRef.current;
+  };
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -674,7 +698,8 @@ export const FloatingAIAssistant = () => {
             }
           }
         }
-      } catch {
+      } catch (error) {
+        console.error('[Xpenzy AI] Chat history load/recovery failed:', error);
         if (!cancelled) {
           setMessages((previous) => previous.some((message) => message.id !== '1')
             ? previous
@@ -696,7 +721,7 @@ export const FloatingAIAssistant = () => {
       const { data } = await supabase.from('ai_user_memories').select('memory')
         .eq('user_id', userId).like('memory', 'LEARNED %').limit(50);
       if (cancelled || !data) return;
-      const learned = learnedRef.current;
+      const learned = getLearned();
       for (const row of data) {
         const payment = row.memory.match(/^LEARNED payment: (.+) = (.+)$/);
         const account = row.memory.match(/^LEARNED account: (.+) = (.+)$/);
@@ -1131,7 +1156,7 @@ export const FloatingAIAssistant = () => {
 
 
   const saveLearnedCache = () => {
-    try { window.localStorage.setItem('xpenzy-ai-learned', JSON.stringify(learnedRef.current)); } catch { /* Session only. */ }
+    try { window.localStorage.setItem('xpenzy-ai-learned', JSON.stringify(getLearned())); } catch { /* Session only. */ }
   };
 
   const learnFromConfirmed = (change: PendingRecordChange) => {
@@ -1139,7 +1164,7 @@ export const FloatingAIAssistant = () => {
     const category = change.category.trim();
     if (!category) return;
     const key = category.toLowerCase();
-    const learned = learnedRef.current;
+    const learned = getLearned();
     const entries: string[] = [];
     if (change.paymentMode) {
       learned.payment[key] = change.paymentMode;
@@ -1166,7 +1191,7 @@ export const FloatingAIAssistant = () => {
   };
 
   const applyLearnedDefaults = (change: PendingRecordChange, userText: string): PendingRecordChange => {
-    const learned = learnedRef.current;
+    const learned = getLearned();
     const correctedCategory = learned.category[change.category.trim().toLowerCase()];
     const category = correctedCategory || change.category;
     const key = category.trim().toLowerCase();
@@ -1317,7 +1342,7 @@ export const FloatingAIAssistant = () => {
 
   useEffect(() => { if (transactionDraft && !draftAccountId) setDraftAccountId(getDefaultAccountId(financialData.accounts)); }, [transactionDraft, draftAccountId, financialData]);
 
-  const handleSendMessage = async (textOverride?: string) => {
+  const handleSendMessageInner = async (textOverride?: string) => {
     if (imageDataUrl) {
       await extractImageTransaction();
       return;
@@ -1724,6 +1749,24 @@ export const FloatingAIAssistant = () => {
     } finally {
       clearChatTimeout?.();
       setIsLoading(false);
+    }
+  };
+
+  // Send must NEVER fail silently. Any unexpected throw in the send path
+  // (parser, learned defaults, account lookup…) is logged and shown as a
+  // toast, and busy flags are cleared so the next tap works. Previously a
+  // throw here became an unhandled rejection: text stuck in the box, no
+  // message, no card, no error — Send looked dead.
+  const handleSendMessage = async (textOverride?: string) => {
+    try {
+      await handleSendMessageInner(textOverride);
+    } catch (error) {
+      console.error('[Xpenzy AI] Send failed:', error);
+      setIsLoading(false);
+      setIsHistoryLoading(false);
+      toast.error(error instanceof Error && error.message
+        ? `Could not send: ${error.message}. Please tap Send again.`
+        : 'Could not send. Please tap Send again.');
     }
   };
 
@@ -2266,7 +2309,7 @@ export const FloatingAIAssistant = () => {
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   When you ask a question, Xpenzy sends your question, up to 20 recent chat messages (capped at an estimated 6,000 tokens), current-month financial summaries, and up to 40 recent income and expense records to the configured Gemini API. If you attach a payment screenshot or record a voice message, it is sent to Gemini to read/transcribe and is not stored by Xpenzy; extracted transaction details are only saved after you review and confirm them. Your chat history is saved to your Xpenzy account in Supabase. Xpenzy may also remember stable, non-sensitive preferences and facts you mention to personalize future answers; it does not train Gemini on your chats. Use the trash icon to clear these memories. Every AI-created income, expense, savings, investment, and budget record, plus edits to income or expense records, requires your confirmation before it is saved.
                 </p>
-                <Button type="button" size="sm" onClick={() => setHasAcceptedDataUse(true)}>Continue to AI</Button>
+                <Button type="button" size="sm" onClick={() => { setHasAcceptedDataUse(true); try { window.localStorage.setItem('xpenzy-ai-data-use-accepted', 'yes'); } catch { /* Session only. */ } }}>Continue to AI</Button>
               </div>
             )}
               {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
@@ -2665,6 +2708,7 @@ export const FloatingAIAssistant = () => {
                     <ImagePlus className="h-4 w-4" />
                   </Button>
                   <Button
+                    type="button"
                     onClick={() => { void handleSendMessage(); }}
                     size="icon"
                     aria-label={imageDataUrl ? 'Read screenshot' : 'Send question'}
