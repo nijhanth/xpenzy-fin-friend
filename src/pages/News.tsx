@@ -416,12 +416,15 @@ export const News = () => {
                             onError={(event) => { event.currentTarget.style.display = 'none'; }}
                           />
                         </span>
-                        <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}</span>
-                        <span className="font-black">{`₹${inr(reportedPetrol, 2)}/L`}</span>
+                        <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}{brand.premium && <small className="block font-normal text-muted-foreground">Premium approx</small>}</span>
+                        <span className="text-right">
+                          <span className="block font-black">⛽ ₹{inr(reportedPetrol + (brand.premium ? 8 : 0), 2)}/L</span>
+                          <small className="block font-bold text-muted-foreground">🛢️ Diesel ₹{inr(reportedDiesel + (brand.premium ? 5 : 0), 2)}/L</small>
+                        </span>
                       </div>
                     ))}
                   </div>
-                  <p className="mt-2.5 text-[11px] text-muted-foreground">{t.vary}</p>
+                  <p className="mt-2.5 text-[11px] text-muted-foreground">* Shell / Nayara premium approx (petrol +₹8, diesel +₹5 vs common). Govt brands common price. {t.vary}</p>
                 </div>
               )}
 
