@@ -329,16 +329,62 @@ export const FloatingAIAssistant = () => {
   // The state only drives the disabled "Saving…" button UI.
   const [isConfirmSaving, setIsConfirmSaving] = useState(false);
   const confirmSavingRef = useRef(false);
+  const confirmSavingStartedRef = useRef(0);
+  const loadingStartedRef = useRef(0);
   const beginConfirmSave = (): boolean => {
     if (confirmSavingRef.current) return false;
     confirmSavingRef.current = true;
+    confirmSavingStartedRef.current = Date.now();
     setIsConfirmSaving(true);
     return true;
   };
   const endConfirmSave = () => {
     confirmSavingRef.current = false;
+    confirmSavingStartedRef.current = 0;
     setIsConfirmSaving(false);
   };
+
+  // Stuck-state watchdogs: a hung history query, AI call, or save must never
+  // leave the chat dead (send button doing nothing, text stuck in the box).
+  // Each flag force-clears after a generous limit so sending works again.
+  useEffect(() => {
+    if (!isHistoryLoading) return;
+    const timer = window.setTimeout(() => setIsHistoryLoading(false), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [isHistoryLoading]);
+  useEffect(() => {
+    if (!isLoading) { loadingStartedRef.current = 0; return; }
+    if (!loadingStartedRef.current) loadingStartedRef.current = Date.now();
+    const timer = window.setTimeout(() => {
+      setIsLoading(false);
+      toast.error('AI took too long, so the chat was reset. Please send again.');
+    }, 90_000);
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
+  useEffect(() => {
+    if (!isConfirmSaving) return;
+    const timer = window.setTimeout(() => {
+      endConfirmSave();
+      setIsLoading(false);
+      toast.error('Saving took too long. Check Expenses before confirming again, so it is not added twice.');
+    }, 45_000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isConfirmSaving]);
+  // Opening the chat also clears any stale busy flag left from an earlier
+  // hung call, so the first tap on Send always does something.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (isLoading && loadingStartedRef.current && Date.now() - loadingStartedRef.current > 90_000) {
+      setIsLoading(false);
+    }
+    if (confirmSavingRef.current && confirmSavingStartedRef.current
+      && Date.now() - confirmSavingStartedRef.current > 45_000) {
+      endConfirmSave();
+      setIsLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
   const [tokenUsage, setTokenUsage] = useState<{ used: number; limit: number | null }>({ used: 0, limit: null });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -567,26 +613,76 @@ export const FloatingAIAssistant = () => {
         return;
       }
 
-      const { data, error } = await supabase
-        .from('ai_chat_messages')
-        .select('id, role, content')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(MAX_HISTORY_MESSAGES);
+      try {
+        // A hung history query must not disable Send forever: race it
+        // against a timeout and always clear the loading flag in finally.
+        const query = supabase
+          .from('ai_chat_messages')
+          .select('id, role, content')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(MAX_HISTORY_MESSAGES);
+        const { data, error } = await Promise.race([
+          query,
+          new Promise<never>((_resolve, reject) => {
+            window.setTimeout(() => reject(new Error('history timeout')), 10_000);
+          }),
+        ]);
 
-      if (cancelled) return;
-      if (error) {
-        toast.error(getChatHistoryError('load', error).message);
-        setMessages([makeWelcomeMessage(chatLanguageRef.current)]);
-      } else {
-        const history = (data || []).reverse().map((message) => ({
-          id: message.id,
-          role: message.role,
-          content: message.content,
-        }));
-        setMessages(history.length > 0 ? history : [makeWelcomeMessage(chatLanguageRef.current)]);
+        if (cancelled) return;
+        if (error) {
+          toast.error(getChatHistoryError('load', error).message);
+          // Keep anything sent while history was loading; never wipe it.
+          setMessages((previous) => previous.some((message) => message.id !== '1')
+            ? previous
+            : [makeWelcomeMessage(chatLanguageRef.current)]);
+        } else {
+          const history = (data || []).reverse().map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+          }));
+          // Merge, don't overwrite: a local expense sent while history was
+          // still loading must survive the history arriving afterwards.
+          setMessages((previous) => {
+            const extra = previous.filter((message) => message.id !== '1'
+              && !history.some((item) => item.id === message.id));
+            const merged = [...history, ...extra].slice(-MAX_HISTORY_MESSAGES);
+            return merged.length > 0 ? merged : [makeWelcomeMessage(chatLanguageRef.current)];
+          });
+          // Recover a stuck last message: an expense text ("Zepto 254",
+          // "Curd 10 rs") saved to history with no AI reply and no card.
+          // Recreate its Review card so it can be confirmed or cancelled
+          // instead of sitting unanswered forever.
+          const lastMessage = history[history.length - 1];
+          if (lastMessage?.role === 'user' && !pendingRecordChangeRef.current) {
+            const recovered = parseLocalExpenseStatement(lastMessage.content);
+            if (recovered) {
+              const change = applyLearnedDefaults(recovered, lastMessage.content);
+              const pendingChange: PendingRecordChange = {
+                ...change,
+                accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+              };
+              originalPendingRef.current = recovered;
+              setPendingRecordChange(pendingChange);
+              pendingRecordChangeRef.current = pendingChange;
+              setMessages((previous) => [...previous, {
+                id: crypto.randomUUID(),
+                role: 'assistant' as const,
+                content: 'This entry was waiting without a reply. Review it below — nothing is saved until you confirm.',
+              }].slice(-MAX_HISTORY_MESSAGES));
+            }
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setMessages((previous) => previous.some((message) => message.id !== '1')
+            ? previous
+            : [makeWelcomeMessage(chatLanguageRef.current)]);
+        }
+      } finally {
+        if (!cancelled) setIsHistoryLoading(false);
       }
-      setIsHistoryLoading(false);
     };
 
     void loadHistory();
@@ -657,6 +753,16 @@ export const FloatingAIAssistant = () => {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
+
+  // The Review card renders after the message that announces it; scroll
+  // again once it exists so Confirm is never hidden below the fold.
+  useEffect(() => {
+    if (!pendingRecordChange && !transactionDraft) return;
+    const timer = window.setTimeout(() => {
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [pendingRecordChange, transactionDraft]);
 
   const persistMessage = async (message: Message, userId: string) => {
     const { error: insertError } = await supabase.from('ai_chat_messages').insert({
@@ -742,7 +848,14 @@ export const FloatingAIAssistant = () => {
   };
 
   const extractImageTransaction = async () => {
-    if (!imageDataUrl || !user || isLoading || isHistoryLoading) return;
+    if (!imageDataUrl) return;
+    if (!user) { toast.error('Please sign in to use AI assistant.'); return; }
+    if (isLoading) {
+      toast.error('AI is still working on the previous request. Wait a second and tap again.');
+      return;
+    }
+    // History loading must not block reading a screenshot.
+    if (isHistoryLoading) setIsHistoryLoading(false);
 
     const prompt = inputValue.trim();
     const userMessage: Message = {
@@ -1210,13 +1323,24 @@ export const FloatingAIAssistant = () => {
       return;
     }
     const outgoingText = (textOverride ?? inputValue).trim();
-    if (!outgoingText || !user) return;
+    if (!outgoingText) return;
+    if (!user) {
+      toast.error('Please sign in to use AI assistant.');
+      return;
+    }
     // A clear text expense must never be blocked by a stuck loading/history
     // state from an earlier AI call; it is handled locally below.
     const localChange = parseLocalExpenseStatement(outgoingText);
-    if ((isLoading || isHistoryLoading) && !localChange) return;
-    if (localChange && (isLoading || isHistoryLoading) && !pendingRecordChangeRef.current) {
+    if ((isLoading || isHistoryLoading) && !localChange && !pendingRecordChangeRef.current) {
+      // Never fail silently with the text stuck in the box.
+      toast.error(isHistoryLoading
+        ? 'Chat history is still loading. Wait a second and tap Send again.'
+        : 'AI is still replying to the previous message. Wait a second and tap Send again.');
+      return;
+    }
+    if (localChange && (isLoading || isHistoryLoading)) {
       setIsLoading(false);
+      setIsHistoryLoading(false);
     }
     const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
     const isShortPhrase = phraseWords.length <= 5;
@@ -1245,11 +1369,25 @@ export const FloatingAIAssistant = () => {
         return;
       }
       if (isConfirmPhrase) { setInputValue(''); void confirmPendingRecordChange(); return; }
-      toast.error('Please say confirm, modify, or cancel first.');
-      if (voiceReplyRef.current || conversationModeRef.current) {
-        void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
+      if (localChange && !confirmSavingRef.current) {
+        // A new clear expense replaces the old unconfirmed card instead of
+        // being blocked by it (the old card may be scrolled out of view,
+        // which made Send look dead with the text stuck in the box).
+        // Nothing was saved for the old card, so nothing is lost.
+        setPendingRecordChange(null);
+        pendingRecordChangeRef.current = null;
+        toast.success('Previous unconfirmed entry replaced with the new one.');
+      } else {
+        toast.error('Please confirm, modify, or cancel the entry below first.');
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
+        }
+        // Bring the waiting card into view so the block is visible.
+        window.setTimeout(() => {
+          scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+        }, 50);
+        return;
       }
-      return;
     }
     const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
     if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
@@ -1590,7 +1728,10 @@ export const FloatingAIAssistant = () => {
   };
 
   const confirmPendingRecordChange = async () => {
-    if (!pendingRecordChangeRef.current || !user || isLoading || confirmSavingRef.current) return;
+    // isLoading must not block confirming a ready card: a stuck busy flag
+    // from an earlier AI call would make Confirm/Cancel look dead. The
+    // confirmSaving lock below is the real double-save guard.
+    if (!pendingRecordChangeRef.current || !user || confirmSavingRef.current) return;
     stopSpeaking();
     const change = pendingRecordChangeRef.current;
     const supportedModes: PendingRecordChange['mode'][] = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_savings_goal', 'create_savings_contribution', 'create_investment_holding', 'create_investment_contribution', 'create_budget', 'edit_budget'];
@@ -1825,7 +1966,7 @@ export const FloatingAIAssistant = () => {
   };
 
   const cancelPendingRecordChange = async () => {
-    if (!pendingRecordChangeRef.current || !user || isLoading || confirmSavingRef.current) return;
+    if (!pendingRecordChangeRef.current || !user || confirmSavingRef.current) return;
     stopSpeaking();
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
@@ -2291,8 +2432,8 @@ export const FloatingAIAssistant = () => {
                       </p>
                     )}
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading || isConfirmSaving}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
-                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading || isConfirmSaving} aria-busy={isConfirmSaving}>
+                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isConfirmSaving}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
+                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isConfirmSaving} aria-busy={isConfirmSaving}>
                         {isConfirmSaving
                           ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{{ en: 'Saving…', ta: 'சேமிக்கிறது…', hi: 'सेव हो रहा है…', te: 'సేవ్ అవుతోంది…' }[chatLanguage]}</>
                           : <>{isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}</>}
@@ -2420,7 +2561,7 @@ export const FloatingAIAssistant = () => {
                       <p className="rounded-md bg-muted/60 p-2 text-xs">
                         <span className="font-semibold">Account:</span> {accountLabelFor(draftAccountId)}
                       </p>
-                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || isConfirmSaving || transactionDraft.transactionType === 'unknown'} aria-busy={isConfirmSaving}>
+                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isConfirmSaving || transactionDraft.transactionType === 'unknown'} aria-busy={isConfirmSaving}>
                         {isConfirmSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : 'Confirm and save'}
                       </Button>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">Check the amount, section, and date. Savings and investment deposits require an existing goal or holding.</p>
@@ -2486,7 +2627,7 @@ export const FloatingAIAssistant = () => {
                       }
                     }}
                     className="min-w-0 flex-1"
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading}
+                    disabled={!hasAcceptedDataUse}
                   />
                   <input
                     ref={fileInputRef}
@@ -2527,9 +2668,9 @@ export const FloatingAIAssistant = () => {
                     onClick={() => { void handleSendMessage(); }}
                     size="icon"
                     aria-label={imageDataUrl ? 'Read screenshot' : 'Send question'}
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || (!inputValue.trim() && !imageDataUrl)}
+                    disabled={!hasAcceptedDataUse || (!inputValue.trim() && !imageDataUrl)}
                   >
-                    {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                    {isLoading && !inputValue.trim() ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl && !inputValue.trim() ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                   </Button>
                 </div>
                 {!hasAcceptedDataUse && (
