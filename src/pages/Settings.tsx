@@ -695,12 +695,16 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </button>
         {securityOpen && <div className="mt-2"><Security embedded onChangePassword={() => setShowChangePassword(true)} /></div>}
       </div>
-      <div className="flex items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+      <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
           {(resolvedTheme || theme) === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          <p className="font-medium">Dark Mode</p>
+          <div><p className="font-medium">Appearance</p><p className="text-sm text-muted-foreground">Auto follows your mobile</p></div>
         </div>
-        <Switch checked={(resolvedTheme || theme) === 'dark'} onCheckedChange={toggleTheme} aria-label="Dark Mode" />
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {([['light','☀️ Light'],['dark','🌙 Dark'],['system','📱 Auto']] as const).map(([value,label]) => (
+            <button key={value} type="button" onClick={() => setTheme(value)} className={`rounded-full px-3 py-2 text-sm font-medium ${theme === value ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>{label}</button>
+          ))}
+        </div>
       </div>
       <div>
         <button type="button" onClick={() => setColorsOpen(!colorsOpen)} aria-expanded={colorsOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm">
