@@ -10,7 +10,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign } from 'lucide-react';
+import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
@@ -103,6 +104,11 @@ export const Budget = () => {
   const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
   const [mappingBusyKey, setMappingBusyKey] = useState<string | null>(null);
   const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly' | 'monthly' | 'yearly'>('monthly');
+  const [isCopyOpen, setIsCopyOpen] = useState(false);
+  const [copySourceYear, setCopySourceYear] = useState(getYear(new Date()));
+  const [copySourceMonth, setCopySourceMonth] = useState(getMonth(new Date()));
+  const [copySelected, setCopySelected] = useState<Set<string>>(new Set());
+  const [copyBusy, setCopyBusy] = useState(false);
 
   // Date selection state
   const currentDate = new Date();
@@ -483,6 +489,70 @@ export const Budget = () => {
     }
   };
 
+  // --- Copy budgets from another month ---
+  const copyTargetYear = selectedYear === -1 ? getYear(currentDate) : selectedYear;
+  const copyTargetMonth = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
+  const normBudgetName = (value?: string) => (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const copySourceBudgets = data.budgets.filter((b) => b.period === 'monthly'
+    && (b.year ?? null) === copySourceYear && (b.month ?? null) === copySourceMonth);
+  const isCopyDuplicate = (budget: BudgetCategory) => data.budgets.some((b) => b.id !== budget.id
+    && b.period === 'monthly'
+    && normBudgetName(b.category) === normBudgetName(budget.category)
+    && (b.linked_type || 'expenses') === (budget.linked_type || 'expenses')
+    && (b.linked_id || null) === (budget.linked_id || null)
+    && (b.year ?? null) === copyTargetYear && (b.month ?? null) === copyTargetMonth);
+
+  const openCopyDialog = () => {
+    // Default source: month before the target month
+    const prev = new Date(copyTargetYear, copyTargetMonth - 1, 1);
+    const srcYear = prev.getFullYear();
+    const srcMonth = prev.getMonth();
+    setCopySourceYear(srcYear);
+    setCopySourceMonth(srcMonth);
+    const source = data.budgets.filter((b) => b.period === 'monthly' && (b.year ?? null) === srcYear && (b.month ?? null) === srcMonth);
+    setCopySelected(new Set(source.filter((b) => !data.budgets.some((x) => x.id !== b.id && x.period === 'monthly'
+      && normBudgetName(x.category) === normBudgetName(b.category)
+      && (x.linked_type || 'expenses') === (b.linked_type || 'expenses')
+      && (x.linked_id || null) === (b.linked_id || null)
+      && (x.year ?? null) === copyTargetYear && (x.month ?? null) === copyTargetMonth)).map((b) => b.id)));
+    setIsCopyOpen(true);
+  };
+
+  const changeCopySource = (year: number, month: number) => {
+    setCopySourceYear(year);
+    setCopySourceMonth(month);
+    const source = data.budgets.filter((b) => b.period === 'monthly' && (b.year ?? null) === year && (b.month ?? null) === month);
+    setCopySelected(new Set(source.filter((b) => !isCopyDuplicate(b)).map((b) => b.id)));
+  };
+
+  const handleCopyBudgets = async () => {
+    const chosen = copySourceBudgets.filter((b) => copySelected.has(b.id));
+    if (chosen.length === 0) return;
+    setCopyBusy(true);
+    let copied = 0;
+    let skipped = 0;
+    for (const budget of chosen) {
+      if (isCopyDuplicate(budget)) { skipped++; continue; }
+      const saved = await addBudget({
+        category: budget.category,
+        limit_amount: budget.limit_amount,
+        period: 'monthly',
+        icon: budget.icon,
+        year: copyTargetYear,
+        month: copyTargetMonth,
+        linked_type: budget.linked_type,
+        linked_id: budget.linked_id,
+      });
+      if (saved) copied++; else skipped++;
+    }
+    setCopyBusy(false);
+    setIsCopyOpen(false);
+    toast({
+      title: copied > 0 ? 'Budgets copied' : 'Nothing copied',
+      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skipped > 0 ? ` · ${skipped} skipped (already exists)` : ''}.`,
+    });
+  };
+
   const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
     .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
   const totalBudget = shownBudgets.reduce((sum, budget) => sum + budget.limit_amount, 0);
@@ -705,6 +775,86 @@ export const Budget = () => {
       {/* Add Budget Button */}
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 text-primary" />Category budgets</h2>
+        <div className="flex shrink-0 items-center gap-2">
+        <Button variant="outline" className="h-12 px-3 text-base" onClick={openCopyDialog}>
+          <Copy className="w-4 h-4 mr-1.5" />
+          Copy
+        </Button>
+        <Dialog open={isCopyOpen} onOpenChange={setIsCopyOpen}>
+          <DialogContent className="bg-background border-border max-h-[90vh] flex flex-col">
+            <DialogHeader>
+              <DialogTitle>Copy budgets</DialogTitle>
+              <div className="text-sm text-muted-foreground">
+                Copy monthly budgets into <b>{format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}</b>. Untick any you don't want.
+              </div>
+            </DialogHeader>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>From month</Label>
+                <Select value={copySourceMonth.toString()} onValueChange={(v) => changeCopySource(copySourceYear, parseInt(v))}>
+                  <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                  <SelectContent className="bg-background border-border z-50">
+                    {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>From year</Label>
+                <Select value={copySourceYear.toString()} onValueChange={(v) => changeCopySource(parseInt(v), copySourceMonth)}>
+                  <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                  <SelectContent className="bg-background border-border z-50">
+                    {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {copySourceBudgets.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">{copySelected.size} of {copySourceBudgets.length} selected</span>
+                  <span className="flex gap-3">
+                    <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set(copySourceBudgets.filter((b) => !isCopyDuplicate(b)).map((b) => b.id)))}>Select all</button>
+                    <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>
+                  </span>
+                </div>
+                <ScrollArea className="min-h-0 flex-1 pr-2">
+                  <div className="space-y-2">
+                    {copySourceBudgets.map((budget) => {
+                      const duplicate = isCopyDuplicate(budget);
+                      return (
+                        <label key={budget.id} className={`flex items-center gap-3 rounded-xl border p-3 ${duplicate ? 'opacity-50' : 'cursor-pointer'}`}>
+                          <Checkbox
+                            checked={!duplicate && copySelected.has(budget.id)}
+                            disabled={duplicate}
+                            onCheckedChange={(checked) => setCopySelected((prev) => {
+                              const next = new Set(prev);
+                              if (checked) next.add(budget.id); else next.delete(budget.id);
+                              return next;
+                            })}
+                          />
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-xl shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{budget.category}</span>
+                            <span className="block text-xs text-muted-foreground">₹{budget.limit_amount.toLocaleString('en-IN')} / month</span>
+                          </span>
+                          {duplicate && <Badge variant="secondary" className="shrink-0">Already exists</Badge>}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </ScrollArea>
+              </>
+            )}
+            <div className="flex gap-2 pt-1">
+              <Button variant="outline" className="h-12 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
+              <Button className="h-12 flex-1 text-base" onClick={handleCopyBudgets} disabled={copyBusy || copySelected.size === 0}>
+                {copyBusy ? 'Copying…' : `Copy ${copySelected.size} budget${copySelected.size === 1 ? '' : 's'}`}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogTrigger asChild>
             <Button className="h-12 shrink-0 px-4 text-base">
@@ -887,6 +1037,7 @@ export const Budget = () => {
             </div>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
