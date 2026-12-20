@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Home, List, Target, MoreHorizontal, Wallet, PiggyBank, TrendingUp,
-  BarChart3, Calendar, StickyNote, Shield, Settings, CreditCard, Plus, ReceiptText, Newspaper, Inbox,
+  BarChart3, Calendar, StickyNote, Shield, Settings, CreditCard, Plus, ReceiptText, Newspaper,
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
-import { WAITING_EVENT, pendingCount } from '@/lib/waitingApprovals';
 
 const leftItems = [
   { id: 'dashboard', label: 'Home', icon: Home },
@@ -24,7 +23,6 @@ const moreItems = [
   { id: 'notes', label: 'Notes', icon: StickyNote },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'news', label: 'News', icon: Newspaper },
-  { id: 'waiting', label: 'Waiting Approvals', icon: Inbox },
   { id: 'subscription', label: 'Subscription', icon: CreditCard },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -39,19 +37,9 @@ interface Props {
 export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIncome }: Props) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [waiting, setWaiting] = useState(() => pendingCount());
-  useEffect(() => {
-    const sync = () => setWaiting(pendingCount());
-    window.addEventListener(WAITING_EVENT, sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener(WAITING_EVENT, sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
   const inMore = moreItems.some((i) => i.id === activeTab);
 
-  const NavBtn = ({ id, label, icon: Icon, active, onClick, badge = 0 }: any) => (
+  const NavBtn = ({ id, label, icon: Icon, active, onClick }: any) => (
     <button
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
@@ -63,11 +51,6 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
     >
       <Icon className="w-5 h-5" aria-hidden />
       <span>{label}</span>
-      {badge > 0 && (
-        <span className="absolute right-3 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-black" aria-label={`${badge} waiting approvals`}>
-          {badge > 99 ? '99+' : badge}
-        </span>
-      )}
     </button>
   );
 
@@ -93,7 +76,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
           {rightItems.map((i) => (
             <NavBtn key={i.id} {...i} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
           ))}
-          <NavBtn id="more" label="More" icon={MoreHorizontal} active={inMore} badge={waiting} onClick={() => setMoreOpen(true)} />
+          <NavBtn id="more" label="More" icon={MoreHorizontal} active={inMore} onClick={() => setMoreOpen(true)} />
         </div>
       </nav>
 
@@ -138,11 +121,6 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
               >
                 <Icon className="w-5 h-5" aria-hidden />
                 {label}
-                {id === 'waiting' && waiting > 0 && (
-                  <span className="absolute right-2 top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-black" aria-label={`${waiting} pending`}>
-                    {waiting > 99 ? '99+' : waiting}
-                  </span>
-                )}
               </button>
             ))}
           </div>
