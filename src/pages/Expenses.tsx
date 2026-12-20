@@ -39,8 +39,51 @@ import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { EntryDetailsDialog } from '@/components/ui/entry-details-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { format, startOfWeek, endOfWeek, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
-import { formatCompactDisplayDate, formatDisplayDate } from '@/lib/dateFormat';
+import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
+
+const categoryEmoji = (name: string) => {
+  const n = name.toLowerCase();
+  if (n.includes('rent') || n.includes('home') || n.includes('house')) return '🏠';
+  if (n.includes('gym') || n.includes('fitness')) return '🏋️';
+  if (n.includes('health') || n.includes('medical') || n.includes('hospital')) return '🏥';
+  if (n.includes('grocer')) return '🛒';
+  if (n.includes('food') || n.includes('dining') || n.includes('restaurant')) return '🍽️';
+  if (n.includes('petrol') || n.includes('fuel')) return '⛽';
+  if (n.includes('travel') || n.includes('transport') || n.includes('flight')) return '✈️';
+  if (n.includes('bill') || n.includes('electric') || n.includes('mobile') || n.includes('internet') || n.includes('wifi')) return '💡';
+  if (n.includes('shop')) return '🛍️';
+  if (n.includes('gold') || n.includes('invest') || n.includes('mutual') || n.includes('stock')) return '📈';
+  if (n.includes('saving') || n.includes('emergency') || n.includes('goal')) return '🐷';
+  if (n.includes('insurance')) return '🛡️';
+  if (n.includes('emi') || n.includes('loan')) return '🧾';
+  if (n.includes('subscription') || n.includes('entertain') || n.includes('movie')) return '🎬';
+  if (n.includes('education') || n.includes('school') || n.includes('course')) return '🎓';
+  if (n.includes('gift')) return '🎁';
+  if (n.includes('other')) return '✨';
+  return '🧾';
+};
+
+const categoryTone = (name: string) => {
+  const tones = [
+    'ring-amber-500/30',
+    'ring-emerald-500/30',
+    'ring-sky-500/30',
+    'ring-violet-500/30',
+    'ring-rose-500/30',
+    'ring-teal-500/30',
+  ];
+  let hash = 0;
+  for (const ch of name.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return tones[hash % tones.length];
+};
+
+const shortPaymentMode = (mode?: string) => {
+  if (!mode) return '';
+  if (mode === 'Bank Transfer') return 'Bank';
+  if (mode === 'Net Banking') return 'Net bank';
+  return mode;
+};
 
 export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
@@ -266,7 +309,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   if (isFinancialLoading) return <PageSkeleton label="transactions" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 sm:p-6 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-28 sm:p-6 sm:pb-28 animate-fade-in">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -476,41 +519,71 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       </Card>
 
       {/* Expense Entries List */}
-      <Card className="bg-gradient-card border-border shadow-card">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
-            <CreditCard className="w-5 h-5" />
-            {hasActiveFilters ? `${filteredExpenses.length} matching expenses` : `All expenses (${filteredExpenses.length})`}
-          </CardTitle>
-          <Button variant="outline" className="h-11 shrink-0" onClick={() => handleViewReport('recent')}>
-            <BarChart3 className="w-4 h-4 mr-2" />
-            View Report
-          </Button>
+      <Card className="overflow-hidden rounded-[24px] border-border/80 bg-card shadow-[0_18px_45px_-28px_rgba(0,0,0,0.45)]">
+        <CardHeader className="border-b border-border/70 bg-[linear-gradient(135deg,rgba(244,63,94,0.10),transparent_55%)] px-4 py-3 sm:px-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <CardTitle className="flex items-center gap-2 text-[17px] font-black tracking-tight text-foreground">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400"><CreditCard className="h-4 w-4" aria-hidden /></span>
+                {hasActiveFilters ? 'Matching expenses' : 'All expenses'}
+              </CardTitle>
+              <p className="mt-1 truncate pl-11 text-xs text-muted-foreground">
+                {filteredExpenses.length} {filteredExpenses.length === 1 ? 'entry' : 'entries'} · {formatCurrency(totalExpenses)}
+              </p>
+            </div>
+            <Button variant="outline" className="h-10 shrink-0 rounded-full px-3 text-[13px] font-bold" onClick={() => handleViewReport('recent')}>
+              <BarChart3 className="mr-1.5 h-4 w-4" aria-hidden />
+              Report
+            </Button>
+          </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-0">
           {filteredExpenses.length > 0 ? (
-            <div className="max-h-[1000px] space-y-3 overflow-y-auto overscroll-contain pr-2" aria-label="Transaction list; scroll to view more">
-              {filteredExpenses.map((entry) => (
-                <div 
-                  key={entry.id} 
-                  className="flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-all duration-200 hover:shadow-card sm:p-4"
-                >
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${entry.notes?.trim() || entry.category}`}>
-                    <p className="break-words font-medium text-foreground">
-                      {entry.notes?.trim() || entry.category}
-                    </p>
-                    <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-                      {entry.category}{entry.subcategory ? ` · ${entry.subcategory}` : ''} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
-                    </p>
-                    {entry.linkedNoteId && (
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <Bell className="h-3 w-3 shrink-0" />
-                        {reminderTitles[entry.linkedNoteId] || 'Linked reminder'}
+            <ul className="divide-y divide-border/60" aria-label="All expenses">
+              {filteredExpenses.map((entry) => {
+                const title = entry.notes?.trim() || entry.category;
+                const accountName = entry.accountId
+                  ? data.accounts.find((a) => a.id === entry.accountId)?.name
+                  : undefined;
+                const metadata = [
+                  title !== entry.category ? entry.category : '',
+                  shortPaymentMode(entry.paymentMode),
+                  accountName || '',
+                ].filter(Boolean).join(' · ');
+                return (
+                  <li
+                    key={entry.id}
+                    className="grid grid-cols-[44px_minmax(0,1fr)_92px_44px] items-center gap-2.5 px-3 py-3 transition-colors hover:bg-muted/40 sm:grid-cols-[48px_minmax(0,1fr)_112px_44px] sm:gap-3 sm:px-5"
+                  >
+                    <span
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${categoryTone(entry.category)}`}
+                      aria-hidden
+                    >
+                      {categoryEmoji(entry.category)}
+                    </span>
+                    <button
+                      type="button"
+                      className="min-w-0 text-left"
+                      onClick={() => setViewingEntry(entry)}
+                      aria-label={`View details for ${title}`}
+                    >
+                      <p className="truncate text-[15px] font-bold text-foreground">{title}</p>
+                      {metadata && <p className="mt-0.5 truncate text-xs text-muted-foreground">{metadata}</p>}
+                      {entry.linkedNoteId && (
+                        <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground">
+                          <Bell className="h-3 w-3 shrink-0" aria-hidden />
+                          <span className="truncate">{reminderTitles[entry.linkedNoteId] || 'Linked reminder'}</span>
+                        </p>
+                      )}
+                    </button>
+                    <div className="w-[92px] shrink-0 text-right sm:w-[112px]">
+                      <p className="whitespace-nowrap text-[14px] font-extrabold tabular-nums text-rose-600 dark:text-rose-400 sm:text-[15px]">
+                        −₹{entry.amount.toLocaleString('en-IN')}
                       </p>
-                    )}
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <p className="font-semibold tabular-nums text-foreground">₹{entry.amount.toLocaleString('en-IN')}</p>
+                      <p className="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
+                        {formatDisplayDate(entry.date)}
+                      </p>
+                    </div>
                     <EditDeleteMenu
                       onView={() => setViewingEntry(entry)}
                       onEdit={() => handleEdit(entry.id)}
@@ -519,12 +592,12 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                       deleteTitle="Delete Expense Entry"
                       deleteDescription="Are you sure you want to delete this expense entry? This action cannot be undone."
                     />
-                  </div>
-                </div>
-              ))}
-            </div>
+                  </li>
+                );
+              })}
+            </ul>
           ) : data.expenses.length ? (
-            <div className="py-12 text-center text-muted-foreground">
+            <div className="px-4 py-12 text-center text-muted-foreground">
               <Search className="mx-auto mb-4 h-8 w-8" aria-hidden />
               <h3 className="font-medium text-foreground">No matching expenses</h3>
               <p className="mt-1 text-sm">Try another search or clear a filter.</p>
@@ -538,12 +611,12 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
               }}>Clear filters</Button>
             </div>
           ) : (
-            <div className="py-12 text-center text-muted-foreground">
-              <CreditCard className="w-16 h-16 mx-auto mb-4 opacity-50" />
-              <h3 className="text-lg font-medium mb-2">No Expenses</h3>
-              <p className="text-sm mb-4">Add your first expense to start tracking.</p>
+            <div className="px-4 py-12 text-center text-muted-foreground">
+              <CreditCard className="mx-auto mb-4 h-16 w-16 opacity-50" aria-hidden />
+              <h3 className="mb-2 text-lg font-medium">No Expenses</h3>
+              <p className="mb-4 text-sm">Add your first expense to start tracking.</p>
               <Button onClick={() => setIsFormOpen(true)} className="h-12 bg-gradient-expense px-6 text-base">
-                <Plus className="w-4 h-4 mr-2" />
+                <Plus className="mr-2 h-4 w-4" aria-hidden />
                 Add First Expense
               </Button>
             </div>
