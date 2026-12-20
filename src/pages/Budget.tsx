@@ -902,7 +902,7 @@ export const Budget = () => {
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
                       <p className="truncate text-xs text-muted-foreground">
-                        ₹{budget.spent.toLocaleString('en-IN')} of ₹{budget.limit_amount.toLocaleString('en-IN')} · <span className="capitalize">{budget.period}</span>
+                        ₹{budget.spent.toLocaleString('en-IN')} / ₹{budget.limit_amount.toLocaleString('en-IN')}
                         {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}
                       </p>
                     </div>

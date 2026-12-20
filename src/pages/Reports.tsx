@@ -272,8 +272,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
   const kpis = useMemo(() => {
     const overview = [
-      { title: 'Income', value: currency(totals.income), detail: `${filteredData.income.length} transactions`, icon: TrendingUp, tone: 'green' as const },
-      { title: 'Expenses', value: currency(totals.expenses), detail: `${filteredData.expenses.length} transactions`, icon: TrendingDown, tone: 'red' as const },
+      { title: 'Income', value: currency(totals.income), detail: `${filteredData.income.length} transaction${filteredData.income.length === 1 ? '' : 's'}`, icon: TrendingUp, tone: 'green' as const },
+      { title: 'Expenses', value: currency(totals.expenses), detail: `${filteredData.expenses.length} transaction${filteredData.expenses.length === 1 ? '' : 's'}`, icon: TrendingDown, tone: 'red' as const },
       { title: 'Net cash flow', value: currency(totals.netBalance), detail: totals.netBalance >= 0 ? 'Positive for this period' : 'Below zero this period', icon: totals.netBalance >= 0 ? ArrowUpRight : ArrowDownRight, tone: totals.netBalance >= 0 ? 'blue' as const : 'red' as const },
     ];
     switch (reportType) {
