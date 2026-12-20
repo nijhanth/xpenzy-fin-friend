@@ -149,6 +149,9 @@ const categoryFor = (story: Story, tab: Tab, state: string, lang: NewsLang = 'en
 };
 
 const matchesTab = (story: Story, tab: Tab) => {
+  // Native-script headlines (Tamil/Hindi/...) won't match English keywords;
+  // the server already queried in that language/topic, so keep them.
+  if (/[^\u0000-\u024F]/.test(story.headline)) return true;
   const text = story.headline.toLowerCase();
   if (tab === 'gold') return /(gold|silver|bullion)/.test(text);
   if (tab === 'stock') return /(sensex|nifty|stock|shares|market|bse|nse)/.test(text);

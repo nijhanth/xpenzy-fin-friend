@@ -767,17 +767,6 @@ Summary for ${finData.month}:
       const raw = input && typeof input === "object" ? input as Record<string, unknown> : {};
       const state = typeof raw.state === "string" ? raw.state.replace(/[^\p{L}\s&,'-]/gu, "").trim().slice(0, 80) : "";
       const topic = typeof raw.topic === "string" ? raw.topic : "top";
-      const topicQueries: Record<string, string> = {
-        top: "India economy RBI inflation GDP rupee when:7d",
-        india: "India economy RBI inflation GDP rupee when:7d",
-        state: state ? `India economy ${state} prices jobs schemes when:7d` : "India economy states prices jobs when:7d",
-        gold: "India gold silver price today when:7d",
-        stock: "Sensex Nifty stock market India today when:7d",
-        petrol: state ? `petrol diesel price ${state} India today when:7d` : "petrol diesel price India today when:7d",
-      };
-      const query = topicQueries[topic] || topicQueries.top;
-      const feedUrl = new URL("https://news.google.com/rss/search");
-      feedUrl.searchParams.set("q", query);
       const langRaw = typeof raw.language === "string" ? raw.language : "en";
       const langMap: Record<string, { hl: string; ceid: string }> = {
         en: { hl: "en-IN", ceid: "IN:en" },
@@ -794,7 +783,45 @@ Summary for ${finData.month}:
         as: { hl: "as-IN", ceid: "IN:as" },
         ur: { hl: "ur-IN", ceid: "IN:ur" },
       };
-      const lang = langMap[langRaw] || langMap.en;
+      const langCode = langMap[langRaw] ? langRaw : "en";
+      const lang = langMap[langCode];
+      // Native-script state names for major states; proper-noun fallback otherwise.
+      const stateNative: Record<string, Record<string, string>> = {
+        hi: { "Tamil Nadu": "तमिलनाडु", Kerala: "केरल", Karnataka: "कर्नाटक", "Andhra Pradesh": "आंध्र प्रदेश", Telangana: "तेलंगाना", Maharashtra: "महाराष्ट्र", Gujarat: "गुजरात", Punjab: "पंजाब", "West Bengal": "पश्चिम बंगाल", Odisha: "ओडिशा", Assam: "असम", Delhi: "दिल्ली", "Uttar Pradesh": "उत्तर प्रदेश", Bihar: "बिहार", Rajasthan: "राजस्थान", "Madhya Pradesh": "मध्य प्रदेश", Haryana: "हरियाणा", Uttarakhand: "उत्तराखंड", Jharkhand: "झारखंड", Chhattisgarh: "छत्तीसगढ़", Goa: "गोवा", Puducherry: "पुडुचेरी" },
+        ta: { "Tamil Nadu": "தமிழ்நாடு", Kerala: "கேரளா", Karnataka: "கர்நாடகா", "Andhra Pradesh": "ஆந்திரப் பிரதேசம்", Telangana: "தெலங்கானா", Maharashtra: "மகாராஷ்டிரா", Gujarat: "குஜராத்", Punjab: "பஞ்சாப்", "West Bengal": "மேற்கு வங்காளம்", Odisha: "ஒடிசா", Assam: "அசாம்", Delhi: "டெல்லி", "Uttar Pradesh": "உத்தரப் பிரதேசம்", Bihar: "பீகார்", Rajasthan: "ராஜஸ்தான்", "Madhya Pradesh": "மத்தியப் பிரதேசம்", Puducherry: "புதுச்சேரி" },
+        te: { "Tamil Nadu": "తమిళనాడు", Kerala: "కేరళ", Karnataka: "కర్ణాటక", "Andhra Pradesh": "ఆంధ్రప్రదేశ్", Telangana: "తెలంగాణ", Maharashtra: "మహారాష్ట్ర", Gujarat: "గుజరాత్", Punjab: "పంజాబ్", "West Bengal": "పశ్చిమ బెంగాల్", Odisha: "ఒడిశా", Assam: "అస్సాం", Delhi: "ఢిల్లీ", "Uttar Pradesh": "ఉత్తర ప్రదేశ్", Bihar: "బీహార్", Rajasthan: "రాజస్థాన్", "Madhya Pradesh": "మధ్యప్రదేశ్", Puducherry: "పుదుచ్చేరి" },
+        ml: { "Tamil Nadu": "തമിഴ്നാട്", Kerala: "കേരളം", Karnataka: "കർണാടക", "Andhra Pradesh": "ആന്ധ്രാപ്രദേശ്", Telangana: "തെലങ്കാന", Maharashtra: "മഹാരാഷ്ട്ര", Gujarat: "ഗുജറാത്ത്", Punjab: "പഞ്ചാബ്", "West Bengal": "പശ്ചിമ ബംഗാൾ", Odisha: "ഒഡീഷ", Assam: "അസം", Delhi: "ഡൽഹി", "Uttar Pradesh": "ഉത്തർപ്രദേശ്", Bihar: "ബിഹാർ", Rajasthan: "രാജസ്ഥാൻ", "Madhya Pradesh": "മധ്യപ്രദേശ്", Puducherry: "പുതുച്ചേരി" },
+        kn: { "Tamil Nadu": "ತಮಿಳುನಾಡು", Kerala: "ಕೇರಳ", Karnataka: "ಕರ್ನಾಟಕ", "Andhra Pradesh": "ಆಂಧ್ರಪ್ರದೇಶ", Telangana: "ತೆಲಂಗಾಣ", Maharashtra: "ಮಹಾರಾಷ್ಟ್ರ", Gujarat: "ಗುಜರಾತ್", Punjab: "ಪಂಜಾಬ್", "West Bengal": "ಪಶ್ಚಿಮ ಬಂಗಾಳ", Odisha: "ಒಡಿಶಾ", Assam: "ಅಸ್ಸಾಂ", Delhi: "ದೆಹಲಿ", "Uttar Pradesh": "ಉತ್ತರ ಪ್ರದೇಶ", Bihar: "ಬಿಹಾರ", Rajasthan: "ರಾಜಸ್ಥಾನ", "Madhya Pradesh": "ಮಧ್ಯಪ್ರದೇಶ", Puducherry: "ಪುದುಚೇರಿ" },
+        bn: { "Tamil Nadu": "তামিলনাড়ু", Kerala: "কেরালা", Karnataka: "কর্ণাটক", "Andhra Pradesh": "অন্ধ্রপ্রদেশ", Telangana: "তেলেঙ্গানা", Maharashtra: "মহারাষ্ট্র", Gujarat: "গুজরাট", Punjab: "পাঞ্জাব", "West Bengal": "পশ্চিমবঙ্গ", Odisha: "ওড়িশা", Assam: "আসাম", Delhi: "দিল্লি", "Uttar Pradesh": "উত্তরপ্রদেশ", Bihar: "বিহার", Rajasthan: "রাজস্থান", "Madhya Pradesh": "মধ্যপ্রদেশ", Puducherry: "পুদুচেরি" },
+        mr: { "Tamil Nadu": "तामिळनाडू", Kerala: "केरळ", Karnataka: "कर्नाटक", "Andhra Pradesh": "आंध्र प्रदेश", Telangana: "तेलंगणा", Maharashtra: "महाराष्ट्र", Gujarat: "गुजरात", Punjab: "पंजाब", "West Bengal": "पश्चिम बंगाल", Odisha: "ओडिशा", Assam: "आसाम", Delhi: "दिल्ली", "Uttar Pradesh": "उत्तर प्रदेश", Bihar: "बिहार", Rajasthan: "राजस्थान", "Madhya Pradesh": "मध्य प्रदेश", Puducherry: "पुडुचेरी" },
+        gu: { "Tamil Nadu": "તમિલનાડુ", Kerala: "કેરળ", Karnataka: "કર્ણાટક", "Andhra Pradesh": "આંધ્રપ્રદેશ", Telangana: "તેલંગાણા", Maharashtra: "મહારાષ્ટ્ર", Gujarat: "ગુજરાત", Punjab: "પંજાબ", "West Bengal": "પશ્ચિમ બંગાળ", Odisha: "ઓડિશા", Assam: "આસામ", Delhi: "દિલ્હી", "Uttar Pradesh": "ઉત્તર પ્રદેશ", Bihar: "બિહાર", Rajasthan: "રાજસ્થાન", "Madhya Pradesh": "મધ્યપ્રદેશ", Puducherry: "પુડુચેરી" },
+        pa: { "Tamil Nadu": "ਤਾਮਿਲਨਾਡੂ", Kerala: "ਕੇਰਲ", Karnataka: "ਕਰਨਾਟਕ", "Andhra Pradesh": "ਆਂਧਰਾ ਪ੍ਰਦੇਸ਼", Telangana: "ਤੇਲੰਗਾਨਾ", Maharashtra: "ਮਹਾਰਾਸ਼ਟਰ", Gujarat: "ਗੁਜਰਾਤ", Punjab: "ਪੰਜਾਬ", "West Bengal": "ਪੱਛਮੀ ਬੰਗਾਲ", Odisha: "ਓਡੀਸ਼ਾ", Assam: "ਅਸਾਮ", Delhi: "ਦਿੱਲੀ", "Uttar Pradesh": "ਉੱਤਰ ਪ੍ਰਦੇਸ਼", Bihar: "ਬਿਹਾਰ", Rajasthan: "ਰਾਜਸਥਾਨ", "Madhya Pradesh": "ਮੱਧ ਪ੍ਰਦੇਸ਼", Puducherry: "ਪੁਡੂਚੇਰੀ" },
+        or: { "Tamil Nadu": "ତାମିଲନାଡୁ", Kerala: "କେରଳ", Karnataka: "କର୍ଣ୍ଣାଟକ", "Andhra Pradesh": "ଆନ୍ଧ୍ରପ୍ରଦେଶ", Telangana: "ତେଲେଙ୍ଗାନା", Maharashtra: "ମହାରାଷ୍ଟ୍ର", Gujarat: "ଗୁଜରାଟ", Punjab: "ପଞ୍ଜାବ", "West Bengal": "ପଶ୍ଚିମବଙ୍ଗ", Odisha: "ଓଡ଼ିଶା", Assam: "ଆସାମ", Delhi: "ଦିଲ୍ଲୀ", "Uttar Pradesh": "ଉତ୍ତରପ୍ରଦେଶ", Bihar: "ବିହାର", Rajasthan: "ରାଜସ୍ଥାନ", "Madhya Pradesh": "ମଧ୍ୟପ୍ରଦେଶ", Puducherry: "ପୁଡୁଚେରୀ" },
+        as: { "Tamil Nadu": "তামিলনাডু", Kerala: "কেৰালা", Karnataka: "কৰ্ণাটক", "Andhra Pradesh": "অন্ধ্ৰপ্ৰদেশ", Telangana: "তেলেংগানা", Maharashtra: "মহাৰাষ্ট্ৰ", Gujarat: "গুজৰাট", Punjab: "পঞ্জাব", "West Bengal": "পশ্চিমবংগ", Odisha: "ওড়িশা", Assam: "অসম", Delhi: "দিল্লী", "Uttar Pradesh": "উত্তৰ প্ৰদেশ", Bihar: "বিহাৰ", Rajasthan: "ৰাজস্থান", "Madhya Pradesh": "মধ্যপ্ৰদেশ", Puducherry: "পুডুচেৰী" },
+        ur: { "Tamil Nadu": "تمل ناڈو", Kerala: "کیرالہ", Karnataka: "کرناٹک", "Andhra Pradesh": "آندھرا پردیش", Telangana: "تلنگانہ", Maharashtra: "مہاراشٹر", Gujarat: "گجرات", Punjab: "پنجاب", "West Bengal": "مغربی بنگال", Odisha: "اوڈیشہ", Assam: "آسام", Delhi: "دہلی", "Uttar Pradesh": "اتر پردیش", Bihar: "بہار", Rajasthan: "راجستھان", "Madhya Pradesh": "مدھیہ پردیش", Puducherry: "پڈوچیری" },
+      };
+      const stateName = stateNative[langCode]?.[state] || state;
+      // Query terms in the selected language script, so Google News returns
+      // native headlines (an English query returns English even with hl set).
+      const nativeQueries: Record<string, Record<string, string>> = {
+        en: { top: "India economy RBI inflation GDP rupee", india: "India economy RBI inflation GDP rupee", state: state ? `India economy ${state} prices jobs schemes` : "India economy states prices jobs", gold: "India gold silver price today", stock: "Sensex Nifty stock market India today", petrol: state ? `petrol diesel price ${state} India today` : "petrol diesel price India today" },
+        hi: { top: "भारत अर्थव्यवस्था RBI महंगाई GDP रुपया", india: "भारत अर्थव्यवस्था RBI महंगाई GDP रुपया", state: state ? `${stateName} अर्थव्यवस्था कीमतें नौकरी योजना` : "भारत राज्य अर्थव्यवस्था कीमतें नौकरी", gold: "भारत सोना चांदी कीमत आज", stock: "सेंसेक्स निफ्टी शेयर बाजार भारत आज", petrol: state ? `पेट्रोल डीजल कीमत ${stateName} आज` : "पेट्रोल डीजल कीमत भारत आज" },
+        ta: { top: "இந்தியா பொருளாதாரம் RBI பணவீக்கம் GDP ரூபாய்", india: "இந்தியா பொருளாதாரம் RBI பணவீக்கம் GDP ரூபாய்", state: state ? `${stateName} பொருளாதாரம் விலைகள் வேலை திட்டங்கள்` : "இந்தியா மாநிலம் பொருளாதாரம் விலைகள் வேலை", gold: "இந்தியா தங்கம் வெள்ளி விலை இன்று", stock: "சென்செக்ஸ் நிஃப்டி பங்குச்சந்தை இந்தியா இன்று", petrol: state ? `பெட்ரோல் டீசல் விலை ${stateName} இன்று` : "பெட்ரோல் டீசல் விலை இந்தியா இன்று" },
+        te: { top: "భారతదేశం ఆర్థిక వ్యవస్థ RBI ద్రవ్యోల్బణం GDP రూపాయి", india: "భారతదేశం ఆర్థిక వ్యవస్థ RBI ద్రవ్యోల్బణం GDP రూపాయి", state: state ? `${stateName} ఆర్థిక వ్యవస్థ ధరలు ఉద్యోగాలు పథకాలు` : "భారతదేశం రాష్ట్రం ఆర్థిక వ్యవస్థ ధరలు ఉద్యోగాలు", gold: "భారతదేశం బంగారం వెండి ధర నేడు", stock: "సెన్సెక్స్ నిఫ్టీ స్టాక్ మార్కెట్ భారతదేశం నేడు", petrol: state ? `పెట్రోల్ డీజిల్ ధర ${stateName} నేడు` : "పెట్రోల్ డీజిల్ ధర భారతదేశం నేడు" },
+        ml: { top: "ഇന്ത്യ സാമ്പത്തികം RBI പണപ്പെരുപ്പം GDP രൂപ", india: "ഇന്ത്യ സാമ്പത്തികം RBI പണപ്പെരുപ്പം GDP രൂപ", state: state ? `${stateName} സാമ്പത്തികം വിലകൾ ജോലി പദ്ധതികൾ` : "ഇന്ത്യ സംസ്ഥാനം സാമ്പത്തികം വിലകൾ ജോലി", gold: "ഇന്ത്യ സ്വർണം വെള്ളി വില ഇന്ന്", stock: "സെൻസെക്സ് നിഫ്റ്റി ഓഹരി വിപണി ഇന്ത്യ ഇന്ന്", petrol: state ? `പെട്രോൾ ഡീസൽ വില ${stateName} ഇന്ന്` : "പെട്രോൾ ഡീസൽ വില ഇന്ത്യ ഇന്ന്" },
+        kn: { top: "ಭಾರತ ಆರ್ಥಿಕತೆ RBI ಹಣದುಬ್ಬರ GDP ರೂಪಾಯಿ", india: "ಭಾರತ ಆರ್ಥಿಕತೆ RBI ಹಣದುಬ್ಬರ GDP ರೂಪಾಯಿ", state: state ? `${stateName} ಆರ್ಥಿಕತೆ ಬೆಲೆಗಳು ಉದ್ಯೋಗ ಯೋಜನೆಗಳು` : "ಭಾರತ ರಾಜ್ಯ ಆರ್ಥಿಕತೆ ಬೆಲೆಗಳು ಉದ್ಯೋಗ", gold: "ಭಾರತ ಚಿನ್ನ ಬೆಳ್ಳಿ ಬೆಲೆ ಇಂದು", stock: "ಸೆನ್ಸೆಕ್ಸ್ ನಿಫ್ಟಿ ಷೇರು ಮಾರುಕಟ್ಟೆ ಭಾರತ ಇಂದು", petrol: state ? `ಪೆಟ್ರೋಲ್ ಡೀಸೆಲ್ ಬೆಲೆ ${stateName} ಇಂದು` : "ಪೆಟ್ರೋಲ್ ಡೀಸೆಲ್ ಬೆಲೆ ಭಾರತ ಇಂದು" },
+        bn: { top: "ভারত অর্থনীতি RBI মুদ্রাস্ফীতি GDP টাকা", india: "ভারত অর্থনীতি RBI মুদ্রাস্ফীতি GDP টাকা", state: state ? `${stateName} অর্থনীতি দাম চাকরি প্রকল্প` : "ভারত রাজ্য অর্থনীতি দাম চাকরি", gold: "ভারত সোনা রুপো দাম আজ", stock: "সেনসেক্স নিফটি শেয়ার বাজার ভারত আজ", petrol: state ? `পেট্রোল ডিজেল দাম ${stateName} আজ` : "পেট্রোল ডিজেল দাম ভারত আজ" },
+        mr: { top: "भारत अर्थव्यवस्था RBI महागाई GDP रुपया", india: "भारत अर्थव्यवस्था RBI महागाई GDP रुपया", state: state ? `${stateName} अर्थव्यवस्था किंमती नोकरी योजना` : "भारत राज्य अर्थव्यवस्था किंमती नोकरी", gold: "भारत सोने चांदी किंमत आज", stock: "सेन्सेक्स निफ्टी शेअर बाजार भारत आज", petrol: state ? `पेट्रोल डिझेल किंमत ${stateName} आज` : "पेट्रोल डिझेल किंमत भारत आज" },
+        gu: { top: "ભારત અર્થતંત્ર RBI મોંઘવારી GDP રૂપિયો", india: "ભારત અર્થતંત્ર RBI મોંઘવારી GDP રૂપિયો", state: state ? `${stateName} અર્થતંત્ર કિંમતો નોકરી યોજના` : "ભારત રાજ્ય અર્થતંત્ર કિંમતો નોકરી", gold: "ભારત સોનું ચાંદી કિંમત આજે", stock: "સેન્સેક્સ નિફ્ટી શેર બજાર ભારત આજે", petrol: state ? `પેટ્રોલ ડીઝલ કિંમત ${stateName} આજે` : "પેટ્રોલ ડીઝલ કિંમત ભારત આજે" },
+        pa: { top: "ਭਾਰਤ ਅਰਥਵਿਵਸਥਾ RBI ਮਹਿੰਗਾਈ GDP ਰੁਪਿਆ", india: "ਭਾਰਤ ਅਰਥਵਿਵਸਥਾ RBI ਮਹਿੰਗਾਈ GDP ਰੁਪਿਆ", state: state ? `${stateName} ਅਰਥਵਿਵਸਥਾ ਕੀਮਤਾਂ ਨੌਕਰੀ ਯੋਜਨਾ` : "ਭਾਰਤ ਰਾਜ ਅਰਥਵਿਵਸਥਾ ਕੀਮਤਾਂ ਨੌਕਰੀ", gold: "ਭਾਰਤ ਸੋਨਾ ਚਾਂਦੀ ਕੀਮਤ ਅੱਜ", stock: "ਸੈਂਸੈਕਸ ਨਿਫਟੀ ਸ਼ੇਅਰ ਬਾਜ਼ਾਰ ਭਾਰਤ ਅੱਜ", petrol: state ? `ਪੈਟਰੋਲ ਡੀਜ਼ਲ ਕੀਮਤ ${stateName} ਅੱਜ` : "ਪੈਟਰੋਲ ਡੀਜ਼ਲ ਕੀਮਤ ਭਾਰਤ ਅੱਜ" },
+        or: { top: "ଭାରତ ଅର୍ଥନୀତି RBI ମୁଦ୍ରାସ୍ଫୀତି GDP ଟଙ୍କା", india: "ଭାରତ ଅର୍ଥନୀତି RBI ମୁଦ୍ରାସ୍ଫୀତି GDP ଟଙ୍କା", state: state ? `${stateName} ଅର୍ଥନୀତି ଦାମ ଚାକିରି ଯୋଜନା` : "ଭାରତ ରାଜ୍ୟ ଅର୍ଥନୀତି ଦାମ ଚାକିରି", gold: "ଭାରତ ସୁନା ରୂପା ଦାମ ଆଜି", stock: "ସେନସେକ୍ସ ନିଫ୍ଟି ସେୟାର ବଜାର ଭାରତ ଆଜି", petrol: state ? `ପେଟ୍ରୋଲ ଡିଜେଲ ଦାମ ${stateName} ଆଜି` : "ପେଟ୍ରୋଲ ଡିଜେଲ ଦାମ ଭାରତ ଆଜି" },
+        as: { top: "ভাৰত অৰ্থনীতি RBI মুদ্ৰাস্ফীতি GDP টকা", india: "ভাৰত অৰ্থনীতি RBI মুদ্ৰাস্ফীতি GDP টকা", state: state ? `${stateName} অৰ্থনীতি দাম চাকৰি আঁচনি` : "ভাৰত ৰাজ্য অৰ্থনীতি দাম চাকৰি", gold: "ভাৰত সোণ ৰূপ দাম আজি", stock: "চেনচেক্স নিফ্টি শ্বেয়াৰ বজাৰ ভাৰত আজি", petrol: state ? `পেট্ৰল ডিজেল দাম ${stateName} আজি` : "পেট্ৰল ডিজেল দাম ভাৰত আজি" },
+        ur: { top: "بھارت معیشت RBI مہنگائی GDP روپیہ", india: "بھارت معیشت RBI مہنگائی GDP روپیہ", state: state ? `${stateName} معیشت قیمتیں نوکری اسکیم` : "بھارت ریاست معیشت قیمتیں نوکری", gold: "بھارت سونا چاندی قیمت آج", stock: "سینسیکس نفٹی اسٹاک مارکیٹ بھارت آج", petrol: state ? `پیٹرول ڈیزل قیمت ${stateName} آج` : "پیٹرول ڈیزل قیمت بھارت آج" },
+      };
+      const topicQueries = nativeQueries[langCode] || nativeQueries.en;
+      const query = `${topicQueries[topic] || topicQueries.top} when:7d`;
+      const feedUrl = new URL("https://news.google.com/rss/search");
+      feedUrl.searchParams.set("q", query);
       feedUrl.searchParams.set("hl", lang.hl);
       feedUrl.searchParams.set("gl", "IN");
       feedUrl.searchParams.set("ceid", lang.ceid);
