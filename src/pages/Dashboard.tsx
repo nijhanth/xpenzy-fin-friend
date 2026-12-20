@@ -8,6 +8,7 @@ import {
   CalendarDays,
   ChartNoAxesColumn,
   CircleDollarSign,
+  Info,
   PiggyBank,
   LogOut,
   Plus,
@@ -116,6 +117,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { toast } = useToast();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [moneyInfoOpen, setMoneyInfoOpen] = useState(false);
   const accountBalances = useMemo(() => getAccountBalances(data), [data]);
   const activeAccounts = data.accounts.filter((item) => item.isActive);
   const totalAccountBalance = activeAccounts.reduce((total, item) => total + (accountBalances.get(item.id) || 0), 0);
@@ -505,33 +507,35 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </header>
 
       <section aria-label="Money left this month">
-        <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-6" style={cardGradient}>
+        <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-5" style={cardGradient}>
           <div className="relative flex items-start justify-between gap-4">
-            <div>
-              <p className="text-[13px] font-medium text-white/70">Left this month = income − expenses − savings added − investments added</p>
-              {isLoading ? <Skeleton className="mt-3 h-11 w-44 bg-white/15" /> : (
-                <p className="mt-1 text-[32px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-[13px] font-medium text-white/70">
+                Left this month
+                <button type="button" onClick={() => setMoneyInfoOpen(true)} aria-label="How left this month is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                  <Info className="h-4 w-4" aria-hidden />
+                </button>
+              </p>
+              {isLoading ? <Skeleton className="mt-2 h-10 w-40 bg-white/15" /> : (
+                <p className="mt-0.5 text-[32px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
               )}
             </div>
             <button type="button" onClick={() => setAccountsOpen(true)} aria-label="View account balances" title="View account balances" className="group relative flex shrink-0 flex-col items-center gap-1 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
-              <span className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-white/25 bg-white/15 backdrop-blur-sm transition group-hover:bg-white/25 group-active:scale-95 sm:h-14 sm:w-14">
+              <span className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-white/25 bg-white/15 backdrop-blur-sm transition group-hover:bg-white/25 group-active:scale-95">
                 <span className="absolute inset-0 animate-ping rounded-2xl bg-white/20 [animation-duration:2.2s]" aria-hidden />
-                <Wallet className="wallet-icon-wiggle relative h-6 w-6 sm:h-7 sm:w-7" aria-hidden />
+                <Wallet className="wallet-icon-wiggle relative h-6 w-6" aria-hidden />
               </span>
               <span className="text-[10px] font-semibold leading-none text-white/85">Accounts</span>
             </button>
           </div>
-          <div className="relative mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-white/15 pt-4 sm:gap-x-8">
+          <div className="relative mt-3 grid grid-cols-2 gap-x-4 border-t border-white/15 pt-3 sm:gap-x-8">
             {[
-              { label: 'Income', value: stats.received, detail: 'This month', icon: TrendingUp },
-              { label: 'Expenses', value: stats.spent, detail: 'This month', icon: TrendingDown },
-              { label: 'Savings total', value: stats.savings, detail: `${inr(stats.monthSavingsContributions)} added this month · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · total saved`, icon: PiggyBank },
-              { label: 'Investments total', value: stats.investments, detail: `${inr(stats.monthInvestmentContributions)} added this month · total value`, icon: CircleDollarSign },
-            ].map(({ label, value, detail, icon: Icon }) => (
+              { label: 'Income', value: stats.received, icon: TrendingUp },
+              { label: 'Expenses', value: stats.spent, icon: TrendingDown },
+            ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="min-w-0">
-                <p className="flex items-start gap-1.5 text-xs leading-5 text-white/70"><Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{label}</span></p>
+                <p className="flex items-center gap-1.5 text-xs text-white/70"><Icon className="h-3.5 w-3.5 shrink-0" aria-hidden /> <span>{label}</span></p>
                 <p className="mt-0.5 truncate text-base font-semibold tabular-nums sm:text-lg">{isLoading ? '\u2014' : inr(value)}</p>
-                <p className="mt-0.5 text-[11px] text-white/60">{isLoading ? ' ' : detail}</p>
               </div>
             ))}
           </div>
@@ -821,6 +825,49 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
       </section>
       <HomeFinancialOutlook isFinancialLoading={isLoading} />
+      <Dialog open={moneyInfoOpen} onOpenChange={setMoneyInfoOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold tracking-tight">Left this month</DialogTitle>
+            <DialogDescription className="text-[13px] leading-5">Income − expenses − savings added − investments added</DialogDescription>
+          </DialogHeader>
+          <div className="divide-y divide-border rounded-lg border border-border">
+            {[
+              { label: 'Income', detail: 'This month', value: stats.received, sign: '' },
+              { label: 'Expenses', detail: 'This month', value: stats.spent, sign: '\u2212' },
+              { label: 'Savings added', detail: 'This month', value: stats.monthSavingsContributions, sign: '\u2212' },
+              { label: 'Investments added', detail: 'This month', value: stats.monthInvestmentContributions, sign: '\u2212' },
+            ].map((row) => (
+              <div key={row.label} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-semibold leading-5 tracking-tight">{row.label}</p>
+                  <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{row.detail}</p>
+                </div>
+                <p className="shrink-0 text-base font-bold tracking-tight tabular-nums">{isLoading ? '\u2014' : `${row.sign}${inr(row.value)}`}</p>
+              </div>
+            ))}
+            <div className="flex items-center justify-between gap-3 bg-muted/50 px-4 py-3">
+              <p className="text-[15px] font-bold tracking-tight">Left this month</p>
+              <p className="shrink-0 text-lg font-extrabold tracking-tight tabular-nums">{isLoading ? '\u2014' : inr(stats.net)}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-border px-4 py-3">
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><PiggyBank className="h-3.5 w-3.5 shrink-0" aria-hidden /> Savings total</p>
+              <p className="mt-1 truncate text-base font-bold tabular-nums">{isLoading ? '\u2014' : inr(stats.savings)}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{inr(stats.monthSavingsContributions)} added this month · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'} · total saved</p>
+            </div>
+            <div className="rounded-lg border border-border px-4 py-3">
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CircleDollarSign className="h-3.5 w-3.5 shrink-0" aria-hidden /> Investments total</p>
+              <p className="mt-1 truncate text-base font-bold tabular-nums">{isLoading ? '\u2014' : inr(stats.investments)}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{inr(stats.monthInvestmentContributions)} added this month · total value</p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => setMoneyInfoOpen(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={accountsOpen} onOpenChange={setAccountsOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
