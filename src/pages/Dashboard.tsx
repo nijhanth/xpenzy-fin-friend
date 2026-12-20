@@ -539,6 +539,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               </div>
             ))}
           </div>
+          <div className="relative mt-2.5 grid grid-cols-2 gap-x-3 border-t border-white/10 pt-2.5 sm:gap-x-8">
+            {[
+              { label: 'Savings', value: stats.savings, icon: PiggyBank },
+              { label: 'Investments', value: stats.investments, icon: CircleDollarSign },
+            ].map(({ label, value, icon: Icon }) => (
+              <p key={label} className="flex min-w-0 items-center gap-1.5 text-[13px] leading-5 text-white/70">
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="truncate">{label}</span>
+                <span className="shrink-0 font-semibold tabular-nums text-white">{isLoading ? '\u2014' : inr(value)}</span>
+              </p>
+            ))}
+          </div>
         </div>
       </section>
 
