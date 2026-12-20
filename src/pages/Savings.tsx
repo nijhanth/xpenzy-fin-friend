@@ -1,7 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
-import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, CartesianGrid, Tooltip } from 'recharts';
-import { PiggyBank, Target, Plus, TrendingUp, Award, Wallet, History, CheckCircle2, Sparkles, WalletCards, CalendarDays, Trash2, MoreHorizontal, ArrowDownToLine, ArrowUpFromLine, CircleCheck } from 'lucide-react';
+import { Target, Plus, Award, Wallet, History, WalletCards, Trash2, MoreHorizontal, ArrowDownToLine, ArrowUpFromLine, CircleCheck } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -33,27 +32,6 @@ import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
 
-// Trade-style tooltip for savings trend
-const SavingsTrendTooltip = ({ active, payload, label }: any) => {
-  if (active && payload && payload.length) {
-    return (
-      <div className="bg-card/95 backdrop-blur-sm border border-border rounded-lg p-3 shadow-xl">
-        <p className="text-xs text-muted-foreground mb-1">{label}</p>
-        <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-savings" />
-          <span className="text-lg font-bold text-savings">{formatCurrency(payload[0].value)}</span>
-        </div>
-        {payload[0].payload.change !== undefined && (
-          <p className={`text-xs mt-1 ${payload[0].payload.change >= 0 ? 'text-success' : 'text-expense'}`}>
-            {payload[0].payload.change >= 0 ? '+' : ''}{formatCurrency(payload[0].payload.change)} from previous
-          </p>
-        )}
-      </div>
-    );
-  }
-  return null;
-};
-
 const savingsTips = [
   "Set up automatic transfers to your savings account",
   "Use the 50/30/20 budgeting rule",
@@ -65,17 +43,6 @@ const savingsTips = [
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
 }).format(amount);
-const formatCompactCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', notation: 'compact', maximumFractionDigits: 1,
-}).format(amount);
-const subtractCalendarMonths = (date: Date, months: number) => {
-  const result = new Date(date);
-  const day = result.getDate();
-  result.setDate(1);
-  result.setMonth(result.getMonth() - months);
-  result.setDate(Math.min(day, new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate()));
-  return result;
-};
 const isBalanceReconciliation = (notes?: string) => notes?.startsWith('Existing balance adjustment:') ?? false;
 const isExistingBalanceAllocation = (notes?: string) => notes?.startsWith('Existing balance allocation:') ?? false;
 type GoalActivityType = 'contribution' | 'withdrawal' | 'adjustment' | 'allocation' | 'spending';
@@ -134,7 +101,6 @@ export const Savings = () => {
   } | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<string | null>(null);
   const [expandedGoals, setExpandedGoals] = useState<Set<string>>(new Set());
-  const [timePeriod, setTimePeriod] = useState<'7d' | '30d' | '3m' | '6m' | '1y' | 'all'>('30d');
   const getGoalUsedAmount = (goalId: string) => data.expenses
     .filter(expense => expense.goalId === goalId)
     .reduce((total, expense) => total + Number(expense.amount || 0), 0);
@@ -147,7 +113,7 @@ export const Savings = () => {
   const totalUsedFromGoals = data.savings.reduce((sum, goal) => sum + getGoalUsedAmount(goal.id), 0);
 
   // Active-only buckets — KPI/circle should reflect only active goals
-  const activeGoals = data.savings.filter(g => (g.status ?? 'active') === 'active');
+  const activeGoals = Array.from(new Map(data.savings.filter(g => (g.status ?? 'active') === 'active').map(goal => [goal.id, goal])).values());
   const manageableGoalIds = useMemo(() => {
     if (!savingsLimitLoaded || savingsGoalLimit === null) return new Set<string>();
     const orderedGoals = [...activeGoals].sort((a, b) => {
@@ -223,103 +189,6 @@ export const Savings = () => {
   // Circle displays active progress
   const totalSavings = activeRemainingSaved;
   const totalTargets = activeTargets;
-
-  // Generate savings trend from transactions with time period filter
-  const savingsTrend = useMemo(() => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const transactions = data.savingsTransactions
-      .filter(transaction => !isBalanceReconciliation(transaction.notes))
-      .filter(transaction => transaction.date && transaction.date <= today.toISOString().slice(0, 10))
-      .sort((a, b) => a.date.localeCompare(b.date));
-    const startDate = new Date(today);
-
-    switch (timePeriod) {
-      case '7d':
-        startDate.setDate(startDate.getDate() - 6);
-        break;
-      case '30d':
-        startDate.setDate(startDate.getDate() - 29);
-        break;
-      case '3m':
-        startDate.setTime(subtractCalendarMonths(startDate, 3).getTime());
-        break;
-      case '6m':
-        startDate.setTime(subtractCalendarMonths(startDate, 6).getTime());
-        break;
-      case '1y':
-        startDate.setTime(subtractCalendarMonths(startDate, 12).getTime());
-        break;
-      case 'all': {
-        const firstDate = transactions[0]?.date || data.savings
-          .map(goal => goal.date)
-          .filter(Boolean)
-          .sort()[0];
-        if (firstDate) {
-          const [year, month, day] = firstDate.split('-').map(Number);
-          startDate.setFullYear(year, month - 1, day);
-        }
-        break;
-      }
-    }
-    const startDateKey = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-${String(startDate.getDate()).padStart(2, '0')}`;
-
-    if (transactions.length === 0) {
-      // No recorded movements: show the empty state instead of plotting goal
-      // target dates as if money moved on those days.
-      return [];
-    }
-
-    const baseline = transactions
-      .filter(transaction => transaction.date < startDateKey)
-      .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-    const periodTransactions = transactions.filter(transaction => transaction.date >= startDateKey);
-    const monthlyGrouping = !['7d', '30d'].includes(timePeriod);
-    const buckets = new Map<string, number>();
-    periodTransactions.forEach(transaction => {
-      const key = monthlyGrouping ? transaction.date.slice(0, 7) : transaction.date;
-      buckets.set(key, (buckets.get(key) || 0) + Number(transaction.amount || 0));
-    });
-
-    let cumulative = baseline;
-    let previousAmount = baseline;
-    const trendData = [{
-      date: startDateKey,
-      displayDate: 'Start',
-      amount: baseline,
-      daily: 0,
-      change: 0,
-    }];
-    [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).forEach(([key, amount]) => {
-      cumulative += amount;
-      const date = monthlyGrouping ? `${key}-01` : key;
-      trendData.push({
-        date,
-        displayDate: monthlyGrouping
-          ? new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-          : new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
-        amount: cumulative,
-        daily: amount,
-        change: cumulative - previousAmount,
-      });
-      previousAmount = cumulative;
-    });
-    if (trendData.length === 1 && baseline > 0) {
-      trendData.push({
-        date: today.toISOString().slice(0, 10),
-        displayDate: 'Now',
-        amount: baseline,
-        daily: 0,
-        change: 0,
-      });
-    }
-
-    return trendData;
-  }, [data.savings, data.savingsTransactions, timePeriod]);
-
-  const trendStartAmount = savingsTrend[0]?.amount ?? 0;
-  const trendCurrentAmount = savingsTrend[savingsTrend.length - 1]?.amount ?? 0;
-  const trendChange = trendCurrentAmount - trendStartAmount;
 
   const handleEdit = (entryId: string) => {
     setEditingEntry(entryId);
@@ -429,27 +298,21 @@ export const Savings = () => {
     if (removed) setAssignmentToRemove(null);
   };
 
-  const goalProgress = activeGoals.map((goal) => {
+  const goalProgress = Array.from(new Map(activeGoals.map((goal) => {
     const net = Math.max(0, goal.current - getGoalUsedAmount(goal.id));
-    return { goal, net, pct: goal.target > 0 ? Math.min(100, (net / goal.target) * 100) : 0, remaining: Math.max(0, goal.target - net) };
-  }).sort((a, b) => b.pct - a.pct);
-  const nearestGoal = goalProgress.find((g) => g.pct < 100) || goalProgress[0];
-  const ringColors = ['#2563eb', '#f59e0b', '#059669', '#8b5cf6', '#ec4899', '#0891b2'];
-  const monthlySaved = (() => {
-    const months: { label: string; amount: number }[] = [];
-    const now = new Date();
-    let cumulative = 0;
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      cumulative += data.savingsTransactions
-        .filter((t) => String(t.date).startsWith(key) && Number(t.amount) > 0)
-        .reduce((sum, t) => sum + Number(t.amount), 0);
-      months.push({ label: d.toLocaleDateString('en-IN', { month: 'short' }), amount: cumulative });
-    }
-    return months;
-  })();
-  const maxSaved = Math.max(1, ...monthlySaved.map((m) => m.amount));
+    const entry = { goal, net, pct: goal.target > 0 ? Math.min(100, (net / goal.target) * 100) : 0, remaining: Math.max(0, goal.target - net) };
+    // Same goal shown twice (same name, target and saved amount) counts once here.
+    const key = `${goal.name.trim().toLowerCase()}|${goal.target}|${net}`;
+    return [key, entry] as const;
+  })).values());
+  const nearestGoal = [...goalProgress]
+    .filter((g) => g.remaining > 0)
+    .sort((a, b) => a.remaining - b.remaining || b.pct - a.pct || a.goal.name.localeCompare(b.goal.name) || a.goal.id.localeCompare(b.goal.id))[0]
+    || [...goalProgress].sort((a, b) => b.pct - a.pct || a.goal.id.localeCompare(b.goal.id))[0];
+  // Estimate uses only this goal's own additions this month, not all goals together.
+  const nearestGoalMonthly = nearestGoal ? data.savingsTransactions
+    .filter(t => t.savings_goal_id === nearestGoal.goal.id && t.date?.startsWith(currentMonthKey) && Number(t.amount) > 0 && !isBalanceReconciliation(t.notes) && !isExistingBalanceAllocation(t.notes))
+    .reduce((sum, t) => sum + Number(t.amount), 0) : 0;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 animate-fade-in sm:p-4">
@@ -499,56 +362,19 @@ export const Savings = () => {
       </Dialog>
 
       {nearestGoal && (
-        <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
-          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">Nearest goal</p>
+        <section className="overflow-hidden rounded-[24px] border border-amber-400/40 p-4 text-white shadow-lg" style={cardGradient}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">🎯 Nearest goal</p>
           <p className="mt-1 text-lg font-extrabold">{nearestGoal.goal.name} {Math.round(nearestGoal.pct)}% done</p>
           <div className="my-3 h-2.5 overflow-hidden rounded-full bg-white/20">
             <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-700" style={{ width: `${nearestGoal.pct}%` }} />
           </div>
           <p className="text-[13px] opacity-90">
             {nearestGoal.remaining > 0
-              ? `Only ${formatCurrency(nearestGoal.remaining)} left${monthlyContributions > 0 ? ` · at ${formatCurrency(monthlyContributions)}/month, about ${Math.max(1, Math.ceil(nearestGoal.remaining / monthlyContributions))} month${Math.ceil(nearestGoal.remaining / monthlyContributions) === 1 ? '' : 's'}` : ''}`
+              ? `Only ${formatCurrency(nearestGoal.remaining)} left${nearestGoalMonthly > 0 ? ` · at ${formatCurrency(nearestGoalMonthly)}/month for this goal, about ${Math.max(1, Math.ceil(nearestGoal.remaining / nearestGoalMonthly))} month${Math.ceil(nearestGoal.remaining / nearestGoalMonthly) === 1 ? '' : 's'}` : ''}`
               : 'Goal complete. Well done!'}
           </p>
         </section>
       )}
-
-      {goalProgress.length > 0 && (
-        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-          <CardContent className="p-4">
-            <h2 className="text-[17px] font-bold">Goal rings</h2>
-            <div className="mt-3 flex gap-4 overflow-x-auto pb-1">
-              {goalProgress.slice(0, 6).map(({ goal, net, pct }, i) => (
-                <div key={goal.id} className="shrink-0 text-center">
-                  <svg viewBox="0 0 90 90" className="h-20 w-20 -rotate-90">
-                    <circle cx="45" cy="45" r="36" fill="none" stroke="hsl(var(--muted))" strokeWidth="10" />
-                    <circle cx="45" cy="45" r="36" fill="none" stroke={ringColors[i % ringColors.length]} strokeWidth="10"
-                      strokeLinecap="round" strokeDasharray={`${(pct / 100) * 226} 226`} className="transition-all duration-700" />
-                  </svg>
-                  <p className="-mt-12 text-sm font-extrabold">{Math.round(pct)}%</p>
-                  <p className="mt-7 max-w-[84px] truncate text-[13px] font-semibold">{goal.name}</p>
-                  <p className="text-[11px] text-muted-foreground">{formatCurrency(net)} / {formatCurrency(goal.target)}</p>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardContent className="p-4">
-          <h2 className="text-[17px] font-bold">Savings growth</h2>
-          <p className="text-xs text-muted-foreground">Last 6 months · {formatCurrency(monthlyContributions)} added this month</p>
-          <svg viewBox="0 0 320 110" className={`mt-2 w-full ${savingsBalance ? "" : "h-16"}`} aria-hidden>
-            <path d={`M10,${100 - (monthlySaved[0].amount / maxSaved) * 84} ${monthlySaved.map((m, i) => `L${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} L310,104 L10,104 Z`} fill="rgba(37,99,235,.16)" />
-            <polyline fill="none" stroke="#2563eb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
-              points={monthlySaved.map((m, i) => `${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} />
-          </svg>
-          <div className="flex justify-between text-[11px] text-muted-foreground">
-            {monthlySaved.map((m, i) => <span key={`${m.label}-${i}`}>{m.label}</span>)}
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Savings Goals */}
       <Card className="border-border/80 bg-gradient-card shadow-sm">
@@ -801,121 +627,6 @@ export const Savings = () => {
           </CardContent>
         </Card>
       )}
-      {/* Savings Trend - Trade Style */}
-      <Card className="relative overflow-hidden border-border/80 bg-card shadow-sm">
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-savings/5 via-transparent to-transparent" />
-        <CardHeader className="relative space-y-4 pb-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
-          <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-lg font-bold text-foreground">
-              <span className="rounded-lg bg-savings/10 p-2"><TrendingUp className="h-4 w-4 text-savings" /></span>
-              Savings goal trend
-            </CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">Track your recorded savings over time</p>
-          </div>
-          <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 pb-1 sm:mx-0 sm:justify-end sm:pb-0" role="group" aria-label="Savings trend date range">
-            {([
-              ['7d', '7D'],
-              ['30d', '30D'],
-              ['3m', '3M'],
-              ['6m', '6M'],
-              ['1y', '1Y'],
-              ['all', 'All'],
-            ] as const).map(([period, label]) => (
-              <Button
-                key={period}
-                type="button"
-                variant={timePeriod === period ? 'default' : 'ghost'}
-                size="sm"
-                aria-pressed={timePeriod === period}
-                className={`h-9 min-w-11 shrink-0 px-3 text-xs ${timePeriod === period ? 'bg-savings text-white shadow-sm hover:bg-savings/90' : 'text-muted-foreground hover:text-foreground'}`}
-                onClick={() => setTimePeriod(period)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-        </CardHeader>
-        <CardContent className="relative space-y-3 pt-0">
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0 rounded-xl border border-border/70 bg-background/70 p-3">
-              <p className="text-[11px] text-muted-foreground">Recorded savings</p>
-              <p className="mt-1 truncate text-base font-semibold tabular-nums text-foreground">{formatCurrency(trendCurrentAmount)}</p>
-            </div>
-            <div className="min-w-0 rounded-xl border border-border/70 bg-background/70 p-3">
-              <p className="text-[11px] text-muted-foreground">Change in range</p>
-              <p className={`mt-1 truncate text-base font-semibold tabular-nums ${trendChange >= 0 ? 'text-savings' : 'text-expense'}`}>
-                {trendChange > 0 ? '+' : ''}{formatCurrency(trendChange)}
-              </p>
-            </div>
-          </div>
-          {savingsTrend.length > 0 ? (
-            <div className="h-56 w-full sm:h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={savingsTrend} margin={{ top: 12, right: 8, left: -16, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="savingsGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="hsl(217 91% 60%)" stopOpacity={0.4} />
-                      <stop offset="50%" stopColor="hsl(217 91% 60%)" stopOpacity={0.15} />
-                      <stop offset="100%" stopColor="hsl(217 91% 60%)" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid 
-                    strokeDasharray="3 3" 
-                    stroke="hsl(var(--border))" 
-                    opacity={0.3}
-                    vertical={false}
-                  />
-                  <XAxis 
-                    dataKey="displayDate" 
-                    axisLine={false} 
-                    tickLine={false}
-                    tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                    dy={6}
-                    minTickGap={20}
-                    tickMargin={8}
-                  />
-                  <YAxis 
-                    axisLine={false} 
-                    tickLine={false}
-                    tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                    tickFormatter={(value) => formatCompactCurrency(Number(value))}
-                    width={52}
-                  />
-                  <Tooltip content={<SavingsTrendTooltip />} />
-                  <Area
-                    type="monotone"
-                    dataKey="amount"
-                    stroke="hsl(217 91% 60%)"
-                    strokeWidth={2.5}
-                    fill="url(#savingsGradient)"
-                    dot={false}
-                    activeDot={{ 
-                      r: 6, 
-                      fill: 'hsl(217 91% 60%)', 
-                      stroke: 'white', 
-                      strokeWidth: 2,
-                      className: 'drop-shadow-lg'
-                    }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground sm:h-56">
-              <div className="text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-muted/50">
-                  <TrendingUp className="h-6 w-6 opacity-50" />
-                </div>
-                <p className="font-medium">No trend data for this range</p>
-                <p className="mt-1 px-4 text-xs">Add a savings contribution to start tracking your progress.</p>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-
-      
       <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
       <SavingsForm 
         open={isFormOpen} 
