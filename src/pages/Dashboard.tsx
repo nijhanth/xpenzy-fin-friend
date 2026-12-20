@@ -662,14 +662,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   <span className="text-xl font-black tabular-nums text-foreground">{inr(activeCategoryTotal)}</span>
                 </div>
               </div>
-              <ul className="w-full sm:w-1/2" aria-label={`${categoryType} categories`}>
-                {activeCategoryDetails.chart.map((entry, index) => (
+              <div className="w-full sm:w-1/2">
+              <p className="mb-1 text-[11px] font-semibold text-muted-foreground">All {activeCategoryDetails.categories.length} categories{activeCategoryDetails.categories.length > 5 ? ' · scroll to see more' : ''}</p>
+              <ul className="max-h-[220px] overflow-y-auto overscroll-contain pr-1" aria-label={`${categoryType} categories`}>
+                {activeCategoryDetails.categories.map((entry, index) => (
                   <li key={entry.name} className="flex min-h-11 items-center justify-between gap-3 border-b border-[#e8ece8] py-2 text-[13px] last:border-b-0 dark:border-white/10">
                     <span className="flex min-w-0 items-center gap-2 text-muted-foreground"><span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: chartColors[index % chartColors.length] }} /><span className="truncate"><span aria-hidden>{categoryEmoji(entry.name)}</span> {entry.name}</span></span>
                     <span className="shrink-0 font-bold tabular-nums text-foreground">{inr(entry.value)} <span className="text-muted-foreground">· {activeCategoryTotal > 0 ? Math.round((entry.value / activeCategoryTotal) * 100) : 0}%</span></span>
                   </li>
                 ))}
               </ul>
+              </div>
             </div>
             {topCategory && (
               <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[linear-gradient(135deg,#052e16,#14532d)] px-4 py-3 text-sm text-white dark:border dark:border-[#22c55e]/60">
