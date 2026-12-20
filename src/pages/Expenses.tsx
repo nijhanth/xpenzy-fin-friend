@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
-import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell } from 'lucide-react';
+import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell, ArrowRightLeft, Loader2 } from 'lucide-react';
 
 // Tooltip for spending pattern
 const SpendingTooltip = ({ active, payload, label }: any) => {
@@ -37,6 +37,9 @@ import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { EntryDetailsDialog } from '@/components/ui/entry-details-dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { format, startOfWeek, endOfWeek, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
@@ -47,6 +50,8 @@ const categoryEmoji = (name: string) => {
   if (n.includes('rent') || n.includes('home') || n.includes('house')) return '🏠';
   if (n.includes('gym') || n.includes('fitness')) return '🏋️';
   if (n.includes('health') || n.includes('medical') || n.includes('hospital')) return '🏥';
+  if (n.includes('fruit') || n.includes('banana') || n.includes('apple')) return '🍎';
+  if (n.includes('vegetable') || n.includes('veggie')) return '🥦';
   if (n.includes('grocer')) return '🛒';
   if (n.includes('food') || n.includes('dining') || n.includes('restaurant')) return '🍽️';
   if (n.includes('petrol') || n.includes('fuel')) return '⛽';
@@ -91,7 +96,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<(typeof data.expenses)[number] | null>(null);
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
-  const { deleteExpense } = useFinancial();
+  const { deleteExpense, updateExpense } = useFinancial();
   const { toast } = useToast();
 
   // Date filter states
@@ -103,6 +108,14 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [graphPeriod, setGraphPeriod] = useState<'this-week' | 'last-week' | 'this-month' | 'last-month'>('this-week');
   const [reminderTitles, setReminderTitles] = useState<Record<string, string>>({});
+  // Move-category: entries being moved (one from a row menu, or all
+  // currently filtered entries from the bulk button).
+  const [moveEntries, setMoveEntries] = useState<(typeof data.expenses)[number][] | null>(null);
+  const [moveTarget, setMoveTarget] = useState('');
+  const [moveCustom, setMoveCustom] = useState('');
+  const [moveAllMatching, setMoveAllMatching] = useState(false);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const moveBusyRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -299,6 +312,86 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         title: "Expense Deleted",
         description: "Expense entry has been successfully deleted."
       });
+    }
+  };
+
+  // Target categories: budget categories first (exact name, so the budget
+  // mapping picks the expense up), then existing categories, then defaults.
+  const moveCategoryOptions = useMemo(() => {
+    const budgetCats = [...new Set(data.budgets
+      .filter((b) => !b.linked_type || b.linked_type === 'expenses')
+      .map((b) => b.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const seen = new Set(budgetCats.map((c) => c.toLowerCase()));
+    const rest = [...categories, 'Fruits', 'Vegetables', 'Groceries', 'Food', 'Petrol', 'Shopping', 'Bills', 'Travel', 'Health', 'Other']
+      .filter((c) => { const k = c.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+      .sort((a, b) => a.localeCompare(b));
+    return { budgetCats, rest };
+  }, [data.budgets, categories]);
+
+  const openMoveCategory = (entries: (typeof data.expenses)[number][]) => {
+    if (entries.length === 0) return;
+    setMoveEntries(entries);
+    setMoveTarget('');
+    setMoveCustom('');
+    setMoveAllMatching(false);
+  };
+
+  // Same-category entries in the current filter (e.g. search "banana" +
+  // Groceries) — offered as a bulk move from a single row.
+  const matchingMoveEntries = moveEntries?.length === 1
+    ? filteredExpenses.filter((e) => e.category === moveEntries[0].category)
+    : [];
+  const moveCount = moveAllMatching && matchingMoveEntries.length > 1
+    ? matchingMoveEntries.length
+    : (moveEntries?.length ?? 0);
+
+  const handleMoveCategory = async () => {
+    if (!moveEntries?.length || moveBusyRef.current) return;
+    const target = (moveTarget === '__custom' ? moveCustom : moveTarget).trim();
+    if (!target) {
+      toast({ title: 'Choose a category', description: 'Select where these expenses should move.', variant: 'destructive' });
+      return;
+    }
+    const entries = (moveAllMatching && matchingMoveEntries.length > 1 ? matchingMoveEntries : moveEntries)
+      .filter((e) => e.category.toLowerCase() !== target.toLowerCase());
+    if (entries.length === 0) {
+      toast({ title: 'Already there', description: `These expenses are already in ${target}.` });
+      setMoveEntries(null);
+      return;
+    }
+    moveBusyRef.current = true;
+    setMoveBusy(true);
+    let moved = 0;
+    try {
+      for (const entry of entries) {
+        // Pass every field: the update service writes all columns.
+        const updated = await updateExpense(entry.id, {
+          amount: entry.amount,
+          date: entry.date,
+          accountId: entry.accountId ?? null,
+          category: target,
+          subcategory: entry.subcategory || 'General',
+          paymentMode: entry.paymentMode,
+          notes: entry.notes,
+          customCategory: '',
+          goalId: entry.goalId ?? null,
+          linkedNoteId: entry.linkedNoteId ?? null,
+        });
+        if (updated) moved += 1;
+      }
+    } finally {
+      moveBusyRef.current = false;
+      setMoveBusy(false);
+    }
+    if (moved > 0) {
+      toast({
+        title: `Moved to ${target}`,
+        description: `${moved} ${moved === 1 ? 'expense' : 'expenses'} moved from ${entries[0].category}. Budget totals update automatically.`,
+      });
+      setMoveEntries(null);
+    }
+    if (moved < entries.length) {
+      toast({ title: 'Some expenses were not moved', description: 'Please try again for the remaining expenses.', variant: 'destructive' });
     }
   };
 
@@ -531,10 +624,18 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 {filteredExpenses.length} {filteredExpenses.length === 1 ? 'entry' : 'entries'} · {formatCurrency(totalExpenses)}
               </p>
             </div>
-            <Button variant="outline" className="h-10 shrink-0 rounded-full px-3 text-[13px] font-bold" onClick={() => handleViewReport('recent')}>
-              <BarChart3 className="mr-1.5 h-4 w-4" aria-hidden />
-              Report
-            </Button>
+            <div className="flex shrink-0 gap-2">
+              {hasActiveFilters && filteredExpenses.length > 0 && (
+                <Button variant="outline" className="h-10 shrink-0 rounded-full px-3 text-[13px] font-bold" onClick={() => openMoveCategory(filteredExpenses)}>
+                  <ArrowRightLeft className="mr-1.5 h-4 w-4" aria-hidden />
+                  Move category
+                </Button>
+              )}
+              <Button variant="outline" className="h-10 shrink-0 rounded-full px-3 text-[13px] font-bold" onClick={() => handleViewReport('recent')}>
+                <BarChart3 className="mr-1.5 h-4 w-4" aria-hidden />
+                Report
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -587,6 +688,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                     <EditDeleteMenu
                       onView={() => setViewingEntry(entry)}
                       onEdit={() => handleEdit(entry.id)}
+                      onMoveCategory={() => openMoveCategory([entry])}
                       onDelete={() => handleDelete(entry.id)}
                       itemName="expense entry"
                       deleteTitle="Delete Expense Entry"
@@ -646,6 +748,67 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
       <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
       
+      <Dialog open={!!moveEntries} onOpenChange={(open) => { if (!open && !moveBusyRef.current) setMoveEntries(null); }}>
+        <DialogContent className="bg-background border-border">
+          <DialogHeader>
+            <DialogTitle>Move category</DialogTitle>
+            <div className="text-sm text-muted-foreground">
+              {moveEntries?.length === 1
+                ? <>{moveEntries[0].notes?.trim() || moveEntries[0].category} · ₹{moveEntries[0].amount.toLocaleString('en-IN')} · now in <b>{moveEntries[0].category}</b></>
+                : <>{moveEntries?.length ?? 0} matching expenses</>}
+            </div>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Move to</Label>
+              <Select value={moveTarget} onValueChange={setMoveTarget}>
+                <SelectTrigger className="h-12 text-base" aria-label="Move to category">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {moveCategoryOptions.budgetCats.map((category) => (
+                    <SelectItem key={`budget-${category}`} value={category}>{categoryEmoji(category)} {category} · Budget</SelectItem>
+                  ))}
+                  {moveCategoryOptions.rest.map((category) => (
+                    <SelectItem key={category} value={category}>{categoryEmoji(category)} {category}</SelectItem>
+                  ))}
+                  <SelectItem value="__custom">✏️ Custom category…</SelectItem>
+                </SelectContent>
+              </Select>
+              {moveTarget === '__custom' && (
+                <Input
+                  aria-label="Custom category name"
+                  placeholder="Category name, e.g. Fruits"
+                  value={moveCustom}
+                  onChange={(event) => setMoveCustom(event.target.value)}
+                  className="h-12 text-base"
+                />
+              )}
+            </div>
+            {matchingMoveEntries.length > 1 && (
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-border p-3 text-sm">
+                <Checkbox
+                  checked={moveAllMatching}
+                  onCheckedChange={(checked) => setMoveAllMatching(!!checked)}
+                />
+                <span>Move all {matchingMoveEntries.length} matching {moveEntries?.[0].category} expenses shown now</span>
+              </label>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Example: search “banana”, filter Groceries, then move all matching to Fruits — the Groceries budget goes down and the Fruits budget goes up.
+            </p>
+            <div className="flex gap-2">
+              <Button variant="outline" className="h-12 flex-1" disabled={moveBusy} onClick={() => setMoveEntries(null)}>Cancel</Button>
+              <Button className="h-12 flex-1 text-base" disabled={moveBusy || !(moveTarget === '__custom' ? moveCustom.trim() : moveTarget)} aria-busy={moveBusy} onClick={handleMoveCategory}>
+                {moveBusy
+                  ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden />Moving…</>
+                  : `Move ${moveCount} ${moveCount === 1 ? 'expense' : 'expenses'}`}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <ExpenseForm 
         open={isFormOpen} 
         onClose={() => {

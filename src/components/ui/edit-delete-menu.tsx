@@ -1,5 +1,5 @@
 import React from 'react';
-import { MoreVertical, Edit, Trash2, Eye } from 'lucide-react';
+import { MoreVertical, Edit, Trash2, Eye, ArrowRightLeft } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,6 +21,7 @@ import {
 interface EditDeleteMenuProps {
   onEdit: () => void;
   onView?: () => void;
+  onMoveCategory?: () => void;
   onDelete: () => void;
   itemName?: string;
   deleteTitle?: string;
@@ -32,6 +33,7 @@ interface EditDeleteMenuProps {
 export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
   onEdit,
   onView,
+  onMoveCategory,
   onDelete,
   itemName = 'item',
   deleteTitle = 'Delete Item',
@@ -54,10 +56,14 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
             <MoreVertical className="w-4 h-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuContent align="end" className="w-48">
           {onView && <DropdownMenuItem onClick={onView} className="min-h-11 cursor-pointer">
             <Eye className="w-4 h-4 mr-2" />
             View details
+          </DropdownMenuItem>}
+          {onMoveCategory && <DropdownMenuItem onClick={onMoveCategory} className="min-h-11 cursor-pointer">
+            <ArrowRightLeft className="w-4 h-4 mr-2" />
+            Move category
           </DropdownMenuItem>}
           {canEdit && <DropdownMenuItem onClick={onEdit} className="min-h-11 cursor-pointer">
             <Edit className="w-4 h-4 mr-2" />

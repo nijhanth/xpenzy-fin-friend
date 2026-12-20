@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy } from 'lucide-react';
+import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy, Loader2 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -109,6 +109,9 @@ export const Budget = () => {
   const [copySourceMonth, setCopySourceMonth] = useState(getMonth(new Date()));
   const [copySelected, setCopySelected] = useState<Set<string>>(new Set());
   const [copyBusy, setCopyBusy] = useState(false);
+  const [isSavingBudget, setIsSavingBudget] = useState(false);
+  const savingBudgetRef = useRef(false);
+  const copyBusyRef = useRef(false);
 
   // Date selection state
   const currentDate = new Date();
@@ -378,6 +381,7 @@ export const Budget = () => {
   );
 
   const handleAddBudget = async () => {
+    if (savingBudgetRef.current) return;
     if (!newBudget.name || !newBudget.limit) {
       toast({
         title: "Error",
@@ -444,25 +448,33 @@ export const Budget = () => {
       return;
     }
 
-    if (editingBudget) {
-      const updated = await updateBudget(editingBudget.id, budgetData);
-      if (!updated) return;
-      toast({
-        title: "Budget Updated",
-        description: `Budget for ${newBudget.name} has been updated`,
-      });
-      setEditingBudget(null);
-    } else {
-      const savedBudget = await addBudget(budgetData);
-      if (!savedBudget) return;
-      toast({
-        title: "Budget Added",
-        description: `Budget for ${newBudget.name} has been created with current spending of ₹${currentSpent.toLocaleString('en-IN')}`,
-      });
+    // Lock before the network call so a second tap during the save delay
+    // cannot create a duplicate budget.
+    savingBudgetRef.current = true;
+    setIsSavingBudget(true);
+    try {
+      if (editingBudget) {
+        const updated = await updateBudget(editingBudget.id, budgetData);
+        if (!updated) return;
+        toast({
+          title: "Budget Updated",
+          description: `Budget for ${newBudget.name} has been updated`,
+        });
+        setEditingBudget(null);
+      } else {
+        const savedBudget = await addBudget(budgetData);
+        if (!savedBudget) return;
+        toast({
+          title: "Budget Added",
+          description: `Budget for ${newBudget.name} has been created with current spending of ₹${currentSpent.toLocaleString('en-IN')}`,
+        });
+      }
+      setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
+      setIsDialogOpen(false);
+    } finally {
+      savingBudgetRef.current = false;
+      setIsSavingBudget(false);
     }
-    
-    setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
-    setIsDialogOpen(false);
   };
 
   const handleEditBudget = (budget: BudgetCategory) => {
@@ -527,7 +539,8 @@ export const Budget = () => {
 
   const handleCopyBudgets = async () => {
     const chosen = copySourceBudgets.filter((b) => copySelected.has(b.id));
-    if (chosen.length === 0) return;
+    if (chosen.length === 0 || copyBusyRef.current) return;
+    copyBusyRef.current = true;
     setCopyBusy(true);
     let copied = 0;
     let skipped = 0;
@@ -545,6 +558,7 @@ export const Budget = () => {
       });
       if (saved) copied++; else skipped++;
     }
+    copyBusyRef.current = false;
     setCopyBusy(false);
     setIsCopyOpen(false);
     toast({
@@ -855,7 +869,7 @@ export const Budget = () => {
             </div>
           </DialogContent>
         </Dialog>
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+        <Dialog open={isDialogOpen} onOpenChange={(open) => { if (!savingBudgetRef.current) setIsDialogOpen(open); }}>
           <DialogTrigger asChild>
             <Button className="h-10 flex-1 px-3 text-sm sm:flex-none sm:px-4">
               <Plus className="w-4 h-4 mr-1.5 shrink-0" />
@@ -1031,8 +1045,8 @@ export const Budget = () => {
                   <p className="mt-1 text-xs text-muted-foreground">Selected: {budgetEmojisFor(newBudget.type).find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
                 </div>
               )}
-              <Button onClick={handleAddBudget} className="h-12 w-full text-base" disabled={missingLinkedRecord}>
-                {editingBudget ? 'Update Budget' : 'Add Budget'}
+              <Button onClick={handleAddBudget} className="h-12 w-full text-base" disabled={missingLinkedRecord || isSavingBudget} aria-busy={isSavingBudget}>
+                {isSavingBudget ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden />{editingBudget ? 'Updating…' : 'Saving…'}</> : (editingBudget ? 'Update Budget' : 'Add Budget')}
               </Button>
             </div>
           </DialogContent>
