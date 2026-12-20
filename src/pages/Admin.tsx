@@ -24,7 +24,7 @@ type AdminUser = {
 };
 type Overview = { users: AdminUser[] };
 type PlanLimit = { plan: "free" | "standard" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
-const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Notes", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens" };
+const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Notes", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens", "split-bills": "Split Bills", "backup-restore": "Backup & Restore", "google-drive-backup": "Google Drive Backup", "offline-mode": "Offline Mode", "push-notifications": "Push Notifications" };
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 
@@ -78,6 +78,11 @@ export default function Admin() {
       </header>
       <main className="mx-auto max-w-6xl p-4 space-y-6">
         {state === "error" && <Card><CardContent className="pt-6 flex items-center justify-between"><span>Couldn't load admin data.</span><Button size="sm" onClick={load}>Try again</Button></CardContent></Card>}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {[["Total users", data?.users.length ?? 0], ["Premium", (data?.users ?? []).filter(u => u.plan === "premium").length], ["Free", (data?.users ?? []).filter(u => u.plan === "free").length], ["Joined last 7 days", (data?.users ?? []).filter(u => Date.now() - new Date(u.created_at).getTime() < 7*864e5).length]].map(([label, value]) => (
+            <Card key={label as string}><CardContent className="pt-5"><p className="text-2xl font-bold">{value as number}</p><p className="text-sm text-muted-foreground">{label as string}</p></CardContent></Card>
+          ))}
+        </div>
         <Card>
         <CardHeader><CardTitle className="text-base">Plan &amp; Feature Limits</CardTitle><p className="text-sm text-muted-foreground">Configure Free, Standard, and Premium access independently. Changes affect plan settings, not existing user plans.</p></CardHeader>
           <CardContent className="space-y-6">
