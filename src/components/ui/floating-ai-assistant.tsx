@@ -188,7 +188,63 @@ const isExplicitExpenseCreationRequest = (message: string) =>
   (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
     && /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|karchu)/i.test(message))
   || (/(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|வாங்கின|खर्च किया|खरीदा|ఖర్చు చేశ|కొన్న|selavu pannen|vanginen|kharcha kiya|konnanu)/i.test(message)
-    && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message));
+    && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message))
+  // Short transaction statements have no spend verb: "Bread omlet 50 rs for dinner".
+  || (!message.includes('?')
+    && message.trim().split(/\s+/).length <= 12
+    && /(?:₹|rs\.?|rupees?|inr)\s*[\d,]+|[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b/i.test(message)
+    && /[a-z\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f]{2,}/i.test(message.replace(/\b(?:rs|rupees?|inr|upi|cash|card|for|today|yesterday)\b/gi, ''))
+    && !/\b(how|what|why|when|which|show|list|total|balance|budget|income|salary|savings?|investment|goal|price|rate|limit|target|edit|delete|change|update|remove|compare|tip|advice)\b/i.test(message));
+
+// Safety net: if the AI ever replies with a plain Amount/Date/Category list
+// asking to confirm (instead of the structured action), turn that text into
+// the same editable Review card the screenshot flow shows.
+const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null => {
+  if (!/(would you like me to (?:record|add|save)|shall i (?:record|add|save)|please confirm|confirm if|record this (?:expense|income)|add this (?:expense|income))/i.test(content)) return null;
+  const field = (labels: string[]) => {
+    for (const label of labels) {
+      const match = content.match(new RegExp(`^\\s*(?:[-*•]\\s*)?\\*{0,2}${label}\\*{0,2}\\s*:\\s*\\*{0,2}(.+?)\\*{0,2}\\s*$`, 'im'));
+      if (match?.[1]?.trim()) return match[1].trim();
+    }
+    return '';
+  };
+  const amount = Number(field(['Amount']).replace(/[^\d.]/g, ''));
+  const category = field(['Category']).slice(0, 100);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !category) return null;
+  const rawDate = field(['Date']);
+  const months: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  let date = '';
+  const iso = rawDate.match(/(\d{4})-(\d{2})-(\d{2})/);
+  const dmy = rawDate.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  const named = rawDate.match(/(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})/) || rawDate.match(/([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})/);
+  if (iso) date = iso[0];
+  else if (dmy) date = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  else if (named) {
+    const dayFirst = /^\d/.test(named[1]);
+    const month = months[(dayFirst ? named[2] : named[1]).slice(0, 3).toLowerCase()];
+    if (month !== undefined) date = `${named[3]}-${String(month + 1).padStart(2, '0')}-${String(dayFirst ? named[1] : named[2]).padStart(2, '0')}`;
+  }
+  if (!date || Number.isNaN(Date.parse(`${date}T00:00:00Z`))
+    || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
+    const now = new Date();
+    date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+  const rawPayment = field(['Payment method', 'Payment mode', 'Payment']);
+  const paymentMode = PAYMENT_MODES.find((mode) => mode.toLowerCase() === rawPayment.toLowerCase())
+    || (/cash/i.test(rawPayment) ? 'Cash' : /card/i.test(rawPayment) ? 'Card'
+      : /net\s*bank/i.test(rawPayment) ? 'Net Banking' : /bank/i.test(rawPayment) ? 'Bank Transfer' : 'UPI');
+  const notes = (field(['Description', 'Notes', 'Note']) || userText).slice(0, 500);
+  const isIncome = /\b(income|salary|received|credited)\b/i.test(`${content} ${userText}`)
+    && !/\bexpense\b/i.test(content);
+  return {
+    mode: isIncome ? 'create_income' : 'create_expense',
+    amount,
+    category,
+    date,
+    paymentMode,
+    notes,
+  };
+};
 
 export const FloatingAIAssistant = () => {
   const {
@@ -1267,6 +1323,26 @@ export const FloatingAIAssistant = () => {
               });
             }
           } catch { buffer = line + '\n' + buffer; break; }
+        }
+      }
+
+      if (assistantContent && !pendingChangeForSpeech) {
+        const parsedChange = parsePlainTextConfirmation(assistantContent, outgoingText);
+        if (parsedChange) {
+          originalPendingRef.current = parsedChange;
+          const change = applyLearnedDefaults(parsedChange, outgoingText);
+          pendingChangeForSpeech = {
+            ...change,
+            accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+          };
+          setPendingRecordChange(pendingChangeForSpeech);
+          pendingRecordChangeRef.current = pendingChangeForSpeech;
+          assistantContent = pendingChangeForSpeech.mode === 'create_income'
+            ? 'Review this income entry below. Nothing has been saved yet; confirm to add it.'
+            : 'Review this expense entry below. Nothing has been saved yet; confirm to add it.';
+          setMessages((prev) => prev.map((message) => message.id === assistantId
+            ? { ...message, content: assistantContent }
+            : message));
         }
       }
 

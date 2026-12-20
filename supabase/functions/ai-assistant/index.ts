@@ -566,7 +566,7 @@ Instructions:
       const compactMemories = allowUserMemory && boundedMemories.length
         ? `Auto-learned defaults and saved preferences (apply learned payment/category defaults when the user does not specify; the user's current message always wins): ${JSON.stringify(boundedMemories)}`
         : "";
-      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Xpenzy only records entries: if the user says send, pay, or transfer money to someone with an amount, treat it as an expense to record (category from the purpose, person name in notes) and use the expense tool; never reply that you cannot do bank transactions. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Only prepare a budget or financial record change when explicitly requested. Use a matching tool and wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Auto-learn stable preferences the user states (always/never/from now/prefer/call me) with the memory tool; never store secrets, amounts, or sensitive details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
+      systemPrompt = `You are Xpenzy AI, a concise personal-finance assistant. Xpenzy only records entries: if the user says send, pay, or transfer money to someone with an amount, treat it as an expense to record (category from the purpose, person name in notes) and use the expense tool; never reply that you cannot do bank transactions. Reply in ${supportedInsightLanguages[insightLanguage]}.${voiceMode ? " This reply will be spoken aloud: use at most 3 short, simple sentences, no lists, no headings, no markdown." : ""} Today is ${finData.todayLabel} (${safeTimeZone}). Use only supplied data; never invent facts. Be practical and non-judgmental. Prepare a budget or financial record change when requested, including a short transaction statement with an item and amount and no verb (for example "Bread omelette 50 rs for dinner" is an expense to record). Always use the matching tool for such entries so the app shows its editable Review card; never reply with a plain Amount/Date/Category list asking the user to confirm in text. Wait for in-app confirmation; never claim it was saved. For edits, use a unique matching record and ask if unclear. Preserve exact amounts and names. Auto-learn stable preferences the user states (always/never/from now/prefer/call me) with the memory tool; never store secrets, amounts, or sensitive details as memories. ${compactMemories}\nFinancial context (INR): ${JSON.stringify(compactFinancialContext)}`;
       userPrompt = latestUserMessage;
 
     } else if (action === "insights") {
@@ -1177,7 +1177,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
         type: "function",
         function: {
           name: "create_expense",
-          description: "Prepare a new expense for user review only when explicitly requested. The app must receive user confirmation before saving.",
+          description: "Prepare a new expense for user review when the user states an expense, including short statements with an item and amount and no verb, such as 'Bread omelette 50 rs for dinner' or 'Petrol 500'. The app must receive user confirmation before saving.",
           parameters: {
             type: "object",
             properties: {
@@ -1332,7 +1332,18 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
     if (toolActionWords && ML.budget.test(toolIntentText)) selectedToolNames.add("propose_budget_change");
     const explicitExpenseCommand = ML.action.test(toolIntentText) && ML.expense.test(toolIntentText);
     const spendWithAmount = ML.spendVerb.test(toolIntentText) && ML.amount.test(toolIntentText);
-    if (explicitExpenseCommand || spendWithAmount) selectedToolNames.add("create_expense");
+    // Short transaction statements often have no spend verb at all:
+    // "Bread omlet 50 rs for dinner", "Petrol 500", "Groceries 62 rs".
+    // Without this, no tool was offered and the AI replied with a plain
+    // Amount/Date/Category list instead of the Review confirmation card.
+    const implicitExpenseText = latestChatText.trim();
+    const implicitExpenseStatement = !implicitExpenseText.includes("?")
+      && implicitExpenseText.split(/\s+/).length <= 12
+      && /\d/.test(implicitExpenseText)
+      && /(?:₹|rs\.?|rupees?|inr)\s*[\d,]+|[\d,]+(?:\.\d+)?\s*(?:₹|rs\.?|rupees?|inr)\b|\b(bread|omelette|omlet|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b[^\n]*\d|\d[^\n]*\b(bread|omelette|omlet|dinner|lunch|breakfast|food|groceries|grocery|petrol|diesel|fuel|rent|recharge|milk|vegetables?|fruits?|banana|tea|coffee|snacks?|hotel|restaurant|medicine|medical|travel|bus|train|auto|taxi|cab|electricity|bill|shopping|clothes?|emi|insurance|gym)\b/i.test(implicitExpenseText)
+      && /[a-z\u0900-\u097f\u0b80-\u0bff\u0c00-\u0c7f]{2,}/i.test(implicitExpenseText.replace(/\b(?:rs|rupees?|inr|upi|cash|card|for|today|yesterday)\b/gi, ""))
+      && !/\b(how|what|why|when|which|show|list|total|balance|budget|income|salary|savings?|investment|goal|price|rate|limit|target|edit|delete|change|update|remove|compare|tip|advice|received|credited)\b/i.test(implicitExpenseText);
+    if (explicitExpenseCommand || spendWithAmount || implicitExpenseStatement) selectedToolNames.add("create_expense");
     const incomeWithAmount = ML.income.test(toolIntentText) && ML.amount.test(toolIntentText)
       && (ML.received.test(toolIntentText) || ML.action.test(toolIntentText));
     if ((toolActionWords && ML.income.test(toolIntentText)) || incomeWithAmount) selectedToolNames.add("create_income");
@@ -1364,7 +1375,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
         && (ML.action.test(latestUserMessage) || /\b(want|need|switch|convert|allocate)\b/i.test(latestUserMessage));
       if (explicitBudgetChange) {
         body.tool_choice = { type: "function", function: { name: "propose_budget_change" } };
-      } else if (spendWithAmount) {
+      } else if (spendWithAmount || implicitExpenseStatement) {
         body.tool_choice = { type: "function", function: { name: "create_expense" } };
       } else if (incomeWithAmount) {
         body.tool_choice = { type: "function", function: { name: "create_income" } };
