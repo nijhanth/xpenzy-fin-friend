@@ -903,7 +903,7 @@ export const Budget = () => {
     : null;
   const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
   const safeFormula = safeCap
-    ? `Safe = smaller of plan left ${inrSigned(remainingBudget)} and free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}, ÷ ${guidanceDays} days = ${inr(safeCap.perDay)}/day`
+    ? `Free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}. Plan left ${inrSigned(remainingBudget)}.`
     : null;
   const safeFormulaNote = safeCap
     ? [
@@ -924,12 +924,12 @@ export const Budget = () => {
   if (isFinancialLoading) return <PageSkeleton label="budgets" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-6 sm:p-4 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-40 sm:p-4 animate-fade-in">
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h1 className="text-lg font-bold tracking-tight sm:text-xl">Budgets</h1>
-            <p className="truncate text-[11px] text-white/70">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
+            <p className="truncate text-[11px] font-medium text-white/90">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
@@ -940,10 +940,10 @@ export const Budget = () => {
             </button>
           </div>
         </div>
-        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
-        <p className="truncate text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
-        <p className="truncate text-xs tabular-nums text-white/85">Used ₹{Math.round(totalSpent).toLocaleString('en-IN')} of ₹{Math.round(totalBudget).toLocaleString('en-IN')}</p>
-        <p className="truncate text-xs text-white/85">
+        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
+        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
+        <p className="break-words text-xs font-medium tabular-nums text-white">Used ₹{Math.round(totalSpent).toLocaleString('en-IN')} of ₹{Math.round(totalBudget).toLocaleString('en-IN')}</p>
+        <p className="break-words text-xs font-medium text-white">
           {safePerDay !== null && remainingBudget > 0
             ? <>Safe <b>₹{Math.round(safePerDay).toLocaleString('en-IN')}/day</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
             : <b>{shownBudgets.length === 0 ? 'No budgets in this view' : 'Budget plan fully used'}</b>}
@@ -952,7 +952,7 @@ export const Budget = () => {
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
         {showBudgetInfo && (
-          <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/75">
+          <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/90">
             <p>Plan only, not cash in hand · {overCount} over · {nearCount} near · {safeCount} safe</p>
             {guidancePeriodLabel && <p>{guidancePeriodLabel}</p>}
             {guidance.note && <p>{guidance.note}</p>}

@@ -192,12 +192,16 @@ export function goalAllocations(
     } else {
       let allocated = 0;
       for (const tx of data.savingsTransactions || []) {
-        if (tx.savings_goal_id !== goal.id || !tx.destination_account_id) continue;
+        // Legacy rows only have account_id (the account chosen when
+        // saving); treat it as where kept so per-account allocation
+        // reconciles with the summary instead of showing ₹0.
+        const accountId = tx.destination_account_id || tx.account_id;
+        if (tx.savings_goal_id !== goal.id || !accountId) continue;
         const next = Math.max(0, Math.min(available - allocated,
-          (byAccount.get(tx.destination_account_id) || 0) + num(tx.amount)));
-        allocated += next - (byAccount.get(tx.destination_account_id) || 0);
-        if (next > 0) byAccount.set(tx.destination_account_id, next);
-        else byAccount.delete(tx.destination_account_id);
+          (byAccount.get(accountId) || 0) + num(tx.amount)));
+        allocated += next - (byAccount.get(accountId) || 0);
+        if (next > 0) byAccount.set(accountId, next);
+        else byAccount.delete(accountId);
       }
     }
     const allocatedTotal = [...byAccount.values()].reduce((a, b) => a + b, 0);

@@ -517,7 +517,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
     .toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
-    ? `Safe = smaller of plan left ${inrSigned(stats.remaining)} and free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}, ÷ ${guidanceDays} days = ${inr(safeCap.perDay)}/day`
+    ? `Free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}. Plan left ${inrSigned(stats.remaining)}.`
     : null;
   const safeFormulaNote = safeCap
     ? [
@@ -606,7 +606,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-28 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
+    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-40 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
       <header className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">
@@ -708,7 +708,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           {isLoading ? <div className="mt-4 space-y-3">{[1,2,3].map((i)=><Skeleton key={i} className="h-16 w-full rounded-2xl" />)}</div> : stats.budget > 0 ? (
             <>
               <div className="mt-3 flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-white/70 p-3 dark:bg-white/[0.04]">
-                <div className="relative h-[104px] w-[104px] shrink-0 drop-shadow-[0_12px_24px_rgba(212,175,55,0.35)] sm:h-[120px] sm:w-[120px]" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
+                <div className="relative h-[132px] w-[132px] shrink-0 drop-shadow-[0_12px_24px_rgba(212,175,55,0.35)] sm:h-[132px] sm:w-[132px]" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <Pie data={[{ name: 'Used', value: budgetUsed }, { name: 'Left', value: Math.max(0, 100 - budgetUsed) }]} dataKey="value" nameKey="name" innerRadius="68%" outerRadius="96%" startAngle={90} endAngle={-270} paddingAngle={budgetUsed > 0 && budgetUsed < 100 ? 3 : 0} stroke="none" cornerRadius={8} isAnimationActive>
@@ -723,15 +723,15 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   </div>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    <span className="truncate">{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'}</span>
+                  <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-foreground/70">
+                    <span>{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'}</span>
                     <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted active:scale-95">
                       <Info className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </p>
-                  <p className={`truncate text-[26px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
-                  <p className="truncate text-xs tabular-nums text-muted-foreground">Used {inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
-                  <p className="truncate text-xs font-semibold text-muted-foreground">{safePerDay !== null && stats.remaining > 0 ? <>Safe <span className="text-foreground">{inr(safePerDay)}/day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Budget plan fully used'}</p>
+                  <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
+                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">Used {inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
+                  <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && stats.remaining > 0 ? <>Safe <span className="text-foreground">{inr(safePerDay)}/day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Budget plan fully used'}</p>
                   {showBudgetInfo && (
                     <div className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
                       <p>Plan only, not cash in hand · {budgetPeriodLabel}</p>
@@ -1027,11 +1027,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-base font-bold tracking-tight tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
-                      <p className="text-[11px] text-muted-foreground">Allocated {inr(allocatedByAccount(data).get(item.id) || 0)} · Free {inr((accountBalances.get(item.id) || 0) - (allocatedByAccount(data).get(item.id) || 0))}</p>
+                      <p className="break-words text-[11px] font-medium text-foreground/70">Allocated {inr(allocatedByAccount(data).get(item.id) || 0)} · Free {inr((accountBalances.get(item.id) || 0) - (allocatedByAccount(data).get(item.id) || 0))}</p>
                     </div>
                   </div>
                 ))}
               </div>
+              )}
+              {snapshot.unmappedGoalMoney > 0 && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+                  <p className="text-sm font-semibold">Goals not assigned to an account</p>
+                  <p className="shrink-0 text-sm font-bold tabular-nums">{inr(snapshot.unmappedGoalMoney)}</p>
+                </div>
               )}
           </div>
           <DialogFooter>

@@ -4,6 +4,7 @@ import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip,
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { currentInvestmentsValue, currentSavingsInGoals } from '@/lib/moneySelectors';
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const toDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -115,17 +116,14 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
   }, [data.income, data.expenses, year, currentMonth, todayKey]);
 
   const portfolioData = useMemo(() => {
-    const currentSavingsValue = data.savings
-      .filter(goal => goal.date <= todayKey)
-      .reduce((total, goal) => total + Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0)), 0);
-    const currentInvestmentValue = data.investments
-      .filter(investment => investment.date <= todayKey)
-      .reduce((total, investment) => total + Number(investment.current || 0), 0);
+    // Goal date is the target date (often next year), not start date.
+    const currentSavingsValue = currentSavingsInGoals(data.savings, data.expenses);
+    const currentInvestmentValue = currentInvestmentsValue(data.investments);
     const currentPortfolioValue = currentSavingsValue + currentInvestmentValue;
     const months = Array.from({ length: 12 }, (_, index) => {
       const end = index === currentMonth ? todayKey : toDateKey(new Date(year, index + 1, 0));
       const investmentStarted = data.investments.some(item => item.date <= end) || data.investmentTransactions.some(item => item.date <= end);
-      const savingsStarted = data.savings.some(goal => goal.date <= end) || data.savingsTransactions.some(item => item.date <= end);
+      const savingsStarted = data.savingsTransactions.some(item => item.date <= end) || (index === currentMonth && currentSavingsValue > 0);
       const investmentValue = investmentStarted ? data.investments.reduce((total, investment) => {
         if (investment.date > end) return total;
         const transactions = data.investmentTransactions.filter(item => item.investment_id === investment.id && item.date <= end);
@@ -134,7 +132,6 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
         return total + invested + gainLoss;
       }, 0) : 0;
       const savingsValue = savingsStarted ? data.savings.reduce((total, goal) => {
-        if (goal.date > end) return total;
         const transactions = data.savingsTransactions.filter(item => item.savings_goal_id === goal.id);
         const transactionsAfterMonth = transactions
           .filter(item => item.date > end && item.date <= todayKey)
@@ -205,8 +202,8 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
     const incompleteGoal = data.savings.find(goal => Number(goal.target || 0) > Number(goal.current || 0));
     if (incompleteGoal) suggestions.push({ kind: 'savings_goal', name: incompleteGoal.name, saved: Number(incompleteGoal.current || 0), target: Number(incompleteGoal.target || 0) });
     if (data.investments.length || data.savings.length) {
-      const savings = data.savings.filter(item => item.date <= todayKey).reduce((sum, item) => sum + Math.max(0, Number(item.current || 0) - Number(item.used_amount || 0)), 0);
-      const investments = data.investments.filter(item => item.date <= todayKey).reduce((sum, item) => sum + Number(item.current || 0), 0);
+      const savings = currentSavingsInGoals(data.savings, data.expenses);
+      const investments = currentInvestmentsValue(data.investments);
       suggestions.push({ kind: 'portfolio', savings, investments });
     }
     if (incomeProjection.expectedMonthlyContribution > 0) {
@@ -214,7 +211,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
     }
     if (!suggestions.length) suggestions.push({ kind: 'no_records' });
     return suggestions.slice(0, 3);
-  }, [incomeProjection, data.savings, data.investments, todayKey]);
+  }, [incomeProjection, data.savings, data.investments, data.expenses]);
 
   const translateRecordTip = (tip: RecordTip) =>
     (copy.tips[tip.kind] as (value: RecordTip) => string)(tip);

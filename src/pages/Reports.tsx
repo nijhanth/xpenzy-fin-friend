@@ -27,6 +27,12 @@ const reportTypes: { id: ReportType; label: string; description: string; icon: L
 const currency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
 }).format(amount);
+// Exact paise when present, so parts add to the total (no ₹1 gap).
+const currencyExact = (amount: number) => new Intl.NumberFormat('en-IN', {
+  style: 'currency', currency: 'INR',
+  minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+  maximumFractionDigits: 2,
+}).format(amount);
 
 const ReportKpi = ({ title, value, detail, icon: Icon, tone }: {
   title: string; value: string; detail: string; icon: LucideIcon; tone: 'green' | 'red' | 'blue' | 'violet' | 'amber';
@@ -831,27 +837,27 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   })();
 
   return (
-    <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-28 pt-3 sm:px-6 md:pb-8 animate-fade-in">
+    <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-40 pt-3 sm:px-6 md:pb-8 animate-fade-in">
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h1 className="text-lg font-bold tracking-tight sm:text-xl">Reports</h1>
             <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-white/60">
-              <span className="truncate">{hero.label}</span>
+              <span>{hero.label}</span>
               <button type="button" onClick={() => setShowReportInfo(v => !v)} aria-expanded={showReportInfo} aria-label="Report details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/85 active:scale-95">
                 <Info className="h-3.5 w-3.5" aria-hidden />
               </button>
             </p>
-            <p className="truncate text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(hero.value)}</p>
-            <p className="truncate text-xs tabular-nums text-white/80">{hero.detail}</p>
+            <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currencyExact(hero.value)}</p>
+            <p className="break-words text-xs font-medium tabular-nums text-white">{hero.detail}</p>
             {reportType === 'overview' && (
               <>
-                <p className="truncate text-xs tabular-nums text-white/80">Net worth <b className="text-amber-300">{currency(totals.netWorth)}</b> · Accounts {currency(totals.accountsBalance)} + Investments {currency(totals.investments)}</p>
-                <p className="truncate text-[11px] tabular-nums text-white/60">Goals {currency(totals.savings)} inside accounts · Free {currency(totals.freeBalance)}</p>
+                <p className="break-words text-xs font-medium tabular-nums text-white">Net worth <b className="text-amber-300">{currencyExact(totals.netWorth)}</b> · Accounts {currencyExact(totals.accountsBalance)} + Investments {currencyExact(totals.investments)}</p>
+                <p className="break-words text-[11px] font-medium tabular-nums text-white/90">Goals {currencyExact(totals.savings)} inside accounts · Free {currencyExact(totals.freeBalance)}</p>
               </>
             )}
           </div>
-          <span className="max-w-[46%] shrink-0 truncate rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white/85 backdrop-blur-sm">
+          <span className="max-w-[46%] shrink-0 break-words rounded-full text-center border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white/85 backdrop-blur-sm">
             {formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}
           </span>
         </div>
