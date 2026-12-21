@@ -8,7 +8,7 @@ const corsHeaders = {
   "Access-Control-Max-Age": "86400",
 };
 
-// Last-good Google News RSS responses, per query+language. Google can
+// Last-good news RSS responses, per query+language. Google can
 // rate-limit datacenter IPs (HTTP 429); serving a recent cached feed is
 // far better than an error page. Stale entries are used only on failure.
 const newsRssCache = new Map<string, { at: number; stories: unknown[] }>();
@@ -830,87 +830,211 @@ Summary for ${finData.month}:
       const cacheKey = `${langCode}|${topic}|${state}`;
       const cachedFeed = newsRssCache.get(cacheKey);
       if (cachedFeed && Date.now() - cachedFeed.at < NEWS_RSS_FRESH_MS) {
-        return new Response(JSON.stringify({ stories: cachedFeed.stories, updatedAt: new Date(cachedFeed.at).toISOString(), feed: "Google News RSS (cached)" }), {
+        return new Response(JSON.stringify({ stories: cachedFeed.stories, updatedAt: new Date(cachedFeed.at).toISOString(), feed: "News RSS (cached)" }), {
           headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=900" },
         });
       }
-      const fetchFeedXml = async (query: string): Promise<string> => {
-        const feedUrl = new URL("https://news.google.com/rss/search");
-        feedUrl.searchParams.set("q", query);
-        feedUrl.searchParams.set("hl", lang.hl);
-        feedUrl.searchParams.set("gl", "IN");
-        feedUrl.searchParams.set("ceid", lang.ceid);
-        const response = await fetch(feedUrl, {
-          headers: {
-            Accept: "application/rss+xml, application/xml, text/xml",
-            "Accept-Language": `${lang.hl},en;q=0.8`,
-            "User-Agent": "Mozilla/5.0 (compatible; XpenzyNews/1.0; +https://xpenzy.in)",
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!response.ok) throw new Error(`India news RSS returned HTTP ${response.status}.`);
-        return await response.text();
-      };
-      // Primary query, one retry (429/5xx/network are often transient),
-      // then a simpler query without the date filter.
-      const queryAttempts = [`${baseQuery} when:7d`, `${baseQuery} when:7d`, baseQuery];
-      let xml = "";
-      let lastFeedError: unknown = null;
-      for (let attempt = 0; attempt < queryAttempts.length; attempt++) {
-        try {
-          xml = await fetchFeedXml(queryAttempts[attempt]);
-          if (xml.includes("<item>")) break;
-          lastFeedError = new Error("India news RSS returned no stories.");
-          xml = "";
-        } catch (feedError) {
-          lastFeedError = feedError;
-          xml = "";
-        }
-        if (attempt < queryAttempts.length - 1) {
-          await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
-        }
-      }
-      if (!xml) {
-        if (cachedFeed && Date.now() - cachedFeed.at < NEWS_RSS_STALE_MS) {
-          return new Response(JSON.stringify({ stories: cachedFeed.stories, updatedAt: new Date(cachedFeed.at).toISOString(), feed: "Google News RSS (last good)" }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
-          });
-        }
-        return new Response(JSON.stringify({ error: lastFeedError instanceof Error ? lastFeedError.message : "India news RSS failed." }), {
-          status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
+      // Resilient source chain: Google News RSS can rate-limit datacenter
+      // IPs (Supabase edge) with 429 even with UA/retry, and the in-memory
+      // cache is empty on a cold isolate. So Google and Bing News search
+      // run in parallel (Google preferred for native-language coverage),
+      // and Indian publisher RSS feeds are the final fallback.
       const decodeXml = (value: string) => value
         .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
         .replace(/<[^>]*>/g, " ")
         .replace(/&#(\d+);/g, (_match, code) => String.fromCodePoint(Number(code)))
         .replace(/&#x([\da-f]+);/gi, (_match, code) => String.fromCodePoint(parseInt(code, 16)))
         .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-        .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/\s+/g, " ").trim();
-      const getTag = (item: string, name: string) => item.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i"))?.[1] || "";
-      const stories = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 10).flatMap((match) => {
-        const item = match[1];
-        const headline = decodeXml(getTag(item, "title"));
-        const sourceMatch = item.match(/<source(?:\s[^>]*)?>([\s\S]*?)<\/source>/i);
-        const sourceTitle = sourceMatch ? decodeXml(sourceMatch[1]) : "News source";
-        const sourceAttr = sourceMatch?.[0].match(/url=["']([^"']+)["']/i)?.[1] || "";
-        const link = decodeXml(getTag(item, "link"));
-        const snippet = decodeXml(getTag(item, "description"));
-        const published = Date.parse(decodeXml(getTag(item, "pubDate")));
-        if (!headline || !/^https:\/\//i.test(link)) return [];
-        return [{
-          headline: headline.slice(0, 220),
-          summary: snippet && snippet !== headline ? snippet.slice(0, 500) : "Open the source for the complete report.",
-          category: "India Economy",
-          portfolioContext: "This headline is market context only; news cannot determine or guarantee your portfolio return.",
-          sourceTitle: sourceTitle.slice(0, 120),
-          sourceUrl: link,
-          publisherUrl: /^https:\/\//i.test(sourceAttr) ? sourceAttr : undefined,
-          publishedAt: Number.isFinite(published) ? new Date(published).toISOString() : null,
-        }];
-      });
-      if (stories.length) newsRssCache.set(cacheKey, { at: Date.now(), stories });
-      return new Response(JSON.stringify({ stories, updatedAt: new Date().toISOString(), feed: "Google News RSS" }), {
+        .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ").trim();
+      const getTag = (item: string, name: string) =>
+        item.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i"))?.[1] || "";
+      type NewsStory = {
+        headline: string; summary: string; category: string; portfolioContext: string;
+        sourceTitle: string; sourceUrl: string; publisherUrl?: string; publishedAt: string | null;
+      };
+      const parseRssStories = (xml: string, defaultSource: string): NewsStory[] =>
+        [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].flatMap((match) => {
+          const item = match[1];
+          const headline = decodeXml(getTag(item, "title"));
+          let link = decodeXml(getTag(item, "link")) || decodeXml(getTag(item, "guid"));
+          // Bing wraps the real article URL in an apiclick redirect.
+          try {
+            const wrapped = new URL(link).searchParams.get("url");
+            if (wrapped && /^https:\/\//i.test(wrapped)) link = wrapped;
+          } catch { /* keep raw link */ }
+          if (link.startsWith("http://")) link = `https://${link.slice(7)}`;
+          const sourceMatch = item.match(/<source(?:\s[^>]*)?>([\s\S]*?)<\/source>/i)
+            || item.match(/<News:Source(?:\s[^>]*)?>([\s\S]*?)<\/News:Source>/i);
+          const sourceTitle = sourceMatch ? decodeXml(sourceMatch[1]) : defaultSource;
+          const sourceAttr = sourceMatch?.[0].match(/url=["']([^"']+)["']/i)?.[1] || "";
+          const snippet = decodeXml(getTag(item, "description"));
+          const published = Date.parse(decodeXml(getTag(item, "pubDate") || getTag(item, "dc:date")));
+          if (!headline || !/^https:\/\//i.test(link)) return [];
+          return [{
+            headline: headline.slice(0, 220),
+            summary: snippet && snippet !== headline ? snippet.slice(0, 500) : "Open the source for the complete report.",
+            category: "India Economy",
+            portfolioContext: "This headline is market context only; news cannot determine or guarantee your portfolio return.",
+            sourceTitle: (sourceTitle || defaultSource).slice(0, 120),
+            sourceUrl: link,
+            publisherUrl: /^https:\/\//i.test(sourceAttr) ? sourceAttr : undefined,
+            publishedAt: Number.isFinite(published) ? new Date(published).toISOString() : null,
+          }];
+        });
+      const dedupeStories = (list: NewsStory[]): NewsStory[] => {
+        const seen = new Set<string>();
+        return list.filter((story) => {
+          const key = story.headline.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      };
+      // Drop very old items when enough recent ones exist (Bing can return
+      // weeks-old native-language results); never empty the list for age.
+      const preferRecent = (list: NewsStory[]): NewsStory[] => {
+        const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+        const recent = list.filter((story) => !story.publishedAt || Date.parse(story.publishedAt) >= cutoff);
+        return recent.length >= 3 ? recent : list;
+      };
+      const fetchXml = async (url: URL | string, timeoutMs = 6000): Promise<string> => {
+        const response = await fetch(url, {
+          headers: {
+            Accept: "application/rss+xml, application/xml, text/xml",
+            "Accept-Language": `${lang.hl},en;q=0.8`,
+            "User-Agent": "Mozilla/5.0 (compatible; XpenzyNews/1.0; +https://xpenzy.in)",
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) throw new Error(`News feed returned HTTP ${response.status}.`);
+        return await response.text();
+      };
+      const fetchGoogle = async (): Promise<NewsStory[]> => {
+        let lastError: unknown = null;
+        for (const query of [`${baseQuery} when:7d`, baseQuery]) {
+          try {
+            const feedUrl = new URL("https://news.google.com/rss/search");
+            feedUrl.searchParams.set("q", query);
+            feedUrl.searchParams.set("hl", lang.hl);
+            feedUrl.searchParams.set("gl", "IN");
+            feedUrl.searchParams.set("ceid", lang.ceid);
+            const stories = parseRssStories(await fetchXml(feedUrl), "Google News");
+            if (stories.length) return stories;
+            lastError = new Error("Google News RSS returned no stories.");
+          } catch (feedError) { lastError = feedError; }
+        }
+        throw lastError instanceof Error ? lastError : new Error("Google News RSS failed.");
+      };
+      const fetchBing = async (): Promise<NewsStory[]> => {
+        // Bing is query-sensitive (a long state query can return zero
+        // items), so retry with a short English query; the frontend
+        // translates English headlines for other languages.
+        const englishQueries: Record<string, string> = {
+          top: "India economy RBI inflation", india: "India economy RBI inflation",
+          state: state ? `${state} economy prices jobs` : "India states economy",
+          gold: "India gold silver price", stock: "Sensex Nifty stock market India",
+          petrol: state ? `petrol diesel price ${state}` : "petrol diesel price India",
+        };
+        const attempts = [...new Set([baseQuery, englishQueries[topic] || englishQueries.top])];
+        let best: NewsStory[] = [];
+        let lastError: unknown = null;
+        for (const query of attempts) {
+          try {
+            const feedUrl = new URL("https://www.bing.com/news/search");
+            feedUrl.searchParams.set("q", query);
+            feedUrl.searchParams.set("format", "RSS");
+            feedUrl.searchParams.set("cc", "IN");
+            feedUrl.searchParams.set("setlang", query === baseQuery ? lang.hl : "en-IN");
+            const stories = parseRssStories(await fetchXml(feedUrl), "Bing News");
+            if (stories.length > best.length) best = stories;
+            if (best.length >= 3) return best;
+          } catch (feedError) { lastError = feedError; }
+        }
+        if (!best.length) throw lastError instanceof Error ? lastError : new Error("Bing News RSS returned no stories.");
+        return best;
+      };
+      // Indian publisher RSS (English; frontend translates headlines for
+      // other languages). Moneycontrol blocks datacenter fetches (403),
+      // so it is deliberately not in the chain.
+      const publisherFeeds = (): Array<{ name: string; url: string }> => {
+        const etEconomy = { name: "The Economic Times", url: "https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms" };
+        const etMarkets = { name: "The Economic Times", url: "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms" };
+        const blEconomy = { name: "businessline", url: "https://www.thehindubusinessline.com/economy/feeder/default.rss" };
+        const blMarkets = { name: "businessline", url: "https://www.thehindubusinessline.com/markets/feeder/default.rss" };
+        const hinduEconomy = { name: "The Hindu", url: "https://www.thehindu.com/business/Economy/feeder/default.rss" };
+        if (topic === "gold" || topic === "stock") return [etMarkets, blMarkets, etEconomy];
+        if (topic === "petrol") return [blEconomy, etEconomy, blMarkets];
+        if (topic === "state" && state === "Tamil Nadu") {
+          return [{ name: "The Hindu", url: "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss" }, blEconomy, etEconomy];
+        }
+        return [etEconomy, blEconomy, hinduEconomy];
+      };
+      const topicPattern: Record<string, RegExp> = {
+        gold: /(gold|silver|bullion)/i,
+        stock: /(sensex|nifty|stock|shares|market|bse|nse|ipo)/i,
+        petrol: /(petrol|diesel|fuel price|crude oil|oil marketing|\bomc\b)/i,
+      };
+      const fetchPublishers = async (): Promise<NewsStory[]> => {
+        const results = await Promise.allSettled(publisherFeeds().map(async (feed) =>
+          parseRssStories(await fetchXml(feed.url, 7000), feed.name)));
+        let stories = dedupeStories(results.flatMap((result) => result.status === "fulfilled" ? result.value : []));
+        if (topic === "state" && state) {
+          if (state === "Tamil Nadu") {
+            // Hindu TN feed is general news: economy-relevant first, then rest.
+            const relevant = /(econom|business|price|job|scheme|investment|industry|farmer|power|water|transport|budget|tax|rupee|bank)/i;
+            stories = [...stories.filter((story) => relevant.test(`${story.headline} ${story.summary}`)), ...stories];
+            stories = dedupeStories(stories);
+          } else {
+            const statePattern = new RegExp(state.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+            stories = stories.filter((story) => statePattern.test(`${story.headline} ${story.summary}`));
+          }
+        } else if (topicPattern[topic]) {
+          const filtered = stories.filter((story) => topicPattern[topic].test(`${story.headline} ${story.summary}`));
+          // Markets feeds are on-topic for Stock even without a keyword hit.
+          stories = filtered.length >= 3 || topic !== "stock" ? filtered : stories;
+        }
+        if (!stories.length) throw new Error("Publisher news feeds returned no stories.");
+        return stories;
+      };
+
+      const [googleResult, bingResult] = await Promise.allSettled([fetchGoogle(), fetchBing()]);
+      const googleStories = googleResult.status === "fulfilled" ? googleResult.value : [];
+      const bingStories = bingResult.status === "fulfilled" ? bingResult.value : [];
+      let stories: NewsStory[] = [];
+      let feedLabel = "";
+      if (googleStories.length >= 3) {
+        stories = googleStories;
+        feedLabel = "Google News RSS";
+      } else if (bingStories.length >= 3) {
+        stories = dedupeStories([...bingStories, ...googleStories]);
+        feedLabel = "Bing News RSS";
+      } else {
+        const partial = dedupeStories([...googleStories, ...bingStories]);
+        try {
+          const publisherStories = await fetchPublishers();
+          stories = dedupeStories([...partial, ...publisherStories]);
+          feedLabel = partial.length ? "News RSS (search + publishers)" : "Publisher RSS";
+        } catch {
+          stories = partial;
+          feedLabel = "News RSS";
+        }
+      }
+      stories = preferRecent(dedupeStories(stories)).slice(0, 10);
+      if (!stories.length) {
+        if (cachedFeed && Date.now() - cachedFeed.at < NEWS_RSS_STALE_MS) {
+          return new Response(JSON.stringify({ stories: cachedFeed.stories, updatedAt: new Date(cachedFeed.at).toISOString(), feed: "News RSS (last good)" }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+          });
+        }
+        const failure = googleResult.status === "rejected" ? googleResult.reason : null;
+        console.error("News RSS chain failed", cacheKey, failure instanceof Error ? failure.message : failure);
+        return new Response(JSON.stringify({ error: "News feeds are temporarily unavailable." }), {
+          status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      newsRssCache.set(cacheKey, { at: Date.now(), stories });
+      return new Response(JSON.stringify({ stories, updatedAt: new Date().toISOString(), feed: feedLabel }), {
         headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=900" },
       });
     } else if (action === "india_economy_news") {

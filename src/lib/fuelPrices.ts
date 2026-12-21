@@ -9,7 +9,7 @@
 //      place at all, are rejected;
 //   2. the nearest fuel keyword (petrol/diesel) matches the requested kind;
 //   3. it is not a premium-fuel price (Shell/Nayara/Power/XP95/Speed);
-//   4. it is within ₹3 of the known indicative price for that state, so a
+//   4. it is within ₹1.50 of the known indicative price for that state, so a
 //      stray or premium figure can never replace the normal price.
 // Otherwise the caller falls back to the indicative state table.
 
@@ -103,7 +103,7 @@ export const extractFuelPrice = (
       if (!(value >= 80 && value <= 130)) continue;
       // Normal price only: reject anything far from the known state price
       // (other-city and premium figures land here too).
-      if (Math.abs(value - fallbackPrice) > 3) continue;
+      if (Math.abs(value - fallbackPrice) > 1.5) continue;
 
       const windowStart = Math.max(0, index - 90);
       const contextBefore = text.slice(windowStart, index);
