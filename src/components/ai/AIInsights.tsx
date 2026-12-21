@@ -9,6 +9,16 @@ import { useFinancial } from '@/contexts/FinancialContext';
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 
 type Focus = 'expenses' | 'budget' | 'income' | 'savings' | 'investments' | 'notes';
+export interface BudgetTipInput {
+  rows: { category: string; used: number; limit: number; period: string; linkedType: string; isDuplicate?: boolean }[];
+  totalLimit: number;
+  totalUsed: number;
+  remaining: number;
+  safePerDay: number | null;
+  safeLabel: string;
+  periodLabel: string;
+  unbudgeted?: { name: string; total: number };
+}
 export interface ReminderTipInput {
   title: string;
   amount?: number | string;
@@ -81,7 +91,8 @@ export const AIInsightsCard: React.FC<{
   isDataLoading?: boolean;
   showLanguageSelector?: boolean;
   reminders?: ReminderTipInput[];
-}> = ({ title = 'AI tips for you', focus = 'expenses', isDataLoading = false, reminders = [] }) => {
+  budgetView?: BudgetTipInput;
+}> = ({ title = 'AI tips for you', focus = 'expenses', isDataLoading = false, reminders = [], budgetView }) => {
   const { data } = useFinancial();
   const [expanded, setExpanded] = useState<number | null>(0);
   const [isDismissed, setIsDismissed] = useState(false);
@@ -104,7 +115,7 @@ export const AIInsightsCard: React.FC<{
 
     // Current-month budget usage, calculated from records (not cached values).
     const budgetRows = data.budgets
-      .filter((b) => b.period === 'monthly' && Number(b.limit_amount || 0) > 0)
+      .filter((b) => b.period === 'monthly' && Number(b.limit_amount || 0) > 0 && (b.year == null || b.year === now.getFullYear()) && (b.month == null || b.month === now.getMonth()))
       .map((budget) => {
         let used = 0;
         if (budget.linked_type === 'savings' && budget.linked_id) {
@@ -172,36 +183,73 @@ export const AIInsightsCard: React.FC<{
     }
 
     if (focus === 'budget') {
-      if (overBudget) out.push({
+      // When the Budget page passes its filtered view, tips use exactly the
+      // header numbers for that period/month/year selection.
+      const rows = (budgetView?.rows ?? budgetRows.map((row) => ({
+        category: row.budget.category,
+        used: row.used,
+        limit: row.limit,
+        period: row.budget.period,
+        linkedType: row.budget.linked_type || 'expenses',
+        isDuplicate: false,
+      }))).map((row) => ({ ...row, pct: row.limit ? (row.used / row.limit) * 100 : 0 }))
+        .sort((a, b) => b.pct - a.pct);
+      const viewLabel = budgetView?.periodLabel ?? monthName;
+      const viewOver = rows.find((row) => row.pct >= 100 && row.linkedType === 'expenses');
+      const viewNear = rows.find((row) => row.pct >= 80 && row.pct < 100 && row.linkedType === 'expenses');
+      const duplicate = rows.find((row) => row.isDuplicate);
+      if (duplicate) out.push({
+        icon: '⚠️', tone: 'amber', priority: 95,
+        title: `Duplicate ${duplicate.category} budget`,
+        body: `Two ${duplicate.category} budgets cover the same period in ${viewLabel}. Spend is counted once in the total.`,
+        detail: 'Edit or delete one duplicate so each category has one clear limit. Nothing was deleted automatically.',
+        actionLabel: 'Open Budgets', screen: 'budget',
+      });
+      if (viewOver) out.push({
         icon: '🚨', tone: 'rose', priority: 100,
-        title: `${overBudget.budget.category} over by ${inr(overBudget.used - overBudget.limit)}`,
-        body: `${inr(overBudget.used)} of ${inr(overBudget.limit)} used (${Math.round(overBudget.pct)}%) in ${monthName}.`,
-        detail: 'Either stop this category for the rest of the month, or edit the budget if this amount is your new normal — an always-red budget stops warning you.',
+        title: `${viewOver.category} over by ${inr(viewOver.used - viewOver.limit)}`,
+        body: `${inr(viewOver.used)} of ${inr(viewOver.limit)} used (${Math.round(viewOver.pct)}%) in ${viewLabel}.`,
+        detail: 'Either stop this category for the rest of the period, or edit the budget if this amount is your new normal — an always-red budget stops warning you.',
         actionLabel: 'Open Budgets', screen: 'budget',
       });
-      if (nearBudget) out.push({
+      if (viewNear) out.push({
         icon: '⏳', tone: 'amber', priority: 85,
-        title: `${nearBudget.budget.category} has only ${inr(nearBudget.limit - nearBudget.used)} left`,
-        body: `${Math.round(nearBudget.pct)}% used · ${daysLeft} days left in ${monthName} · about ${inr((nearBudget.limit - nearBudget.used) / daysLeft)}/day.`,
-        detail: `Keep ${nearBudget.budget.category} under ${inr((nearBudget.limit - nearBudget.used) / daysLeft)} a day and this budget finishes green.`,
+        title: `${viewNear.category} has only ${inr(viewNear.limit - viewNear.used)} left`,
+        body: `${Math.round(viewNear.pct)}% used in ${viewLabel}${budgetView?.safePerDay != null ? ` · about ${inr(Math.max(0, viewNear.limit - viewNear.used) / Math.max(1, Math.round(Math.max(0, budgetView.remaining) / Math.max(1, budgetView.safePerDay))))}/day for this category` : ''}.`,
+        detail: `Keep ${viewNear.category} inside the remaining ${inr(viewNear.limit - viewNear.used)} and this budget finishes green.`,
         actionLabel: 'Open Budgets', screen: 'budget',
       });
-      const totalLimit = budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment').reduce((s, r) => s + r.limit, 0);
-      const totalUsed = budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment').reduce((s, r) => s + r.used, 0);
+      const totalLimit = budgetView?.totalLimit
+        ?? budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment').reduce((sum, r) => sum + r.limit, 0);
+      // Unique spend: duplicate category cards must not double-count. Without
+      // a passed view, approximate by counting each category once (largest).
+      const totalUsed = budgetView?.totalUsed ?? (() => {
+        const byName = new Map<string, number>();
+        budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment')
+          .forEach((r) => byName.set(norm(r.budget.category), Math.max(byName.get(norm(r.budget.category)) || 0, r.used)));
+        return [...byName.values()].reduce((sum, value) => sum + value, 0);
+      })();
       if (totalLimit > 0) out.push({
         icon: '🛡️', tone: totalUsed > totalLimit ? 'rose' : 'emerald', priority: 70,
-        title: totalUsed > totalLimit ? 'All budgets together are over' : `Safe to spend ${inr(Math.max(0, totalLimit - totalUsed) / daysLeft)}/day`,
-        body: `${inr(totalUsed)} used of ${inr(totalLimit)} total budget · ${inr(Math.abs(totalLimit - totalUsed))} ${totalUsed > totalLimit ? 'over' : 'left'} · ${daysLeft} days to go.`,
-        detail: 'This is only your budgeted categories. Spending outside a budget is not counted here.',
+        title: totalUsed > totalLimit
+          ? 'All budgets together are over'
+          : budgetView
+            ? (budgetView.safePerDay != null ? `${budgetView.safeLabel} ${inr(budgetView.safePerDay)}/day` : `${inr(budgetView.remaining)} remaining`)
+            : `Safe to spend ${inr(Math.max(0, totalLimit - totalUsed) / daysLeft)}/day`,
+        body: `${inr(totalUsed)} used of ${inr(totalLimit)} total budget · ${inr(Math.abs(totalLimit - totalUsed))} ${totalUsed > totalLimit ? 'over' : 'left'} · ${viewLabel}.`,
+        detail: 'This matches the Budgets header for the selected filter. Spending outside a budget is shown as Unbudgeted.',
         actionLabel: 'View Expenses', screen: 'expenses',
       });
-      const budgetedNames = new Set(budgetRows.map((row) => norm(row.budget.category)));
-      const unbudgeted = byCategory.find((row) => !budgetedNames.has(norm(row.name)));
+      const unbudgeted = budgetView?.unbudgeted ?? (() => {
+        const budgetedNames = new Set(budgetRows.map((row) => norm(row.budget.category)));
+        const found = byCategory.find((row) => !budgetedNames.has(norm(row.name)));
+        return found ? { name: found.name, total: found.total } : undefined;
+      })();
       if (unbudgeted) out.push({
         icon: '🎯', tone: 'violet', priority: 55,
         title: `${unbudgeted.name} (${inr(unbudgeted.total)}) has no budget`,
-        body: `It is ${expenseTotal ? Math.round((unbudgeted.total / expenseTotal) * 100) : 0}% of ${monthName} spending but nothing is watching it.`,
-        detail: `Add a ${unbudgeted.name} budget around ${inr(unbudgeted.total)} and it will warn you at 80% next time.`,
+        body: `${inr(unbudgeted.total)} spent in ${viewLabel} with no budget watching it.`,
+        detail: `Add a ${unbudgeted.name} budget around ${inr(unbudgeted.total)} so you get warned at 80% next time.`,
         actionLabel: 'Create Budget', screen: 'budget',
       });
     }
@@ -375,7 +423,7 @@ export const AIInsightsCard: React.FC<{
     }
 
     return out.sort((a, b) => b.priority - a.priority).slice(0, 3);
-  }, [data, focus, reminders]);
+  }, [data, focus, reminders, budgetView]);
 
   if (isDismissed) {
     return (

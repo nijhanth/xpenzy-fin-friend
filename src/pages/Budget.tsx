@@ -18,7 +18,8 @@ import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
-import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, getWeeksInMonth, getYear, getMonth } from 'date-fns';
+import { format, getYear, getMonth } from 'date-fns';
+import { budgetInterval, duplicateBudgetKey, isDateInInterval, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
@@ -122,62 +123,18 @@ export const Budget = () => {
   // Generate options for date selectors
   const yearOptions = Array.from({ length: 5 }, (_, i) => getYear(currentDate) - 2 + i);
   const monthOptions = Array.from({ length: 12 }, (_, i) => i);
-  const weeksInSelectedMonth = getWeeksInMonth(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth));
+  const weeksInSelectedMonth = weeksInMonth(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth);
   const weekOptions = Array.from({ length: weeksInSelectedMonth }, (_, i) => i + 1);
+  const weekFilterEnabled = periodFilter === 'weekly' && selectedYear !== -1 && selectedMonth !== -1;
 
-  // Helper function to filter expenses by selected period
-  const getFilteredExpenses = (period: 'yearly' | 'monthly' | 'weekly') => {
-    const year = selectedYear === -1 ? getYear(currentDate) : selectedYear;
-    const month = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
-    const week = selectedWeek === -1 ? 1 : selectedWeek;
-    if (selectedYear === -1 || selectedMonth === -1 || (period === 'weekly' && selectedWeek === -1)) {
-      return data.expenses.filter((expense) => isInSelectedPeriod(expense.date, period));
-    }
-
-    let startDate: Date;
-    let endDate: Date;
-
-    if (period === 'yearly') {
-      startDate = startOfYear(new Date(year, 0));
-      endDate = endOfYear(new Date(year, 0));
-    } else if (period === 'monthly') {
-      startDate = startOfMonth(new Date(year, month));
-      endDate = endOfMonth(new Date(year, month));
-    } else {
-      // weekly
-      const firstDayOfMonth = startOfMonth(new Date(year, month));
-      const startOfTargetWeek = startOfWeek(new Date(firstDayOfMonth.getTime() + (week - 1) * 7 * 24 * 60 * 60 * 1000));
-      startDate = startOfTargetWeek;
-      endDate = endOfWeek(startOfTargetWeek);
-    }
-
-    return data.expenses.filter(expense => {
-      const expenseDate = new Date(expense.date);
-      return isWithinInterval(expenseDate, { start: startDate, end: endDate });
-    });
-  };
-
-  const isInSelectedPeriod = (date: string, period: 'yearly' | 'monthly' | 'weekly', budget?: { year?: number; month?: number }) => {
-    const entryDate = new Date(`${date}T00:00:00`);
+  // Date-view range for Unbudgeted only. Card spend uses each budget's own
+  // period interval (below), never this wider selection.
+  const isInDateView = (date: string) => {
+    const entryDate = new Date(`${String(date).slice(0, 10)}T00:00:00`);
     if (Number.isNaN(entryDate.getTime())) return false;
-    if (period === 'yearly') {
-      const start = new Date(budget?.year ?? (selectedYear === -1 ? entryDate.getFullYear() : selectedYear), budget?.month ?? 0, 1);
-      const end = new Date(start.getFullYear() + 1, start.getMonth(), 0, 23, 59, 59);
-      return isWithinInterval(entryDate, { start, end });
-    }
-    if (period === 'monthly') {
-      if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
-      if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
-      return true;
-    }
-    if (selectedWeek === -1) {
-      if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
-      if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
-      return true;
-    }
-    const firstDayOfMonth = startOfMonth(new Date(selectedYear === -1 ? entryDate.getFullYear() : selectedYear, selectedMonth === -1 ? entryDate.getMonth() : selectedMonth));
-    const targetWeekStart = startOfWeek(new Date(firstDayOfMonth.getTime() + (selectedWeek - 1) * 7 * 24 * 60 * 60 * 1000));
-    return isWithinInterval(entryDate, { start: targetWeekStart, end: endOfWeek(targetWeekStart) });
+    if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
+    if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
+    return true;
   };
 
   // Filter budgets to show only those relevant to the selected period
@@ -191,9 +148,22 @@ export const Budget = () => {
       // Check if budget matches the selected period
       if (budget.period === 'yearly') {
         if (selectedYear === -1 && selectedMonth === -1) return true;
-        const start = new Date(budget.year ?? selectedYear, budget.month ?? 0, 1);
-        const view = new Date(selectedYear === -1 ? start.getFullYear() : selectedYear, selectedMonth === -1 ? start.getMonth() : selectedMonth, 1);
-        if (view >= start && view < new Date(start.getFullYear() + 1, start.getMonth(), 1)) return true;
+        const interval = budgetInterval(budget, {
+          year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+          month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+        });
+        if (selectedYear !== -1 && selectedMonth !== -1) {
+          const view = new Date(selectedYear, selectedMonth, 1);
+          if (view >= interval.start && view <= interval.end) return true;
+        } else if (selectedYear !== -1) {
+          // All months of a year: yearly budget must overlap that year.
+          if (interval.start <= new Date(selectedYear, 11, 31) && interval.end >= new Date(selectedYear, 0, 1)) return true;
+        } else {
+          // All years, one month: that month must fall inside the budget year.
+          for (let offset = 0; offset < 12; offset += 1) {
+            if (new Date(interval.start.getFullYear(), interval.start.getMonth() + offset, 1).getMonth() === selectedMonth) return true;
+          }
+        }
       }
       if (budget.period === 'monthly'
         && (selectedYear === -1 || budget.year === selectedYear)
@@ -201,71 +171,92 @@ export const Budget = () => {
       if (budget.period === 'weekly'
         && (selectedYear === -1 || budget.year === selectedYear)
         && (selectedMonth === -1 || budget.month === selectedMonth)
-        && (selectedWeek === -1 || budget.week === selectedWeek)) return true;
+        && (periodFilter !== 'weekly' || selectedWeek === -1 || budget.week === selectedWeek)) return true;
       
       return false;
     });
-  }, [data.budgets, selectedYear, selectedMonth, selectedWeek]);
+  }, [data.budgets, selectedYear, selectedMonth, selectedWeek, periodFilter]);
 
-  // Calculate spent amounts from real data automatically
+  // Card spend is matched inside each budget's OWN period, so All months /
+  // All years aggregate budget instances like-for-like instead of charging
+  // every month's spending to one month's budget. Matched entry ids let the
+  // header count each transaction once across duplicate/monthly+yearly cards.
   const budgetsWithRealSpent = useMemo(() => {
+    const duplicateCounts = new Map<string, number>();
+    filteredBudgets.forEach((budget) => {
+      const key = duplicateBudgetKey(budget);
+      duplicateCounts.set(key, (duplicateCounts.get(key) || 0) + 1);
+    });
     return filteredBudgets.map(budget => {
-      let spent = 0;
-      
+      const interval = budgetInterval(budget, {
+        year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+        month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      });
+      let matchedEntries: MatchedEntry[] = [];
+
       if (budget.linked_type === 'investment' && budget.linked_id) {
-        const mutualFundAdded = data.investmentTransactions
-          .filter(transaction => transaction.investment_id === budget.linked_id &&
-            transaction.amount > 0 &&
-            isInSelectedPeriod(transaction.date, budget.period, budget))
-          .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-        const detailedInvestmentAdded = data.investmentAssetEvents
-          .filter(event => event.investment_id === budget.linked_id &&
-            (event.event_type === 'purchase' || event.event_type === 'opening') &&
-            isInSelectedPeriod(event.date, budget.period, budget))
-          .reduce((sum, event) => sum + Math.max(0,
-            Number(event.quantity || 0) * Number(event.unit_price || 0)
-            + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
-        spent = mutualFundAdded + detailedInvestmentAdded;
+        matchedEntries = [
+          ...data.investmentTransactions
+            .filter(transaction => transaction.investment_id === budget.linked_id
+              && Number(transaction.amount || 0) > 0
+              && isDateInInterval(transaction.date, interval))
+            .map(transaction => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0) })),
+          ...data.investmentAssetEvents
+            .filter(event => event.investment_id === budget.linked_id
+              && (event.event_type === 'purchase' || event.event_type === 'opening')
+              && isDateInInterval(event.date, interval))
+            .map(event => ({
+              id: `investment-event:${event.id}`,
+              amount: Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
+                + Number(event.fees || 0) + Number(event.taxes || 0)),
+            }))
+            .filter(entry => entry.amount > 0),
+        ];
       } else if (budget.linked_type === 'savings') {
-        // Read savings activity directly so progress stays accurate even when
-        // the database's cached budget.current value has not been refreshed.
         const goalTransactions = data.savingsTransactions
           .filter(transaction => transaction.savings_goal_id === budget.linked_id);
-        spent = goalTransactions.length > 0
+        matchedEntries = goalTransactions.length > 0
           ? goalTransactions
-            .filter(transaction => isInSelectedPeriod(transaction.date, budget.period, budget))
-            .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-          : budget.current || 0;
+            .filter(transaction => isDateInInterval(transaction.date, interval))
+            .map(transaction => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0) }))
+          : (budget.current ? [{
+              id: `savings-current:${budget.linked_id || budget.id}:${interval.start.toISOString().slice(0, 10)}`,
+              amount: Number(budget.current || 0),
+            }] : []);
       } else {
-        // For expense budgets, calculate from actual expenses matching this budget category
-        const filteredExpenses = data.expenses.filter((expense) => isInSelectedPeriod(expense.date, budget.period, budget));
-        const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
-        spent = filteredExpenses
-          .filter(expense => norm(expense.category) === norm(budget.category) || norm((expense as any).customCategory) === norm(budget.category))
-          .reduce((sum, expense) => sum + expense.amount, 0);
+        matchedEntries = data.expenses
+          .filter(expense => isDateInInterval(expense.date, interval)
+            && (normalizeBudgetName(expense.category) === normalizeBudgetName(budget.category)
+              || normalizeBudgetName((expense as any).customCategory) === normalizeBudgetName(budget.category)))
+          .map(expense => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0) }));
       }
-      
+
       return {
         ...budget,
-        spent
+        spent: matchedEntries.reduce((sum, entry) => sum + entry.amount, 0),
+        matchedEntries,
+        interval,
+        isDuplicate: (duplicateCounts.get(duplicateBudgetKey(budget)) || 0) > 1,
       };
     });
-  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth]);
 
-  // Calculate expenses that don't have budgets (Others/Unbudgeted)
+  // Unbudgeted = expenses in the selected date view whose category has no
+  // budget relevant to that view (not a whole extra year of expenses).
   const unbudgetedExpensesList = useMemo(() => {
-    const budgetCategoryNames = filteredBudgets.map(b => b.category);
-    const allFilteredExpenses = [...getFilteredExpenses('yearly'), ...getFilteredExpenses('monthly'), ...getFilteredExpenses('weekly')];
-    const uniqueExpenses = allFilteredExpenses.filter((expense, index, self) =>
-      index === self.findIndex(e => e.id === expense.id)
+    const budgetNorms = filteredBudgets
+      .filter(budget => !budget.linked_type || budget.linked_type === 'expenses')
+      .map(budget => normalizeBudgetName(budget.category));
+    const matchedExpenseIds = new Set(
+      budgetsWithRealSpent.flatMap(budget => budget.matchedEntries.map(entry => entry.id)),
     );
-
-    const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
-    const budgetNorms = budgetCategoryNames.map(norm);
-    return uniqueExpenses
-      .filter(expense => !budgetNorms.includes(norm(expense.category)) && !budgetNorms.includes(norm((expense as any).customCategory)))
+    return data.expenses
+      .filter(expense => isInDateView(expense.date)
+        && !matchedExpenseIds.has(`expense:${expense.id}`)
+        && !budgetNorms.includes(normalizeBudgetName(expense.category))
+        && !budgetNorms.includes(normalizeBudgetName((expense as any).customCategory)))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [filteredBudgets, data.expenses, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, budgetsWithRealSpent, data.expenses, selectedYear, selectedMonth]);
 
   const unbudgetedExpenses = useMemo(
     () => unbudgetedExpensesList.reduce((sum, e) => sum + e.amount, 0),
@@ -570,7 +561,9 @@ export const Budget = () => {
   const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
     .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
   const totalBudget = shownBudgets.reduce((sum, budget) => sum + budget.limit_amount, 0);
-  const totalSpent = shownBudgets.reduce((sum, budget) => sum + budget.spent, 0);
+  // Unique matched spend: duplicate cards show the same category spend, but
+  // the header counts each transaction once so Remaining reconciles.
+  const totalSpent = uniqueMatchedTotal(shownBudgets);
   const remainingBudget = totalBudget - totalSpent;
   const budgetUsage = totalBudget > 0 ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
   const overBudgetCount = shownBudgets.filter(budget => budget.spent > budget.limit_amount).length;
@@ -587,7 +580,25 @@ export const Budget = () => {
     }
     return `About ${formatCurrency((amount * 52) / 12)} per month (${formatCurrency(amount * 52)} per year).`;
   };
-  const selectedPeriodLabel = `${selectedMonth === -1 ? 'All months' : format(new Date(2024, selectedMonth), 'MMMM')} ${selectedYear === -1 ? '· All years' : selectedYear}${selectedWeek === -1 ? ' · All weeks' : ` · Week ${selectedWeek}`}`;
+  const selectedPeriodLabel = `${selectedMonth === -1 ? 'All months' : format(new Date(2024, selectedMonth), 'MMMM')} ${selectedYear === -1 ? '· All years' : selectedYear}${periodFilter === 'weekly' ? (selectedWeek === -1 ? ' · All weeks' : ` · Week ${selectedWeek}`) : ''}`;
+  const guidance = safeGuidance({
+    remaining: remainingBudget,
+    periodFilter,
+    selectedYear,
+    selectedMonth,
+    selectedWeek,
+    intervals: shownBudgets.map((budget) => budget.interval),
+  });
+  const overCount = shownBudgets.filter((b) => b.spent > b.limit_amount).length;
+  const nearCount = shownBudgets.filter((b) => b.spent <= b.limit_amount && b.spent >= b.limit_amount * 0.8).length;
+  const safeCount = shownBudgets.filter((b) => b.spent < b.limit_amount * 0.8).length;
+  const budgetPeriodLabel = (budget: (typeof shownBudgets)[number]) => {
+    if (budget.period === 'yearly') {
+      return `${format(budget.interval.start, 'MMM yyyy')} – ${format(budget.interval.end, 'MMM yyyy')} · Yearly`;
+    }
+    if (budget.period === 'weekly') return `${format(budget.interval.start, 'd MMM')} – ${format(budget.interval.end, 'd MMM yyyy')} · Weekly`;
+    return `${format(budget.interval.start, 'MMMM yyyy')} · Monthly`;
+  };
 
   if (isFinancialLoading) return <PageSkeleton label="budgets" />;
 
@@ -609,8 +620,11 @@ export const Budget = () => {
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
         <p className="mt-2 text-[13px] text-white/85">
-          Safe to spend <b>₹{Math.max(0, Math.round(remainingBudget / Math.max(1, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate() + 1))).toLocaleString('en-IN')} / day</b>
-          {' · '}{shownBudgets.filter((b) => b.spent > b.limit_amount).length} over · {shownBudgets.filter((b) => b.spent <= b.limit_amount && b.spent >= b.limit_amount * 0.8).length} near limit · {shownBudgets.filter((b) => b.spent < b.limit_amount * 0.8).length} safe
+          {guidance.amount !== null
+            ? <>{guidance.label} <b>₹{Math.round(guidance.amount).toLocaleString('en-IN')} / day</b></>
+            : <b>{guidance.label}</b>}
+          {' · '}{overCount} over · {nearCount} near limit · {safeCount} safe
+          {guidance.note ? <span className="block text-xs text-white/65">{guidance.note}</span> : null}
         </p>
         <div className="mt-3 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-white/10 px-2 py-2.5">
@@ -631,23 +645,26 @@ export const Budget = () => {
       <div className="grid grid-cols-3 gap-2">
         <Select value={selectedYear.toString()} onValueChange={(value) => setSelectedYear(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Year"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-background border-border">
+          <SelectContent side="bottom" align="start" sideOffset={4} className="bg-background border-border max-h-[min(320px,60dvh)] overflow-y-auto">
             <SelectItem value="-1">All years</SelectItem>{yearOptions.map(year => <SelectItem key={year} value={year.toString()}>{year}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={selectedMonth.toString()} onValueChange={(value) => setSelectedMonth(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Month"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-background border-border">
+          <SelectContent side="bottom" align="start" sideOffset={4} className="bg-background border-border max-h-[min(320px,60dvh)] overflow-y-auto">
             <SelectItem value="-1">All months</SelectItem>{monthOptions.map(month => <SelectItem key={month} value={month.toString()}>{format(new Date(2024, month), 'MMMM')}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={selectedWeek.toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))}>
-          <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Week"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-background border-border">
+        <Select value={(weekFilterEnabled ? selectedWeek : -1).toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))} disabled={!weekFilterEnabled}>
+          <SelectTrigger className="h-11 rounded-xl text-sm disabled:opacity-50" aria-label="Week (Weekly view only)" title={weekFilterEnabled ? 'Week' : 'Week filter works in Weekly view'}><SelectValue /></SelectTrigger>
+          <SelectContent side="bottom" align="end" sideOffset={4} className="bg-background border-border max-h-[min(320px,60dvh)] overflow-y-auto">
             <SelectItem value="-1">All weeks</SelectItem>{weekOptions.map(week => <SelectItem key={week} value={week.toString()}>Week {week}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
+      {!weekFilterEnabled && (
+        <p className="-mt-1 text-right text-[11px] text-muted-foreground">Week filter works in Weekly view</p>
+      )}
 
       {/* Unbudgeted Expenses Bottom Sheet */}
       <Sheet open={isUnbudgetedSheetOpen} onOpenChange={setIsUnbudgetedSheetOpen}>
@@ -1057,7 +1074,7 @@ export const Budget = () => {
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {(['monthly', 'weekly', 'yearly', 'all'] as const).map((period) => (
           <Button key={period} size="sm" variant={periodFilter === period ? 'default' : 'outline'} className="h-10 shrink-0 rounded-full capitalize"
-            onClick={() => setPeriodFilter(period)}>
+            onClick={() => { setPeriodFilter(period); if (period !== 'weekly') setSelectedWeek(-1); }}>
             {period === 'all' ? 'All' : period} ({period === 'all' ? budgetsWithRealSpent.length : budgetsWithRealSpent.filter((b) => b.period === period).length})
           </Button>
         ))}
@@ -1088,6 +1105,13 @@ export const Budget = () => {
                         ₹{budget.spent.toLocaleString('en-IN')} / ₹{budget.limit_amount.toLocaleString('en-IN')}
                         {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}
                       </p>
+                      <p className="truncate text-[11px] text-muted-foreground">{budgetPeriodLabel(budget)}</p>
+                      {budget.isDuplicate && (
+                        <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                          Duplicate budget — spend counted once in total
+                        </p>
+                      )}
                     </div>
                     <div className="shrink-0 text-right">
                       <p className={`text-sm font-bold tabular-nums ${leftColor}`}>
@@ -1135,7 +1159,31 @@ export const Budget = () => {
       )}
 
 
-      <AIInsightsCard title="AI budget tips" focus="budget" autoGenerate isDataLoading={isFinancialLoading} />
+      <AIInsightsCard
+        title="AI budget tips"
+        focus="budget"
+        autoGenerate
+        isDataLoading={isFinancialLoading}
+        budgetView={{
+          rows: shownBudgets.map((budget) => ({
+            category: budget.category,
+            used: budget.spent,
+            limit: budget.limit_amount,
+            period: budget.period,
+            linkedType: budget.linked_type || 'expenses',
+            isDuplicate: budget.isDuplicate,
+          })),
+          totalLimit: totalBudget,
+          totalUsed: totalSpent,
+          remaining: remainingBudget,
+          safePerDay: guidance.amount,
+          safeLabel: guidance.label,
+          periodLabel: `${periodFilter === 'all' ? 'All periods' : periodFilter[0].toUpperCase() + periodFilter.slice(1)} · ${selectedPeriodLabel}`,
+          unbudgeted: unbudgetedCategoryGroups[0]
+            ? { name: unbudgetedCategoryGroups[0].category, total: unbudgetedCategoryGroups[0].total }
+            : undefined,
+        }}
+      />
     </div>
   );
 };
