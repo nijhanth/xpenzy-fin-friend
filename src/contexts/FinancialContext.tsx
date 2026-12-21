@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
 import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, database } from '@/lib/database';
-import { getOnline, probeConnectivity, subscribeOnline, isNetworkError } from '@/lib/connectivity';
+import { getOnline, probeConnectivity, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
 import { enqueueOp, loadQueue, removeOp, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
@@ -539,7 +539,7 @@ const executeOfflineOp = async (
 };
 
 export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [data, setData] = useState<FinancialData>(() => loadOfflineCache() || EMPTY_FINANCIAL_DATA);
+  const [data, setData] = useState<FinancialData>(() => applyQueueToData(loadOfflineCache() || EMPTY_FINANCIAL_DATA));
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
   const dataRef = React.useRef(data);
@@ -610,10 +610,15 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // sync against the real rows. Creates use the client UUID as row id:
   // a retry after an ambiguous failure hits the PK and is treated as
   // already-synced, never a duplicate.
-  const syncOfflineQueue = React.useCallback(async () => {
+  const syncOfflineQueue = React.useCallback(async (force = false) => {
     if (syncingRef.current) return;
     if (!loadQueue().length) return;
-    if (!(await probeConnectivity(true))) return;
+    // No probe gate: the probe itself can fail/hang on iOS while real
+    // Supabase traffic works, which left the banner offline and the
+    // queue unsynced after data returned. Attempting the sync is the
+    // proof; a network error below keeps the queue intact.
+    const head = loadQueue()[0];
+    if (!force && head?.rejectedAt && Date.now() - head.rejectedAt < 5 * 60 * 1000) return;
     const uid = await currentUserId().catch(() => null);
     if (uid && loadQueue().some((op) => op.userId && op.userId !== uid)) {
       toast({ variant: 'destructive', title: 'Offline changes belong to another account', description: 'Sign back in with the account that saved them so they can sync. Nothing was sent.' });
@@ -634,17 +639,26 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           if (op.action === 'rpc' || (op.entity === 'investmentAssetEvent' && op.action === 'create')) {
             markOpUncertain(op.opId);
           }
-          const created = await executeOfflineOp(op, payload, meta, targetId);
+          const created = await Promise.race([
+            executeOfflineOp(op, payload, meta, targetId),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('network timeout')), 20000)),
+          ]);
+          markOnline(); // real traffic succeeded: banner must clear
           if (op.action === 'create' && op.tempId) {
             const serverId = created?.id ?? op.clientId;
             if (serverId) {
               rememberIdMapping(op.tempId, serverId);
               const key = ENTITY_COLLECTION[op.entity];
               if (key && created) {
-                setData(prev => ({
-                  ...prev,
-                  [key]: (prev[key] as any[]).map((item: any) => item.id === op.tempId ? created : item),
-                }));
+                setData(prev => {
+                  const list = prev[key] as any[];
+                  // A racing server reload may have wiped the temp row;
+                  // insert the synced row instead of losing it from UI.
+                  const next = list.some((item: any) => item.id === op.tempId)
+                    ? list.map((item: any) => item.id === op.tempId ? created : item)
+                    : list.some((item: any) => item.id === serverId) ? list : [created, ...list];
+                  return { ...prev, [key]: next };
+                });
               }
               // Rewrite temp references still sitting in local state.
               setData(prev => rewriteRefs(prev, { [op.tempId as string]: serverId }));
@@ -653,17 +667,21 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           removeOp(op.opId);
           synced += 1;
         } catch (error) {
-          if (isNetworkError(error)) break; // still offline: keep queue, retry later
+          if (isNetworkError(error) && getOnline()) break; // still offline: keep queue
+          if (!getOnline() && /failed to fetch|load failed|network timeout/i.test(getErrorMessage(error))) break;
           // Server rejected this op (validation/limit/deleted target).
-          // Drop it so one bad op cannot block everything behind it, and
-          // tell the user instead of failing silently.
+          // NEVER drop it: dropping made the saved entry disappear on
+          // reopen with only an easily-missed toast. Keep it queued and
+          // visible, retry on next open/online (5-min cooldown), and
+          // tell the user. Deleting the entry cancels the queued op.
           console.error('Offline sync rejected op', op, error);
-          removeOp(op.opId);
+          updateOp(op.opId, { syncError: getErrorMessage(error), rejectedAt: Date.now() });
           toast({
             variant: 'destructive',
-            title: 'One offline change could not sync',
-            description: `${op.entity} ${op.action}: ${getErrorMessage(error)}`,
+            title: 'One offline change could not sync yet',
+            description: `${op.entity} ${op.action}: ${getErrorMessage(error)}. It is still saved on this device and will retry.`,
           });
+          break;
         }
       }
     } finally {
@@ -676,12 +694,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   }, [toast]);
 
   React.useEffect(() => {
-    const unsubscribe = subscribeOnline(() => { if (getOnline()) void syncOfflineQueue(); });
+    const unsubscribe = subscribeOnline(() => { if (getOnline()) void syncOfflineQueue(true); });
     const onVisible = () => { if (document.visibilityState === 'visible') void syncOfflineQueue(); };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
     const retry = window.setInterval(() => { void syncOfflineQueue(); }, 20000);
-    void syncOfflineQueue();
+    void syncOfflineQueue(true);
     return () => {
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisible);
@@ -812,18 +830,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       // Offline open: show last saved data immediately, make no network
       // calls at all. Previously getUser() + 9 queries ran offline and the
       // error path awaited getUser() again, so loading could hang forever.
-      if (!getOnline() && !(await probeConnectivity(true))) {
-        const cached = loadOfflineCache();
-        if (cached) setData(cached);
+      // Show cache + queued offline saves immediately, then still try
+      // the server even if the probe says offline: the probe can fail
+      // on iOS while data is actually on, and trusting it left the app
+      // pinned to stale cache (synced expense missing, banner offline).
+      const cachedFirst = loadOfflineCache();
+      if (cachedFirst || loadQueue().length) {
+        setData(applyQueueToData(cachedFirst || EMPTY_FINANCIAL_DATA));
         setIsLoading(false);
-        if (cached && hasCachedAuthSession()) {
-          toast({
-            title: 'You are offline',
-            description: 'Showing last saved data. Anything you save will sync when internet returns.',
-          });
-        }
-        return;
       }
+      const probeOnline = getOnline() || await probeConnectivity(true);
       // Watchdog: skeletons must never spin forever on a hung request.
       const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
       try {
@@ -936,13 +952,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           transfers
         }));
         setAccountFeaturesAvailable(accountSchemaAvailable);
+        if (probeOnline) markOnline();
+        // Anything still queued after a successful load gets a sync try.
+        if (loadQueue().length) void syncOfflineQueue(true);
       } catch (error) {
         console.error('Error loading financial data:', error);
         // Never await a network call in the error path. Fall back to the
         // last saved data so the app shell always opens.
         if (hasCachedAuthSession()) {
           const cached = loadOfflineCache();
-          if (cached) setData(cached);
+          setData(applyQueueToData(cached || dataRef.current));
           toast({
             title: cached ? 'You are offline' : 'Error',
             description: cached ? 'Showing last saved data. Anything you save will sync when internet returns.' : 'Failed to load your financial data.',

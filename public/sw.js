@@ -11,7 +11,7 @@ import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 // white screen. Always resolve the shell through createHandlerBoundToURL.
 // Connectivity probe must always hit the real network, never a cache,
 // so a stuck navigator.onLine=false in an iOS PWA can be corrected.
-registerRoute(({ url }) => url.pathname === '/__xpenzy_ping', new NetworkOnly());
+registerRoute(({ url }) => url.pathname === '/__xpenzy_ping' || url.searchParams.has('xpenzy_ping'), new NetworkOnly());
 precacheAndRoute(self.__WB_MANIFEST || []);
 cleanupOutdatedCaches();
 

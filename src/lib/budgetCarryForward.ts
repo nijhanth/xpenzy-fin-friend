@@ -182,6 +182,10 @@ export interface CarryForwardSummary {
   openingBalance: number;
   /** Estimate only: last month's income. Editable in the UI. */
   expectedIncome: number;
+  /** False when last month has no income entries — expected income is
+   *  unknown (show blank, not ₹0) and a negative left is incomplete
+   *  history, not real negative cash. */
+  hasPreviousIncome: boolean;
   totalAvailable: number;
   previousBudgetTotal: number;
   previousBudgetUsed: number;
@@ -207,18 +211,23 @@ export function carryForwardSummary(
   // Unique matched spend so duplicate cards cannot double-count used.
   const previousBudgetUsed = uniqueMatchedTotal(rows);
   const previousBudgetRemaining = previousBudgetTotal - previousBudgetUsed;
-  const expectedIncome = expectedIncomeOverride ?? previous.income;
+  const hasPreviousIncome = previous.income > 0;
+  const expectedIncome = expectedIncomeOverride ?? (hasPreviousIncome ? previous.income : 0);
+  // No income recorded last month: expenses alone make "left" negative,
+  // but that is incomplete history, not money owed. Clamp to ₹0.
+  const openingBalance = hasPreviousIncome ? previous.left : Math.max(0, previous.left);
   return {
     previousYear,
     previousMonth,
     previous,
-    openingBalance: previous.left,
+    openingBalance,
     expectedIncome,
-    totalAvailable: previous.left + expectedIncome,
+    hasPreviousIncome,
+    totalAvailable: openingBalance + expectedIncome,
     previousBudgetTotal,
     previousBudgetUsed,
     previousBudgetRemaining,
-    difference: previousBudgetRemaining - previous.left,
+    difference: previousBudgetRemaining - openingBalance,
   };
 }
 

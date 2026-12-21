@@ -83,9 +83,8 @@ const displayBudgetIcon = (icon: string | undefined, category: string) =>
 const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
 
 /**
- * Carry-forward planning summary shown when creating/copying budgets.
- * Opening balance is last month's ACTUAL left (Home formula), never the
- * budget remaining plan balance. Expected income is an editable estimate.
+ * Simple carry-forward summary, only inside Copy/Add dialogs for a
+ * future month. Three lines: money in hand, expected income, total.
  */
 const CarryForwardCard = ({ summary, targetLabel, plannedTotal, plannedLabel, expectedIncome, onExpectedIncomeChange }: {
   summary: CarryForwardSummary;
@@ -95,74 +94,53 @@ const CarryForwardCard = ({ summary, targetLabel, plannedTotal, plannedLabel, ex
   expectedIncome?: string;
   onExpectedIncomeChange?: (value: string) => void;
 }) => {
-  const buffer = summary.totalAvailable - plannedTotal;
-  const prevLabel = format(new Date(summary.previousYear, summary.previousMonth), 'MMMM yyyy');
+  const leftAfter = summary.totalAvailable - plannedTotal;
+  const needsIncome = !summary.hasPreviousIncome && !(expectedIncome ?? '').trim();
+  const row = "flex items-center justify-between gap-3 py-1 text-sm";
   return (
     <div className="rounded-2xl border border-emerald-600/25 bg-emerald-50/70 p-3 dark:bg-emerald-950/20">
       <p className="text-sm font-semibold">Planning {targetLabel}</p>
-      <p className="text-[11px] text-muted-foreground">Opening balance is {prevLabel} actual left in hand, not budget remaining.</p>
-      <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-        <div className="rounded-xl bg-background/80 p-2.5">
-          <p className="text-[11px] text-muted-foreground">Opening balance in hand</p>
-          <p className="font-bold tabular-nums">{inr(summary.openingBalance)}</p>
-          <p className="text-[11px] text-muted-foreground">{prevLabel} income {inr(summary.previous.income)} − expenses {inr(summary.previous.expenses)} − savings/investments added {inr(summary.previous.savingsAdded + summary.previous.investmentsAdded)}</p>
+      <div className="mt-1">
+        <div className={row}>
+          <span className="text-muted-foreground">Money in hand from last month</span>
+          <b className="tabular-nums">{inr(summary.openingBalance)}</b>
         </div>
-        <div className="rounded-xl bg-background/80 p-2.5">
-          <p className="text-[11px] text-muted-foreground">Expected income (estimate)</p>
+        <div className={row}>
+          <span className="text-muted-foreground">Expected income</span>
           {onExpectedIncomeChange ? (
-            <Input type="number" min="0" inputMode="numeric" aria-label="Expected income estimate"
-              className="h-9 px-2 font-bold tabular-nums" value={expectedIncome ?? ''}
+            <Input type="number" min="0" inputMode="numeric" aria-label="Expected income"
+              placeholder="Add expected income"
+              className="h-9 w-36 px-2 text-right font-bold tabular-nums" value={expectedIncome ?? ''}
               onChange={(e) => onExpectedIncomeChange(e.target.value)} />
           ) : (
-            <p className="font-bold tabular-nums">{inr(summary.expectedIncome)}</p>
+            <b className="tabular-nums">{summary.expectedIncome > 0 ? inr(summary.expectedIncome) : '—'}</b>
           )}
-          <p className="text-[11px] text-muted-foreground">Based on {prevLabel} income. Change it if salary differs.</p>
         </div>
-        <div className="rounded-xl bg-background/80 p-2.5">
-          <p className="text-[11px] text-muted-foreground">Total available to plan</p>
-          <p className="font-bold tabular-nums">{inr(summary.totalAvailable)}</p>
-          <p className="text-[11px] text-muted-foreground">Opening + expected income</p>
+        <div className={`${row} border-t border-emerald-600/20 font-semibold`}>
+          <span>Total to plan</span>
+          <b className="tabular-nums">{inr(summary.totalAvailable)}</b>
         </div>
-        <div className="rounded-xl bg-background/80 p-2.5">
-          <p className="text-[11px] text-muted-foreground">{plannedLabel}</p>
-          <p className="font-bold tabular-nums">{inr(plannedTotal)}</p>
-          <p className={`text-[11px] font-medium ${buffer >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
-            {buffer >= 0 ? `Buffer after budget ${inr(buffer)}` : `Over available by ${inr(Math.abs(buffer))}`}
-          </p>
+        <div className={row}>
+          <span className="text-muted-foreground">{plannedLabel}</span>
+          <b className="tabular-nums">{inr(plannedTotal)}</b>
+        </div>
+        <div className={row}>
+          <span className="text-muted-foreground">Left after budget</span>
+          <b className={`tabular-nums ${leftAfter >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+            {leftAfter >= 0 ? inr(leftAfter) : `Over by ${inr(Math.abs(leftAfter))}`}
+          </b>
         </div>
       </div>
-      <p className="mt-2 text-[11px] leading-4 text-muted-foreground">
-        {prevLabel} unused budget remaining was {inr(summary.previousBudgetRemaining)} of {inr(summary.previousBudgetTotal)}.
-        {summary.difference > 0
-          ? ` Actual left is ${inr(summary.difference)} less, so that difference is not counted again in opening balance.`
-          : summary.difference < 0
-            ? ` Actual left is ${inr(Math.abs(summary.difference))} more than budget remaining, so opening balance is higher.`
-            : ' It matches actual left.'}
-      </p>
+      {needsIncome && (
+        <p className="mt-1 text-[11px] text-muted-foreground">No income recorded last month. Add expected income to plan this month.</p>
+      )}
     </div>
   );
 };
 
-/** Compact page-header version; full detail is in Copy/Add dialogs. */
-const CarryForwardStrip = ({ summary, targetLabel, plannedTotal }: {
-  summary: CarryForwardSummary; targetLabel: string; plannedTotal: number;
-}) => {
-  const buffer = summary.totalAvailable - plannedTotal;
-  return (
-    <div className="rounded-2xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2.5 dark:bg-emerald-950/20">
-      <p className="text-xs font-semibold">Planning {targetLabel}</p>
-      <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-        Opening in hand <b className="text-foreground tabular-nums">{inr(summary.openingBalance)}</b>
-        {' + expected income '}<b className="text-foreground tabular-nums">{inr(summary.expectedIncome)}</b>
-        {' = available '}<b className="text-foreground tabular-nums">{inr(summary.totalAvailable)}</b>
-        {' · Budget planned '}<b className="text-foreground tabular-nums">{inr(plannedTotal)}</b>
-        {' · '}<b className={buffer >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}>
-          {buffer >= 0 ? `Buffer ${inr(buffer)}` : `Over by ${inr(Math.abs(buffer))}`}
-        </b>
-      </p>
-    </div>
-  );
-};
+/** Blank when last month has no income, so the field does not show a scary ₹0. */
+const expectedIncomeInput = (summary: CarryForwardSummary) =>
+  summary.hasPreviousIncome ? String(summary.expectedIncome) : '';
 
 export const Budget = () => {
   const { toast } = useToast();
@@ -548,7 +526,7 @@ export const Budget = () => {
       linkedId: budget.linked_id || undefined,
       startMonth: budget.period === 'yearly' ? (budget.month ?? 0) : undefined
     });
-    setAddExpectedIncome(String(carryForwardSummary(data, targetYear, targetMonth).expectedIncome));
+    setAddExpectedIncome(expectedIncomeInput(carryForwardSummary(data, targetYear, targetMonth)));
     setIsDialogOpen(true);
   };
 
@@ -587,8 +565,6 @@ export const Budget = () => {
     Number(row.budget.limit_amount || 0) + (copyCarry.has(row.budget.id) ? row.carryAmount : 0);
   const copySelectedRows = copyRows.filter((row) => copySelectableIds.has(row.budget.id) && copySelected.has(row.budget.id));
   const copyNewTotal = copySelectedRows.reduce((sum, row) => sum + copyRowAmount(row), 0);
-  const copyCarryTotal = copySelectedRows.reduce(
-    (sum, row) => sum + (copyCarry.has(row.budget.id) ? row.carryAmount : 0), 0);
   const copySummary = carryForwardSummary(
     data, copyTargetYear, copyTargetMonth,
     copyExpectedIncome.trim() === '' ? undefined : Number(copyExpectedIncome) || 0,
@@ -619,7 +595,7 @@ export const Budget = () => {
     const prev = new Date(copyTargetYear, copyTargetMonth - 1, 1);
     setCopySourceYear(prev.getFullYear());
     setCopySourceMonth(prev.getMonth());
-    setCopyExpectedIncome(String(carryForwardSummary(data, copyTargetYear, copyTargetMonth).expectedIncome));
+    setCopyExpectedIncome(expectedIncomeInput(carryForwardSummary(data, copyTargetYear, copyTargetMonth)));
     resetCopySelection(prev.getFullYear(), prev.getMonth());
     setIsCopyOpen(true);
   };
@@ -679,6 +655,10 @@ export const Budget = () => {
   const addPlannedTotal = targetPlannedTotal
     - (editingBudget?.period === 'monthly' ? Number(editingBudget.limit_amount || 0) : 0)
     + (newBudget.period === 'monthly' && Number.isFinite(enteredBudgetLimit) ? enteredBudgetLimit : 0);
+
+  // Carry-forward summary only helps when planning a future month.
+  const isFutureTargetMonth = targetYear * 12 + targetMonth
+    > getYear(currentDate) * 12 + getMonth(currentDate);
 
   const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
     .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
@@ -925,19 +905,12 @@ export const Budget = () => {
         </SheetContent>
       </Sheet>
 
-      {periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1 && (
-        <CarryForwardStrip
-          summary={targetSummary}
-          targetLabel={format(new Date(targetYear, targetMonth), 'MMMM yyyy')}
-          plannedTotal={targetPlannedTotal}
-        />
-      )}
 
       {/* Add Budget Button */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 shrink-0 text-primary" />Category budgets</h2>
         <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
-        <Button variant="outline" className="h-10 flex-1 px-3 text-sm sm:flex-none" onClick={openCopyDialog}>
+        <Button variant="outline" className="h-10 flex-1 border-zinc-300 bg-white px-3 text-sm text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800 sm:flex-none" onClick={openCopyDialog}>
           <Copy className="w-4 h-4 mr-1.5" />
           Copy
         </Button>
@@ -969,6 +942,7 @@ export const Budget = () => {
                 </Select>
               </div>
             </div>
+            {isFutureTargetMonth && (
             <CarryForwardCard
               summary={copySummary}
               targetLabel={format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}
@@ -977,13 +951,6 @@ export const Budget = () => {
               expectedIncome={copyExpectedIncome}
               onExpectedIncomeChange={setCopyExpectedIncome}
             />
-            {copyCarryTotal > 0 && (
-              <p className="text-[11px] leading-4 text-muted-foreground">
-                Carrying {inr(copyCarryTotal)} unused uses opening balance — it is not extra money.
-                {copyCarryTotal > Math.max(0, copySummary.openingBalance)
-                  ? ' It is more than opening balance, so the balance will come from expected income.'
-                  : ''}
-              </p>
             )}
             {copyRows.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
@@ -1073,7 +1040,7 @@ export const Budget = () => {
         </Dialog>
         <Dialog open={isDialogOpen} onOpenChange={(open) => {
           if (savingBudgetRef.current) return;
-          if (open) setAddExpectedIncome(String(targetSummary.expectedIncome));
+          if (open) setAddExpectedIncome(expectedIncomeInput(targetSummary));
           setIsDialogOpen(open);
         }}>
           <DialogTrigger asChild>
@@ -1092,6 +1059,7 @@ export const Budget = () => {
               </div>
             </DialogHeader>
             <div className="space-y-4">
+              {isFutureTargetMonth && newBudget.period === 'monthly' && (
               <CarryForwardCard
                 summary={addSummary}
                 targetLabel={format(new Date(targetYear, targetMonth), 'MMMM yyyy')}
@@ -1100,6 +1068,7 @@ export const Budget = () => {
                 expectedIncome={addExpectedIncome}
                 onExpectedIncomeChange={setAddExpectedIncome}
               />
+              )}
               <div>
                 <Label htmlFor="budget-type">Budget Type</Label>
                 <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => 

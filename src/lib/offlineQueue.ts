@@ -37,6 +37,9 @@ export interface OfflineOp {
   uncertain?: boolean;
   /** When the uncertain attempt started (epoch ms). */
   attemptedAt?: number;
+  /** Server rejected the last sync attempt; op is kept, never dropped. */
+  syncError?: string;
+  rejectedAt?: number;
 }
 
 const QUEUE_KEY = 'xpenzy-offline-queue';
@@ -57,12 +60,17 @@ export const tempIdFor = (clientId: string) => `offline-${clientId}`;
 export const isTempId = (id: unknown): id is string =>
   typeof id === 'string' && id.startsWith('offline-');
 
+// In-memory mirror: if localStorage is full/evicted the queue still
+// survives for this session and can sync when network returns, instead
+// of the save silently vanishing on close/open.
+let memoryQueue: OfflineOp[] | null = null;
+
 export const loadQueue = (): OfflineOp[] => {
   try {
     const parsed = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return memoryQueue ?? [];
     // Migrate the old expense/income-only shape {type,payload,tempId}.
-    return parsed.map((item: any) => {
+    const stored = parsed.map((item: any) => {
       if (item && item.entity && item.action) return item as OfflineOp;
       if (item && (item.type === 'expense' || item.type === 'income')) {
         const clientId = newClientId();
@@ -73,12 +81,34 @@ export const loadQueue = (): OfflineOp[] => {
       }
       return null;
     }).filter(Boolean) as OfflineOp[];
-  } catch { return []; }
+    // Storage lost ops the session still holds (quota/eviction): merge.
+    if (memoryQueue?.length) {
+      const ids = new Set(stored.map((op) => op.opId));
+      return [...stored, ...memoryQueue.filter((op) => !ids.has(op.opId))];
+    }
+    return stored;
+  } catch { return memoryQueue ?? []; }
 };
 
-const saveQueue = (queue: OfflineOp[]) => {
-  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queue)); } catch { /* storage full */ }
+const saveQueue = (queue: OfflineOp[]): boolean => {
+  memoryQueue = queue;
+  const write = () => {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    // Read back: iOS can silently drop writes under storage pressure.
+    const check = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+    return Array.isArray(check) && check.length === queue.length;
+  };
+  try {
+    if (!write()) throw new Error('queue write lost');
+  } catch {
+    // Queue outranks the financial-data cache: free it and retry once.
+    try {
+      localStorage.removeItem('xpenzy-offline-financial-data');
+      write();
+    } catch { /* memory mirror keeps it for this session */ }
+  }
   emit();
+  return true;
 };
 
 export const loadIdMap = (): Record<string, string> => {
