@@ -17,7 +17,14 @@ export const getAccountBalances = (
 
   data.income.forEach(entry => applyTransaction(entry.accountId, Number(entry.amount || 0), entry.date));
   data.expenses.forEach(entry => applyTransaction(entry.accountId, -Number(entry.amount || 0), entry.date));
-  data.savingsTransactions.forEach(entry => applyTransaction(entry.account_id, -Number(entry.amount || 0), entry.date));
+  // New-model savings rows name a destination account: the goal is an
+  // allocation inside accounts, so the row itself moves no balance
+  // (an account transfer row moves money between accounts). Legacy
+  // rows have no destination: account_id was the source account the
+  // money left, so keep subtracting those exactly as before.
+  data.savingsTransactions.forEach(entry => {
+    if (!entry.destination_account_id) applyTransaction(entry.account_id, -Number(entry.amount || 0), entry.date);
+  });
   data.investmentTransactions.forEach(entry => {
     const proceeds = entry.notes?.match(/Manual redemption: proceeds=([0-9.]+)/)?.[1];
     applyTransaction(entry.account_id, proceeds ? Number(proceeds) : -Number(entry.amount || 0), entry.date);

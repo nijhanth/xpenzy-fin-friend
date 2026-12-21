@@ -35,6 +35,8 @@ export interface SavingsGoal {
   used_amount?: number;
   status?: 'active' | 'completed';
   completed_date?: string | null;
+  /** Account where this goal's money is kept (allocation inside that account). */
+  kept_account_id?: string | null;
 }
 
 export interface InvestmentEntry {
@@ -101,7 +103,11 @@ export interface SavingsTransaction {
   notes?: string;
   user_id?: string;
   linked_note_id?: string | null;
+  /** Legacy source / kept account (kept for compatibility). */
   account_id?: string | null;
+  from_account_id?: string | null;
+  destination_account_id?: string | null;
+  account_transfer_id?: string | null;
 }
 
 export type FinancialAccountType = 'savings' | 'current' | 'salary' | 'cash' | 'wallet' | 'other';

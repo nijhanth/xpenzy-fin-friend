@@ -293,12 +293,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     () => moneyForRange(data, format(startDate, 'yyyy-MM-dd'), format(endDate, 'yyyy-MM-dd')),
     [data, startDate, endDate],
   );
-  // Current snapshot (today), not a period total: net worth =
-  // accounts balance + savings in goals + investments current value.
-  // Mapped savings/investment transfers already leave the account
-  // balance, so the three parts do not double-count (see
-  // moneySelectors.ts). Accounts are bank/cash kept separate from
-  // goals and holdings.
+  // Net worth = accounts + investments. Savings goals are allocated
+  // inside accounts, never added again.
   const snapshot = useMemo(() => netWorthSnapshot(data), [data]);
 
   const totals = useMemo(() => ({
@@ -315,6 +311,9 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     investmentsInvested: snapshot.investmentsInvested,
     investmentsProfit: snapshot.investmentsProfit,
     accountsBalance: snapshot.accountsBalance,
+    freeBalance: snapshot.freeBalance,
+    unmappedGoalMoney: snapshot.unmappedGoalMoney,
+    goalsExceedAccounts: snapshot.goalsExceedAccounts,
     netWorth: snapshot.netWorth,
   }), [periodMoney, snapshot]);
 
@@ -548,7 +547,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           },
           currentSnapshot: {
             accountsBalance: totals.accountsBalance,
-            savingsInGoals: totals.savings,
+            savingsAllocatedInsideAccounts: totals.savings,
+            freeBalance: totals.freeBalance,
             investmentsValue: totals.investments,
             netWorth: totals.netWorth,
             netWorthFormula: NET_WORTH_FORMULA,
@@ -609,7 +609,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           ['Total Income (period)', totals.income], ['Total Expenses (period)', totals.expenses],
           ['Savings Added (period)', totals.savingsAdded], ['Investments Added (period)', totals.investmentsAdded],
           ['Actual Cash Left (period)', totals.cashLeft], ['Savings Rate % (period)', totals.savingsRatePercent ?? ''],
-          ['Accounts Balance (snapshot)', totals.accountsBalance], ['Savings in Goals (snapshot)', totals.savings],
+          ['Accounts Balance (snapshot)', totals.accountsBalance], ['Savings Allocated Inside Accounts (snapshot)', totals.savings], ['Free Balance (snapshot)', totals.freeBalance],
           ['Investments Value (snapshot)', totals.investments], ['Net Worth (snapshot)', totals.netWorth],
         ] : reportType === 'expenses' ? [
           ['Total Expenses', totals.expenses], ['Transactions', sortedExpenses.length],
@@ -705,7 +705,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             ['Actual Cash Left (period)', currency(totals.cashLeft)],
             ['Savings Rate (period)', formatSavingsRate(totals.savingsRatePercent)],
             ['Accounts Balance (snapshot)', currency(totals.accountsBalance)],
-            ['Savings in Goals (snapshot)', currency(totals.savings)],
+            ['Savings Allocated Inside Accounts (snapshot)', currency(totals.savings)], ['Free Balance (snapshot)', currency(totals.freeBalance)],
             ['Investments Value (snapshot)', currency(totals.investments)],
             ['Net Worth (snapshot)', currency(totals.netWorth)],
           ]
@@ -854,10 +854,10 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             </div>
             <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
               <div className="min-w-0"><p className="truncate text-[11px] text-white/60">Accounts balance</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.accountsBalance)}</p><p className="truncate text-[10px] text-white/50">Bank / cash / wallet</p></div>
-              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">+ Savings in goals</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.savings)}</p><p className="truncate text-[10px] text-white/50">Available in goals</p></div>
+              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">Allocated to goals</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.savings)}</p><p className="truncate text-[10px] text-white/50">Inside accounts · Free {currency(totals.freeBalance)}</p></div>
               <div className="min-w-0"><p className="truncate text-[11px] text-white/60">+ Investments value</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.investments)}</p><p className="truncate text-[10px] text-white/50">Current value</p></div>
             </div>
-            <p className="mt-2 text-[11px] leading-4 text-white/60">{NET_WORTH_FORMULA}. Accounts are bank/cash balances separate from goals and investments — mapped savings/investment transfers already leave the account, so they are not counted twice. Snapshot today, not the period above.</p>
+            <p className="mt-2 text-[11px] leading-4 text-white/60">{NET_WORTH_FORMULA}. Free balance = accounts − goals allocated.{totals.goalsExceedAccounts ? ' Goals exceed accounts — assign goals to where kept or add missing account balance.' : ''}{totals.unmappedGoalMoney > 0 ? ` ${currency(totals.unmappedGoalMoney)} goal money not assigned to an account yet.` : ''} Snapshot today, not the period above.</p>
           </div>
         )}
       </section>

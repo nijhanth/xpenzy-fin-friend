@@ -207,7 +207,7 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
             />
 
             <p className="text-xs text-muted-foreground">
-              After creating the goal, use Add Money to record contributions and select the account the money comes from. Existing bank funds can be assigned from the goal’s actions.
+              After creating the goal, use Add Money and choose where the money is kept. Existing account funds can be assigned from the goal’s actions without changing balances.
             </p>
 
         </div>

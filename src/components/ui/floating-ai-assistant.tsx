@@ -1968,10 +1968,16 @@ export const FloatingAIAssistant = () => {
           return;
         }
       } else if (change.mode === 'create_savings_contribution') {
+        const aiGoal = financialData.savings.find((goal) => goal.id === change.targetId);
+        const aiKeptId = aiGoal?.kept_account_id ?? change.accountId ?? null;
         const saved = await addSavingsTransaction({
           savings_goal_id: change.targetId!, amount: change.amount, date: change.date,
-          notes: change.notes.trim(), account_id: change.accountId ?? null, user_id: user.id,
-        });
+          notes: change.notes.trim(), account_id: aiKeptId,
+          destination_account_id: aiKeptId,
+          from_account_id: aiGoal?.kept_account_id && change.accountId && change.accountId !== aiGoal.kept_account_id
+            ? change.accountId : null,
+          user_id: user.id,
+        } as any);
         if (!saved) return;
       } else if (change.mode === 'create_investment_holding') {
         const customType = change.investmentType === 'Custom' ? change.customType!.trim() : undefined;
@@ -2140,9 +2146,14 @@ export const FloatingAIAssistant = () => {
           toast.error('Choose an active savings goal for this deposit.');
           return;
         }
+        const screenshotGoal = financialData.savings.find((goal) => goal.id === selectedTargetId);
+        const screenshotKeptId = screenshotGoal?.kept_account_id ?? draftAccountId;
         const saved = await addSavingsTransaction({
           savings_goal_id: selectedTargetId, amount, date,
-          notes: description.trim(), account_id: draftAccountId,
+          notes: description.trim(), account_id: screenshotKeptId,
+          destination_account_id: screenshotKeptId,
+          from_account_id: screenshotGoal?.kept_account_id && draftAccountId && draftAccountId !== screenshotGoal.kept_account_id
+            ? draftAccountId : null,
         } as any);
         if (!saved) throw new Error('Could not save that savings deposit.');
       } else {

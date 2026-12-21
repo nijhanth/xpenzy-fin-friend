@@ -11,14 +11,11 @@
  *   holding. With no income in the period the rate is null ("—").
  *
  * Net worth (a current snapshot, not a period number):
- *   accounts balance + savings in goals + investments current value
- * Account balances (see financialAccounts.ts) already subtract mapped
- * savings/investment transactions, so money moved from a bank/cash
- * account into a goal or holding leaves the account balance and is
- * counted once, in the goal/holding. Accounts here are therefore the
- * bank/cash/wallet balances kept separate from goals and investments.
- * Unmapped entries cannot be reconciled against an account, which the
- * UI copy states instead of silently double-counting.
+ *   accounts balance + investments current value
+ * Savings goals are an allocation INSIDE accounts (salary transferred
+ * to a savings account is still in accounts), so goals are never
+ * added again. Free balance = accounts - goal allocation. If goals
+ * exceed accounts, the excess is unmapped and the UI warns.
  *
  * "Added" reuses addedMoney.ts, the one definition shared with the
  * Home tiles, Monthly Flow and budget carry-forward.
@@ -37,7 +34,7 @@ export const ACTUAL_CASH_LEFT_FORMULA =
 export const SAVINGS_RATE_FORMULA =
   '(Savings added + Investments added) ÷ Income';
 export const NET_WORTH_FORMULA =
-  'Accounts balance + Savings in goals + Investments value';
+  'Accounts balance + Investments value (savings goals are inside accounts)';
 
 export interface MoneyTotalsInput {
   income: number;
@@ -146,12 +143,15 @@ export function setAsideByDate(
 
 /** Money still available in savings goals: saved minus goal spending. */
 export function currentSavingsInGoals(
-  savings?: { current?: number; used_amount?: number }[],
+  savings?: { id?: string; current?: number; used_amount?: number }[],
+  expenses?: { goalId?: string | null; amount: number }[],
 ): number {
-  return (savings || []).reduce(
-    (total, goal) => total + Math.max(0, num(goal.current) - num(goal.used_amount)),
-    0,
-  );
+  return (savings || []).reduce((total, goal) => {
+    const used = expenses
+      ? expenses.filter((e) => e.goalId === goal.id).reduce((sum, e) => sum + num(e.amount), 0)
+      : num(goal.used_amount);
+    return total + Math.max(0, num(goal.current) - used);
+  }, 0);
 }
 
 /** Current value of all investment holdings. */
@@ -161,25 +161,96 @@ export function currentInvestmentsValue(
   return (investments || []).reduce((total, item) => total + num(item.current), 0);
 }
 
+
+export interface GoalAllocation {
+  goalId: string;
+  available: number;
+  /** accountId -> allocated amount kept in that account */
+  byAccount: Map<string, number>;
+  /** Available amount not yet assigned to any account. */
+  unmapped: number;
+  keptAccountId: string | null;
+}
+
+/**
+ * Where each goal's money is kept. A goal with kept_account_id keeps
+ * its whole available amount there; otherwise destination-account
+ * rows allocate what they name and the rest is unmapped (existing
+ * goals prompt the user to assign an account, balance unchanged).
+ */
+export function goalAllocations(
+  data: Pick<FinancialData, 'savings' | 'savingsTransactions' | 'expenses'>,
+): GoalAllocation[] {
+  return (data.savings || []).map((goal) => {
+    const used = (data.expenses || [])
+      .filter((expense) => expense.goalId === goal.id)
+      .reduce((total, expense) => total + num(expense.amount), 0);
+    const available = Math.max(0, num(goal.current) - used);
+    const byAccount = new Map<string, number>();
+    if (goal.kept_account_id && available > 0) {
+      byAccount.set(goal.kept_account_id, available);
+    } else {
+      let allocated = 0;
+      for (const tx of data.savingsTransactions || []) {
+        if (tx.savings_goal_id !== goal.id || !tx.destination_account_id) continue;
+        const next = Math.max(0, Math.min(available - allocated,
+          (byAccount.get(tx.destination_account_id) || 0) + num(tx.amount)));
+        allocated += next - (byAccount.get(tx.destination_account_id) || 0);
+        if (next > 0) byAccount.set(tx.destination_account_id, next);
+        else byAccount.delete(tx.destination_account_id);
+      }
+    }
+    const allocatedTotal = [...byAccount.values()].reduce((a, b) => a + b, 0);
+    return {
+      goalId: goal.id,
+      available,
+      byAccount,
+      unmapped: Math.max(0, available - allocatedTotal),
+      keptAccountId: goal.kept_account_id
+        ?? ([...byAccount.keys()].length === 1 ? [...byAccount.keys()][0] : null),
+    };
+  });
+}
+
+/** accountId -> goal money allocated inside that account. */
+export function allocatedByAccount(
+  data: Pick<FinancialData, 'savings' | 'savingsTransactions' | 'expenses'>,
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const allocation of goalAllocations(data)) {
+    for (const [accountId, amount] of allocation.byAccount) {
+      totals.set(accountId, (totals.get(accountId) || 0) + amount);
+    }
+  }
+  return totals;
+}
+
 export interface NetWorthSnapshot {
-  /** Active bank/cash/wallet account balances, separate from goals/holdings. */
+  /** Active bank/cash/wallet balances. Goal money kept in these
+   *  accounts is already inside this total. */
   accountsBalance: number;
-  /** Available money in savings goals (current - used, per goal). */
+  /** Available money allocated to savings goals (inside accounts). */
   savingsInGoals: number;
+  /** accountsBalance - savingsInGoals: cash not allocated to a goal.
+   *  Negative means goals exceed accounts (unmapped goal money). */
+  freeBalance: number;
+  /** Goal money not assigned to any account yet. */
+  unmappedGoalMoney: number;
+  /** True when goal allocation exceeds account balances. */
+  goalsExceedAccounts: boolean;
   /** Current value of investment holdings. */
   investmentsValue: number;
   /** Total amount invested (cost), for profit/loss. */
   investmentsInvested: number;
   /** investmentsValue - investmentsInvested */
   investmentsProfit: number;
-  /** accountsBalance + savingsInGoals + investmentsValue */
+  /** accountsBalance + investmentsValue (goals inside accounts) */
   netWorth: number;
 }
 
 /**
- * Current snapshot (today), never a period total. See the header note
- * on why adding the three parts does not double-count mapped
- * savings/investment transfers.
+ * Current snapshot (today), never a period total. Goals are an
+ * allocation inside accounts and are not added again.
  */
 export function netWorthSnapshot(
   data: Pick<FinancialData, 'accounts' | 'income' | 'expenses'
@@ -190,16 +261,22 @@ export function netWorthSnapshot(
   const accountsBalance = (data.accounts || [])
     .filter((account) => account.isActive)
     .reduce((total, account) => total + num(balances.get(account.id)), 0);
-  const savingsInGoals = currentSavingsInGoals(data.savings);
+  const savingsInGoals = currentSavingsInGoals(data.savings, data.expenses);
+  const unmappedGoalMoney = goalAllocations(data)
+    .reduce((total, allocation) => total + allocation.unmapped, 0);
+  const freeBalance = accountsBalance - savingsInGoals;
   const investmentsValue = currentInvestmentsValue(data.investments);
   const investmentsInvested = (data.investments || [])
     .reduce((total, item) => total + num(item.invested), 0);
   return {
     accountsBalance,
     savingsInGoals,
+    freeBalance,
+    unmappedGoalMoney,
+    goalsExceedAccounts: freeBalance < -0.005,
     investmentsValue,
     investmentsInvested,
     investmentsProfit: investmentsValue - investmentsInvested,
-    netWorth: accountsBalance + savingsInGoals + investmentsValue,
+    netWorth: accountsBalance + investmentsValue,
   };
 }

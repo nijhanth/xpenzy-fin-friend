@@ -33,7 +33,7 @@ import { cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget } from '
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
-import { ACTUAL_CASH_LEFT_FORMULA, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, savingsRatePercent } from '@/lib/moneySelectors';
+import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Cell,
@@ -435,7 +435,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
     // Current snapshot (today), separate from this month's added amounts:
     // available in goals (saved - used) and holdings' current value.
-    const savings = currentSavingsInGoals(data.savings);
+    const savings = currentSavingsInGoals(data.savings, data.expenses);
     const investments = currentInvestmentsValue(data.investments);
 
     return {
@@ -476,10 +476,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   // and are labelled, never treated as ₹0.
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
   const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
+  // Cash in hand = free account balance (accounts - goal allocation),
+  // anchored to real account balances. Cumulative records can miss
+  // opening/old money and showed negative while free balance was
+  // positive; only use cumulative for a past period or no accounts.
+  const snapshot = netWorthSnapshot(data);
   const cashForCap = budgetGuidance.phase === 'past'
     ? cumulativeCashLeft(data, budgetPeriodRange.end)
     : cumulativeCashNow(data);
-  const cashLeftForCap = cashForCap.hasAnchor ? cashForCap.amount : null;
+  const cashLeftForCap = budgetGuidance.phase !== 'past' && activeAccounts.length > 0
+    ? snapshot.freeBalance
+    : cashForCap.hasAnchor ? cashForCap.amount : null;
   const billsDueInfo = (() => {
     if (budgetGuidance.phase === 'past') {
       return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
@@ -509,14 +516,14 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
     .toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
-    ? `Safe/day = smaller of plan left ${inrSigned(stats.remaining)} and cash in hand ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}, minus bills due by ${billsDueByLabel} (incl. overdue) ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}, ÷ ${guidanceDays} ${guidanceDays === 1 ? 'day' : 'days'} = ${inr(safeCap.perDay)}/day`
+    ? `Safe = smaller of plan left ${inrSigned(stats.remaining)} and free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}, ÷ ${guidanceDays} days = ${inr(safeCap.perDay)}/day`
     : null;
   const safeFormulaNote = safeCap
     ? [
       cashLeftForCap === null ? 'Cash in hand unknown (no records yet) — not counted in Safe.' : '',
       billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
       billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
-      cashLeftForCap !== null && cashLeftForCap < 0 ? `Cash in hand is negative — overspent by ${inr(Math.abs(cashLeftForCap))}.` : '',
+      cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
     ].filter(Boolean).join(' ')
     : '';
   const currentMonthShort = now.toLocaleDateString('en-IN', { month: 'short' });
@@ -661,7 +668,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               {
                 id: 'savings' as const, label: 'Savings', value: stats.savings, icon: PiggyBank,
                 sub: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount}`,
-                info: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount} · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · Current saved in goals ${isLoading ? '—' : inr(stats.savings)}`,
+                info: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount} · Allocated to goals inside accounts ${isLoading ? '—' : inr(stats.savings)} · Free balance ${isLoading ? '—' : inr(snapshot.freeBalance)}`,
               },
               {
                 id: 'investments' as const, label: 'Investments', value: stats.investments, icon: CircleDollarSign,
@@ -980,14 +987,15 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
-            <DialogDescription className="text-[13px] leading-5">Account balance and actual cash left are separate — don't add them together.</DialogDescription>
+            <DialogDescription className="text-[13px] leading-5">Savings goals are allocated inside these accounts — do not add goals again.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
               <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
                 <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-300/80 to-transparent" aria-hidden />
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Account balance</p>
                 <p className="mt-1.5 font-display text-[32px] font-extrabold leading-none tracking-tight tabular-nums">{inr(totalAccountBalance)}</p>
-                <p className="mt-2 text-xs font-medium text-white/65">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'} · opening balance + mapped entries</p>
+                <p className="mt-2 text-xs font-medium text-white/65">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'} · Allocated to goals {inr(snapshot.savingsInGoals)} · Free {inr(snapshot.freeBalance)}</p>
+                {snapshot.goalsExceedAccounts && <p className="mt-1 text-xs font-semibold text-amber-200">Goals exceed accounts by {inr(Math.abs(snapshot.freeBalance))} — assign goals to where kept or add missing account balance.</p>}
               </div>
               <div className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
@@ -1006,7 +1014,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                       <p className="truncate text-[15px] font-semibold leading-5 tracking-tight">{item.bankName} · {item.accountType === 'wallet' ? 'Wallet' : item.accountType === 'cash' ? 'Cash' : item.accountType === 'other' ? 'Other' : 'Bank'}</p>
                       <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
                     </div>
-                    <p className="shrink-0 text-base font-bold tracking-tight tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
+                    <div className="shrink-0 text-right">
+                      <p className="text-base font-bold tracking-tight tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
+                      <p className="text-[11px] text-muted-foreground">Allocated {inr(allocatedByAccount(data).get(item.id) || 0)} · Free {inr((accountBalances.get(item.id) || 0) - (allocatedByAccount(data).get(item.id) || 0))}</p>
+                    </div>
                   </div>
                 ))}
               </div>

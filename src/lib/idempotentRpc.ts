@@ -15,7 +15,9 @@
 export type IdempotentRpcName =
   | 'withdraw_from_savings_goal'
   | 'withdraw_from_investment'
-  | 'record_investment_asset_event';
+  | 'record_investment_asset_event'
+  | 'add_savings_money'
+  | 'assign_existing_savings';
 
 export interface IdempotentRpcOptions<T> {
   /** Return the already-applied result, or null/undefined if not applied. */

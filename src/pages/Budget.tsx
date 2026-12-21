@@ -23,6 +23,7 @@ import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatB
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
+import { netWorthSnapshot } from '@/lib/moneySelectors';
 import { getOnline } from '@/lib/connectivity';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
@@ -100,15 +101,16 @@ const anchorLabel = (anchorDate: string | null, anchorKind: 'account' | 'record'
  * separately and is never added in: it may differ from calculated
  * in hand if some entries are not mapped to an account.
  */
-const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashNow, accountBalance }: {
+const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashNow, accountBalance, freeBalance, goalsAllocated }: {
   summary: CarryForwardSummary;
   targetLabel: string;
   targetYear: number;
   targetMonth: number;
   /** Cumulative calculated in hand through today. */
   cashNow: CumulativeCash;
-  /** Sum of active account balances (opening + mapped entries). */
   accountBalance: number;
+  freeBalance: number;
+  goalsAllocated: number;
 }) => {
   const row = "flex items-center justify-between gap-3 py-0.5 text-[13px]";
   const now = new Date();
@@ -119,10 +121,10 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashN
   // cumulative opening carried into it (through the previous month) —
   // never just last month's left, and a no-income month keeps it.
   const rowLabel = isCurrentMonth
-    ? 'Calculated in hand now'
+    ? 'Cash in hand now (free balance)'
     : `In hand at start of ${targetLabel.split(' ')[0]} (through ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')})`;
-  const inHandAmount = isCurrentMonth ? cashNow.amount : summary.openingBalance;
-  const hasAnchor = isCurrentMonth ? cashNow.hasAnchor : summary.hasCashAnchor;
+  const inHandAmount = isCurrentMonth ? freeBalance : summary.openingBalance;
+  const hasAnchor = isCurrentMonth ? true : summary.hasCashAnchor;
   return (
     <div className="rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
       <p className="text-[13px] font-semibold">Planning {targetLabel}</p>
@@ -134,14 +136,13 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashN
           </b>
         </div>
         <p className="text-[11px] leading-4 text-muted-foreground">
-          {anchorLabel(
-            isCurrentMonth ? cashNow.anchorDate : summary.anchorDate,
-            isCurrentMonth ? cashNow.anchorKind : summary.anchorKind,
-          )}
+          {isCurrentMonth
+            ? `Accounts ${inr(accountBalance)} − goals allocated ${inr(goalsAllocated)} = free ${inr(freeBalance)}.`
+            : anchorLabel(summary.anchorDate, summary.anchorKind)}
         </p>
         <div className={row}>
-          <span className="text-muted-foreground">Account balance (all accounts)</span>
-          <b className="tabular-nums">{inr(accountBalance)}</b>
+          <span className="text-muted-foreground">Accounts · goals inside</span>
+          <b className="tabular-nums">{inr(accountBalance)} · {inr(goalsAllocated)}</b>
         </div>
         <div className={row}>
           <span className="text-muted-foreground">{targetLabel.split(' ')[0]} income received</span>
@@ -155,7 +156,7 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashN
             <b className={`tabular-nums ${summary.totalAvailable < 0 ? 'text-red-500' : ''}`}>{inHandLabel(summary.totalAvailable)}</b>
           </div>
         )}
-        <p className="pt-0.5 text-[11px] leading-4 text-muted-foreground">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</p>
+        <p className="pt-0.5 text-[11px] leading-4 text-muted-foreground">Goals are inside accounts. Free balance is what is not allocated to a goal.</p>
       </div>
     </div>
   );
@@ -779,7 +780,8 @@ export const Budget = () => {
   // Cumulative in hand through today (from the anchor), not just this
   // month's left — last month's leftover is still in hand.
   const cashNow = cumulativeCashNow(data);
-  const currentLeft = cashNow.amount;
+  const snapshot = netWorthSnapshot(data);
+  const currentLeft = data.accounts.some(a => a.isActive) ? snapshot.freeBalance : cashNow.amount;
   const accountBalances = getAccountBalances(data);
   const totalAccountBalance = data.accounts
     .filter((account) => account.isActive)
@@ -869,7 +871,9 @@ export const Budget = () => {
       ? cumulativeCashLeft(data, format(guidance.periodEnd, 'yyyy-MM-dd'))
       : cashNow)
     : null;
-  const cashLeftForCap = cashForCap?.hasAnchor ? cashForCap.amount : null;
+  const cashLeftForCap = guidance.phase !== 'past' && data.accounts.some(a => a.isActive)
+    ? snapshot.freeBalance
+    : cashForCap?.hasAnchor ? cashForCap.amount : null;
   const billsDueInfo = (() => {
     if (!guidance.periodEnd || guidance.phase === 'past') {
       return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
@@ -898,14 +902,14 @@ export const Budget = () => {
     : null;
   const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
   const safeFormula = safeCap
-    ? `Plan left ${inrSigned(remainingBudget)} · Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} · Bills due ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)} => Safe ${inr(safeCap.perDay)}/day`
+    ? `Safe = smaller of plan left ${inrSigned(remainingBudget)} and free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}, ÷ ${guidanceDays} days = ${inr(safeCap.perDay)}/day`
     : null;
   const safeFormulaNote = safeCap
     ? [
       cashLeftForCap === null ? 'Cash left unknown (no records yet) — not counted in Safe.' : '',
       billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
       billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
-      cashLeftForCap !== null && cashLeftForCap < 0 ? `Cash left is negative — ${inHandLabel(cashLeftForCap).toLowerCase()}.` : '',
+      cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
     ].filter(Boolean).join(' ')
     : '';
   const budgetPeriodLabel = (budget: (typeof shownBudgets)[number]) => {
@@ -1177,14 +1181,14 @@ export const Budget = () => {
               </Select>
             </div>
             <p className="shrink-0 px-4 pt-2 text-[13px] text-muted-foreground">
-              Calculated in hand now <b className={`tabular-nums ${currentLeft < 0 ? 'text-red-500' : 'text-foreground'}`}>{cashNow.hasAnchor ? inHandLabel(currentLeft) : 'Not known yet'}</b>
+              Cash in hand now (free) <b className={`tabular-nums ${currentLeft < 0 ? 'text-red-500' : 'text-foreground'}`}>{inHandLabel(currentLeft)}</b>
               {' · '}Opening for {format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')} <b className={`tabular-nums ${copySummary.openingBalance < 0 ? 'text-red-500' : 'text-foreground'}`}>{copySummary.hasCashAnchor ? inHandLabel(copySummary.openingBalance) : 'Not known yet'}</b>
               {' · '}Account balance <b className="text-foreground tabular-nums">{inr(totalAccountBalance)}</b>
               {' · '}{format(new Date(copyTargetYear, copyTargetMonth), 'MMM')} income{' '}
               {copySummary.hasActualIncome
                 ? <b className="text-foreground tabular-nums">{inr(copySummary.actualIncome)}</b>
                 : 'not added yet'}
-              <span className="block text-[11px] leading-4">{anchorLabel(cashNow.anchorDate, cashNow.anchorKind)}. Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</span>
+              <span className="block text-[11px] leading-4">Free = accounts {inr(snapshot.accountsBalance)} − goals allocated {inr(snapshot.savingsInGoals)}. Goals are inside accounts.</span>
             </p>
             {copyRows.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
@@ -1311,6 +1315,8 @@ export const Budget = () => {
                 targetMonth={dialogMonth}
                 cashNow={cashNow}
                 accountBalance={totalAccountBalance}
+                freeBalance={snapshot.freeBalance}
+                goalsAllocated={snapshot.savingsInGoals}
               />
               )}
               <div>

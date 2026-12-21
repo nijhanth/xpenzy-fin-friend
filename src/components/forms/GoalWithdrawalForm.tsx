@@ -31,12 +31,13 @@ export const GoalWithdrawalForm = ({ open, onClose, goalId }: GoalWithdrawalForm
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(istToday());
   const [notes, setNotes] = useState('');
+  const [destinationId, setDestinationId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const savingLockRef = useRef(false);
   const initialSnapshotRef = useRef('');
   const latestSnapshotRef = useRef('');
-  const snapshot = JSON.stringify([amount, date, notes]);
+  const snapshot = JSON.stringify([amount, date, notes, destinationId]);
   latestSnapshotRef.current = snapshot;
   const isDirty = Boolean(initialSnapshotRef.current) && snapshot !== initialSnapshotRef.current;
   useEffect(() => {
@@ -50,6 +51,7 @@ export const GoalWithdrawalForm = ({ open, onClose, goalId }: GoalWithdrawalForm
     setAmount('');
     setDate(istToday());
     setNotes('');
+    setDestinationId(goal?.kept_account_id ?? data.accounts.find(a => a.isActive && a.isDefault)?.id ?? null);
     setAttempted(false);
   }, [open, goalId]);
 
@@ -58,7 +60,7 @@ export const GoalWithdrawalForm = ({ open, onClose, goalId }: GoalWithdrawalForm
   const submit = async () => {
     if (savingLockRef.current) return;
     setAttempted(true);
-    if (!goal || invalidAmount || !date) {
+    if (!goal || invalidAmount || !date || !destinationId) {
       const fieldId = !date && !invalidAmount ? 'goal-withdrawal-date' : 'goal-withdrawal-amount';
       window.setTimeout(() => document.getElementById(fieldId)?.focus(), 50);
       return;
@@ -66,7 +68,7 @@ export const GoalWithdrawalForm = ({ open, onClose, goalId }: GoalWithdrawalForm
     savingLockRef.current = true;
     setSaving(true);
     try {
-      const success = await withdrawFromSavingsGoal(goal.id, numericAmount, date, notes);
+      const success = await withdrawFromSavingsGoal(goal.id, numericAmount, date, notes, destinationId);
       if (success) onClose();
     } finally {
       savingLockRef.current = false;
@@ -79,7 +81,7 @@ export const GoalWithdrawalForm = ({ open, onClose, goalId }: GoalWithdrawalForm
       open={open}
       onClose={onClose}
       title={`Withdraw from ${goal?.name ?? 'savings goal'}`}
-      description="This moves money out of this goal and adds it back to your estimated bank balance. It is not recorded as an expense."
+      description="This removes the goal allocation. Same kept-in account: balance unchanged. Different account: money transfers there. Not an expense."
       onSubmit={() => submit()}
       saveLabel="Withdraw to bank"
       saveClassName="bg-savings text-white"
@@ -100,6 +102,18 @@ export const GoalWithdrawalForm = ({ open, onClose, goalId }: GoalWithdrawalForm
           <div className="space-y-2">
             <Label htmlFor="goal-withdrawal-date">Date</Label>
             <Input id="goal-withdrawal-date" type="date" max={istToday()} value={date} onChange={event => setDate(event.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="goal-withdrawal-account">Destination account (required)</Label>
+            <select id="goal-withdrawal-account" value={destinationId || ''}
+              onChange={event => setDestinationId(event.target.value || null)}
+              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+              <option value="">Select destination account</option>
+              {data.accounts.filter(a => a.isActive).map(account => (
+                <option key={account.id} value={account.id}>{account.name} · {account.bankName}</option>
+              ))}
+            </select>
+            {attempted && !destinationId && <p role="alert" className="text-xs font-medium text-destructive">Choose the destination account.</p>}
           </div>
           <div className="space-y-2">
             <Label htmlFor="goal-withdrawal-notes">Notes (optional)</Label>

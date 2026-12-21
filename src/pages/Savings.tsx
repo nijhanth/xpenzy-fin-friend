@@ -33,6 +33,7 @@ import { useToast } from '@/hooks/use-toast';
 import { getNearestSavingsGoals } from '@/lib/nearestSavingsGoal';
 import { PAID_PLANS_NOT_OPEN, READ_ONLY_SAVINGS_COPY } from '@/lib/planLimits';
 import { savedInGoalsTotal, savingsAddedInRange } from '@/lib/addedMoney';
+import { goalAllocations, netWorthSnapshot } from '@/lib/moneySelectors';
 
 // India-only app: "today" is the IST calendar day, never the UTC day
 // (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
@@ -101,6 +102,7 @@ export const Savings = () => {
   const [goalAmountInitial, setGoalAmountInitial] = useState('0');
   const [isSavingGoalAmount, setIsSavingGoalAmount] = useState(false);
   const [goalAmountError, setGoalAmountError] = useState('');
+  const [goalAmountAccountId, setGoalAmountAccountId] = useState<string | null>(null);
   const goalAmountLockRef = React.useRef(false);
   const [assignmentToRemove, setAssignmentToRemove] = useState<{ id: string; name: string; amount: number } | null>(null);
   const [spendingGoalId, setSpendingGoalId] = useState<string | null>(null);
@@ -162,7 +164,11 @@ export const Savings = () => {
   const totalExistingBalanceAllocated = data.savingsTransactions
     .filter(transaction => isExistingBalanceAllocation(transaction.notes))
     .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-  const availableBankBalance = Math.max(0, estimatedBankBalance - totalExistingBalanceAllocated);
+  const snapshot = netWorthSnapshot(data);
+  const allocations = goalAllocations(data);
+  const allocationForGoal = (goalId: string) => allocations.find(a => a.goalId === goalId);
+  // Free = accounts - all goal allocation (goals live inside accounts).
+  const availableBankBalance = Math.max(0, snapshot.freeBalance);
   const editedSavingsTransaction = editingTransaction
     ? data.savingsTransactions.find(transaction => transaction.id === editingTransaction)
     : undefined;
@@ -184,8 +190,10 @@ export const Savings = () => {
   const currentGoalExistingAllocation = goalAmountTarget ? getExistingAllocationForGoal(goalAmountTarget.id) : 0;
   const goalAmountLimit = currentGoalExistingAllocation + availableBankBalance;
 
-  const openGoalAmountDialog = (goal: { id: string; name: string; current: number }) => {
+  const openGoalAmountDialog = (goal: { id: string; name: string; current: number; kept_account_id?: string | null }) => {
     setGoalAmountTarget(goal);
+    setGoalAmountAccountId(goal.kept_account_id ?? allocationForGoal(goal.id)?.keptAccountId
+      ?? data.accounts.find(a => a.isActive && a.isDefault)?.id ?? null);
     const existing = String(getExistingAllocationForGoal(goal.id));
     setGoalAmountDraft(existing);
     setGoalAmountInitial(existing);
@@ -207,7 +215,8 @@ export const Savings = () => {
     goalAmountLockRef.current = true;
     setIsSavingGoalAmount(true);
     try {
-      const saved = await allocateExistingSavingsBalance(goalAmountTarget.id, amount, istToday());
+      if (!goalAmountAccountId) { setGoalAmountError('Choose where this savings money is kept.'); return; }
+      const saved = await allocateExistingSavingsBalance(goalAmountTarget.id, amount, istToday(), goalAmountAccountId);
       if (!saved) return;
       setGoalAmountTarget(null);
     } finally {
@@ -324,7 +333,9 @@ export const Savings = () => {
     if (!assignmentToRemove) return;
     const now = new Date();
     const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const removed = await allocateExistingSavingsBalance(assignmentToRemove.id, 0, date);
+    const keptId = data.savings.find(g => g.id === assignmentToRemove.id)?.kept_account_id
+      ?? data.accounts.find(a => a.isActive && a.isDefault)?.id ?? null;
+    const removed = await allocateExistingSavingsBalance(assignmentToRemove.id, 0, date, keptId);
     if (removed) setAssignmentToRemove(null);
   };
 
@@ -354,8 +365,15 @@ export const Savings = () => {
             <Plus className="mr-1 h-4 w-4" /> New goal
           </Button>
         </div>
-        <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Saved in goals</p>
+        <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Allocated to goals · inside accounts</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(savingsBalance)}</p>
+        <p className="mt-1 text-xs text-white/75">
+          Accounts {formatCurrency(snapshot.accountsBalance)} · Free balance {formatCurrency(snapshot.freeBalance)}
+          {snapshot.unmappedGoalMoney > 0 ? ` · ${formatCurrency(snapshot.unmappedGoalMoney)} not assigned to an account yet` : ''}
+        </p>
+        {snapshot.goalsExceedAccounts && (
+          <p className="mt-1 text-xs font-semibold text-amber-200">Goals are more than account balances. Assign each goal to where it is kept, or add the missing account/opening balance.</p>
+        )}
       </section>
 
       <FormDialog
@@ -371,8 +389,8 @@ export const Savings = () => {
       >
         <div className="space-y-4">
             <div className="rounded-lg bg-muted/50 p-3 text-sm">
-              <p className="font-medium">Unallocated bank balance: {formatCurrency(availableBankBalance)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">This is based on your active bank accounts. {formatCurrency(totalExistingBalanceAllocated)} is already assigned to savings goals. Assigning existing money does not change account balances.</p>
+              <p className="font-medium">Free balance (accounts − goals): {formatCurrency(snapshot.freeBalance)}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Goal money is already inside your accounts. Assigning it only names where it is kept — account balances and net worth do not change.</p>
             </div>
             <div className="space-y-2">
               <label htmlFor="existing-goal-amount" className="text-sm font-medium">Existing savings assigned to this goal</label>
@@ -387,7 +405,21 @@ export const Savings = () => {
                 onChange={(event) => setGoalAmountDraft(event.target.value)}
               />
               {goalAmountError && <p role="alert" className="text-xs font-medium text-destructive">{goalAmountError}</p>}
-              <p className="text-xs text-muted-foreground">Up to {formatCurrency(goalAmountLimit)} can be assigned to this goal. This only earmarks existing money; it won’t add a transaction or change the bank balance.</p>
+              <p className="text-xs text-muted-foreground">Up to {formatCurrency(goalAmountLimit)} can be assigned to this goal.</p>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="existing-goal-account" className="text-sm font-medium">Where is this money kept? (required)</label>
+              <select id="existing-goal-account" value={goalAmountAccountId || ''}
+                onChange={(event) => setGoalAmountAccountId(event.target.value || null)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                <option value="">Select kept-in account</option>
+                {data.accounts.filter(a => a.isActive).map(account => (
+                  <option key={account.id} value={account.id}>{account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}</option>
+                ))}
+              </select>
+              {data.accounts.filter(a => a.isActive).length === 0 && (
+                <p className="text-xs font-semibold text-destructive">Add a bank/cash account in Settings → Accounts first.</p>
+              )}
             </div>
         </div>
       </FormDialog>
@@ -446,6 +478,19 @@ export const Savings = () => {
                         <div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-semibold leading-tight text-foreground">{goal.name}</h3>{!canManageGoal && savingsLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}</div>
                         <p className="mt-1 text-sm text-muted-foreground">{formatCurrency(netSaved)} <span className="text-xs">of {formatCurrency(goal.target)} saved</span></p>
                         {goal.date && <p className="mt-0.5 text-xs text-muted-foreground">Target date: {formatDisplayDate(goal.date)}</p>}
+                        {(() => {
+                          const allocation = allocationForGoal(goal.id);
+                          const keptNames = allocation ? [...allocation.byAccount.keys()]
+                            .map(id => data.accounts.find(a => a.id === id)?.name || 'Archived account') : [];
+                          return allocation && allocation.unmapped > 0 ? (
+                            <p className="mt-0.5 text-xs font-semibold text-amber-600">
+                              {formatCurrency(allocation.unmapped)} not assigned to an account yet.{' '}
+                              <button type="button" className="underline" onClick={() => openGoalAmountDialog(goal)}>Assign where kept</button>
+                            </p>
+                          ) : keptNames.length ? (
+                            <p className="mt-0.5 text-xs text-muted-foreground">Kept in {keptNames.join(', ')}</p>
+                          ) : null;
+                        })()}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         {canManageGoal && <Button
@@ -511,7 +556,12 @@ export const Savings = () => {
                                   <div className="flex-1">
                                     <span className="font-medium">{goalActivityLabel(activity.type)}</span>
                                     <p className="text-muted-foreground">{formatDisplayDate(activity.date)}</p>
-                                    {activity.transaction?.account_id && <p className="text-muted-foreground">{data.accounts.find(account => account.id === activity.transaction?.account_id)?.name || 'Archived account'}</p>}
+                                    {(activity.transaction?.destination_account_id || activity.transaction?.account_id) && <p className="text-muted-foreground">
+                                      {activity.transaction?.from_account_id && activity.transaction.from_account_id !== activity.transaction.destination_account_id
+                                        ? `${data.accounts.find(a => a.id === activity.transaction?.from_account_id)?.name || 'Account'} → `
+                                        : 'Kept in '}
+                                      {data.accounts.find(account => account.id === (activity.transaction?.destination_account_id || activity.transaction?.account_id))?.name || 'Archived account'}
+                                    </p>}
                                     {activity.notes && (
                                       <p className="text-muted-foreground text-xs mt-1">{activity.notes}</p>
                                     )}

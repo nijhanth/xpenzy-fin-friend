@@ -370,7 +370,7 @@ export const formatSyncAmount = (amount: number): string =>
 export const describeOfflineOp = (op: OfflineOp): string => {
   const row: Record<string, unknown> = { ...(op.before || {}), ...(op.payload || {}) };
   let label = ENTITY_LABEL[op.entity] ?? 'Change';
-  if (op.entity === 'savingsGoal' && op.action === 'rpc') label = 'Savings withdrawal';
+  if (op.entity === 'savingsGoal' && op.action === 'rpc') label = op.meta?.kind === 'add_savings_money' ? 'Savings deposit' : op.meta?.kind === 'assign_existing_savings' ? 'Savings assignment' : 'Savings withdrawal';
   if (op.entity === 'investment' && op.action === 'rpc') label = 'Investment withdrawal';
   if (op.entity === 'account' && op.action === 'rpc') label = 'Default account';
   if (op.entity === 'preference' && op.meta?.kind === 'clearAiMemories') label = 'Clear AI memories';
@@ -387,7 +387,7 @@ export const describeOfflineOp = (op: OfflineOp): string => {
     ? Object.keys(op.payload || {})[0]?.replace(/_/g, ' ')
     : '';
   const amount = firstAmount(row, [
-    'amount', 'limit_amount', 'withdrawal_amount', 'proceeds_amount',
+    'amount', 'limit_amount', 'withdrawal_amount', 'proceeds_amount', 'add_amount', 'assigned_amount',
     'target', 'invested', 'openingBalance', 'total_amount',
   ]);
   const verb = op.action === 'create' ? 'New'

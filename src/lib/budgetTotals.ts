@@ -179,7 +179,7 @@ export function mergedBudgetGroups<
 }
 
 export interface SafeSpendCap {
-  /** min(plan left, cash left) - bills due, floored at 0. */
+  /** min(plan left, free cash - bills due), floored at 0. */
   safeTotal: number;
   perDay: number;
   cashKnown: boolean;
@@ -187,9 +187,9 @@ export interface SafeSpendCap {
 }
 
 /**
- * Safe-to-spend cap: you cannot safely spend more than the budget plan
- * left OR the actual cash left, and bills still due in the period are
- * kept aside first. Unknown cash/bills (null) are not treated as ₹0 —
+ * Safe-to-spend cap: smaller of budget plan left and free cash
+ * (accounts - goal allocation) after bills still due are kept aside.
+ * Example: min(₹4,783 plan, ₹11,423 free - ₹500 bills) / 11 = ₹435/day. Unknown cash/bills (null) are not treated as ₹0 —
  * they are left out of the cap and must be labelled as unknown/not
  * counted wherever the figure is shown.
  */
@@ -199,10 +199,9 @@ export function safeSpendCap(input: {
   billsDue: number | null;
   days: number;
 }): SafeSpendCap {
-  const base = input.cashLeft == null
-    ? input.planLeft
-    : Math.min(input.planLeft, input.cashLeft);
-  const safeTotal = Math.max(0, base - (input.billsDue ?? 0));
+  const safeTotal = Math.max(0, input.cashLeft == null
+    ? input.planLeft - (input.billsDue ?? 0)
+    : Math.min(input.planLeft, input.cashLeft - (input.billsDue ?? 0)));
   return {
     safeTotal,
     perDay: input.days > 0 ? safeTotal / input.days : 0,

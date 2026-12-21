@@ -11,13 +11,16 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { offerReminderCompletion } from '@/lib/reminderCompletion';
 import { AccountPicker } from '@/components/forms/AccountPicker';
-import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
+import { allocatedByAccount } from '@/lib/moneySelectors';
 
 const transactionSchema = z.object({
   amount: z.number().min(1, 'Amount must be greater than 0'),
   date: z.string().min(1, 'Date is required'),
   notes: z.string().optional(),
-  account_id: z.string().nullable().optional()
+  account_id: z.string().nullable().optional(),
+  from_account_id: z.string().nullable().optional(),
+  destination_account_id: z.string().nullable().optional()
 });
 
 type TransactionFormData = z.infer<typeof transactionSchema>;
@@ -55,7 +58,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
   mode = 'add'
 }) => {
   const isWithdraw = mode === 'withdraw';
-  const { data, addSavingsTransaction, updateSavingsTransaction, withdrawFromSavingsGoal } = useFinancial();
+  const { data, addSavingsTransaction, updateSavingsTransaction, withdrawFromSavingsGoal, addAccount } = useFinancial();
   const activeAccounts = data.accounts.filter(account => account.isActive);
   const [relatedReminderId, setRelatedReminderId] = useState('');
   const initialReminderIdRef = useRef('');
@@ -73,7 +76,9 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
       amount: 0,
       date: istToday(),
       notes: '',
-      account_id: getDefaultAccountId(data.accounts)
+      account_id: getDefaultAccountId(data.accounts),
+      from_account_id: null,
+      destination_account_id: data.savings.find(g => g.id === savingsGoalId)?.kept_account_id ?? getDefaultAccountId(data.accounts)
     }
   });
 
@@ -88,7 +93,9 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
           amount: transaction.amount,
           date: transaction.date,
           notes: transaction.notes || '',
-          account_id: transaction.account_id ?? null
+          account_id: transaction.account_id ?? null,
+          from_account_id: transaction.from_account_id ?? null,
+          destination_account_id: transaction.destination_account_id ?? transaction.account_id ?? null
         });
       }
     } else if (open && !editingId) {
@@ -96,10 +103,12 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         amount: 0,
         date: istToday(),
         notes: '',
-        account_id: getDefaultAccountId(data.accounts)
+        account_id: data.savings.find(g => g.id === savingsGoalId)?.kept_account_id ?? getDefaultAccountId(data.accounts),
+        from_account_id: null,
+        destination_account_id: data.savings.find(g => g.id === savingsGoalId)?.kept_account_id ?? getDefaultAccountId(data.accounts)
       });
     }
-  }, [editingId, open, form, data.savingsTransactions, data.accounts, mode]);
+  }, [editingId, open, form, data.savingsTransactions, data.accounts, data.savings, savingsGoalId, mode]);
 
   const onSubmit = async (formData: TransactionFormData) => {
     if (submitLock.current) return;
@@ -129,10 +138,23 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         onClose();
         return;
       }
-      if (formData.amount > availableBalance) {
-        form.setError('amount', { message: `You can add up to ${formatCurrency(availableBalance)} from your estimated bank balance.` });
-        form.setFocus('amount');
+      const destination = activeAccounts.find(account => account.id === formData.destination_account_id);
+      if (!destination) {
+        form.setError('destination_account_id', { message: 'Choose where this savings money is kept.' });
+        document.getElementById('savings-kept-account')?.focus();
         return;
+      }
+      if (!editingId) {
+        const balances = getAccountBalances(data);
+        const allocated = allocatedByAccount(data);
+        const sourceId = formData.from_account_id && formData.from_account_id !== destination.id
+          ? formData.from_account_id : destination.id;
+        const freeInSource = Math.max(0, (balances.get(sourceId) || 0) - (allocated.get(sourceId) || 0));
+        if (formData.amount > freeInSource) {
+          form.setError('amount', { message: `Only ${formatCurrency(freeInSource)} free in ${activeAccounts.find(a => a.id === sourceId)?.name || 'that account'} after goal allocations. Add income/opening balance or choose another From account.` });
+          form.setFocus('amount');
+          return;
+        }
       }
 
       if (editingId) {
@@ -141,7 +163,9 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         const saved = await updateSavingsTransaction(editingId, {
           ...formData,
           linked_note_id: relatedReminderId || null,
-          account_id: formData.account_id ?? null,
+          account_id: formData.destination_account_id ?? null,
+          destination_account_id: formData.destination_account_id ?? null,
+          from_account_id: formData.from_account_id ?? null,
           notes: autoGeneratedNote ? `Added ₹${formData.amount.toLocaleString('en-IN')} to ${savingsGoalName}` : formData.notes,
         });
         if (!saved) return;
@@ -153,7 +177,9 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
           savings_goal_id: savingsGoalId,
           amount: formData.amount,
           date: formData.date,
-          account_id: formData.account_id ?? null,
+          account_id: formData.destination_account_id ?? null,
+          from_account_id: formData.from_account_id ?? null,
+          destination_account_id: formData.destination_account_id ?? null,
           linked_note_id: relatedReminderId || null,
           notes: formData.notes || `Added ₹${formData.amount.toLocaleString('en-IN')} to ${savingsGoalName}`
         });
@@ -230,7 +256,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                     </p>
                   ) : (
                     <p className={`text-xs ${availableBalance < 1 ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
-                      {availableBalance < 1 ? 'No available bank balance yet. Add an account opening balance or income first, then add money to this goal. ' : ''}Available to add: {formatCurrency(availableBalance)}. Estimated bank balance after transfer: {formatCurrency(remainingBalance)}.
+Goal money stays inside your accounts. Choose where it is kept below; a different From account creates a transfer, same account only allocates.
                     </p>
                   )}
                   <FormMessage />
@@ -252,23 +278,54 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               )}
             />
 
-            <FormField
-              control={form.control}
-              name="account_id"
-              render={({ field }) => (
-                <FormItem>
-                  {isWithdraw ? (
-                    <>
-                      <FormLabel htmlFor="savings-withdrawal-account">Destination account (required)</FormLabel>
+            {isWithdraw ? (
+              <FormField
+                control={form.control}
+                name="account_id"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel htmlFor="savings-withdrawal-account">Destination account (required)</FormLabel>
+                    <FormControl>
+                      <select
+                        id="savings-withdrawal-account"
+                        value={field.value || ''}
+                        onChange={(event) => field.onChange(event.target.value || null)}
+                        disabled={activeAccounts.length === 0}
+                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <option value="">Select destination account</option>
+                        {activeAccounts.map(account => (
+                          <option key={account.id} value={account.id}>
+                            {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </FormControl>
+                    <p className="text-xs text-muted-foreground">Same as kept-in account: allocation only, balance unchanged. Different account: money transfers there.</p>
+                    {activeAccounts.length === 0 && (
+                      <p className="text-xs font-semibold text-destructive">Add an account in Settings → Accounts first, then withdraw to it.</p>
+                    )}
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : (
+              <>
+                <FormField
+                  control={form.control}
+                  name="destination_account_id"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel htmlFor="savings-kept-account">Where is this money kept? (required)</FormLabel>
                       <FormControl>
                         <select
-                          id="savings-withdrawal-account"
+                          id="savings-kept-account"
                           value={field.value || ''}
                           onChange={(event) => field.onChange(event.target.value || null)}
-                          disabled={activeAccounts.length === 0}
+                          disabled={Boolean(editingId)}
                           className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <option value="">Select destination account</option>
+                          <option value="">Select kept-in account</option>
                           {activeAccounts.map(account => (
                             <option key={account.id} value={account.id}>
                               {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}
@@ -276,22 +333,58 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                           ))}
                         </select>
                       </FormControl>
-                      {activeAccounts.length === 0 && (
-                        <p className="text-xs font-semibold text-destructive">Add an account in Settings → Accounts first, then withdraw to it.</p>
+                      {!activeAccounts.some(account => account.accountType === 'cash') && (
+                        <Button type="button" variant="outline" className="h-10 w-full"
+                          onClick={async () => {
+                            await addAccount({
+                              name: 'Cash', bankName: 'Cash', accountType: 'cash',
+                              openingBalance: 0, openingBalanceDate: istToday(),
+                              isActive: true, isDefault: activeAccounts.length === 0,
+                            });
+                          }}>
+                          Create Cash account (kept as cash)
+                        </Button>
                       )}
-                    </>
-                  ) : (
-                    <>
-                      <FormControl>
-                        <AccountPicker id="savings-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
-                      </FormControl>
-                      {data.accounts.length > 0 && <p className="text-xs text-muted-foreground">For a transfer between your own accounts, use Settings → Accounts and link the savings goal there instead.</p>}
-                    </>
+                      {activeAccounts.length === 0 && (
+                        <p className="text-xs font-semibold text-destructive">No account yet. Create Cash above or add a bank account in Settings → Accounts, then set its opening balance.</p>
+                      )}
+                      <FormMessage />
+                    </FormItem>
                   )}
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+                />
+                <FormField
+                  control={form.control}
+                  name="from_account_id"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel htmlFor="savings-from-account">From account (optional)</FormLabel>
+                      <FormControl>
+                        <select
+                          id="savings-from-account"
+                          value={field.value || ''}
+                          onChange={(event) => field.onChange(event.target.value || null)}
+                          disabled={Boolean(editingId)}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="">Already in kept-in account — no transfer</option>
+                          {activeAccounts.map(account => (
+                            <option key={account.id} value={account.id}>
+                              {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </FormControl>
+                      <p className="text-xs text-muted-foreground">
+                        {editingId
+                          ? 'Accounts are locked when editing so the transfer stays correct. Delete and add again to change accounts.'
+                          : 'Different From account = transfer salary → savings account. Same/no From = allocation only. Total balance and net worth do not change.'}
+                      </p>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
+            )}
 
             <FormField
               control={form.control}

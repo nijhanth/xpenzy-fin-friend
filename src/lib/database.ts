@@ -255,6 +255,7 @@ export const savingsService = {
         current: savings.current,
         date: savings.date,
         notes: savings.notes,
+        ...(savings.kept_account_id !== undefined ? { kept_account_id: savings.kept_account_id } : {}),
         user_id: await currentUserId()
       }])
       .select()
@@ -267,7 +268,7 @@ export const savingsService = {
   async update(id: string, savings: Partial<Omit<SavingsGoal, 'id'>>): Promise<SavingsGoal> {
     const { data, error } = await supabase
       .from('savings_goals')
-      .update(savings)
+      .update(savings as any)
       .eq('id', id)
       .select()
       .single();
@@ -575,7 +576,7 @@ export const investmentTransactionService = {
 
     const { data, error } = await supabase
       .from('investment_transactions')
-      .insert([{ ...transaction, user_id: user.user.id }])
+      .insert([{ ...transaction, user_id: user.user.id } as any])
       .select()
       .single();
 
@@ -775,7 +776,7 @@ export const savingsTransactionService = {
 
     const { data, error } = await supabase
       .from('savings_transactions')
-      .insert([{ ...transaction, user_id: user.user.id }])
+      .insert([{ ...transaction, user_id: user.user.id } as any])
       .select()
       .single();
 
@@ -786,7 +787,7 @@ export const savingsTransactionService = {
   async update(id: string, transaction: Partial<Omit<SavingsTransaction, 'id'>>): Promise<SavingsTransaction> {
     const { data, error } = await supabase
       .from('savings_transactions')
-      .update(transaction)
+      .update(transaction as any)
       .eq('id', id)
       .select()
       .single();
