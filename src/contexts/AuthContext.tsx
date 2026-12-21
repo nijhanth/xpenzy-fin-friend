@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import { readCachedSession, resolveAuthSession } from '@/lib/authSession';
 
 interface AuthContextType {
   user: User | null;
@@ -24,31 +25,6 @@ export const useAuth = () => {
 };
 
 
-/**
- * Read the session Supabase persisted in localStorage, without any network.
- * Offline, getSession()/token refresh can hang or reject; the stored session
- * is still enough to open the app shell with last saved data. Shape-checked
- * so a corrupt entry can never crash startup.
- */
-const readCachedSession = (): Session | null => {
-  try {
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith('sb-') || !key.endsWith('-auth-token')) continue;
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-      const candidate = (parsed?.currentSession ?? parsed?.session ?? parsed) as Session | null;
-      if (candidate && typeof candidate === 'object'
-        && typeof candidate.access_token === 'string' && candidate.access_token
-        && candidate.user && typeof candidate.user.id === 'string' && candidate.user.id) {
-        return candidate;
-      }
-    }
-  } catch { /* storage unavailable or corrupt: treat as signed out */ }
-  return null;
-};
-
 const withAuthTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
   Promise.race([
     promise,
@@ -58,41 +34,41 @@ const withAuthTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
   ]);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Seed synchronously from the stored session so a returning user opens
+  // straight into the app; getSession() then confirms/refreshes in the
+  // background instead of gating (or wrongly clearing) the first render.
+  const [initialSession] = useState<Session | null>(() => readCachedSession());
+  const [user, setUser] = useState<User | null>(initialSession?.user ?? null);
+  const [session, setSession] = useState<Session | null>(initialSession);
+  const [loading, setLoading] = useState(!initialSession);
+  const explicitSignOutRef = useRef(false);
+  const hadUserRef = useRef(Boolean(initialSession));
 
   useEffect(() => {
     let cancelled = false;
     const applySession = (nextSession: Session | null) => {
       if (cancelled) return;
+      if (nextSession) hadUserRef.current = true;
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       setLoading(false);
     };
-    // Offline, a failed token refresh must not sign the user out into a
-    // blank/landing screen: keep the stored session for the app shell.
-    const applySessionOrCachedOffline = (nextSession: Session | null) => {
-      if (nextSession) { applySession(nextSession); return; }
-      if (!navigator.onLine) {
-        const cached = readCachedSession();
-        if (cached) { applySession(cached); return; }
+    // A null session from INITIAL_SESSION / getSession() timeout / network
+    // error must not log the user out while a stored session still exists.
+    // Supabase deletes storage before a genuine SIGNED_OUT, so re-reading
+    // storage at decision time separates "slow check" from "really out".
+    const applyResolved = (incoming: Session | null, event?: string) => {
+      const resolved = resolveAuthSession(incoming, readCachedSession());
+      if (!resolved && event === 'SIGNED_OUT' && hadUserRef.current && !explicitSignOutRef.current) {
+        toast.error('Session expired', { description: 'Please sign in again to continue.' });
       }
-      applySession(null);
+      if (!resolved) hadUserRef.current = false;
+      applySession(resolved);
     };
 
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        if (session) { applySession(session); return; }
-        // Ignore a null INITIAL_SESSION while offline if a stored session
-        // exists; a real sign-out online still clears the user.
-        if ((event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') && !navigator.onLine && readCachedSession()) {
-          applySession(readCachedSession());
-          return;
-        }
-        applySession(null);
-      }
+      (event, nextSession) => applyResolved(nextSession, event),
     );
 
     // Detect return from the email confirmation link
@@ -101,17 +77,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const linkError = hashParams.get('error_description') || url.searchParams.get('error_description');
     const cameFromConfirm = url.searchParams.get('confirmed') === '1';
 
-    // Hard watchdog: loading must never spin forever (white screen).
-    const watchdog = window.setTimeout(() => {
-      applySessionOrCachedOffline(readCachedSession());
-    }, 7000);
+    // Hard watchdog: loading must never spin forever (white screen), and it
+    // must never clear a stored session either.
+    const watchdog = window.setTimeout(() => applyResolved(null), 7000);
 
-    // THEN check for existing session, with timeout + catch. Previously a
-    // rejected/hung getSession() left loading=true forever offline.
+    // THEN check for existing session, with timeout + catch. A timeout or
+    // rejection keeps the stored session; only empty storage signs out.
     withAuthTimeout(supabase.auth.getSession(), 5000)
-      .then(({ data: { session } }) => {
+      .then(({ data: { session: checkedSession } }) => {
         if (cancelled) return;
-        applySessionOrCachedOffline(session);
+        applyResolved(checkedSession);
 
         if (linkError) {
           toast.error('Confirmation link problem', {
@@ -119,7 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? 'This link has expired or was already used. Sign in, or sign up again to get a new link.'
               : linkError.replace(/\+/g, ' '),
           });
-        } else if (cameFromConfirm && session) {
+        } else if (cameFromConfirm && checkedSession) {
           toast.success('Email confirmed', { description: 'Welcome to Xpenzy — your account is ready.' });
         }
         if (linkError || cameFromConfirm) {
@@ -131,8 +106,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       })
       .catch((error) => {
-        console.error('Auth session check failed, using cached session if any:', error);
-        applySessionOrCachedOffline(null);
+        console.error('Auth session check failed, keeping stored session if any:', error);
+        applyResolved(null);
       })
       .finally(() => window.clearTimeout(watchdog));
 
@@ -170,7 +145,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signOut = async () => {
+    explicitSignOutRef.current = true;
     const { error } = await supabase.auth.signOut();
+    if (!error) {
+      hadUserRef.current = false;
+      setSession(null);
+      setUser(null);
+      setLoading(false);
+    } else {
+      explicitSignOutRef.current = false;
+    }
     return { error };
   };
 
