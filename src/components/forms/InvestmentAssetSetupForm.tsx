@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import React, { useEffect, useRef, useState } from 'react';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,7 +20,17 @@ interface InvestmentAssetSetupFormProps {
   initialType?: InvestmentEntry['type'];
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+const today = istToday;
 const toNumber = (value: string) => value.trim() === '' ? NaN : Number(value);
 const unitForType = (type: string) => {
   if (type === 'Gold' || type === 'Silver') return 'g';
@@ -126,9 +136,46 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     setPurity('');
   };
 
+
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const savingLockRef = useRef(false);
+  const initialSnapshotRef = useRef('');
+  const latestSnapshotRef = useRef('');
+  const snapshot = JSON.stringify([type, name, customType, date, unitLabel, purity, quantity, unitPrice, basis, currentValue, fees, priceMode, totalAmount, taxes, annualRate, frequency, maturityDate, notes, accountId, propertyType, propertyLocation, propertyArea, propertyAreaUnit]);
+  latestSnapshotRef.current = snapshot;
+  const isDirty = Boolean(initialSnapshotRef.current) && snapshot !== initialSnapshotRef.current;
+  // Snapshot the values the dialog opened with (after the open effect
+  // prefills them) so closing with unsaved edits asks before discarding.
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => { initialSnapshotRef.current = latestSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  useEffect(() => {
+    if (errorMessage) document.getElementById('asset-setup-error')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [errorMessage]);
+  // Inline field error + focus/scroll to the first invalid field.
+  const fail = (fieldId: string, message: string) => {
+    setErrorMessage('');
+    setFieldErrors({ [fieldId]: message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const fieldError = (fieldId: string) => fieldErrors[fieldId]
+    ? <p role="alert" className="col-span-2 text-xs font-medium text-destructive">{fieldErrors[fieldId]}</p>
+    : null;
+  const clearFieldError = (event: React.FormEvent) => {
+    const id = (event.target as HTMLElement).id;
+    if (id && fieldErrors[id]) setFieldErrors(previous => ({ ...previous, [id]: '' }));
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMessage('');
+    setFieldErrors({});
     const enteredQuantity = category === 'Real Estate' && !isLegacySetup ? (propertyArea.trim() ? Number(propertyArea) : 1) : toNumber(quantity);
     const enteredBasis = toNumber(basis);
     const enteredCurrent = toNumber(currentValue);
@@ -143,59 +190,61 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       : enteredUnitPrice;
     const effectiveUnitPrice = category === 'FD' ? 1 : category === 'Real Estate' && !isLegacySetup ? enteredUnitPrice / enteredQuantity : metalUnitPrice;
     if ((!isLegacySetup && !name.trim()) || !date || !unitLabel.trim()) {
-      setErrorMessage('Enter the investment name, date, and unit.');
+      fail(!isLegacySetup && !name.trim() ? 'asset-name' : !date ? 'asset-date' : 'asset-unit', 'Enter the investment name, date, and unit.');
       return;
     }
     if (!isLegacySetup && category === 'Custom' && !customType.trim()) {
-      setErrorMessage('Enter the custom investment category.');
+      fail('asset-custom-type', 'Enter the custom investment category.');
       return;
     }
     if (!Number.isFinite(enteredQuantity) || enteredQuantity <= 0) {
-      setErrorMessage('Quantity or weight must be greater than zero.');
+      fail(category === 'Real Estate' && !isLegacySetup ? 'property-area' : 'asset-quantity', 'Quantity or weight must be greater than zero.');
       return;
     }
     if (category === 'FD' && (!isLegacySetup || !hasOpeningBalance)) {
       if (!Number.isFinite(enteredRate) || enteredRate < 0 || !maturityDate || maturityDate < date) {
-        setErrorMessage('Enter a valid annual interest rate and maturity date.');
+        fail(!Number.isFinite(enteredRate) || enteredRate < 0 ? 'fd-rate' : 'fd-maturity', 'Enter a valid annual interest rate and maturity date.');
         return;
       }
     }
     if (category === 'Gold' && !['24K', '22K', '18K', '14K'].includes(purity)) {
-      setErrorMessage('Select the actual gold purity.');
+      fail('gold-purity', 'Select the actual gold purity.');
       return;
     }
     if (isLegacySetup) {
       if (!Number.isFinite(enteredBasis) || enteredBasis <= 0 || !Number.isFinite(enteredCurrent) || enteredCurrent < 0) {
-        setErrorMessage('Enter the opening cost basis and current value from your records.');
+        fail(!Number.isFinite(enteredBasis) || enteredBasis <= 0 ? 'asset-basis' : 'asset-current-value', 'Enter the opening cost basis and current value from your records.');
         return;
       }
     } else if (!Number.isFinite(enteredFees) || enteredFees < 0 || !Number.isFinite(enteredTaxes) || enteredTaxes < 0) {
-      setErrorMessage('Making charges and GST must be valid amounts, or left blank.');
+      fail(!Number.isFinite(enteredFees) || enteredFees < 0 ? 'asset-fees' : 'asset-taxes', 'Making charges and GST must be valid amounts, or left blank.');
       return;
     } else if (isMetal && priceMode === 'total' && (!Number.isFinite(enteredTotal) || enteredTotal <= 0)) {
-      setErrorMessage('Enter the total amount you paid (full bill amount).');
+      fail('asset-total', 'Enter the total amount you paid (full bill amount).');
       return;
     } else if (isMetal && priceMode === 'total' && enteredFees + enteredTaxes >= enteredTotal) {
-      setErrorMessage('Making charges + GST cannot be more than the total amount paid.');
+      fail('asset-fees', 'Making charges + GST cannot be more than the total amount paid.');
       return;
     } else if (!Number.isFinite(effectiveUnitPrice) || effectiveUnitPrice <= 0) {
-      setErrorMessage(isMetal ? 'Enter the price per gram.' : 'Purchase price per unit must be greater than zero.');
+      fail('asset-unit-price', isMetal ? 'Enter the price per gram.' : 'Purchase price per unit must be greater than zero.');
       return;
     }
     const enteredPropertyArea = propertyArea.trim() === '' ? undefined : Number(propertyArea);
     if (category === 'Real Estate' && enteredPropertyArea !== undefined
       && (!Number.isFinite(enteredPropertyArea) || enteredPropertyArea <= 0)) {
-      setErrorMessage('Area must be greater than zero, or left blank.');
+      fail('property-area', 'Area must be greater than zero, or left blank.');
       return;
     }
     if (category === 'Silver' && purity.trim() !== '') {
       const purityValue = Number(purity);
       if (!Number.isFinite(purityValue) || purityValue <= 0 || purityValue > 1000) {
-        setErrorMessage('Silver purity must be between 1 and 1000, or left blank for an unclassified purity.');
+        fail('silver-purity', 'Silver purity must be between 1 and 1000, or left blank for an unclassified purity.');
         return;
       }
     }
 
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setSaving(true);
     let createdInvestment: InvestmentEntry | undefined;
     try {
@@ -296,22 +345,27 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       setErrorMessage(message);
       console.error('Investment setup failed:', error);
     } finally {
+      savingLockRef.current = false;
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !saving) onClose(); }}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-lg">
-        <DialogHeader className="shrink-0 px-5 pt-5">
-          <DialogTitle>{isLegacySetup ? `Set up tracking · ${existingInvestment.name}` : 'Add detailed investment'}</DialogTitle>
-          <p className="text-sm text-muted-foreground">
-            {isLegacySetup
-              ? 'Enter the actual opening quantity, cost basis, and current value from your records. Existing history is not removed.'
-              : 'Record the actual purchase terms. Market prices are never fetched or estimated.'}
-          </p>
-        </DialogHeader>
-        <form onSubmit={submit} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={isLegacySetup ? `Set up tracking · ${existingInvestment.name}` : 'Add detailed investment'}
+      description={isLegacySetup
+        ? 'Enter the actual opening quantity, cost basis, and current value from your records. Existing history is not removed.'
+        : 'Record the actual purchase terms. Market prices are never fetched or estimated.'}
+      onSubmit={submit}
+      saveLabel={isLegacySetup ? 'Save opening balance' : 'Add investment'}
+      saveClassName="bg-investment text-white"
+      saving={saving}
+      dirty={isDirty}
+      size="md"
+    >
+      <div className="space-y-4" onChangeCapture={clearFieldError}>
           {!isLegacySetup && <>
             <div className="space-y-2">
               <Label htmlFor="asset-type">Category</Label>
@@ -332,6 +386,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             <div className="space-y-2">
               <Label htmlFor="asset-name">Investment name</Label>
               <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : category === 'Real Estate' ? 'e.g. Chennai flat or village land' : 'e.g. ACME shares'} maxLength={120} />
+              {fieldError('asset-name')}
             </div>
             {type === 'Real Estate' && <>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -357,6 +412,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
                 <div className="space-y-2">
                   <Label htmlFor="property-area">Area (optional)</Label>
                   <Input id="property-area" className="h-12 text-base" type="number" min="0.0001" step="any" inputMode="decimal" value={propertyArea} onChange={event => setPropertyArea(event.target.value)} placeholder="e.g. 2.5" />
+                  {fieldError('property-area')}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="property-area-unit">Unit</Label>
@@ -377,6 +433,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             {type === 'Custom' && <div className="space-y-2">
               <Label htmlFor="asset-custom-type">Custom category label</Label>
               <Input id="asset-custom-type" value={customType} onChange={event => setCustomType(event.target.value)} placeholder="e.g. Private equity" maxLength={60} />
+              {fieldError('asset-custom-type')}
             </div>}
           </>}
 
@@ -384,10 +441,12 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             <div className="space-y-2">
               <Label htmlFor="asset-date">{isLegacySetup ? 'Opening balance date' : 'Purchase date'}</Label>
               <Input id="asset-date" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
+              {fieldError('asset-date')}
             </div>
             {category === 'Custom' && <div className="space-y-2">
               <Label htmlFor="asset-unit">Quantity unit</Label>
               <Input id="asset-unit" value={unitLabel} onChange={event => setUnitLabel(event.target.value)} maxLength={40} />
+              {fieldError('asset-unit')}
             </div>}
           </div>
 
@@ -402,16 +461,19 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
                 <SelectItem value="14K">14K</SelectItem>
               </SelectContent>
             </Select>
+            {fieldError('gold-purity')}
           </div>}
           {category === 'Silver' && <div className="space-y-2">
             <Label htmlFor="silver-purity">Silver purity (optional)</Label>
             <Input id="silver-purity" value={purity} onChange={event => setPurity(event.target.value)} placeholder="999, 925, or another purity" inputMode="decimal" />
+            {fieldError('silver-purity')}
           </div>}
 
           {(category === 'Gold' || category === 'Silver') && !isLegacySetup ? <>
             <div className="space-y-2">
               <Label htmlFor="asset-quantity">Weight (grams)</Label>
               <Input id="asset-quantity" className="h-12 text-base" type="number" min="0.001" step="any" inputMode="decimal" placeholder={category === 'Gold' ? 'e.g. 8' : 'e.g. 100'} value={quantity} onChange={event => setQuantity(event.target.value)} />
+              {fieldError('asset-quantity')}
               <p className="text-xs text-muted-foreground">Weight printed on your bill. 1 sovereign / 1 pavan = 8 grams.</p>
             </div>
             <div className="grid grid-cols-2 gap-2" role="group" aria-label="How do you want to enter the price?">
@@ -421,20 +483,24 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             {priceMode === 'total' ? <div className="space-y-2">
               <Label htmlFor="asset-total">Total amount paid (₹)</Label>
               <Input id="asset-total" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 65000" value={totalAmount} onChange={event => setTotalAmount(event.target.value)} />
+              {fieldError('asset-total')}
               <p className="text-xs text-muted-foreground">Full amount on your bill — including making charges and GST. We calculate the per-gram rate for you.</p>
             </div> : <div className="space-y-2">
               <Label htmlFor="asset-unit-price">{category} rate per gram (₹/g)</Label>
               <Input id="asset-unit-price" className="h-12 text-base" type="number" min="0.01" step="any" inputMode="decimal" placeholder={category === 'Gold' ? 'e.g. 7500' : 'e.g. 95'} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+              {fieldError('asset-unit-price')}
               <p className="text-xs text-muted-foreground">Rate for 1 gram on the day you bought it (shown on your bill).</p>
             </div>}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="asset-fees">Making charges (₹) — optional</Label>
                 <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={fees} onChange={event => setFees(event.target.value)} />
+                {fieldError('asset-fees')}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="asset-taxes">GST / tax (₹) — optional</Label>
                 <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={taxes} onChange={event => setTaxes(event.target.value)} />
+                {fieldError('asset-taxes')}
               </div>
             </div>
             {(() => {
@@ -452,28 +518,34 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             {category !== 'Real Estate' && <div className="space-y-2">
               <Label htmlFor="asset-quantity">{isLegacySetup ? 'Opening quantity' : category === 'FD' ? 'Deposit amount (₹)' : category === 'Crypto' ? 'How many coins?' : category === 'Stocks' ? 'How many shares?' : 'Quantity'}</Label>
               <Input id="asset-quantity" className="h-12 text-base" type="number" min="0.00000001" step="any" inputMode="decimal" placeholder={category === 'FD' ? 'e.g. 100000' : category === 'Crypto' ? 'e.g. 0.05' : category === 'Stocks' ? 'e.g. 10' : undefined} value={quantity} onChange={event => setQuantity(event.target.value)} />
+              {fieldError('asset-quantity')}
               {category === 'Crypto' && <p className="text-xs text-muted-foreground">Fraction is fine — e.g. 0.05 Bitcoin.</p>}
             </div>}
             {isLegacySetup ? <div className="space-y-2">
               <Label htmlFor="asset-basis">Opening cost basis (₹)</Label>
-              <Input id="asset-basis" type="number" min="0.01" step="0.01" value={basis} onChange={event => setBasis(event.target.value)} />
+              <Input id="asset-basis" type="number" inputMode="decimal" min="0.01" step="0.01" value={basis} onChange={event => setBasis(event.target.value)} />
+              {fieldError('asset-basis')}
             </div> : category !== 'FD' && <div className="space-y-2">
               <Label htmlFor="asset-unit-price">{category === 'Real Estate' ? 'Property price (₹)' : category === 'Crypto' ? 'Price per coin when you bought (₹)' : category === 'Stocks' ? 'Price per share when you bought (₹)' : 'Price per unit (₹)'}</Label>
               <Input id="asset-unit-price" className="h-12 text-base" type="number" min="0.01" step="any" inputMode="decimal" placeholder={category === 'Real Estate' ? 'e.g. 5000000' : undefined} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+              {fieldError('asset-unit-price')}
               {category === 'Real Estate' && <p className="text-xs text-muted-foreground">Full price of the property. Registration charges can go below.</p>}
             </div>}
           </div>
           {isLegacySetup ? <div className="space-y-2">
             <Label htmlFor="asset-current-value">Current value (₹)</Label>
-            <Input id="asset-current-value" type="number" min="0" step="0.01" value={currentValue} onChange={event => setCurrentValue(event.target.value)} />
+            <Input id="asset-current-value" type="number" inputMode="decimal" min="0" step="0.01" value={currentValue} onChange={event => setCurrentValue(event.target.value)} />
+            {fieldError('asset-current-value')}
           </div> : category !== 'FD' && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="asset-fees">{category === 'Real Estate' ? 'Registration / stamp duty (₹) — optional' : category === 'Crypto' ? 'Exchange fees (₹) — optional' : 'Brokerage / charges (₹) — optional'}</Label>
               <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
+              {fieldError('asset-fees')}
             </div>
             {category !== 'Real Estate' && <div className="space-y-2">
               <Label htmlFor="asset-taxes">Taxes paid (₹) — optional</Label>
               <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
+              {fieldError('asset-taxes')}
             </div>}
           </div>}
           {!isLegacySetup && (() => {
@@ -490,7 +562,8 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           {category === 'FD' && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="fd-rate">Interest rate per year (%)</Label>
-              <Input id="fd-rate" type="number" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} placeholder="e.g. 7.1" />
+              <Input id="fd-rate" type="number" inputMode="decimal" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} placeholder="e.g. 7.1" />
+              {fieldError('fd-rate')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="fd-frequency">Interest calculated</Label>
@@ -509,6 +582,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="fd-maturity">Maturity date</Label>
               <Input id="fd-maturity" type="date" min={date} value={maturityDate} onChange={event => setMaturityDate(event.target.value)} />
+              {fieldError('fd-maturity')}
             </div>
           </div>}
 
@@ -518,13 +592,8 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             <Textarea id="asset-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />
           </div>}
           {isLegacySetup && hasOpeningBalance && <p className="text-sm text-muted-foreground">An opening balance is already recorded. Save will add a new manual valuation only.</p>}
-          {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
-          <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border/70 bg-background/95 py-3">
-            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button type="submit" className="bg-investment text-white" disabled={saving}>{saving ? 'Saving…' : isLegacySetup ? 'Save opening balance' : 'Add investment'}</Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+          {errorMessage && <p id="asset-setup-error" role="alert" className="text-sm text-destructive">{errorMessage}</p>}
+      </div>
+    </FormDialog>
   );
 };

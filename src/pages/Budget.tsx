@@ -170,7 +170,7 @@ const BudgetDialogHeader = ({ title, subtitle, closeDisabled }: {
     <div className="flex items-center justify-between gap-3">
       <DialogTitle className="text-base leading-tight">{title}</DialogTitle>
       <DialogClose asChild>
-        <button type="button" aria-label="Close" disabled={closeDisabled}
+        <button type="button" aria-label={closeDisabled ? 'Close unavailable while saving' : 'Close'} title={closeDisabled ? 'Please wait — saving…' : 'Close'} disabled={closeDisabled}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground disabled:opacity-50">
           <X className="h-5 w-5" />
         </button>
@@ -397,7 +397,18 @@ export const Budget = () => {
     targetCategory: string,
     busyKey: string,
   ) => {
-    if (!targetCategory || expenses.length === 0 || mappingBusyKey) return;
+    if (mappingBusyKey) return;
+    if (!targetCategory) {
+      toast({
+        variant: 'destructive',
+        title: expenseBudgetOptions.length === 0 ? 'Create a budget first' : 'Choose a budget',
+        description: expenseBudgetOptions.length === 0
+          ? 'Add an expense budget, then map these expenses to it.'
+          : 'Pick the budget from the list, then tap Map.',
+      });
+      return;
+    }
+    if (expenses.length === 0) return;
     setMappingBusyKey(busyKey);
     let mappedCount = 0;
     try {
@@ -478,6 +489,16 @@ export const Budget = () => {
 
   const handleAddBudget = async () => {
     if (savingBudgetRef.current) return;
+    if (missingLinkedRecord) {
+      toast({
+        title: newBudget.type === 'savings' ? 'No savings goal yet' : 'No investment yet',
+        description: newBudget.type === 'savings'
+          ? 'Create a savings goal in Savings first, then add this budget.'
+          : 'Add an investment in Investments first, then add this budget.',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (!newBudget.name || !newBudget.limit) {
       toast({
         title: "Error",
@@ -706,7 +727,11 @@ export const Budget = () => {
 
   const handleCopyBudgets = async () => {
     const chosen = copySelectedRows;
-    if (chosen.length === 0 || copyBusyRef.current) return;
+    if (copyBusyRef.current) return;
+    if (chosen.length === 0) {
+      toast({ title: 'Nothing selected', description: 'Tick at least one budget to copy, or tap Cancel.', variant: 'destructive' });
+      return;
+    }
     copyBusyRef.current = true;
     setCopyBusy(true);
     let copied = 0;
@@ -968,7 +993,7 @@ export const Budget = () => {
       )}
 
       {/* Unbudgeted Expenses Bottom Sheet */}
-      <Sheet open={isUnbudgetedSheetOpen} onOpenChange={setIsUnbudgetedSheetOpen}>
+      <Sheet open={isUnbudgetedSheetOpen} onOpenChange={(open) => { if (!mappingBusyKey) setIsUnbudgetedSheetOpen(open); }}>
         <SheetContent side="bottom" className="h-[80vh] flex flex-col">
           <SheetHeader className="text-left">
             <SheetTitle className="flex items-center gap-2">
@@ -1036,7 +1061,7 @@ export const Budget = () => {
                           </Select>
                           <Button
                             className="h-11 px-4"
-                            disabled={!target || Boolean(mappingBusyKey)}
+                            disabled={Boolean(mappingBusyKey)} aria-busy={busy}
                             onClick={() => mapExpensesToBudget(group.expenses, target, key)}
                           >
                             {busy ? 'Mapping…' : `Map all ${group.expenses.length}`}
@@ -1088,7 +1113,7 @@ export const Budget = () => {
                           <Button
                             variant="outline"
                             className="h-11 px-4"
-                            disabled={!target || Boolean(mappingBusyKey)}
+                            disabled={Boolean(mappingBusyKey)} aria-busy={busy}
                             onClick={() => mapExpensesToBudget([expense], target, key)}
                           >
                             {busy ? 'Mapping…' : 'Map'}
@@ -1101,6 +1126,12 @@ export const Budget = () => {
               </div>
             )}
           </ScrollArea>
+          <div className="shrink-0 border-t border-border pt-3 pb-[env(safe-area-inset-bottom)]">
+            <Button variant="outline" className="h-11 w-full" disabled={Boolean(mappingBusyKey)}
+              onClick={() => setIsUnbudgetedSheetOpen(false)}>
+              {mappingBusyKey ? 'Mapping…' : 'Cancel'}
+            </Button>
+          </div>
         </SheetContent>
       </Sheet>
 
@@ -1113,7 +1144,7 @@ export const Budget = () => {
           <Copy className="w-4 h-4 mr-1.5" />
           Copy
         </Button>
-        <Dialog open={isCopyOpen} onOpenChange={setIsCopyOpen}>
+        <Dialog open={isCopyOpen} onOpenChange={(open) => { if (!copyBusyRef.current) setIsCopyOpen(open); }}>
           <DialogContent hideCloseButton className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 data-[state=open]:animate-none data-[state=closed]:animate-none sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border">
             <BudgetDialogHeader title="Copy budgets" closeDisabled={copyBusy}
               subtitle={`${format(new Date(copySourceYear, copySourceMonth), 'MMM yyyy')} → ${format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')} · untick any you don't want`} />
@@ -1210,7 +1241,7 @@ export const Budget = () => {
             )}
             <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
               <Button variant="outline" className="h-11 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
-              <Button className="h-11 flex-[1.4] text-sm" onClick={handleCopyBudgets} disabled={copyBusy || copySelectedRows.length === 0}>
+              <Button className="h-11 flex-[1.4] text-sm" onClick={handleCopyBudgets} disabled={copyBusy} aria-busy={copyBusy}>
                 {copyBusy ? 'Copying…' : `Copy ${copySelectedRows.length} budget${copySelectedRows.length === 1 ? '' : 's'} · ${inr(copyNewTotal)}`}
               </Button>
             </div>
@@ -1486,7 +1517,7 @@ export const Budget = () => {
             <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
               <Button variant="outline" className="h-11 flex-1" disabled={isSavingBudget}
                 onClick={() => { if (!savingBudgetRef.current) setIsDialogOpen(false); }}>Cancel</Button>
-              <Button onClick={handleAddBudget} className="h-11 flex-[1.4] text-sm" disabled={missingLinkedRecord || isSavingBudget} aria-busy={isSavingBudget}>
+              <Button onClick={handleAddBudget} className="h-11 flex-[1.4] text-sm" disabled={isSavingBudget} aria-busy={isSavingBudget}>
                 {isSavingBudget ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden />{editingBudget ? 'Updating…' : 'Saving…'}</> : (editingBudget ? 'Update Budget' : 'Add Budget')}
               </Button>
             </div>
@@ -1550,8 +1581,8 @@ export const Budget = () => {
                       onEdit={() => handleEditBudget(budget)}
                       onDelete={() => handleDeleteBudget(budget.id)}
                       itemName="budget"
-                      deleteTitle="Delete Budget"
-                      deleteDescription="Are you sure you want to delete this budget? This action cannot be undone."
+                      deleteTitle="Delete this budget?"
+                      deleteDescription={`“${budget.category}” · ₹${Number(budget.limit_amount || 0).toLocaleString('en-IN')} limit · ${budgetPeriodLabel(budget)} · ₹${Number(budget.spent || 0).toLocaleString('en-IN')} spent/saved. The budget plan is removed; your entries stay. This cannot be undone.`}
                     />
                   </div>
                   <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted">

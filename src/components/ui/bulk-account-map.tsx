@@ -26,7 +26,15 @@ export const BulkAccountMap = ({ type }: { type: 'expense' | 'income' }) => {
   const selected = accountId || getDefaultAccountId(data.accounts) || data.accounts[0]?.id || '';
   const toggle = (id: string) => setChecked((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const mapEntries = async (entries: typeof unmapped) => {
-    if (!selected || busy || entries.length === 0) return;
+    if (busy) return;
+    if (entries.length === 0) {
+      toast({ title: 'Nothing selected', description: 'Tick at least one entry, then tap Map selected.', variant: 'destructive' });
+      return;
+    }
+    if (!selected) {
+      toast({ title: 'Choose an account', description: 'Pick the account these entries belong to.', variant: 'destructive' });
+      return;
+    }
     setBusy(true); let done = 0;
     for (const entry of entries) {
       try {
@@ -78,7 +86,8 @@ export const BulkAccountMap = ({ type }: { type: 'expense' | 'income' }) => {
                 <option key={a.id} value={a.id}>{a.name}{a.isDefault ? ' (default)' : ''}</option>
               ))}
             </select>
-            <Button className="h-11" disabled={busy || checked.size === 0}
+            <Button variant="outline" className="h-11" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+            <Button className="h-11" disabled={busy} aria-busy={busy}
               onClick={() => void mapEntries(unmapped.filter((e) => checked.has(e.id)))}>
               {busy ? 'Mapping…' : `Map selected (${checked.size})`}
             </Button>

@@ -2209,15 +2209,19 @@ export const FloatingAIAssistant = () => {
           onClick={() => setIsOpen(true)}
           data-tour="ai"
           aria-label="Open Xpenzy AI assistant"
-          className="fixed bottom-28 right-4 w-12 h-12 rounded-full bg-gradient-primary shadow-glow hover:scale-110 transition-all duration-200 z-40"
-          size="icon"
+          // Labelled pill (not icon-only) with a 48px touch target. Sits
+          // clear of the bottom nav + safe area; AppLayout reserves
+          // matching bottom padding so page content scrolls out from
+          // under it instead of being covered.
+          className="fixed bottom-[calc(7rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center gap-2 rounded-full bg-gradient-primary px-4 text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95"
         >
-          <Sparkles className="w-6 h-6" />
+          <Sparkles className="h-5 w-5 shrink-0" aria-hidden />
+          Ask AI
         </Button>
       )}
 
       {isOpen && (
-        <Card className="fixed bottom-24 right-4 z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
+        <Card className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
           <CardHeader className="space-y-0 p-3 pb-2 border-b border-border">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -2245,7 +2249,7 @@ export const FloatingAIAssistant = () => {
                     {isClearingMemories ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                   </Button>
                 )}
-                <Button variant="ghost" size="icon" aria-label="Close Xpenzy AI assistant" onClick={() => setIsOpen(false)} className="h-8 w-8">
+                <Button variant="ghost" size="icon" aria-label="Close Xpenzy AI assistant" onClick={() => setIsOpen(false)} className="h-11 w-11 shrink-0">
                   <X className="w-4 h-4" />
                 </Button>
               </div>

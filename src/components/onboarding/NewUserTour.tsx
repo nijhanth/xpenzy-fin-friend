@@ -636,6 +636,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
               type="button"
               onClick={() => goTo(step - 1)}
               disabled={step === 0}
+              title={step === 0 ? 'This is the first step' : 'Previous step'}
               className="min-h-12 flex-1 rounded-full border border-border bg-card px-4 font-bold transition enabled:hover:bg-muted disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               Back

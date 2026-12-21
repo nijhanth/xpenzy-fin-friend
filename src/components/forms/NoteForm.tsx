@@ -31,6 +31,7 @@ const reminders = ['1 day before', '3 days before', '1 week before', '2 weeks be
 
 export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => {
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: initialData?.title || '',
     amount: initialData?.amount || '',
@@ -43,10 +44,13 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    if (!formData.title.trim()) return setError('Enter a title, e.g. Netflix or Electricity Bill.');
     const amount = Number(formData.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return;
-    if (!formData.category) return;
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Enter an amount greater than ₹0.');
+    if (!formData.category) return setError('Choose a category.');
 
+    setError(null);
     setSaving(true);
     try {
       await onSubmit({
@@ -60,7 +64,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex min-h-0 max-h-[calc(100dvh-6rem)] flex-col">
+    <form onSubmit={handleSubmit} noValidate className="flex min-h-0 max-h-[calc(100dvh-6rem)] flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
       <div className="space-y-2">
         <Label htmlFor="title">Title</Label>
@@ -196,11 +200,12 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
       </div>
       </div>
 
+      {error && <p role="alert" className="shrink-0 px-4 pt-2 text-sm text-destructive sm:px-5">{error}</p>}
       <div className="sticky bottom-0 flex shrink-0 gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:gap-3 sm:px-5">
-        <Button type="button" variant="outline" onClick={onCancel} className="h-12 flex-1 rounded-xl text-base font-bold">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={saving} className="h-12 flex-1 rounded-xl text-base font-bold">
           Cancel
         </Button>
-        <Button type="submit" disabled={saving || !formData.category || !formData.amount || Number(formData.amount) <= 0} className="h-12 flex-1 rounded-xl bg-gradient-primary text-base font-bold">
+        <Button type="submit" disabled={saving} aria-busy={saving} className="h-12 flex-1 rounded-xl bg-gradient-primary text-base font-bold">
           {saving ? 'Saving…' : initialData ? 'Save changes' : 'Save reminder'}
         </Button>
       </div>

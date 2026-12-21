@@ -732,8 +732,8 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                       onMoveCategory={() => openMoveCategory([entry])}
                       onDelete={() => handleDelete(entry.id)}
                       itemName="expense entry"
-                      deleteTitle="Delete Expense Entry"
-                      deleteDescription="Are you sure you want to delete this expense entry? This action cannot be undone."
+                      deleteTitle="Delete this expense?"
+                      deleteDescription={`“${title}” · ₹${entry.amount.toLocaleString('en-IN')} · ${formatDisplayDate(entry.date)} · ${entry.category}. This cannot be undone.`}
                     />
                   </li>
                 );
@@ -840,7 +840,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             </p>
             <div className="flex gap-2">
               <Button variant="outline" className="h-12 flex-1" disabled={moveBusy} onClick={() => setMoveEntries(null)}>Cancel</Button>
-              <Button className="h-12 flex-1 text-base" disabled={moveBusy || !(moveTarget === '__custom' ? moveCustom.trim() : moveTarget)} aria-busy={moveBusy} onClick={handleMoveCategory}>
+              <Button className="h-12 flex-1 text-base" disabled={moveBusy} aria-busy={moveBusy} onClick={handleMoveCategory}>
                 {moveBusy
                   ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden />Moving…</>
                   : `Move ${moveCount} ${moveCount === 1 ? 'expense' : 'expenses'}`}

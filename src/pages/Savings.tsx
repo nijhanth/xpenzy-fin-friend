@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,6 +33,24 @@ import { useToast } from '@/hooks/use-toast';
 import { getNearestSavingsGoals } from '@/lib/nearestSavingsGoal';
 import { savedInGoalsTotal, savingsAddedInRange } from '@/lib/addedMoney';
 
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+// On touch devices the keyboard covers the lower half of the dialog;
+// keep the focused field visible inside the scrollable body.
+const scrollFocusedFieldIntoView = (event: React.FocusEvent) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches('input, textarea, select')) return;
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+};
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
 }).format(amount);
@@ -79,6 +97,10 @@ export const Savings = () => {
   }, [user?.id]);
   const [goalAmountTarget, setGoalAmountTarget] = useState<{ id: string; name: string; current: number } | null>(null);
   const [goalAmountDraft, setGoalAmountDraft] = useState('0');
+  const [goalAmountInitial, setGoalAmountInitial] = useState('0');
+  const [isSavingGoalAmount, setIsSavingGoalAmount] = useState(false);
+  const [goalAmountError, setGoalAmountError] = useState('');
+  const goalAmountLockRef = React.useRef(false);
   const [assignmentToRemove, setAssignmentToRemove] = useState<{ id: string; name: string; amount: number } | null>(null);
   const [spendingGoalId, setSpendingGoalId] = useState<string | null>(null);
   const [withdrawalGoalId, setWithdrawalGoalId] = useState<string | null>(null);
@@ -163,17 +185,34 @@ export const Savings = () => {
 
   const openGoalAmountDialog = (goal: { id: string; name: string; current: number }) => {
     setGoalAmountTarget(goal);
-    setGoalAmountDraft(String(getExistingAllocationForGoal(goal.id)));
+    const existing = String(getExistingAllocationForGoal(goal.id));
+    setGoalAmountDraft(existing);
+    setGoalAmountInitial(existing);
+    setGoalAmountError('');
   };
   const saveExistingGoalAmount = async () => {
-    if (!goalAmountTarget) return;
+    if (!goalAmountTarget || goalAmountLockRef.current) return;
     const amount = Number(goalAmountDraft);
-    if (!Number.isFinite(amount) || amount < 0 || amount > goalAmountLimit) return;
-    const now = new Date();
-    const allocationDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const saved = await allocateExistingSavingsBalance(goalAmountTarget.id, amount, allocationDate);
-    if (!saved) return;
-    setGoalAmountTarget(null);
+    if (goalAmountDraft.trim() === '' || !Number.isFinite(amount) || amount < 0 || amount > goalAmountLimit) {
+      setGoalAmountError(`Enter an amount between ₹0 and ${formatCurrency(goalAmountLimit)}.`);
+      window.setTimeout(() => {
+        const element = document.getElementById('existing-goal-amount');
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element?.focus({ preventScroll: true });
+      }, 50);
+      return;
+    }
+    setGoalAmountError('');
+    goalAmountLockRef.current = true;
+    setIsSavingGoalAmount(true);
+    try {
+      const saved = await allocateExistingSavingsBalance(goalAmountTarget.id, amount, istToday());
+      if (!saved) return;
+      setGoalAmountTarget(null);
+    } finally {
+      goalAmountLockRef.current = false;
+      setIsSavingGoalAmount(false);
+    }
   };
 
   // Circle displays active progress
@@ -318,12 +357,18 @@ export const Savings = () => {
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(savingsBalance)}</p>
       </section>
 
-      <Dialog open={Boolean(goalAmountTarget)} onOpenChange={(open) => { if (!open) setGoalAmountTarget(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Assign existing savings{goalAmountTarget ? ` to ${goalAmountTarget.name}` : ''}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={Boolean(goalAmountTarget)}
+        onClose={() => setGoalAmountTarget(null)}
+        title={`Assign existing savings${goalAmountTarget ? ` to ${goalAmountTarget.name}` : ''}`}
+        onSave={() => saveExistingGoalAmount()}
+        saveLabel="Save assignment"
+        saveClassName="bg-savings text-white"
+        saving={isSavingGoalAmount}
+        dirty={goalAmountDraft !== goalAmountInitial}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="rounded-lg bg-muted/50 p-3 text-sm">
               <p className="font-medium">Unallocated bank balance: {formatCurrency(availableBankBalance)}</p>
               <p className="mt-1 text-xs text-muted-foreground">This is based on your active bank accounts. {formatCurrency(totalExistingBalanceAllocated)} is already assigned to savings goals. Assigning existing money does not change account balances.</p>
@@ -333,21 +378,18 @@ export const Savings = () => {
               <Input
                 id="existing-goal-amount"
                 type="number"
+                inputMode="decimal"
                 min="0"
                 max={goalAmountLimit}
                 step="1"
                 value={goalAmountDraft === '0' ? '' : goalAmountDraft}
                 onChange={(event) => setGoalAmountDraft(event.target.value)}
               />
+              {goalAmountError && <p role="alert" className="text-xs font-medium text-destructive">{goalAmountError}</p>}
               <p className="text-xs text-muted-foreground">Up to {formatCurrency(goalAmountLimit)} can be assigned to this goal. This only earmarks existing money; it won’t add a transaction or change the bank balance.</p>
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setGoalAmountTarget(null)}>Cancel</Button>
-            <Button onClick={saveExistingGoalAmount} disabled={!goalAmountTarget || Number(goalAmountDraft) < 0 || Number(goalAmountDraft) > goalAmountLimit}>Save assignment</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       {nearestGoals.length > 0 && (
         <section className="overflow-hidden rounded-[24px] border border-amber-400/40 p-4 text-white shadow-lg" style={cardGradient}>

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,7 +22,17 @@ interface InvestmentAssetEventFormProps {
   editingEvent?: InvestmentAssetEvent | null;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+const today = istToday;
 const toNumber = (value: string) => value.trim() === '' ? NaN : Number(value);
 const titles: Record<EditableEventType, string> = {
   opening: 'Edit opening balance',
@@ -151,9 +161,46 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     }
   }, [open, eventType, investment.id, investment.type, investment.notes, editingEvent, events, metrics?.currentUnitPrice, metrics?.currentValue, metrics?.remainingQuantity]);
 
+
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const savingLockRef = useRef(false);
+  const initialSnapshotRef = useRef('');
+  const latestSnapshotRef = useRef('');
+  const snapshot = JSON.stringify([date, quantity, unitPrice, fees, priceMode, totalAmount, taxes, annualRate, frequency, maturityDate, notes, accountId, selectedAreaUnit]);
+  latestSnapshotRef.current = snapshot;
+  const isDirty = Boolean(initialSnapshotRef.current) && snapshot !== initialSnapshotRef.current;
+  // Snapshot the values the dialog opened with (after the open effect
+  // prefills them) so closing with unsaved edits asks before discarding.
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => { initialSnapshotRef.current = latestSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  useEffect(() => {
+    if (errorMessage) document.getElementById('asset-event-error')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [errorMessage]);
+  // Inline field error + focus/scroll to the first invalid field.
+  const fail = (fieldId: string, message: string) => {
+    setErrorMessage('');
+    setFieldErrors({ [fieldId]: message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const fieldError = (fieldId: string) => fieldErrors[fieldId]
+    ? <p role="alert" className="col-span-2 text-xs font-medium text-destructive">{fieldErrors[fieldId]}</p>
+    : null;
+  const clearFieldError = (event: React.FormEvent) => {
+    const id = (event.target as HTMLElement).id;
+    if (id && fieldErrors[id]) setFieldErrors(previous => ({ ...previous, [id]: '' }));
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMessage('');
+    setFieldErrors({});
     if (!details || !metrics) {
       setErrorMessage('Detailed investment data is unavailable. Refresh and try again.');
       return;
@@ -175,52 +222,54 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     const enteredRate = annualRate.trim() === '' ? NaN : Number(annualRate);
     const effectiveUnitPrice = isFd && eventType === 'purchase' ? 1 : enteredUnitPrice;
     if (!date || date < investment.date || date > today()) {
-      setErrorMessage('Choose a transaction date on or after the investment start date and not in the future.');
+      fail('asset-event-date', 'Choose a transaction date on or after the investment start date and not in the future.');
       return;
     }
     if (eventType === 'valuation') {
       if (!Number.isFinite(enteredUnitPrice) || enteredUnitPrice < 0) {
-        setErrorMessage(isMetal ? `Enter today's ${investment.type.toLowerCase()} rate per gram.` : isRealEstate ? 'Enter the current property value.' : 'Enter the actual market price or current value per unit.');
+        fail('asset-event-price', isMetal ? `Enter today's ${investment.type.toLowerCase()} rate per gram.` : isRealEstate ? 'Enter the current property value.' : 'Enter the actual market price or current value per unit.');
         return;
       }
     } else {
       if (!Number.isFinite(enteredQuantity) || enteredQuantity <= 0) {
-        setErrorMessage(isRealEstate ? `Enter the area ${eventType === 'sale' ? 'sold' : 'added'}${enteredUnit ? ` in ${enteredUnit}` : ''}.` : 'Quantity or weight must be greater than zero.');
+        fail('asset-event-quantity', isRealEstate ? `Enter the area ${eventType === 'sale' ? 'sold' : 'added'}${enteredUnit ? ` in ${enteredUnit}` : ''}.` : 'Quantity or weight must be greater than zero.');
         return;
       }
       if (eventType === 'sale' && enteredQuantity > metrics.remainingQuantity + (editingEvent?.quantity || 0) + 1e-8) {
-        setErrorMessage(isRealEstate ? `You can sell up to ${remainingAreaDisplay} ${areaUnit || details.unit_label}.` : `You can sell or withdraw up to ${metrics.remainingQuantity} ${details.unit_label}.`);
+        fail('asset-event-quantity', isRealEstate ? `You can sell up to ${remainingAreaDisplay} ${areaUnit || details.unit_label}.` : `You can sell or withdraw up to ${metrics.remainingQuantity} ${details.unit_label}.`);
         return;
       }
       if (!Number.isFinite(enteredFees) || enteredFees < 0
         || !Number.isFinite(enteredTaxes) || enteredTaxes < 0) {
-        setErrorMessage('Making charges and GST must be valid amounts, or left blank.');
+        fail(!Number.isFinite(enteredFees) || enteredFees < 0 ? 'asset-event-fees' : 'asset-event-taxes', 'Making charges and GST must be valid amounts, or left blank.');
         return;
       }
       if (isMetal && priceMode === 'total' && (!Number.isFinite(enteredTotal) || enteredTotal <= 0)) {
-        setErrorMessage(eventType === 'sale' ? 'Enter the total amount you received.' : 'Enter the total amount you paid (full bill amount).');
+        fail('asset-event-total', eventType === 'sale' ? 'Enter the total amount you received.' : 'Enter the total amount you paid (full bill amount).');
         return;
       }
       if (isMetal && priceMode === 'total' && eventType === 'purchase' && enteredFees + enteredTaxes >= enteredTotal) {
-        setErrorMessage('Making charges + GST cannot be more than the total amount paid.');
+        fail('asset-event-fees', 'Making charges + GST cannot be more than the total amount paid.');
         return;
       }
       if (!Number.isFinite(effectiveUnitPrice) || effectiveUnitPrice < 0) {
-        setErrorMessage(isMetal ? 'Enter the price per gram.' : isRealEstate ? 'Enter a valid property amount.' : 'Enter a valid unit price, fees, and taxes.');
+        fail('asset-event-price', isMetal ? 'Enter the price per gram.' : isRealEstate ? 'Enter a valid property amount.' : 'Enter a valid unit price, fees, and taxes.');
         return;
       }
       if (eventType === 'purchase' && effectiveUnitPrice <= 0) {
-        setErrorMessage(isMetal ? 'Enter the price per gram.' : isRealEstate ? 'Total amount paid must be greater than zero.' : 'Purchase price per unit must be greater than zero.');
+        fail('asset-event-price', isMetal ? 'Enter the price per gram.' : isRealEstate ? 'Total amount paid must be greater than zero.' : 'Purchase price per unit must be greater than zero.');
         return;
       }
       if ((eventType === 'purchase' || eventType === 'opening') && isFd
         && (!Number.isFinite(enteredRate) || enteredRate < 0 || !maturityDate || maturityDate < date)) {
-        setErrorMessage('Enter a valid FD interest rate and maturity date.');
+        fail(!Number.isFinite(enteredRate) || enteredRate < 0 ? 'asset-event-rate' : 'asset-event-maturity', 'Enter a valid FD interest rate and maturity date.');
         return;
       }
     }
 
     const type: InvestmentAssetEventType = eventType;
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setSaving(true);
     try {
       const eventData = {
@@ -251,31 +300,36 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Could not save this transaction.');
     } finally {
+      savingLockRef.current = false;
       setSaving(false);
     }
   };
 
   const isValuation = eventType === 'valuation';
   return (
-    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !saving) onClose(); }}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-lg">
-        <DialogHeader className="shrink-0 px-5 pt-5">
-          <DialogTitle>{editingEvent ? 'Edit' : eventTitle} · {investment.name}</DialogTitle>
-          <p className="text-sm text-muted-foreground">
-            {isRealEstate
-              ? eventType === 'purchase'
-                ? 'Add more area bought for this property.'
-                : eventType === 'sale'
-                  ? `You have ${remainingAreaDisplay.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${areaUnit || 'property'} available. Sell full or part of it.`
-                  : 'Enter the latest estimated value of the remaining property.'
-              : isValuation
-                ? isMetal
-                  ? "Today's rate is auto-filled when available. You can change it before saving."
-                  : 'Enter a real market price or value and its effective date. No prices are estimated.'
-                : `Available: ${metrics?.remainingQuantity ?? 0} ${details?.unit_label ?? 'units'}. Fees and taxes use amounts you enter.`}
-          </p>
-        </DialogHeader>
-        <form onSubmit={submit} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={`${editingEvent ? 'Edit' : eventTitle} · ${investment.name}`}
+      description={isRealEstate
+        ? eventType === 'purchase'
+          ? 'Add more area bought for this property.'
+          : eventType === 'sale'
+            ? `You have ${remainingAreaDisplay.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${areaUnit || 'property'} available. Sell full or part of it.`
+            : 'Enter the latest estimated value of the remaining property.'
+        : isValuation
+          ? isMetal
+            ? "Today's rate is auto-filled when available. You can change it before saving."
+            : 'Enter a real market price or value and its effective date. No prices are estimated.'
+          : `Available: ${metrics?.remainingQuantity ?? 0} ${details?.unit_label ?? 'units'}. Fees and taxes use amounts you enter.`}
+      onSubmit={submit}
+      saveLabel={editingEvent ? 'Save changes' : eventTitle}
+      saveClassName="bg-investment text-white"
+      saving={saving}
+      dirty={isDirty}
+      size="md"
+    >
+      <div className="space-y-4" onChangeCapture={clearFieldError}>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="asset-event-date">{isRealEstate ? eventType === 'sale' ? 'Sale date' : eventType === 'purchase' ? 'Purchase date' : 'Value date' : isValuation ? 'Valuation date' : eventType === 'sale' ? 'Sale / withdrawal date' : 'Purchase date'}</Label>
@@ -290,6 +344,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
                   setRateClearedForPastDate(false);
                 }
               }} />
+              {fieldError('asset-event-date')}
             </div>
             {!isValuation && <div className="space-y-2">
               <Label htmlFor="asset-event-quantity">{isRealEstate ? (eventType === 'sale' ? 'Area sold' : 'Area added') : isFd ? 'Deposit amount (₹)' : isMetal ? (eventType === 'sale' ? 'Weight sold (grams)' : 'Weight (grams)') : investment.type === 'Crypto' ? 'How many coins?' : investment.type === 'Stocks' ? 'How many shares?' : details?.unit_label ?? 'Quantity'}</Label>
@@ -315,8 +370,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
                   </Select>
                 </div>
               ) : (
-                <Input id="asset-event-quantity" type="number" min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
+                <Input id="asset-event-quantity" type="number" inputMode="decimal" min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
               )}
+              {fieldError('asset-event-quantity')}
             </div>}
           </div>
           {isMetal && !isValuation ? <>
@@ -327,19 +383,23 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
             {priceMode === 'total' ? <div className="space-y-2">
               <Label htmlFor="asset-event-total">{eventType === 'sale' ? 'Total amount received (₹)' : 'Total amount paid (₹)'}</Label>
               <Input id="asset-event-total" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 65000" value={totalAmount} onChange={event => setTotalAmount(event.target.value)} />
+              {fieldError('asset-event-total')}
               <p className="text-xs text-muted-foreground">{eventType === 'sale' ? 'Full amount you got in hand. We calculate the per-gram rate for you.' : 'Full amount on your bill — including making charges and GST. We calculate the per-gram rate for you.'}</p>
             </div> : <div className="space-y-2">
               <Label htmlFor="asset-event-price">{investment.type} rate per gram (₹/g)</Label>
               <Input id="asset-event-price" className="h-12 text-base" type="number" min="0" step="any" inputMode="decimal" placeholder={investment.type === 'Gold' ? 'e.g. 7500' : 'e.g. 95'} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+              {fieldError('asset-event-price')}
             </div>}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="asset-event-fees">Making charges (₹) — optional</Label>
                 <Input id="asset-event-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={fees} onChange={event => setFees(event.target.value)} />
+                {fieldError('asset-event-fees')}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="asset-event-taxes">GST / tax (₹) — optional</Label>
                 <Input id="asset-event-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={taxes} onChange={event => setTaxes(event.target.value)} />
+                {fieldError('asset-event-taxes')}
               </div>
             </div>
             {(() => {
@@ -375,6 +435,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               onChange={event => setUnitPrice(event.target.value)}
               disabled={isFd && eventType === 'purchase'}
             />
+            {fieldError('asset-event-price')}
             {isRealEstate && Number(unitPrice) > 0 && (isValuation || Number(quantity) > 0) && (
               <p className="text-xs text-muted-foreground" role="status">
                 {eventType === 'sale' && metrics
@@ -397,18 +458,21 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
           {!isValuation && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="asset-event-fees">{isRealEstate ? eventType === 'sale' ? 'Sale charges (₹) — optional' : 'Registration / other charges (₹) — optional' : eventType === 'sale' ? 'Sale fees / charges (₹) — optional' : 'Purchase fees / charges (₹) — optional'}</Label>
-              <Input id="asset-event-fees" type="number" min="0" step="0.01" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
+              <Input id="asset-event-fees" type="number" inputMode="decimal" min="0" step="0.01" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
+              {fieldError('asset-event-fees')}
             </div>
             {!isRealEstate && <div className="space-y-2">
               <Label htmlFor="asset-event-taxes">{eventType === 'sale' ? 'Sale taxes (₹) — optional' : 'Purchase taxes (₹) — optional'}</Label>
-              <Input id="asset-event-taxes" type="number" min="0" step="0.01" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
+              <Input id="asset-event-taxes" type="number" inputMode="decimal" min="0" step="0.01" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
+              {fieldError('asset-event-taxes')}
             </div>}
           </div>}
           </>}
           {isFd && (eventType === 'purchase' || eventType === 'opening') && <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="asset-event-rate">Annual interest rate (%)</Label>
-              <Input id="asset-event-rate" type="number" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} />
+              <Input id="asset-event-rate" type="number" inputMode="decimal" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} />
+              {fieldError('asset-event-rate')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="asset-event-frequency">Compounding frequency</Label>
@@ -427,6 +491,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="asset-event-maturity">Maturity date</Label>
               <Input id="asset-event-maturity" type="date" min={date} value={maturityDate} onChange={event => setMaturityDate(event.target.value)} />
+              {fieldError('asset-event-maturity')}
             </div>
           </div>}
           {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' ? 'Received in account (optional)' : 'Paid from account (optional)'} />}
@@ -434,13 +499,8 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
             <Label htmlFor="asset-event-notes">Notes (optional)</Label>
             <Textarea id="asset-event-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />
           </div>
-          {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
-          <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border/70 bg-background/95 py-3">
-            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button type="submit" className="bg-investment text-white" disabled={saving}>{saving ? 'Saving…' : editingEvent ? 'Save changes' : eventTitle}</Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+          {errorMessage && <p id="asset-event-error" role="alert" className="text-sm text-destructive">{errorMessage}</p>}
+      </div>
+    </FormDialog>
   );
 };

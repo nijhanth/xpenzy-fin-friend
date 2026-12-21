@@ -415,7 +415,10 @@ export const Calendar = () => {
               );
             })}
           </div>
-          <Button variant="secondary" className="h-11 w-full" onClick={() => { goToToday(); setPickerOpen(false); }}>Go to today</Button>
+          <div className="flex gap-2">
+            <Button variant="outline" className="h-11 flex-1" onClick={() => setPickerOpen(false)}>Cancel</Button>
+            <Button variant="secondary" className="h-11 flex-[1.4]" onClick={() => { goToToday(); setPickerOpen(false); }}>Go to today</Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

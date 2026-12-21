@@ -2,8 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -22,9 +21,25 @@ const incomeSchema = z.object({
   accountId: z.string().nullable().optional(),
   notes: z.string().optional().default(''),
   customCategory: z.string().optional()
+}).superRefine((values, context) => {
+  if (values.category === 'Custom' && !values.customCategory?.trim()) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['customCategory'], message: 'Enter a name for this category.' });
+  }
 });
 
 type IncomeFormData = z.infer<typeof incomeSchema>;
+
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+
 
 interface IncomeFormProps {
   open: boolean;
@@ -42,7 +57,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     resolver: zodResolver(incomeSchema),
     defaultValues: {
       amount: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: istToday(),
       category: 'Salary',
       paymentMode: 'UPI',
       accountId: null,
@@ -69,7 +84,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     } else if (!editingId) {
       form.reset({
         amount: 0,
-        date: new Date().toISOString().split('T')[0],
+        date: istToday(),
         category: 'Salary',
         paymentMode: 'UPI',
         accountId: getDefaultAccountId(data.accounts),
@@ -123,14 +138,29 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     }
   };
 
+  const isSaving = form.formState.isSubmitting;
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const firstInvalid = document.querySelector<HTMLElement>('[role="dialog"] [aria-invalid="true"]');
+      firstInvalid?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      firstInvalid?.focus({ preventScroll: true });
+    }, 50);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto sm:max-w-[425px]">
-        <DialogHeader>
-          <DialogTitle>{isEditing ? 'Edit Income' : 'Add Income'}</DialogTitle>
-        </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={isEditing ? 'Edit Income' : 'Add Income'}
+      onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
+      saveLabel={isEditing ? 'Update Income' : 'Add Income'}
+      saveClassName="bg-gradient-income"
+      saving={isSaving}
+      dirty={form.formState.isDirty}
+      size="sm"
+    >
+      <Form {...form}>
+        <div className="space-y-4">
             <FormField
               control={form.control}
               name="amount"
@@ -140,6 +170,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
                   <FormControl>
                     <Input
                       type="number"
+                      inputMode="decimal"
                       placeholder="Enter amount"
                       {...field}
                       value={field.value || ''}
@@ -171,7 +202,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Category</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder="Select category" />
@@ -213,7 +244,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Payment Mode</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder="Select payment mode" />
@@ -258,17 +289,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               )}
             />
 
-            <div className="flex justify-end space-x-2">
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" className="bg-gradient-income" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? 'Saving…' : isEditing ? 'Update Income' : 'Add Income'}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </Form>
+    </FormDialog>
   );
 };

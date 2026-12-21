@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { PieChart, Pie, Cell, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend, AreaChart, Area, ReferenceLine } from 'recharts';
@@ -6,7 +6,7 @@ import { TrendingUp, Plus, DollarSign, Calendar, Target, Wallet, History, Chevro
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -36,6 +36,24 @@ import { database } from '@/lib/database';
 type FundSnapshot = { date: string; invested: number; current: number; units: number; transaction?: InvestmentTransaction };
 type GrowthRange = '1m' | '3m' | '6m' | '1y' | 'all';
 
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+// On touch devices the keyboard covers the lower half of the dialog;
+// keep the focused field visible inside the scrollable body.
+const scrollFocusedFieldIntoView = (event: React.FocusEvent) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches('input, textarea, select')) return;
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+};
 const statementSnapshotPrefix = 'Statement snapshot:';
 const statementContributionNotes = (date: string) => `Statement contribution: actual contribution for ${date}`;
 const isStatementImportedInvestment = (notes?: string) => notes?.startsWith('Imported from mutual fund statement') || notes?.startsWith('Imported from Angel One statement');
@@ -132,7 +150,7 @@ function parseAngelOneSummary(rows: string[][]) {
   if (!holdings.size) throw new Error('No Angel One stock holdings were found in this workbook.');
   const asOfText = rows.flat().find(value => /(?:as\s*on|statement\s*date)\s*:?\s*\d{1,2}[-/ ]\w+[-/ ]\d{2,4}/i.test(value?.trim() || ''));
   const dateMatch = asOfText?.match(/(\d{1,2})[-/ ]([A-Za-z]{3,9}|\d{1,2})[-/ ](\d{2,4})/);
-  let asOfDate = new Date().toISOString().slice(0, 10);
+  let asOfDate = istToday();
   if (dateMatch) {
     const month = /^\d+$/.test(dateMatch[2]) ? Number(dateMatch[2]) - 1 : new Date(`${dateMatch[2]} 1, 2000`).getMonth();
     const year = Number(dateMatch[3]) < 100 ? 2000 + Number(dateMatch[3]) : Number(dateMatch[3]);
@@ -356,7 +374,7 @@ export const Investments = () => {
   const [statementSource, setStatementSource] = useState<'Groww' | 'Angel One'>('Groww');
   const [importError, setImportError] = useState('');
   const [redemptionTarget, setRedemptionTarget] = useState<InvestmentEntry | null>(null);
-  const [redemptionDate, setRedemptionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [redemptionDate, setRedemptionDate] = useState(istToday());
   const [redemptionProceeds, setRedemptionProceeds] = useState('');
   const [redemptionMode, setRedemptionMode] = useState<'partial' | 'full'>('partial');
   const [redemptionInvested, setRedemptionInvested] = useState('');
@@ -368,6 +386,45 @@ export const Investments = () => {
   const [editingRedemptionAccountId, setEditingRedemptionAccountId] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [growthRange, setGrowthRange] = useState<GrowthRange>('1m');
+  const [redemptionFieldError, setRedemptionFieldError] = useState<{ fieldId: string; message: string } | null>(null);
+  const [isSavingEditRedemption, setIsSavingEditRedemption] = useState(false);
+  const [editRedemptionError, setEditRedemptionError] = useState<{ fieldId: string; message: string } | null>(null);
+  const editRedemptionLockRef = useRef(false);
+  const redemptionSnapshotRef = useRef('');
+  const latestRedemptionSnapshotRef = useRef('');
+  const editRedemptionSnapshotRef = useRef('');
+  const latestEditRedemptionSnapshotRef = useRef('');
+  latestRedemptionSnapshotRef.current = JSON.stringify([redemptionDate, redemptionProceeds, redemptionMode, redemptionInvested, redemptionAccountId]);
+  latestEditRedemptionSnapshotRef.current = JSON.stringify([editingRedemptionDate, editingRedemptionProceeds, editingRedemptionAccountId]);
+  const isRedemptionDirty = Boolean(redemptionSnapshotRef.current) && latestRedemptionSnapshotRef.current !== redemptionSnapshotRef.current;
+  const isEditRedemptionDirty = Boolean(editRedemptionSnapshotRef.current) && latestEditRedemptionSnapshotRef.current !== editRedemptionSnapshotRef.current;
+  useEffect(() => {
+    if (!redemptionTarget) return;
+    setRedemptionFieldError(null);
+    const timer = window.setTimeout(() => { redemptionSnapshotRef.current = latestRedemptionSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [redemptionTarget]);
+  useEffect(() => {
+    if (!editingRedemption) return;
+    setEditRedemptionError(null);
+    const timer = window.setTimeout(() => { editRedemptionSnapshotRef.current = latestEditRedemptionSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [editingRedemption]);
+  useEffect(() => {
+    if (importError) document.getElementById('import-statement-error')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [importError]);
+  const failRedemption = (fieldId: string, message: string) => {
+    setRedemptionError('');
+    setRedemptionFieldError({ fieldId, message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const redemptionErrorFor = (fieldId: string) => redemptionFieldError?.fieldId === fieldId
+    ? <p role="alert" className="text-xs font-medium text-destructive">{redemptionFieldError.message}</p>
+    : null;
 
   const investmentAssetMetrics = useMemo(() => {
     const metrics = new Map<string, ReturnType<typeof calculateInvestmentAssetMetrics>>();
@@ -1042,19 +1099,28 @@ export const Investments = () => {
   };
 
   const saveManualRedemption = async () => {
-    if (!redemptionTarget) return;
+    if (!redemptionTarget || isRedeeming) return;
     const proceeds = Number(redemptionProceeds);
-    if (!redemptionDate || redemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
-      setRedemptionError('Enter the withdrawal date and proceeds received (₹0 or more).');
+    setRedemptionFieldError(null);
+    if (!redemptionDate) {
+      failRedemption('redemption-date', 'Enter the withdrawal date.');
+      return;
+    }
+    if (redemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
+      failRedemption('redemption-proceeds', 'Enter proceeds received (₹0 or more).');
+      return;
+    }
+    if (redemptionDate > istToday()) {
+      failRedemption('redemption-date', 'Withdrawal date cannot be in the future.');
       return;
     }
     if (redemptionDate < redemptionTarget.date) {
-      setRedemptionError('Withdrawal date cannot be before this investment started.');
+      failRedemption('redemption-date', 'Withdrawal date cannot be before this investment started.');
       return;
     }
     const investmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === redemptionTarget.id);
     if (investmentTransactions.some(transaction => transaction.date > redemptionDate)) {
-      setRedemptionError('Choose a withdrawal date on or after the latest recorded update for this investment.');
+      failRedemption('redemption-date', 'Choose a withdrawal date on or after the latest recorded update for this investment.');
       return;
     }
     const transactionsToDate = investmentTransactions.filter(transaction => transaction.date <= redemptionDate);
@@ -1068,7 +1134,7 @@ export const Investments = () => {
     }
     const investedPortion = redemptionMode === 'full' ? investedAtRedemption : Number(redemptionInvested);
     if (!Number.isFinite(investedPortion) || investedPortion <= 0 || investedPortion > investedAtRedemption + 0.005) {
-      setRedemptionError(`Enter invested amount redeemed up to ${formatCurrency(investedAtRedemption)}.`);
+      failRedemption(redemptionMode === 'partial' ? 'redemption-invested' : 'redemption-proceeds', `Enter invested amount redeemed up to ${formatCurrency(investedAtRedemption)}.`);
       return;
     }
 
@@ -1094,6 +1160,40 @@ export const Investments = () => {
     }
   };
 
+  const saveEditingRedemption = async () => {
+    if (!editingRedemption || editRedemptionLockRef.current) return;
+    const proceeds = Number(editingRedemptionProceeds);
+    const failEdit = (fieldId: string, message: string) => {
+      setEditRedemptionError({ fieldId, message });
+      window.setTimeout(() => {
+        const element = document.getElementById(fieldId);
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element?.focus({ preventScroll: true });
+      }, 50);
+    };
+    setEditRedemptionError(null);
+    if (!editingRedemptionDate) { failEdit('edit-redemption-date', 'Enter the redeem date.'); return; }
+    if (editingRedemptionDate > istToday()) { failEdit('edit-redemption-date', 'Redeem date cannot be in the future.'); return; }
+    if (editingRedemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
+      failEdit('edit-redemption-proceeds', 'Enter proceeds received (₹0 or more).');
+      return;
+    }
+    editRedemptionLockRef.current = true;
+    setIsSavingEditRedemption(true);
+    try {
+      const realized = proceeds + Number(editingRedemption.amount || 0);
+      const saved = await updateInvestmentTransaction(editingRedemption.id, {
+        date: editingRedemptionDate,
+        account_id: editingRedemptionAccountId,
+        notes: `Manual redemption: proceeds=${proceeds}; realized=${realized}`,
+      });
+      if (saved) setEditingRedemption(null);
+    } finally {
+      editRedemptionLockRef.current = false;
+      setIsSavingEditRedemption(false);
+    }
+  };
+
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 sm:space-y-3 sm:p-4 animate-fade-in sm:p-6">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
@@ -1115,13 +1215,14 @@ export const Investments = () => {
 
       <MarketRatesStrip />
 
-      <Dialog open={addInvestmentDialogOpen} onOpenChange={setAddInvestmentDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Investment</DialogTitle>
-            <p className="text-sm text-muted-foreground">Choose an investment type to continue.</p>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={addInvestmentDialogOpen}
+        onClose={() => setAddInvestmentDialogOpen(false)}
+        title="Add Investment"
+        description="Choose an investment type to continue."
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="new-investment-type">Investment type</Label>
               <Select value={selectedAddInvestmentType} onValueChange={selectInvestmentType}>
@@ -1148,17 +1249,24 @@ export const Investments = () => {
                 </Button>
               </div>
             )}
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
-      <Dialog open={importDialogOpen} onOpenChange={open => { setImportDialogOpen(open); if (!open) { setImportPreview(null); setImportError(''); } }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Import investment statement</DialogTitle>
-            <p className="text-sm text-muted-foreground">Upload a Groww mutual fund or Angel One holdings .xlsx summary. Personal details are not imported.</p>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={importDialogOpen}
+        onClose={() => { setImportDialogOpen(false); setImportPreview(null); setImportError(''); }}
+        title="Import investment statement"
+        description="Upload a Groww mutual fund or Angel One holdings .xlsx summary. Personal details are not imported."
+        onSave={() => importStatement()}
+        saveLabel="Import funds"
+        savingLabel={importProgress || 'Importing…'}
+        saveClassName="bg-investment text-white"
+        saveDisabled={!importPreview}
+        saving={isImporting}
+        dirty={Boolean(importPreview)}
+        size="lg"
+      >
+        <div className="space-y-4">
             <div>
               <Label htmlFor="statement-source">Investment app</Label>
               <Select value={statementSource} onValueChange={value => { setStatementSource(value as 'Groww' | 'Angel One'); setImportPreview(null); setImportError(''); }}>
@@ -1173,7 +1281,7 @@ export const Investments = () => {
               <Label htmlFor="mutual-fund-statement">Excel statement (.xlsx)</Label>
               <Input id="mutual-fund-statement" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="mt-1" onChange={event => handleStatementFile(event.target.files?.[0])} />
             </div>
-            {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
+            {importError && <p id="import-statement-error" role="alert" className="text-sm text-destructive">{importError}</p>}
             {importPreview && (
               <>
                 <div className="grid grid-cols-2 gap-3">
@@ -1195,7 +1303,7 @@ export const Investments = () => {
                       </div>
                       <label className="space-y-1 text-xs text-muted-foreground">
                         Actual contribution on {importPreview.asOfDate} (₹)
-                        <Input type="number" min="0" max="1000000000" step="0.01" value={holding.monthlyContribution || ''}
+                        <Input type="number" inputMode="decimal" min="0" max="1000000000" step="0.01" value={holding.monthlyContribution || ''}
                           onChange={event => {
                             const monthlyContribution = event.target.value === '' ? 0 : Number(event.target.value);
                             setImportPreview(current => current ? {
@@ -1227,13 +1335,8 @@ export const Investments = () => {
                 <p className="text-xs text-muted-foreground">This is treated as a complete portfolio summary. Previously imported funds absent from a later statement will be recorded as redeemed.</p>
               </>
             )}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setImportDialogOpen(false)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={!importPreview || isImporting} onClick={importStatement}>{isImporting ? (importProgress || 'Importing…') : 'Import funds'}</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       <Card className="border-border/80 bg-gradient-card shadow-sm">
         <CardHeader className="gap-3 px-4 pb-1 pt-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1849,7 +1952,7 @@ export const Investments = () => {
                         {!assetDetails && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
                           variant="outline"
-                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionMode('partial'); setRedemptionInvested(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
+                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(istToday()); setRedemptionProceeds(''); setRedemptionMode('partial'); setRedemptionInvested(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
                         >
                           <CircleDollarSign className="mr-1 h-3 w-3" /> Redeem
                         </Button>}
@@ -2061,20 +2164,27 @@ export const Investments = () => {
         editingEvent={editingAssetEvent.event}
       />}
 
-      <Dialog open={!!redemptionTarget} onOpenChange={open => { if (!open && !isRedeeming) setRedemptionTarget(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Redeem investment</DialogTitle>
-            <p className="text-sm text-muted-foreground">{redemptionTarget?.name} · Invested {formatCurrency(redemptionTarget?.invested || 0)} · Current value {formatCurrency(redemptionTarget?.current || 0)}</p>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={!!redemptionTarget}
+        onClose={() => setRedemptionTarget(null)}
+        title="Redeem investment"
+        description={`${redemptionTarget?.name ?? ''} · Invested ${formatCurrency(redemptionTarget?.invested || 0)} · Current value ${formatCurrency(redemptionTarget?.current || 0)}`}
+        onSave={() => saveManualRedemption()}
+        saveLabel={redemptionMode === 'full' ? 'Save full redeem' : 'Save partial redeem'}
+        saveClassName="bg-investment text-white"
+        saving={isRedeeming}
+        dirty={isRedemptionDirty}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="grid grid-cols-2 gap-2" role="group" aria-label="Redeem type">
               <Button type="button" className="h-11" variant={redemptionMode === 'partial' ? 'default' : 'outline'} onClick={() => setRedemptionMode('partial')}>Partial redeem</Button>
               <Button type="button" className="h-11" variant={redemptionMode === 'full' ? 'default' : 'outline'} onClick={() => { setRedemptionMode('full'); setRedemptionInvested(String(redemptionTarget?.invested || '')); setRedemptionProceeds(String(redemptionTarget?.current || '')); }}>Full redeem</Button>
             </div>
             <div className="space-y-2">
               <Label htmlFor="redemption-date">Redeem date</Label>
-              <Input id="redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={redemptionDate} onChange={event => setRedemptionDate(event.target.value)} />
+              <Input id="redemption-date" type="date" max={istToday()} value={redemptionDate} onChange={event => setRedemptionDate(event.target.value)} />
+              {redemptionErrorFor('redemption-date')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="redemption-proceeds">Amount received (₹)</Label>
@@ -2086,55 +2196,44 @@ export const Investments = () => {
                 }
               }} />
             </div>
+            {redemptionErrorFor('redemption-proceeds')}
             {redemptionMode === 'partial' && <div className="space-y-2">
               <Label htmlFor="redemption-invested">Invested amount redeemed (₹)</Label>
               <Input id="redemption-invested" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Auto-calculated, you can change" value={redemptionInvested} onChange={event => setRedemptionInvested(event.target.value)} />
               <p className="text-xs text-muted-foreground">Remaining invested and current value will reduce. Holding stays active.</p>
+              {redemptionErrorFor('redemption-invested')}
             </div>}
             <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (optional)" />
             {redemptionError && <p role="alert" className="text-sm text-destructive">{redemptionError}</p>}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" disabled={isRedeeming} onClick={() => setRedemptionTarget(null)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={isRedeeming} onClick={saveManualRedemption}>{isRedeeming ? 'Saving…' : redemptionMode === 'full' ? 'Save full redeem' : 'Save partial redeem'}</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
       
-      <Dialog open={!!editingRedemption} onOpenChange={open => { if (!open) setEditingRedemption(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Edit redeem</DialogTitle>
-            <p className="text-sm text-muted-foreground">Link the account where redeem money was received.</p>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={!!editingRedemption}
+        onClose={() => setEditingRedemption(null)}
+        title="Edit redeem"
+        description="Link the account where redeem money was received."
+        onSave={() => saveEditingRedemption()}
+        saveLabel="Save changes"
+        saveClassName="bg-investment text-white"
+        saving={isSavingEditRedemption}
+        dirty={isEditRedemptionDirty}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="edit-redemption-date">Redeem date</Label>
-              <Input id="edit-redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={editingRedemptionDate} onChange={event => setEditingRedemptionDate(event.target.value)} />
+              <Input id="edit-redemption-date" type="date" max={istToday()} value={editingRedemptionDate} onChange={event => setEditingRedemptionDate(event.target.value)} />
+              {editRedemptionError?.fieldId === 'edit-redemption-date' && <p role="alert" className="text-xs font-medium text-destructive">{editRedemptionError.message}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-redemption-proceeds">Proceeds received (₹)</Label>
-              <Input id="edit-redemption-proceeds" type="number" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
+              <Input id="edit-redemption-proceeds" type="number" inputMode="decimal" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
+              {editRedemptionError?.fieldId === 'edit-redemption-proceeds' && <p role="alert" className="text-xs font-medium text-destructive">{editRedemptionError.message}</p>}
             </div>
             <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (optional)" />
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setEditingRedemption(null)}>Cancel</Button>
-              <Button className="bg-investment text-white" onClick={async () => {
-                if (!editingRedemption) return;
-                const proceeds = Number(editingRedemptionProceeds);
-                if (!editingRedemptionDate || !Number.isFinite(proceeds) || proceeds < 0) return;
-                const realized = proceeds + Number(editingRedemption.amount || 0);
-                const saved = await updateInvestmentTransaction(editingRedemption.id, {
-                  date: editingRedemptionDate,
-                  account_id: editingRedemptionAccountId,
-                  notes: `Manual redemption: proceeds=${proceeds}; realized=${realized}`,
-                });
-                if (saved) setEditingRedemption(null);
-              }}>Save changes</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       {/* Investment Transaction Form */}
       {currentInvestment && (

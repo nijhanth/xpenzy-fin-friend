@@ -64,7 +64,8 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
   }, [open, data.accounts]);
 
   const readText = async () => {
-    if (!text.trim()) return;
+    if (aiBusy) return;
+    if (!text.trim()) return setAiNote('Type the expense first, e.g. “₹250 lunch today”, then tap Fill in.');
     setAiBusy(true); setAiNote(null);
     try {
       const { data: s } = await supabase.auth.getSession();
@@ -77,7 +78,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
       });
       if (!r.ok) {
         const response = await r.json().catch(() => ({}));
-        if (r.status === 402) {
+        if (r.status === 402 || String(response.error || '').includes('LOVABLE_API_KEY')) {
           setAiNote('AI entry is unavailable. You can still enter the amount, category, and date manually.');
           return;
         }
@@ -147,7 +148,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
       <DialogContent className="max-h-[100dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add expense</DialogTitle>
@@ -161,8 +162,8 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
           <div className="flex gap-2">
             <Input id="qa-text" placeholder='e.g. "₹250 lunch today"' value={text}
               onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && readText()} />
-            <Button variant="secondary" onClick={readText} disabled={aiBusy || !text.trim()}>
-              {aiBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Fill in'}
+            <Button variant="secondary" className="h-11 shrink-0" onClick={readText} disabled={aiBusy} aria-busy={aiBusy}>
+              {aiBusy ? <><Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />Reading…</> : 'Fill in'}
             </Button>
           </div>
           {aiNote && <p className="text-xs text-muted-foreground">{aiNote}</p>}
@@ -214,9 +215,12 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
           </div>
           <ReminderCompletionField value={relatedReminderId} onChange={setRelatedReminderId} disabled={saving} refreshKey={open} />
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <Button className="w-full h-12 text-base" onClick={save} disabled={saving}>
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save expense'}
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" className="h-12 flex-1 text-base" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+            <Button className="h-12 flex-[1.4] text-base" onClick={save} disabled={saving} aria-busy={saving}>
+              {saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />Saving…</> : 'Save expense'}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

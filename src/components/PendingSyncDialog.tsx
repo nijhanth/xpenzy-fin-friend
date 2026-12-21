@@ -281,10 +281,12 @@ export const PendingSyncDialog = ({
                           variant="outline"
                           className="h-11 flex-1"
                           disabled={!online}
+                          title={online ? 'Retry now' : 'You are offline — retry works when internet returns'}
+                          aria-label={online ? 'Retry this change' : 'Retry unavailable while offline'}
                           onClick={() => retryPendingSync(op.opId)}
                         >
                           <RefreshCw className="mr-1.5 h-4 w-4" aria-hidden />
-                          Retry
+                          {online ? 'Retry' : 'Offline'}
                         </Button>
                         {config ? (
                           <Button
@@ -320,10 +322,11 @@ export const PendingSyncDialog = ({
                 type="button"
                 className="h-11 w-full"
                 disabled={!online}
+                title={online ? 'Retry all changes' : 'You are offline — retry works when internet returns'}
                 onClick={() => retryPendingSync()}
               >
                 <RefreshCw className="mr-2 h-4 w-4" aria-hidden />
-                Retry all {ops.length} changes{failedCount ? ` (${failedCount} could not sync)` : ''}
+                {online ? `Retry all ${ops.length} changes${failedCount ? ` (${failedCount} could not sync)` : ''}` : 'Offline — retry when internet returns'}
               </Button>
             ) : null}
             <Button type="button" variant="outline" className="h-11 w-full" onClick={() => onOpenChange(false)}>
@@ -333,7 +336,7 @@ export const PendingSyncDialog = ({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={Boolean(discardTarget)} onOpenChange={(next) => { if (!next) setDiscardTarget(null); }}>
+      <AlertDialog open={Boolean(discardTarget)} onOpenChange={(next) => { if (!next && !discarding) setDiscardTarget(null); }}>
         <AlertDialogContent className="z-[120] max-w-sm rounded-3xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Discard this change?</AlertDialogTitle>
@@ -342,15 +345,17 @@ export const PendingSyncDialog = ({
                 <>
                   <span className="font-semibold text-foreground">{describeOfflineOp(discardTarget)}</span>
                   <br />
+                  Saved in phone · {savedWhen(discardTarget.createdAt)}
+                  <br />
                   {discardConsequence(discardTarget, ops)}
                 </>
               ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="h-11" disabled={discarding}>Keep it</AlertDialogCancel>
+          <AlertDialogFooter className="flex-row gap-2 sm:space-x-0">
+            <AlertDialogCancel className="mt-0 h-11 flex-1" disabled={discarding}>Cancel — keep it</AlertDialogCancel>
             <AlertDialogAction
-              className="h-11 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className="h-11 flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
               disabled={discarding}
               onClick={(event) => { event.preventDefault(); void confirmDiscard(); }}
             >

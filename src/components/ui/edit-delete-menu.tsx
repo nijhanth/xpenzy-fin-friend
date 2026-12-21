@@ -1,5 +1,5 @@
 import React from 'react';
-import { MoreVertical, Edit, Trash2, Eye, ArrowRightLeft } from 'lucide-react';
+import { MoreVertical, Edit, Trash2, Eye, ArrowRightLeft, Loader2 } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,7 +22,7 @@ interface EditDeleteMenuProps {
   onEdit: () => void;
   onView?: () => void;
   onMoveCategory?: () => void;
-  onDelete: () => void;
+  onDelete: () => void | Promise<void>;
   itemName?: string;
   deleteTitle?: string;
   deleteDescription?: string;
@@ -42,10 +42,25 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
   canDelete = true,
 }) => {
   const [showDeleteDialog, setShowDeleteDialog] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+  const deletingRef = React.useRef(false);
 
-  const handleDelete = () => {
-    onDelete();
-    setShowDeleteDialog(false);
+  const handleDelete = async (event: React.MouseEvent) => {
+    // Keep the dialog open while the delete runs so the pending state is
+    // visible and a second tap cannot delete twice.
+    event.preventDefault();
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    try {
+      await onDelete();
+      setShowDeleteDialog(false);
+    } catch {
+      // The caller shows the error; stay open so the user can retry/cancel.
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
   };
 
   return (
@@ -79,18 +94,18 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent>
+      <AlertDialog open={showDeleteDialog} onOpenChange={(open) => { if (!deletingRef.current) setShowDeleteDialog(open); }}>
+        <AlertDialogContent className="max-w-sm rounded-3xl">
           <AlertDialogHeader>
             <AlertDialogTitle>{deleteTitle}</AlertDialogTitle>
             <AlertDialogDescription>
               {deleteDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              Delete
+          <AlertDialogFooter className="flex-row gap-2 sm:space-x-0">
+            <AlertDialogCancel className="mt-0 h-11 flex-1" disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDelete} disabled={deleting} aria-busy={deleting} className="h-11 flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              {deleting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />Deleting…</> : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

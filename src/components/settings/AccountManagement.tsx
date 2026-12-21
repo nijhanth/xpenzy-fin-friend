@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownUp, Building2, Pencil, Plus, Star, Trash2, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
+
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
@@ -35,10 +36,17 @@ const currency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 2,
 }).format(amount);
 
-const today = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 };
+
+const today = istToday;
 
 const emptyAccount = (): Omit<FinancialAccount, 'id'> => ({
   name: '',
@@ -69,6 +77,44 @@ export const AccountManagement = () => {
   const [transferDate, setTransferDate] = useState(today());
   const [transferNotes, setTransferNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const savingLockRef = useRef(false);
+  const accountSnapshotRef = useRef('');
+  const latestAccountSnapshotRef = useRef('');
+  const transferSnapshotRef = useRef('');
+  const latestTransferSnapshotRef = useRef('');
+  latestAccountSnapshotRef.current = JSON.stringify([account, bankChoice, otherBank, editingId]);
+  latestTransferSnapshotRef.current = JSON.stringify([fromAccountId, toAccountId, transferGoalId, transferAmount, transferDate, transferNotes]);
+  const isAccountDirty = Boolean(accountSnapshotRef.current) && latestAccountSnapshotRef.current !== accountSnapshotRef.current;
+  const isTransferDirty = Boolean(transferSnapshotRef.current) && latestTransferSnapshotRef.current !== transferSnapshotRef.current;
+  // Snapshot opened values so closing with unsaved edits asks first.
+  useEffect(() => {
+    if (!dialogOpen) return;
+    setFieldErrors({});
+    const timer = window.setTimeout(() => { accountSnapshotRef.current = latestAccountSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [dialogOpen]);
+  useEffect(() => {
+    if (!transferOpen) return;
+    setFieldErrors({});
+    const timer = window.setTimeout(() => { transferSnapshotRef.current = latestTransferSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [transferOpen]);
+  const fail = (fieldId: string, message: string) => {
+    setFieldErrors({ [fieldId]: message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const fieldError = (fieldId: string) => fieldErrors[fieldId]
+    ? <p role="alert" className="col-span-2 text-xs font-medium text-destructive">{fieldErrors[fieldId]}</p>
+    : null;
+  const clearFieldError = (event: React.FormEvent) => {
+    const id = (event.target as HTMLElement).id;
+    if (id && fieldErrors[id]) setFieldErrors(previous => ({ ...previous, [id]: '' }));
+  };
 
   const balances = useMemo(() => getAccountBalances(data), [data]);
 
@@ -107,22 +153,33 @@ export const AccountManagement = () => {
     const bankName = isCash ? 'Cash' : bankChoice === 'Other' ? otherBank.trim() : bankChoice;
     const lastFour = account.lastFour?.trim() || '';
     const ifscCode = account.ifscCode?.trim().toUpperCase() || '';
-    if (!account.name.trim() || (!isCash && !bankName)) {
-      toast({ title: isCash ? 'A nickname is required' : 'Account name and provider are required', variant: 'destructive' });
+    setFieldErrors({});
+    if (!account.name.trim()) {
+      fail('account-name', isCash ? 'A nickname is required.' : 'Account name is required.');
+      return;
+    }
+    if (!isCash && !bankName) {
+      fail(bankChoice === 'Other' ? 'account-bank-other' : 'account-bank', 'Select the provider.');
       return;
     }
     if (isBankAccount && lastFour && !/^\d{4}$/.test(lastFour)) {
-      toast({ title: 'Enter only the last four account digits', variant: 'destructive' });
+      fail('account-last-four', 'Enter only the last four account digits.');
       return;
     }
     if (isBankAccount && ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
-      toast({ title: 'Enter a valid-format IFSC code or leave it blank', variant: 'destructive' });
+      fail('account-ifsc', 'Enter a valid-format IFSC code or leave it blank.');
       return;
     }
-    if (!Number.isFinite(account.openingBalance) || (['cash', 'wallet'].includes(account.accountType) && account.openingBalance < 0) || !account.openingBalanceDate || account.openingBalanceDate > today()) {
-      toast({ title: 'Enter a valid opening balance and date', variant: 'destructive' });
+    if (!Number.isFinite(account.openingBalance) || (['cash', 'wallet'].includes(account.accountType) && account.openingBalance < 0)) {
+      fail('account-opening-balance', 'Enter a valid opening balance.');
       return;
     }
+    if (!account.openingBalanceDate || account.openingBalanceDate > today()) {
+      fail('account-opening-date', 'Choose a balance date that is not in the future.');
+      return;
+    }
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setIsSaving(true);
     try {
       const savedAccount = {
@@ -151,16 +208,36 @@ export const AccountManagement = () => {
         variant: 'destructive',
       });
     } finally {
+      savingLockRef.current = false;
       setIsSaving(false);
     }
   };
 
   const saveTransfer = async () => {
     const amount = Number(transferAmount);
-    if (!fromAccountId || !toAccountId || fromAccountId === toAccountId || !activeAccounts.some(item => item.id === fromAccountId) || !activeAccounts.some(item => item.id === toAccountId) || !Number.isFinite(amount) || amount <= 0 || !transferDate || transferDate > today()) {
-      toast({ title: 'Choose two different accounts and enter a valid transfer amount', variant: 'destructive' });
+    setFieldErrors({});
+    if (!fromAccountId || !activeAccounts.some(item => item.id === fromAccountId)) {
+      fail('transfer-from', 'Select the account money comes from.');
       return;
     }
+    if (!toAccountId || !activeAccounts.some(item => item.id === toAccountId)) {
+      fail('transfer-to', 'Select the account money goes to.');
+      return;
+    }
+    if (fromAccountId === toAccountId) {
+      fail('transfer-to', 'Choose a different account to transfer to.');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      fail('transfer-amount', 'Enter a valid transfer amount.');
+      return;
+    }
+    if (!transferDate || transferDate > today()) {
+      fail('transfer-date', 'Choose a date that is not in the future.');
+      return;
+    }
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setIsSaving(true);
     try {
       await addAccountTransfer({
@@ -184,6 +261,7 @@ export const AccountManagement = () => {
         variant: 'destructive',
       });
     } finally {
+      savingLockRef.current = false;
       setIsSaving(false);
     }
   };
@@ -328,16 +406,22 @@ export const AccountManagement = () => {
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{editingId ? 'Edit account' : 'Add account'}</DialogTitle>
-            <DialogDescription>{account.accountType === 'cash' ? 'Track physical cash you keep on hand.' : account.accountType === 'wallet' ? 'Track a digital wallet balance.' : 'Add a bank or other account to track its balance.'}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        title={editingId ? 'Edit account' : 'Add account'}
+        description={account.accountType === 'cash' ? 'Track physical cash you keep on hand.' : account.accountType === 'wallet' ? 'Track a digital wallet balance.' : 'Add a bank or other account to track its balance.'}
+        onSubmit={() => saveAccount()}
+        saveLabel="Save account"
+        saving={isSaving}
+        dirty={isAccountDirty}
+        size="md"
+      >
+        <div className="space-y-4" onChangeCapture={clearFieldError}>
             <div className="space-y-2">
               <Label htmlFor="account-name">{account.accountType === 'cash' ? 'Cash location name' : account.accountType === 'wallet' ? 'Wallet name' : 'Account nickname'}</Label>
               <Input id="account-name" maxLength={60} placeholder={account.accountType === 'cash' ? 'e.g. Home cash' : account.accountType === 'wallet' ? 'e.g. Personal PhonePe' : 'e.g. Salary account'} value={account.name} onChange={event => setAccount({ ...account, name: event.target.value })} />
+              {fieldError('account-name')}
             </div>
             {account.accountType !== 'cash' && <div className="space-y-2">
               <Label htmlFor="account-bank">{account.accountType === 'wallet' ? 'Wallet provider' : ['savings', 'current', 'salary'].includes(account.accountType) ? 'Bank' : 'Provider / institution'}</Label>
@@ -354,7 +438,9 @@ export const AccountManagement = () => {
                 {(account.accountType === 'wallet' ? wallets : ['savings', 'current', 'salary'].includes(account.accountType) ? banks : []).map(bank => <option key={bank} value={bank}>{bank}</option>)}
                 <option value="Other">Other / enter manually</option>
               </select>
-              {bankChoice === 'Other' && <Input maxLength={80} aria-label={account.accountType === 'wallet' ? 'Wallet provider name' : 'Provider or institution name'} placeholder={account.accountType === 'wallet' ? 'Enter wallet provider' : 'Enter provider or institution'} value={otherBank} onChange={event => setOtherBank(event.target.value)} />}
+              {fieldError('account-bank')}
+              {bankChoice === 'Other' && <Input id="account-bank-other" maxLength={80} aria-label={account.accountType === 'wallet' ? 'Wallet provider name' : 'Provider or institution name'} placeholder={account.accountType === 'wallet' ? 'Enter wallet provider' : 'Enter provider or institution'} value={otherBank} onChange={event => setOtherBank(event.target.value)} />}
+              {fieldError('account-bank-other')}
             </div>}
             <div className="space-y-2">
               <Label htmlFor="account-type">Account type</Label>
@@ -375,27 +461,33 @@ export const AccountManagement = () => {
               <div className="space-y-2">
                 <Label htmlFor="account-ifsc">IFSC (optional)</Label>
                 <Input id="account-ifsc" maxLength={11} autoCapitalize="characters" placeholder="e.g. SBIN0000001" value={account.ifscCode || ''} onChange={event => setAccount({ ...account, ifscCode: event.target.value.toUpperCase() })} />
+                {fieldError('account-ifsc')}
               </div>
             </div>}
             {['savings', 'current', 'salary'].includes(account.accountType) && <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="account-last-four">Last four account digits (optional)</Label>
                 <Input id="account-last-four" inputMode="numeric" maxLength={4} value={account.lastFour || ''} onChange={event => setAccount({ ...account, lastFour: event.target.value.replace(/\D/g, '').slice(0, 4) })} />
+                {fieldError('account-last-four')}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="account-opening-balance">Opening balance (₹)</Label>
-                <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+                <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+                {fieldError('account-opening-balance')}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="account-opening-date">Balance as of</Label>
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
+                {fieldError('account-opening-date')}
               </div>
             </div>}
             {['cash', 'wallet', 'other'].includes(account.accountType) && <div className="space-y-2">
               <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Starting cash amount (₹)' : account.accountType === 'wallet' ? 'Wallet balance amount (₹)' : 'Opening balance (₹)'}</Label>
-              <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+              <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+              {fieldError('account-opening-balance')}
               <Label htmlFor="account-opening-date">Balance as of</Label>
               <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
+              {fieldError('account-opening-date')}
             </div>}
             <p className="text-xs text-muted-foreground">The tracked balance starts with this amount on the selected date. Transactions before that date are excluded.</p>
             {editingId && (
@@ -404,23 +496,29 @@ export const AccountManagement = () => {
                 Available for new transactions
               </label>
             )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={() => void saveAccount()} disabled={isSaving}>{isSaving ? 'Saving…' : 'Save account'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
-      <Dialog open={transferOpen} onOpenChange={setTransferOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Transfer between accounts</DialogTitle>
-            <DialogDescription>Record a transfer between your accounts. It updates tracked balances, is excluded from income and expenses, and does not initiate a real bank payment.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <AccountPicker id="transfer-from" label="From account" accounts={activeAccounts} value={fromAccountId} onChange={setFromAccountId} />
-            <AccountPicker id="transfer-to" label="To account" accounts={activeAccounts} value={toAccountId} onChange={setToAccountId} />
+      <FormDialog
+        open={transferOpen}
+        onClose={() => setTransferOpen(false)}
+        title="Transfer between accounts"
+        description="Record a transfer between your accounts. It updates tracked balances, is excluded from income and expenses, and does not initiate a real bank payment."
+        onSubmit={() => saveTransfer()}
+        saveLabel="Record transfer"
+        saving={isSaving}
+        dirty={isTransferDirty}
+        size="sm"
+      >
+        <div className="space-y-4" onChangeCapture={clearFieldError}>
+            <div>
+              <AccountPicker id="transfer-from" label="From account" accounts={activeAccounts} value={fromAccountId} onChange={setFromAccountId} />
+              {fieldError('transfer-from')}
+            </div>
+            <div>
+              <AccountPicker id="transfer-to" label="To account" accounts={activeAccounts} value={toAccountId} onChange={setToAccountId} />
+              {fieldError('transfer-to')}
+            </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-savings-goal">Link to savings goal (optional)</Label>
               <select id="transfer-savings-goal" value={transferGoalId} onChange={event => setTransferGoalId(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
@@ -431,23 +529,20 @@ export const AccountManagement = () => {
             </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-amount">Amount (₹)</Label>
-              <Input id="transfer-amount" type="number" min="0.01" step="0.01" value={transferAmount} onChange={event => setTransferAmount(event.target.value)} />
+              <Input id="transfer-amount" type="number" inputMode="decimal" min="0.01" step="0.01" value={transferAmount} onChange={event => setTransferAmount(event.target.value)} />
+              {fieldError('transfer-amount')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-date">Date</Label>
               <Input id="transfer-date" type="date" max={today()} value={transferDate} onChange={event => setTransferDate(event.target.value)} />
+              {fieldError('transfer-date')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-notes">Note (optional)</Label>
               <Input id="transfer-notes" maxLength={240} value={transferNotes} onChange={event => setTransferNotes(event.target.value)} />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setTransferOpen(false)}>Cancel</Button>
-            <Button onClick={() => void saveTransfer()} disabled={isSaving}>Record transfer</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
     </>
   );
 };

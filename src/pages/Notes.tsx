@@ -326,7 +326,15 @@ export const Notes = () => {
   };
 
   const handleLinkSelectedExpense = async () => {
-    if (!linkingNote || !selectedExpenseId || linkingExpense) return;
+    if (!linkingNote || linkingExpense) return;
+    if (!selectedExpenseId) {
+      toast.error('Pick an entry first', { description: 'Tap one entry in the list, then tap Link.' });
+      return;
+    }
+    if (linkingType === 'investment' && financialData.investmentTransactions.some((item) => item.id === selectedExpenseId && item.linked_note_id && item.linked_note_id !== linkingNote.id)) {
+      toast.error('Already linked', { description: 'That contribution is linked to another reminder. Pick a different month.' });
+      return;
+    }
     setLinkingExpense(true);
     try {
       for (const item of financialData.expenses.filter((entry) => entry.linkedNoteId === linkingNote.id)) {
@@ -593,7 +601,9 @@ export const Notes = () => {
                           </div>
                           <div className="flex shrink-0 items-start gap-1">
                             <p className="pt-1 text-sm font-bold tabular-nums text-foreground sm:text-base">{currency(note.amount)}</p>
-                            <EditDeleteMenu onEdit={() => setEditingNote(note)} onDelete={() => handleDeleteNote(note.id)} itemName="reminder" />
+                            <EditDeleteMenu onEdit={() => setEditingNote(note)} onDelete={() => handleDeleteNote(note.id)} itemName="reminder"
+                              deleteTitle="Delete this reminder?"
+                              deleteDescription={`“${note.title}” · ${currency(note.amount)} · due ${formatDisplayDate(note.due_date)} · ${note.category}. This cannot be undone.`} />
                           </div>
                         </div>
                         {note.notes && <p className="mt-3 whitespace-pre-wrap break-words text-sm text-muted-foreground">{note.notes}</p>}
@@ -771,8 +781,8 @@ export const Notes = () => {
             )}
           </div>
           <DialogFooter className="shrink-0 border-t border-border/70 px-4 py-3 sm:px-5">
-            <Button variant="outline" className="min-h-11" onClick={() => setLinkingNote(null)} disabled={linkingExpense}>Cancel</Button>
-            <Button className="min-h-11" onClick={handleLinkSelectedExpense} disabled={!selectedExpenseId || linkingExpense || (linkingType === 'investment' && financialData.investmentTransactions.some((item) => item.id === selectedExpenseId && item.linked_note_id && item.linked_note_id !== linkingNote?.id))}>
+            <Button variant="outline" className="min-h-11 flex-1" onClick={() => setLinkingNote(null)} disabled={linkingExpense}>Cancel</Button>
+            <Button className="min-h-11 flex-1" onClick={handleLinkSelectedExpense} disabled={linkingExpense} aria-busy={linkingExpense}>
               {linkingExpense ? 'Linking...' : `Link ${linkingType === 'expense' ? 'expense' : linkingType === 'savings' ? 'savings' : linkingType === 'investment-holding' ? 'holding' : 'investment'}`}
             </Button>
           </DialogFooter>
@@ -793,19 +803,20 @@ export const Notes = () => {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!reopeningNote} onOpenChange={(open) => !open && setReopeningNote(null)}>
+      <Dialog open={!!reopeningNote} onOpenChange={(open) => !open && !reopening && setReopeningNote(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Reopen this reminder?</DialogTitle>
             <DialogDescription>
+              {reopeningNote ? <>“{reopeningNote.title}” · {currency(reopeningNote.amount)} · due {formatDisplayDate(reopeningNote.due_date)}. </> : null}
               {linkedExpenses.length || linkedSavingsTransactions.length || linkedInvestmentTransactions.length || linkedInvestmentEntries.length
                 ? 'Reopening clears expense/savings/holding links. Linked investment contributions stay as monthly history.'
                 : 'This reminder has no linked transactions. Reopening it will make it available to link again.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setReopeningNote(null)} disabled={reopening}>Cancel</Button>
-            <Button onClick={confirmReopenReminder} disabled={reopening}>
+            <Button variant="outline" className="h-11 flex-1" onClick={() => setReopeningNote(null)} disabled={reopening}>Cancel</Button>
+            <Button className="h-11 flex-1" onClick={confirmReopenReminder} disabled={reopening} aria-busy={reopening}>
               {reopening ? 'Reopening...' : 'Reopen and unlink'}
             </Button>
           </DialogFooter>

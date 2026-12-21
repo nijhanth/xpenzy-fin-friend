@@ -1,6 +1,7 @@
-import { useState, useEffect, useLayoutEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/layout/AppLayout';
+import type { AddKind } from '@/components/layout/BottomNavigation';
 import { Auth } from './Auth';
 import { Home } from './Home';
 import { Income } from './Income';
@@ -26,6 +27,8 @@ const Index = () => {
   const [currentScreen, setCurrentScreen] = useState('dashboard');
   const [addOpen, setAddOpen] = useState(false);
   const [addIncomeOpen, setAddIncomeOpen] = useState(false);
+  // Central Add menu target waiting for its page to mount (see handleAdd).
+  const [pendingAdd, setPendingAdd] = useState<{ screen: string; selector: string } | null>(null);
   const [reportType, setReportType] = useState<'overview' | 'expenses' | 'income'>('overview');
   const { user, loading } = useAuth();
   const appUpdate = useAppUpdate();
@@ -34,6 +37,52 @@ const Index = () => {
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
   }, [currentScreen]);
+
+  // Central Add menu. Expense/Income forms live here, so they open in
+  // place from any screen. The other four add flows live on their own
+  // pages, so route there first, then press that page's existing Add
+  // button (the stable data-tour hooks the tour already relies on).
+  // Polling covers pages that mount a loading spinner first (Reminders)
+  // or keep Add disabled until a plan-limit check finishes (Investments,
+  // Savings); if the button stays disabled (limit reached) we simply
+  // land on the page, where the limit is explained.
+  const handleAdd = useCallback((kind: AddKind) => {
+    if (kind === 'expense') { setPendingAdd(null); setAddOpen(true); return; }
+    if (kind === 'income') { setPendingAdd(null); setAddIncomeOpen(true); return; }
+    const targets: Record<string, { screen: string; selector: string }> = {
+      savings: { screen: 'savings', selector: '[data-tour="add-goal"]' },
+      investment: { screen: 'investments', selector: '[data-tour="add-investment"]' },
+      reminder: { screen: 'notes', selector: '[data-tour="add-reminder"]' },
+      budget: { screen: 'budget', selector: '[data-tour="add-budget"]' },
+    };
+    const target = targets[kind];
+    setPendingAdd(target);
+    setCurrentScreen(target.screen);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingAdd || pendingAdd.screen !== currentScreen) return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      const button = document.querySelector<HTMLButtonElement>(pendingAdd.selector);
+      if (button && !button.disabled) {
+        window.clearInterval(timer);
+        setPendingAdd(null);
+        button.click();
+      } else if (attempts >= 40) { // ~4.8s: page loaded, button still unavailable
+        window.clearInterval(timer);
+        setPendingAdd(null);
+      }
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [pendingAdd, currentScreen]);
+
+  // Manual tab change cancels a pending central-Add target.
+  const handleTabChange = useCallback((tab: string) => {
+    setPendingAdd(null);
+    setCurrentScreen(tab);
+  }, []);
 
   // AI tip action buttons open the related page.
   useEffect(() => {
@@ -104,7 +153,7 @@ const Index = () => {
   };
 
   return (
-    <AppLayout activeTab={currentScreen} onTabChange={setCurrentScreen} onAddExpense={() => setAddOpen(true)} onAddIncome={() => setAddIncomeOpen(true)}>
+    <AppLayout activeTab={currentScreen} onTabChange={handleTabChange} onAdd={handleAdd}>
       {renderScreen()}
       <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />
       <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />

@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import React, { useEffect, useRef, useState } from 'react';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -19,7 +18,17 @@ interface PropertyMoneyFormProps {
   editingEvent?: InvestmentAssetEvent | null;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+const today = istToday;
 const spendingTypes = [
   { label: 'Construction', kind: 'improvement' },
   { label: 'Renovation', kind: 'improvement' },
@@ -61,17 +70,57 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
 
   const selectedSpending = spendingTypes.find(item => item.label === spendingType) || spendingTypes[1];
 
+
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const savingLockRef = useRef(false);
+  const initialSnapshotRef = useRef('');
+  const latestSnapshotRef = useRef('');
+  const snapshot = JSON.stringify([date, amount, spendingType, paymentMode, accountId, notes]);
+  latestSnapshotRef.current = snapshot;
+  const isDirty = Boolean(initialSnapshotRef.current) && snapshot !== initialSnapshotRef.current;
+  // Snapshot the values the dialog opened with (after the open effect
+  // prefills them) so closing with unsaved edits asks before discarding.
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => { initialSnapshotRef.current = latestSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  useEffect(() => {
+    if (errorMessage) document.getElementById('property-money-error')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [errorMessage]);
+  // Inline field error + focus/scroll to the first invalid field.
+  const fail = (fieldId: string, message: string) => {
+    setErrorMessage('');
+    setFieldErrors({ [fieldId]: message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const fieldError = (fieldId: string) => fieldErrors[fieldId]
+    ? <p role="alert" className="col-span-2 text-xs font-medium text-destructive">{fieldErrors[fieldId]}</p>
+    : null;
+  const clearFieldError = (event: React.FormEvent) => {
+    const id = (event.target as HTMLElement).id;
+    if (id && fieldErrors[id]) setFieldErrors(previous => ({ ...previous, [id]: '' }));
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    setErrorMessage('');
+    setFieldErrors({});
     const enteredAmount = Number(amount);
     if (!date || date > today()) {
-      setErrorMessage('Choose a date that is not in the future.');
+      fail('property-money-date', 'Choose a date that is not in the future.');
       return;
     }
     if (!Number.isFinite(enteredAmount) || enteredAmount <= 0) {
-      setErrorMessage(mode === 'rent' ? 'Enter the rent amount received.' : 'Enter the amount spent.');
+      fail('property-money-amount', mode === 'rent' ? 'Enter the rent amount received.' : 'Enter the amount spent.');
       return;
     }
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setSaving(true);
     try {
       const saved = mode === 'rent'
@@ -118,24 +167,29 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
       if (saved) onClose();
       else setErrorMessage('Could not save. Refresh and try again.');
     } finally {
+      savingLockRef.current = false;
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !saving) onClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-0 sm:max-w-lg">
-        <DialogHeader className="px-5 pt-5">
-          <DialogTitle>{editingEvent ? 'Edit amount spent' : mode === 'rent' ? 'Add rent received' : 'Add amount spent'} · {investment.name}</DialogTitle>
-          <p className="text-sm text-muted-foreground">
-            {mode === 'rent'
-              ? 'This also appears in Income as Rent.'
-              : selectedSpending.kind === 'improvement'
-                ? 'Area stays the same. Invested and current value increase by this amount.'
-                : 'Area and invested stay the same. This counts as a property expense in total profit.'}
-          </p>
-        </DialogHeader>
-        <form onSubmit={submit} className="space-y-4 px-5 py-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={`${editingEvent ? 'Edit amount spent' : mode === 'rent' ? 'Add rent received' : 'Add amount spent'} · ${investment.name}`}
+      description={mode === 'rent'
+        ? 'This also appears in Income as Rent.'
+        : selectedSpending.kind === 'improvement'
+          ? 'Area stays the same. Invested and current value increase by this amount.'
+          : 'Area and invested stay the same. This counts as a property expense in total profit.'}
+      onSubmit={submit}
+      saveLabel={editingEvent ? 'Save changes' : mode === 'rent' ? 'Add rent' : 'Add spending'}
+      saveClassName="bg-investment text-white"
+      saving={saving}
+      dirty={isDirty}
+      size="md"
+    >
+      <div className="space-y-4" onChangeCapture={clearFieldError}>
           {mode === 'spending' && (
             <div className="space-y-2">
               <Label htmlFor="property-spending-type">Spent for</Label>
@@ -151,10 +205,12 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
             <div className="space-y-2">
               <Label htmlFor="property-money-date">{mode === 'rent' ? 'Rent received date' : 'Date spent'}</Label>
               <Input id="property-money-date" className="h-12 text-base" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
+              {fieldError('property-money-date')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="property-money-amount">{mode === 'rent' ? 'Rent amount (₹)' : 'Amount spent (₹)'}</Label>
               <Input id="property-money-amount" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 25000" value={amount} onChange={event => setAmount(event.target.value)} />
+              {fieldError('property-money-amount')}
             </div>
           </div>
           {mode === 'rent' && (
@@ -180,15 +236,8 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
             <Label htmlFor="property-money-notes">Notes (optional)</Label>
             <Textarea id="property-money-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={400} />
           </div>
-          {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
-          <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
-            <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button type="submit" className="h-11 bg-investment text-white" disabled={saving}>
-              {saving ? 'Saving…' : editingEvent ? 'Save changes' : mode === 'rent' ? 'Add rent' : 'Add spending'}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+          {errorMessage && <p id="property-money-error" role="alert" className="text-sm text-destructive">{errorMessage}</p>}
+      </div>
+    </FormDialog>
   );
 };

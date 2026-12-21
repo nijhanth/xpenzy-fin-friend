@@ -48,6 +48,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const isEditing = !!editingId;
   const [completionPrompt, setCompletionPrompt] = React.useState<{ goalId: string; goalName: string } | null>(null);
   const [relatedReminderId, setRelatedReminderId] = React.useState('');
+  const [completingGoal, setCompletingGoal] = React.useState(false);
   const submitLock = useRef(false);
 
   const form = useForm<ExpenseFormData>({
@@ -309,7 +310,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onClose}>
+      <Dialog open={open} onOpenChange={(next) => { if (!next && !form.formState.isSubmitting) onClose(); }}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[425px]">
         <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4">
           <DialogTitle>{isEditing ? 'Edit Expense' : 'Add Expense'}</DialogTitle>
@@ -538,10 +539,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
             </div>
 
             <div className="sticky bottom-0 flex shrink-0 justify-end gap-2 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none" onClick={onClose} disabled={form.formState.isSubmitting}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-gradient-expense" disabled={form.formState.isSubmitting}>
+              <Button type="submit" className="h-11 flex-[1.4] bg-gradient-expense sm:flex-none" disabled={form.formState.isSubmitting} aria-busy={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? 'Saving…' : isEditing ? 'Update Expense' : 'Add Expense'}
               </Button>
             </div>
@@ -553,7 +554,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     {/* Goal completion prompt */}
     <Dialog
       open={!!completionPrompt}
-      onOpenChange={(isOpen) => !isOpen && setCompletionPrompt(null)}
+      onOpenChange={(isOpen) => !isOpen && !completingGoal && setCompletionPrompt(null)}
     >
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
@@ -563,19 +564,27 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="gap-2 sm:gap-2">
-          <Button variant="outline" onClick={() => setCompletionPrompt(null)}>
-            No
+          <Button variant="outline" className="h-11 flex-1" onClick={() => setCompletionPrompt(null)} disabled={completingGoal}>
+            Cancel
           </Button>
           <Button
-            className="bg-success text-white hover:bg-success/90"
+            className="h-11 flex-[1.4] bg-success text-white hover:bg-success/90"
+            disabled={completingGoal}
+            aria-busy={completingGoal}
             onClick={async () => {
-              if (completionPrompt) {
-                await markGoalCompleted(completionPrompt.goalId);
+              if (completingGoal) return;
+              setCompletingGoal(true);
+              try {
+                if (completionPrompt) {
+                  await markGoalCompleted(completionPrompt.goalId);
+                }
+                setCompletionPrompt(null);
+              } finally {
+                setCompletingGoal(false);
               }
-              setCompletionPrompt(null);
             }}
           >
-            Yes, mark completed
+            {completingGoal ? 'Marking…' : 'Yes, mark completed'}
           </Button>
         </DialogFooter>
       </DialogContent>

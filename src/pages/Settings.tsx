@@ -35,7 +35,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
@@ -56,6 +56,24 @@ import { maskEmail, maskName } from '@/lib/security';
 import { useTheme } from 'next-themes';
 import { readLoadDiagnostic } from '@/lib/loadDiagnostics';
 
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+// On touch devices the keyboard covers the lower half of the dialog;
+// keep the focused field visible inside the scrollable body.
+const scrollFocusedFieldIntoView = (event: React.FocusEvent) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches('input, textarea, select')) return;
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+};
 interface SettingsProps {
   appUpdate: ReturnType<typeof useAppUpdate>;
   onNavigate?: (screen: string) => void;
@@ -123,6 +141,10 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [passwordFieldError, setPasswordFieldError] = useState<{ fieldId: string; message: string } | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileInitialName, setProfileInitialName] = useState('');
+  const profileLockRef = useRef(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [showDeleteAccountDialog, setShowDeleteAccountDialog] = useState(false);
   const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
@@ -328,6 +350,18 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const handleEditProfile = async () => {
+    if (profileLockRef.current) return;
+    profileLockRef.current = true;
+    setIsSavingProfile(true);
+    try {
+      await saveProfile();
+    } finally {
+      profileLockRef.current = false;
+      setIsSavingProfile(false);
+    }
+  };
+
+  const saveProfile = async () => {
     if (!getOnline()) {
       enqueueOp({ entity: 'profile', action: 'rpc', payload: { displayName } });
       setCachedDisplayName(displayName);
@@ -536,30 +570,29 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       return;
     }
 
+    const failPassword = (fieldId: string, message: string) => {
+      setPasswordFieldError({ fieldId, message });
+      window.setTimeout(() => {
+        const element = document.getElementById(fieldId);
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element?.focus({ preventScroll: true });
+      }, 50);
+    };
+    setPasswordFieldError(null);
+    if (!currentPassword) {
+      failPassword('current-password', 'Enter your current password.');
+      return;
+    }
     if (newPassword.length < 8 || newPassword.length > 128) {
-      toast({
-        title: 'Invalid new password',
-        description: 'Use a password between 8 and 128 characters.',
-        variant: 'destructive',
-      });
+      failPassword('new-password', 'Use a password between 8 and 128 characters.');
       return;
     }
-
     if (newPassword !== confirmNewPassword) {
-      toast({
-        title: 'Passwords do not match',
-        description: 'Enter the same new password in both fields.',
-        variant: 'destructive',
-      });
+      failPassword('confirm-new-password', 'Enter the same new password in both fields.');
       return;
     }
-
     if (currentPassword === newPassword) {
-      toast({
-        title: 'Choose a different password',
-        description: 'Your new password must be different from your current password.',
-        variant: 'destructive',
-      });
+      failPassword('new-password', 'Your new password must be different from your current password.');
       return;
     }
 
@@ -572,11 +605,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       });
 
       if (verificationError) {
-        toast({
-          title: 'Current password could not be verified',
-          description: 'Check your current password and try again.',
-          variant: 'destructive',
-        });
+        setPasswordFieldError({ fieldId: 'current-password', message: 'Check your current password and try again.' });
+        document.getElementById('current-password')?.focus();
         return;
       }
 
@@ -614,7 +644,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
+        a.download = `xpenzy-backup-${istToday()}.json`;
         a.click();
         URL.revokeObjectURL(url);
         toast({
@@ -740,6 +770,18 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
 
+  const restoreFailedCount = restoreResult
+    ? Object.entries(restoreResult).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0)
+    : 0;
+  const restoreUnlinkedCount = Number(restoreResult?._unlinkedRows || 0);
+  const restoreClean = restoreFailedCount === 0 && restoreUnlinkedCount === 0;
+  const restoreTotal = restoreResult
+    ? Object.entries(restoreResult)
+      .filter(([k]) => !k.startsWith('_') && !k.endsWith('_failed') && !k.endsWith('_unlinked'))
+      .reduce((sum, [, v]: any) => sum + Number(v), 0)
+    : 0;
+  const closeRestoreDialog = () => { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); };
+
   return (
     <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6">
       {/* Header */}
@@ -807,7 +849,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               variant="ghost" 
               size="icon"
               onClick={() => {
-                setDisplayName(cachedDisplayName || user?.user_metadata?.display_name || '');
+                const initialName = cachedDisplayName || user?.user_metadata?.display_name || '';
+                setDisplayName(initialName);
+                setProfileInitialName(initialName);
                 setShowEditProfile(true);
               }}
             >
@@ -1056,9 +1100,11 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             <Upload className="w-4 h-4 mr-3" />
             {isGoogleDriveConfigured() ? 'Backup to Google Drive' : 'Google Drive backup (setup pending)'}
           </Button>
-          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()} onClick={() => void handleDriveRestore()}>
+          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()}
+            title={isGoogleDriveConfigured() ? 'Restore from Google Drive' : 'Google Drive is not set up yet'}
+            onClick={() => void handleDriveRestore()}>
             <Download className="w-4 h-4 mr-3" />
-            Restore from Google Drive
+            {isGoogleDriveConfigured() ? 'Restore from Google Drive' : 'Restore from Google Drive (setup pending)'}
           </Button>
           
           {([
@@ -1215,8 +1261,20 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={Boolean(restorePreview)} onOpenChange={(open) => { if (!open && !isRestoring) { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); } }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <FormDialog
+        open={Boolean(restorePreview)}
+        onClose={closeRestoreDialog}
+        title={restoreResult ? (restoreClean ? 'Backup restored' : 'Backup restored — please check') : 'Restore this backup?'}
+        description={restoreResult
+          ? `${restoreTotal} item${restoreTotal === 1 ? '' : 's'} restored into ${user?.email || 'your account'}. Close and reopen the app to see everything.`
+          : 'Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.'}
+        onSave={() => restoreResult ? closeRestoreDialog() : confirmRestore()}
+        saveLabel={restoreResult ? 'Done' : 'Yes, restore backup'}
+        savingLabel="Restoring…"
+        hideCancel={Boolean(restoreResult)}
+        saving={isRestoring}
+        size="md"
+      >
           {restoreResult ? (() => {
             const failed = Object.entries(restoreResult).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0);
             const unlinked = Number(restoreResult._unlinkedRows || 0);
@@ -1226,13 +1284,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             const clean = failed === 0 && unlinked === 0;
             return (
               <>
-                <DialogHeader>
-                  <DialogTitle>{clean ? 'Backup restored' : 'Backup restored — please check'}</DialogTitle>
-                  <DialogDescription>
-                    {restoredTotal} item{restoredTotal === 1 ? '' : 's'} restored into {user?.email || 'your account'}.
-                    Close and reopen the app to see everything.
-                  </DialogDescription>
-                </DialogHeader>
                 <div className="space-y-3 text-sm">
                   {unlinked > 0 && (
                     <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
@@ -1248,9 +1299,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                     </p>
                   )}
                   {clean && <p className="text-muted-foreground">Everything in this backup file was restored with its links intact.</p>}
-                  <Button className="h-12 w-full" onClick={() => { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); }}>
-                    Done
-                  </Button>
                 </div>
               </>
             );
@@ -1260,8 +1308,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             const excludedPending = Number(restorePreview.excludedPendingOfflineCount || 0);
             return (
               <>
-                <DialogHeader><DialogTitle>Restore this backup?</DialogTitle>
-                <DialogDescription>Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.</DialogDescription></DialogHeader>
                 <div className="space-y-3 text-sm">
                   <div className="space-y-1 rounded-xl bg-muted/50 p-3">
                     {restoreSource && <p>Source: <strong>{restoreSource.kind}</strong>{restoreSource.fileName ? <> · {restoreSource.fileName}</> : null}</p>}
@@ -1288,23 +1334,24 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                       had not synced yet and {excludedPending === 1 ? 'is' : 'are'} NOT in this file.
                     </p>
                   )}
-                  <Button className="h-12 w-full" disabled={isRestoring} onClick={() => void confirmRestore()}>
-                    {isRestoring ? 'Restoring…' : 'Yes, restore backup'}
-                  </Button>
-                  <Button variant="outline" className="h-12 w-full" disabled={isRestoring} onClick={() => { setRestorePreview(null); setRestoreSource(null); }}>
-                    Cancel
-                  </Button>
                 </div>
               </>
             );
           })()}
-        </DialogContent>
-      </Dialog>
+      </FormDialog>
 
-      <Dialog open={Boolean(cropSrc)} onOpenChange={(open) => { if (!open && cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Crop profile photo</DialogTitle>
-          <DialogDescription>Drag photo to position your face in the circle, zoom if needed.</DialogDescription></DialogHeader>
+      <FormDialog
+        open={Boolean(cropSrc)}
+        onClose={() => { if (cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}
+        title="Crop profile photo"
+        description="Drag photo to position your face in the circle, zoom if needed."
+        onSave={() => confirmCropAndUpload()}
+        saveLabel="Use this photo"
+        savingLabel="Uploading…"
+        saving={isUploadingAvatar}
+        dirty={cropZoom !== 1 || cropX !== 50 || cropY !== 50}
+        size="sm"
+      >
           {cropSrc && (
             <div className="space-y-4">
               <div className="relative mx-auto h-56 w-56 touch-none overflow-hidden rounded-full border-4 border-primary/20"
@@ -1323,35 +1370,31 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 <input type="range" min="0" max="100" value={cropX} onChange={(e) => setCropX(Number(e.target.value))} className="w-full" aria-label="Move left right" /></div>
               <div><Label>Move up / down</Label>
                 <input type="range" min="0" max="100" value={cropY} onChange={(e) => setCropY(Number(e.target.value))} className="w-full" aria-label="Move up down" /></div>
-              <Button className="h-12 w-full" disabled={isUploadingAvatar} onClick={() => void confirmCropAndUpload()}>
-                {isUploadingAvatar ? 'Uploading…' : 'Use this photo'}
-              </Button>
             </div>
           )}
-        </DialogContent>
-      </Dialog>
+      </FormDialog>
 
       {/* Privacy & Security Settings */}
 
-      <Dialog
+      <FormDialog
         open={showChangePassword}
-        onOpenChange={(open) => {
-          setShowChangePassword(open);
-          if (!open && !isChangingPassword) {
-            setCurrentPassword('');
-            setNewPassword('');
-            setConfirmNewPassword('');
-          }
+        onClose={() => {
+          setShowChangePassword(false);
+          setCurrentPassword('');
+          setNewPassword('');
+          setConfirmNewPassword('');
+          setPasswordFieldError(null);
         }}
+        title="Change password"
+        description="Enter your current password, then choose a new password with 8 to 128 characters."
+        onSubmit={handleChangePassword}
+        saveLabel="Update password"
+        saving={isChangingPassword}
+        dirty={Boolean(currentPassword || newPassword || confirmNewPassword)}
+        size="sm"
+        noValidate
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Change password</DialogTitle>
-            <DialogDescription>
-              Enter your current password, then choose a new password with 8 to 128 characters.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleChangePassword} className="space-y-4">
+        <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="current-password">Current password</Label>
               <Input
@@ -1364,6 +1407,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 maxLength={128}
                 disabled={isChangingPassword}
               />
+              {passwordFieldError?.fieldId === 'current-password' && <p role="alert" className="text-xs font-medium text-destructive">{passwordFieldError.message}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="new-password">New password</Label>
@@ -1378,6 +1422,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 maxLength={128}
                 disabled={isChangingPassword}
               />
+              {passwordFieldError?.fieldId === 'new-password' && <p role="alert" className="text-xs font-medium text-destructive">{passwordFieldError.message}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="confirm-new-password">Confirm new password</Label>
@@ -1392,35 +1437,24 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 maxLength={128}
                 disabled={isChangingPassword}
               />
+              {passwordFieldError?.fieldId === 'confirm-new-password' && <p role="alert" className="text-xs font-medium text-destructive">{passwordFieldError.message}</p>}
             </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setShowChangePassword(false)}
-                disabled={isChangingPassword}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isChangingPassword}>
-                {isChangingPassword && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
-                Update password
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       {/* Edit Profile Dialog */}
-      <Dialog open={showEditProfile} onOpenChange={setShowEditProfile}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Profile</DialogTitle>
-            <DialogDescription>
-              Update your display name
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
+      <FormDialog
+        open={showEditProfile}
+        onClose={() => setShowEditProfile(false)}
+        title="Edit Profile"
+        description="Update your display name"
+        onSave={() => handleEditProfile()}
+        saveLabel="Save Changes"
+        saving={isSavingProfile}
+        dirty={displayName !== profileInitialName}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="flex flex-col items-center gap-3">
               <Avatar className="h-20 w-20">
                 <AvatarImage
@@ -1470,24 +1504,16 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 placeholder="Enter your name"
               />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowEditProfile(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleEditProfile}>
-              Save Changes
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       {/* Reset Data Confirmation Dialog */}
       <AlertDialog
         open={showResetDialog}
         onOpenChange={(open) => {
+          if (!open && isResettingData) return;
           setShowResetDialog(open);
-          if (!open && !isResettingData) setResetPassword('');
+          if (!open) setResetPassword('');
         }}
       >
         <AlertDialogContent>
