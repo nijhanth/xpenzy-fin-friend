@@ -1,27 +1,72 @@
 /* eslint-disable no-undef */
-import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
+import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 
-// Prefer the latest deployed app shell; use the precache only while offline.
+// Precache the app shell and hashed assets first. Workbox stores them under
+// revisioned cache keys (e.g. /index.html?__WB_REVISION__=abc), so a plain
+// caches.match('/index.html') NEVER matches offline — that was the offline
+// white screen. Always resolve the shell through createHandlerBoundToURL.
+precacheAndRoute(self.__WB_MANIFEST || []);
+cleanupOutdatedCaches();
+
+const appShellHandler = createHandlerBoundToURL('/index.html');
+
+const offlineResponse = () => new Response(
+  '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">' +
+  '<title>Xpenzy - Offline</title></head>' +
+  '<body style="margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff;color:#111827">' +
+  '<div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center">' +
+  '<div style="font-size:40px">\u{1F33F}</div><h1 style="font-size:22px;margin:0">Xpenzy</h1>' +
+  '<p style="margin:0;max-width:340px;line-height:1.5;color:#374151">You are offline and the app is not saved on this device yet. Connect to the internet once, open Xpenzy, then it will work offline.</p>' +
+  '<button onclick="location.reload()" style="min-height:48px;padding:0 22px;border-radius:999px;border:none;background:#047857;color:#fff;font-size:16px;font-weight:600">Retry</button>' +
+  '</div></body></html>',
+  { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+);
+
+// Navigations: latest deployed shell online, precached shell offline.
+// A short timeout stops a flaky network hanging on a white screen forever.
 registerRoute(
   ({ request }) => request.mode === 'navigate',
-  async ({ request }) => {
+  async ({ event, request }) => {
     try {
-      return await fetch(request, { cache: 'no-store' });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      try {
+        const response = await fetch(request, { cache: 'no-store', signal: controller.signal });
+        if (response && response.status < 500) return response;
+        throw new Error('Navigation fetch failed: ' + (response && response.status));
+      } finally {
+        clearTimeout(timeoutId);
+      }
     } catch (error) {
-      const cachedAppShell = await caches.match(new URL('/index.html', self.location.origin).toString());
-      if (cachedAppShell) return cachedAppShell;
-      throw error;
+      try {
+        return await appShellHandler({ event, request });
+      } catch {
+        // Shell was never precached (first visit offline): clear message,
+        // never a browser error page / white screen.
+        return offlineResponse();
+      }
     }
   },
 );
 
-// Precache all assets after registering the network-first navigation route.
-precacheAndRoute(self.__WB_MANIFEST || []);
-cleanupOutdatedCaches();
+// Runtime-cache same-origin build assets as a second line of defence, so a
+// shell/asset version skew can still boot offline after one online visit.
+registerRoute(
+  ({ url, request }) => url.origin === self.location.origin
+    && (url.pathname.startsWith('/assets/') || request.destination === 'image'),
+  new CacheFirst({
+    cacheName: 'xpenzy-assets-cache',
+    plugins: [
+      new ExpirationPlugin({ maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 }),
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+    ],
+  }),
+);
 
 // The app asks the user before activating an available update.
 self.addEventListener('activate', (event) => {

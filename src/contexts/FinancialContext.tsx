@@ -286,24 +286,44 @@ export const useFinancial = () => {
 
 const OFFLINE_CACHE_KEY = 'xpenzy-offline-financial-data';
 const OFFLINE_QUEUE_KEY = 'xpenzy-offline-queue';
+const EMPTY_FINANCIAL_DATA: FinancialData = {
+  income: [], expenses: [], savings: [], investments: [],
+  investmentTransactions: [], investmentAssetDetails: [], investmentAssetEvents: [],
+  savingsTransactions: [], budgets: [], accounts: [], transfers: [],
+};
+// Shape-checked: a corrupt/old cache (non-array fields) must fall back to
+// empty lists, never crash a page render into a white screen.
 const loadOfflineCache = (): FinancialData | null => {
-  try { const raw = localStorage.getItem(OFFLINE_CACHE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+  try {
+    const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof FinancialData, unknown>> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const list = (value: unknown) => (Array.isArray(value) ? value : []);
+    return {
+      income: list(parsed.income), expenses: list(parsed.expenses),
+      savings: list(parsed.savings), investments: list(parsed.investments),
+      investmentTransactions: list(parsed.investmentTransactions),
+      investmentAssetDetails: list(parsed.investmentAssetDetails),
+      investmentAssetEvents: list(parsed.investmentAssetEvents),
+      savingsTransactions: list(parsed.savingsTransactions),
+      budgets: list(parsed.budgets), accounts: list(parsed.accounts),
+      transfers: list(parsed.transfers),
+    } as FinancialData;
+  } catch { return null; }
+};
+const hasCachedAuthSession = (): boolean => {
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token') && localStorage.getItem(key)) return true;
+    }
+  } catch { /* ignore */ }
+  return false;
 };
 
 export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [data, setData] = useState<FinancialData>(() => loadOfflineCache() || ({
-    income: [],
-    expenses: [],
-    savings: [],
-    investments: [],
-    investmentTransactions: [],
-    investmentAssetDetails: [],
-    investmentAssetEvents: [],
-    savingsTransactions: [],
-    budgets: [],
-    accounts: [],
-    transfers: []
-  }));
+  const [data, setData] = useState<FinancialData>(() => loadOfflineCache() || EMPTY_FINANCIAL_DATA);
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
   React.useEffect(() => {
@@ -460,13 +480,40 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   // Load all data on component mount, but only if user is authenticated
   React.useEffect(() => {
+    let cancelled = false;
     const loadAllData = async () => {
+      // Offline open: show last saved data immediately, make no network
+      // calls at all. Previously getUser() + 9 queries ran offline and the
+      // error path awaited getUser() again, so loading could hang forever.
+      if (!navigator.onLine) {
+        const cached = loadOfflineCache();
+        if (cached) setData(cached);
+        setIsLoading(false);
+        if (cached && hasCachedAuthSession()) {
+          toast({
+            title: 'You are offline',
+            description: 'Showing last saved data. New expense/income will sync when internet returns.',
+          });
+        }
+        return;
+      }
+      // Watchdog: skeletons must never spin forever on a hung request.
+      const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
       try {
-        // Check if user is authenticated first
-        const { data: { user } } = await supabase.auth.getUser();
+        // Local session check (no network), with timeout. getUser() is a
+        // network round trip and must not gate startup.
+        const sessionResult = await Promise.race([
+          supabase.auth.getSession(),
+          new Promise<null>((resolve) => { setTimeout(() => resolve(null), 5000); }),
+        ]);
+        const user = sessionResult?.data?.session?.user ?? null;
         if (!user) {
-          setIsLoading(false);
-          return;
+          // No local session: only block if truly signed out. A stored
+          // session means keep cached data visible while auth settles.
+          if (!hasCachedAuthSession()) {
+            setIsLoading(false);
+            return;
+          }
         }
 
         const [incomeData, expenseData, savingsData, investmentData, budgetData, investmentTransactionData, investmentAssetDetailsData, investmentAssetEventData, savingsTransactionData] = await Promise.all([
@@ -564,22 +611,29 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         setAccountFeaturesAvailable(accountSchemaAvailable);
       } catch (error) {
         console.error('Error loading financial data:', error);
-        // Only show error toast if user is authenticated (to avoid showing errors on login page)
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
+        // Never await a network call in the error path. Fall back to the
+        // last saved data so the app shell always opens.
+        if (hasCachedAuthSession()) {
           const cached = loadOfflineCache();
           if (cached) setData(cached);
           toast({
-            title: cached ? "You are offline" : "Error",
-            description: cached ? "Showing last saved data. New expense/income will sync when internet returns." : "Failed to load your financial data."
+            title: cached ? 'You are offline' : 'Error',
+            description: cached ? 'Showing last saved data. New expense/income will sync when internet returns.' : 'Failed to load your financial data.',
           });
         }
       } finally {
-        setIsLoading(false);
+        window.clearTimeout(watchdog);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
-    loadAllData();
+    void loadAllData();
+    const reloadWhenOnline = () => { void loadAllData(); };
+    window.addEventListener('online', reloadWhenOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', reloadWhenOnline);
+    };
   }, [toast]);
 
   const addAccount = async (account: Omit<FinancialAccount, 'id'>) => {

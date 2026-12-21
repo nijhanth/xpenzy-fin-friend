@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
 import NotFound from "./pages/NotFound";
@@ -37,9 +37,42 @@ const AppLockWrapper = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
+const useOnline = () => {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  return online;
+};
+
+const OfflineScreen = () => (
+  <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-3 p-6 text-center">
+    <div className="text-4xl" aria-hidden="true">🌿</div>
+    <h1 className="text-xl font-bold">Xpenzy</h1>
+    <p className="max-w-sm text-sm text-muted-foreground">
+      You are offline. Connect to the internet and sign in once — after that,
+      Xpenzy opens offline with your last saved data.
+    </p>
+    <button
+      type="button"
+      onClick={() => window.location.reload()}
+      className="min-h-12 rounded-full bg-primary px-6 font-semibold text-primary-foreground"
+    >
+      Retry
+    </button>
+  </div>
+);
+
 const AppRoutes = () => {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const online = useOnline();
 
   if (loading) {
     return (
@@ -51,6 +84,11 @@ const AppRoutes = () => {
 
   const currentPath = location.pathname;
   const authMode = new URLSearchParams(location.search).get('mode');
+  // Signed out + offline: a clear screen with Retry, not a sign-in form
+  // that can only fail (or a blank redirect loop).
+  if (!user && !online && (currentPath === '/app' || currentPath === '/auth')) {
+    return <OfflineScreen />;
+  }
   if (user && (currentPath === '/' || currentPath === '/auth')) {
     return <Navigate to="/app" replace />;
   }
@@ -62,6 +100,12 @@ const AppRoutes = () => {
   }
 
   return (
+    <>
+      {!online && (
+        <div className="fixed inset-x-0 top-0 z-[100] bg-amber-500 px-4 py-1.5 text-center text-xs font-semibold text-white">
+          You are offline — showing last saved data
+        </div>
+      )}
     <Routes>
       <Route path="/" element={typeof window !== "undefined" && window.location.hostname.startsWith("admin.") ? <Navigate to="/admin" replace /> : <Landing />} />
       <Route path="/app" element={
@@ -78,6 +122,7 @@ const AppRoutes = () => {
       {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
       <Route path="*" element={<NotFound />} />
     </Routes>
+    </>
   );
 };
 

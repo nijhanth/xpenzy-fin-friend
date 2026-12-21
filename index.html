@@ -21,7 +21,8 @@
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
     
     <title>Xpenzy - Personal Finance Manager</title>
     <meta name="description" content="Xpenzy helps India track expenses, income, budgets, savings, investments and goals in one simple app. Free to start, no bank linking." />
@@ -39,7 +40,33 @@
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Boot shell: replaced as soon as React mounts. If the JS bundle
+           cannot load (offline before first cache, stale asset), the user
+           sees this message with Retry instead of a white screen. -->
+      <div id="xpenzy-boot" style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#ffffff;color:#111827">
+        <img src="/xpenzy-logo.svg" alt="Xpenzy" width="72" height="72" onerror="this.style.display='none'" />
+        <div style="font-size:22px;font-weight:700">Xpenzy</div>
+        <p id="xpenzy-boot-text" style="margin:0;max-width:340px;line-height:1.5;color:#374151">Loading your money…</p>
+        <button id="xpenzy-boot-retry" type="button" onclick="location.reload()" style="display:none;min-height:48px;padding:0 22px;border-radius:999px;border:none;background:#047857;color:#ffffff;font-size:16px;font-weight:600;cursor:pointer">Retry</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var showOffline = function () {
+          var boot = document.getElementById('xpenzy-boot');
+          if (!boot) return; // React mounted; nothing to do.
+          var text = document.getElementById('xpenzy-boot-text');
+          var retry = document.getElementById('xpenzy-boot-retry');
+          if (text) text.textContent = navigator.onLine
+            ? 'The app is taking too long to open. Tap Retry.'
+            : 'You are offline. Tap Retry, or reconnect to the internet and open Xpenzy once so it can save for offline use.';
+          if (retry) retry.style.display = 'block';
+        };
+        window.setTimeout(showOffline, 12000);
+        window.addEventListener('offline', function () { window.setTimeout(showOffline, 3000); });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
