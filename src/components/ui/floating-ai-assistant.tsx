@@ -2169,6 +2169,7 @@ export const FloatingAIAssistant = () => {
       {!isOpen && !keyboardOpen && (
         <Button
           onClick={() => setIsOpen(true)}
+          data-tour="ai"
           aria-label="Open Xpenzy AI assistant"
           className="fixed bottom-28 right-4 w-12 h-12 rounded-full bg-gradient-primary shadow-glow hover:scale-110 transition-all duration-200 z-40"
           size="icon"

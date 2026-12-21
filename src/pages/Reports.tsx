@@ -763,7 +763,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
   return (
     <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-28 pt-3 sm:px-6 md:pb-8 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
+      <section data-tour="reports" className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>

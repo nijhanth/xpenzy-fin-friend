@@ -76,6 +76,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAddExpense, onAddIn
             <button
               type="button"
               onClick={() => setAddOpen(true)}
+              data-tour="add"
               aria-label="Add expense or income"
               aria-haspopup="dialog"
               className="-mt-5 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"

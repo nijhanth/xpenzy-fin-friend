@@ -108,7 +108,7 @@ const Index = () => {
       {renderScreen()}
       <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />
       <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />
-      <NewUserTour />
+      <NewUserTour currentScreen={currentScreen} />
     </AppLayout>
   );
 };

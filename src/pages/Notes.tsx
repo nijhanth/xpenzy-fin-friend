@@ -427,7 +427,7 @@ export const Notes = () => {
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reminders</h1>
             <p className="mt-0.5 text-[13px] text-white/70">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
           </div>
-          <Button className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
+          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>

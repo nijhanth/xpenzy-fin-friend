@@ -897,7 +897,7 @@ export const Budget = () => {
         </Dialog>
         <Dialog open={isDialogOpen} onOpenChange={(open) => { if (!savingBudgetRef.current) setIsDialogOpen(open); }}>
           <DialogTrigger asChild>
-            <Button className="h-10 flex-1 px-3 text-sm sm:flex-none sm:px-4">
+            <Button data-tour="add-budget" className="h-10 flex-1 px-3 text-sm sm:flex-none sm:px-4">
               <Plus className="w-4 h-4 mr-1.5 shrink-0" />
               Add Budget
             </Button>

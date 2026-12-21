@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, Bot, Plus, Target, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
-import { FinanceLogo } from '@/components/ui/finance-logo';
 import {
   REPLAY_TOUR_EVENT,
   markTourCompleted,
@@ -10,66 +9,182 @@ import {
   shouldAutoShowTour,
 } from '@/lib/newUserTour';
 
-const STEPS = [
-  {
-    title: 'Welcome to Xpenzy',
-    body: 'Track income, expenses, budgets and investments in one place.',
-    example: 'No bank linking needed',
-  },
-  {
-    title: 'Add money entries',
-    body: 'Tap + to add income or expense in seconds.',
-    example: 'Salary ₹38,250 · Dinner ₹100',
-  },
-  {
-    title: 'Create your budget',
-    body: 'Set monthly limit for Food, Rent, Petrol and more.',
-    example: 'Food budget ₹5,000 / month',
-  },
-  {
-    title: 'Use AI chat',
-    body: 'Just type naturally. AI will show confirmation card.',
-    example: '“Spent ₹100 on dinner”',
-  },
-  {
-    title: 'See reports & reminders',
-    body: 'Check where money went, upcoming bills and investment growth.',
-    example: 'Reports · Reminders · News',
-  },
-] as const;
+/**
+ * Real-page tour: each step navigates to the actual app page, dims the
+ * screen, and spotlights the real button (data-tour attribute) while the
+ * explanation card shows a dummy-data example. Dummy data is only a
+ * picture inside the card — it is never saved.
+ */
 
-const StepIcon = ({ step }: { step: number }) => {
-  const cls = 'h-12 w-12 text-primary';
-  switch (step) {
-    case 0:
-      return <FinanceLogo className="h-16 w-16 drop-shadow-sm" />;
-    case 1:
-      return (
-        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25">
-          <Plus className="h-9 w-9" aria-hidden="true" />
-        </span>
-      );
-    case 2:
-      return <Target className={cls} aria-hidden="true" />;
-    case 3:
-      return <Bot className={cls} aria-hidden="true" />;
-    default:
-      return <BarChart3 className={cls} aria-hidden="true" />;
-  }
+const DummyBadge = () => (
+  <span className="absolute right-3 top-3 rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950">
+    Example
+  </span>
+);
+
+const DummyHome = () => (
+  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 p-4 text-white">
+    <DummyBadge />
+    <p className="text-[11px] font-semibold uppercase tracking-wider text-white/70">Left this month</p>
+    <p className="mt-1 text-3xl font-extrabold tabular-nums">₹8,568</p>
+    <p className="mt-1 text-xs text-white/85">Income ₹38,250 · Expenses ₹26,832</p>
+    <div className="mt-3 flex gap-2 text-[11px] font-semibold">
+      <span className="rounded-full bg-white/15 px-2.5 py-1">Savings ₹7,000</span>
+      <span className="rounded-full bg-white/15 px-2.5 py-1">Investments ₹2,000</span>
+    </div>
+  </div>
+);
+
+const DummyBudget = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <div className="flex items-center justify-between gap-2 pr-16">
+      <p className="font-bold">🍔 Food</p>
+      <p className="text-sm tabular-nums"><b>₹3,250</b> <span className="text-muted-foreground">/ ₹5,000</span></p>
+    </div>
+    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-border/70">
+      <div className="h-full w-[65%] rounded-full bg-primary" />
+    </div>
+    <p className="mt-2 text-xs text-muted-foreground">65% used · ₹1,750 left this month</p>
+  </div>
+);
+
+const DummyAi = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4" aria-hidden="true">
+    <DummyBadge />
+    <div className="ml-10 rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm font-semibold text-primary-foreground">
+      Spent ₹100 on dinner
+    </div>
+    <div className="mr-8 mt-3 rounded-2xl rounded-bl-md border border-border/70 bg-card p-3.5">
+      <p className="text-sm font-bold">Confirm expense?</p>
+      <p className="mt-1 text-sm">🍽️ Dinner · <b className="tabular-nums">₹100</b></p>
+      <p className="mt-0.5 text-xs text-muted-foreground">Food · UPI · Today</p>
+      <div className="mt-3 flex gap-2 text-center text-sm font-bold">
+        <span className="flex-1 rounded-full border border-border py-2">Cancel</span>
+        <span className="flex-1 rounded-full bg-primary py-2 text-primary-foreground">Confirm</span>
+      </div>
+    </div>
+  </div>
+);
+
+const DummyReminders = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <div className="flex items-start justify-between gap-2 pr-16">
+      <div>
+        <p className="font-bold">📱 Mobile recharge</p>
+        <p className="text-xs text-muted-foreground">Due tomorrow · Monthly</p>
+      </div>
+      <p className="font-bold tabular-nums text-amber-600 dark:text-amber-400">₹299</p>
+    </div>
+    <div className="my-3 border-t border-border/60" />
+    <div className="flex items-start justify-between gap-2">
+      <div>
+        <p className="font-bold">📈 MF SIP</p>
+        <p className="text-xs text-muted-foreground">Due 5 Jan · Auto debit</p>
+      </div>
+      <p className="font-bold tabular-nums">₹1,000</p>
+    </div>
+  </div>
+);
+
+const DummyReports = () => {
+  const rows = [
+    { label: 'Rent', amount: '₹10,500', width: '90%', color: 'bg-emerald-600' },
+    { label: 'Food', amount: '₹4,104', width: '42%', color: 'bg-amber-500' },
+    { label: 'Petrol', amount: '₹1,565', width: '20%', color: 'bg-blue-600' },
+  ];
+  return (
+    <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+      <DummyBadge />
+      <p className="pr-16 font-bold">December spending</p>
+      <div className="mt-3 space-y-3">
+        {rows.map((row) => (
+          <div key={row.label}>
+            <div className="flex justify-between text-sm">
+              <span>{row.label}</span>
+              <b className="tabular-nums">{row.amount}</b>
+            </div>
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-border/60">
+              <div className={`h-full rounded-full ${row.color}`} style={{ width: row.width }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-[11px] text-muted-foreground">Dummy data only for tour</p>
+    </div>
+  );
 };
 
-/**
- * First-time tour, mounted only inside the signed-in app (Index), never on
- * landing/auth. Auto-shows once for a new empty account; Settings → Replay
- * tour reopens it any time via REPLAY_TOUR_EVENT.
- */
-export const NewUserTour = () => {
+interface TourStep {
+  screen: string;
+  page: string;
+  target: string;
+  title: string;
+  body: string;
+  Dummy: () => JSX.Element;
+}
+
+const STEPS: TourStep[] = [
+  {
+    screen: 'dashboard',
+    page: 'Home page',
+    target: '[data-tour="add"]',
+    title: 'Tap + to add',
+    body: 'This is the real Add button at the bottom. Add income or expense from here, any time.',
+    Dummy: DummyHome,
+  },
+  {
+    screen: 'budget',
+    page: 'Budget page',
+    target: '[data-tour="add-budget"]',
+    title: 'Create your budget',
+    body: 'You are on the real Budget page. Tap Add Budget to set a monthly limit for Food, Rent, Petrol and more.',
+    Dummy: DummyBudget,
+  },
+  {
+    screen: 'dashboard',
+    page: 'AI chat',
+    target: '[data-tour="ai"]',
+    title: 'Type naturally to AI',
+    body: 'Tap the glowing AI button and just type. AI shows a confirmation card before saving anything.',
+    Dummy: DummyAi,
+  },
+  {
+    screen: 'notes',
+    page: 'Reminders page',
+    target: '[data-tour="add-reminder"]',
+    title: 'Never miss a bill',
+    body: 'You are on the real Reminders page. Tap Add for recharge, SIP, insurance or any due date.',
+    Dummy: DummyReminders,
+  },
+  {
+    screen: 'reports',
+    page: 'Reports page',
+    target: '[data-tour="reports"]',
+    title: 'See where money went',
+    body: 'This is your real Reports page — category, payment mode and account wise, with Excel/PDF download below.',
+    Dummy: DummyReports,
+  },
+];
+
+interface Rect { top: number; left: number; width: number; height: number }
+
+const navigate = (screen: string) => {
+  window.dispatchEvent(new CustomEvent('xpenzy:navigate', { detail: screen }));
+};
+
+export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   const { user } = useAuth();
   const { data, isLoading } = useFinancial();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
+  const [rect, setRect] = useState<Rect | null>(null);
   const decidedForUserRef = useRef<string | null>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
+  const returnScreenRef = useRef<string>('dashboard');
+  const screenRef = useRef(currentScreen);
+  screenRef.current = currentScreen;
 
   const userId = user?.id ?? null;
   const counts = {
@@ -80,6 +195,13 @@ export const NewUserTour = () => {
     investments: data.investments.length,
   };
   const hasData = Object.values(counts).some((count) => count > 0);
+
+  const openTour = useCallback(() => {
+    returnScreenRef.current = screenRef.current || 'dashboard';
+    setRect(null);
+    setStep(0);
+    setOpen(true);
+  }, []);
 
   // Auto-show decision, once per user per session, after data has loaded.
   useEffect(() => {
@@ -95,10 +217,7 @@ export const NewUserTour = () => {
         counts,
       })
     ) {
-      const timer = window.setTimeout(() => {
-        setStep(0);
-        setOpen(true);
-      }, 600);
+      const timer = window.setTimeout(openTour, 600);
       return () => window.clearTimeout(timer);
     }
     // Existing user with data: remember as completed so a later empty
@@ -106,16 +225,12 @@ export const NewUserTour = () => {
     if (hasData) markTourCompleted(userId);
     // counts/hasData are read at decision time only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, isLoading]);
+  }, [userId, isLoading, openTour]);
 
   // If we started offline, make the auto-show decision once back online.
   useEffect(() => {
     const onOnline = () => {
-      if (decidedForUserRef.current === userId) return;
-      // Force the decision effect to re-run by clearing the marker check:
-      // it runs on isLoading/userId change, so nudge via a state-free path —
-      // simplest is to evaluate directly here.
-      if (!userId || isLoading) return;
+      if (!userId || isLoading || decidedForUserRef.current === userId) return;
       decidedForUserRef.current = userId;
       if (
         shouldAutoShowTour({
@@ -126,8 +241,7 @@ export const NewUserTour = () => {
           counts,
         })
       ) {
-        setStep(0);
-        setOpen(true);
+        openTour();
       } else if (hasData) {
         markTourCompleted(userId);
       }
@@ -135,52 +249,140 @@ export const NewUserTour = () => {
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, isLoading, hasData]);
+  }, [userId, isLoading, hasData, openTour]);
 
   // Settings → Replay tour.
   useEffect(() => {
-    const onReplay = () => {
-      setStep(0);
-      setOpen(true);
-    };
-    window.addEventListener(REPLAY_TOUR_EVENT, onReplay);
-    return () => window.removeEventListener(REPLAY_TOUR_EVENT, onReplay);
-  }, []);
+    window.addEventListener(REPLAY_TOUR_EVENT, openTour);
+    return () => window.removeEventListener(REPLAY_TOUR_EVENT, openTour);
+  }, [openTour]);
 
   const close = useCallback(() => {
     if (userId) markTourCompleted(userId);
     setOpen(false);
+    setRect(null);
+    navigate(returnScreenRef.current || 'dashboard');
   }, [userId]);
+
+  const goTo = useCallback((next: number) => {
+    setRect(null);
+    setStep(Math.max(0, Math.min(next, STEPS.length - 1)));
+  }, []);
+
+  // Navigate to the step's real page, then track its highlighted element.
+  useEffect(() => {
+    if (!open) return;
+    const current = STEPS[step];
+    navigate(current.screen);
+
+    let cancelled = false;
+    let scrolled = false;
+    const measure = () => {
+      if (cancelled) return;
+      const el = document.querySelector<HTMLElement>(current.target);
+      if (!el) {
+        setRect(null);
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) {
+        setRect(null);
+        return;
+      }
+      // Bring off-screen targets into view once; fixed buttons are
+      // already in the viewport so they never trigger a scroll.
+      if (!scrolled && (r.bottom < 0 || r.top > window.innerHeight)) {
+        scrolled = true;
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+      setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
+    };
+
+    // Page switch renders async: poll briefly, then keep tracking so the
+    // ring follows scroll, resize and layout animation.
+    measure();
+    const poll = window.setInterval(measure, 150);
+    const stopPoll = window.setTimeout(() => window.clearInterval(poll), 2500);
+    const track = window.setInterval(measure, 400);
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      cancelled = true;
+      window.clearInterval(poll);
+      window.clearInterval(track);
+      window.clearTimeout(stopPoll);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [open, step]);
 
   // Focus the primary button on open/step change; Escape skips.
   useEffect(() => {
     if (!open) return;
-    nextButtonRef.current?.focus();
+    nextButtonRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close();
-      if (event.key === 'ArrowRight') setStep((s) => Math.min(s + 1, STEPS.length - 1));
-      if (event.key === 'ArrowLeft') setStep((s) => Math.max(s - 1, 0));
+      if (event.key === 'ArrowRight') goTo(step + 1);
+      if (event.key === 'ArrowLeft') goTo(step - 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, step, close]);
+  }, [open, step, close, goTo]);
 
   if (!open || !userId) return null;
 
   const current = STEPS[step];
   const isLast = step === STEPS.length - 1;
+  const Dummy = current.Dummy;
+
+  // Spotlight hole with padding, clamped to the viewport.
+  const pad = 8;
+  const hole = rect
+    ? {
+        top: Math.max(0, rect.top - pad),
+        left: Math.max(0, rect.left - pad),
+        width: Math.min(window.innerWidth, rect.left + rect.width + pad) - Math.max(0, rect.left - pad),
+        height: Math.min(window.innerHeight, rect.top + rect.height + pad) - Math.max(0, rect.top - pad),
+      }
+    : null;
+  // Card goes on the opposite side of the highlighted element.
+  const cardAtTop = hole ? hole.top + hole.height / 2 > window.innerHeight * 0.45 : false;
+  const dim = 'fixed z-[120] bg-black/60 backdrop-blur-[1px] transition-all duration-300';
 
   return (
-    <div
-      className="fixed inset-0 z-[120] flex items-end justify-center bg-black/55 p-3 backdrop-blur-[2px] sm:items-center sm:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="xpenzy-tour-title"
-      aria-describedby="xpenzy-tour-body"
-    >
-      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-[420px] overflow-y-auto rounded-[26px] border border-border/70 bg-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-card-foreground shadow-2xl sm:p-6">
+    <>
+      {hole ? (
+        <>
+          <div className={dim} style={{ top: 0, left: 0, right: 0, height: hole.top }} aria-hidden="true" />
+          <div className={dim} style={{ top: hole.top + hole.height, left: 0, right: 0, bottom: 0 }} aria-hidden="true" />
+          <div className={dim} style={{ top: hole.top, left: 0, width: hole.left, height: hole.height }} aria-hidden="true" />
+          <div className={dim} style={{ top: hole.top, left: hole.left + hole.width, right: 0, height: hole.height }} aria-hidden="true" />
+          {/* Block taps on the real button during the tour; Next is the path. */}
+          <div className="fixed z-[120]" style={{ top: hole.top, left: hole.left, width: hole.width, height: hole.height }} aria-hidden="true" />
+          <div
+            className="pointer-events-none fixed z-[121] animate-pulse rounded-[20px] border-[3px] border-primary shadow-[0_0_0_6px_hsl(var(--primary)/0.25),0_0_24px_hsl(var(--primary)/0.45)] transition-all duration-300"
+            style={{ top: hole.top, left: hole.left, width: hole.width, height: hole.height }}
+            aria-hidden="true"
+          />
+        </>
+      ) : (
+        <div className={`${dim} inset-0`} aria-hidden="true" />
+      )}
+
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="xpenzy-tour-title"
+        aria-describedby="xpenzy-tour-body"
+        className="fixed left-1/2 z-[122] max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-[420px] -translate-x-1/2 overflow-y-auto rounded-[26px] border border-border/70 bg-card p-5 text-card-foreground shadow-2xl"
+        style={
+          cardAtTop
+            ? { top: 'max(0.75rem, env(safe-area-inset-top))' }
+            : { bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }
+        }
+      >
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-bold">New user tour</p>
+          <p className="text-sm font-bold">{current.page} · Step {step + 1}/{STEPS.length}</p>
           <button
             type="button"
             onClick={close}
@@ -191,7 +393,7 @@ export const NewUserTour = () => {
           </button>
         </div>
 
-        <div className="mt-2 flex gap-1.5" aria-hidden="true">
+        <div className="mt-1 flex gap-1.5" aria-hidden="true">
           {STEPS.map((s, index) => (
             <span
               key={s.title}
@@ -203,24 +405,21 @@ export const NewUserTour = () => {
           Step {step + 1} of {STEPS.length}: {current.title}
         </p>
 
-        <div className="mt-5 flex min-h-[104px] items-center justify-center rounded-[20px] bg-muted/60 px-4 py-5 dark:bg-muted/40">
-          <StepIcon step={step} />
+        <div className="mt-4">
+          <Dummy />
         </div>
 
-        <h2 id="xpenzy-tour-title" className="mt-5 text-center text-xl font-bold tracking-tight">
+        <h2 id="xpenzy-tour-title" className="mt-4 text-lg font-bold tracking-tight">
           {current.title}
         </h2>
-        <p id="xpenzy-tour-body" className="mx-auto mt-2 max-w-[320px] text-center text-sm leading-relaxed text-muted-foreground">
+        <p id="xpenzy-tour-body" className="mt-1 text-sm leading-relaxed text-muted-foreground">
           {current.body}
         </p>
-        <p className="mt-4 rounded-2xl border border-border/70 bg-background/60 px-4 py-3 text-center text-sm font-semibold">
-          {current.example}
-        </p>
 
-        <div className="mt-5 flex gap-2.5">
+        <div className="mt-4 flex gap-2.5">
           <button
             type="button"
-            onClick={() => setStep((s) => Math.max(s - 1, 0))}
+            onClick={() => goTo(step - 1)}
             disabled={step === 0}
             className="min-h-12 flex-1 rounded-full border border-border bg-card px-4 font-bold transition enabled:hover:bg-muted disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
@@ -229,17 +428,17 @@ export const NewUserTour = () => {
           <button
             ref={nextButtonRef}
             type="button"
-            onClick={() => (isLast ? close() : setStep((s) => s + 1))}
+            onClick={() => (isLast ? close() : goTo(step + 1))}
             className="min-h-12 flex-[2] rounded-full bg-primary px-4 font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
           >
-            {isLast ? 'Start using Xpenzy' : 'Next'}
+            {isLast ? 'Start using Xpenzy' : `Next: ${STEPS[step + 1].page.replace(' page', '')} →`}
           </button>
         </div>
 
-        <p className="mt-4 text-center text-xs text-muted-foreground">
-          First time only · Settings → Replay tour
+        <p className="mt-3 text-center text-xs text-muted-foreground">
+          Example data only — nothing is saved · Settings → Replay tour
         </p>
       </div>
-    </div>
+    </>
   );
 };
