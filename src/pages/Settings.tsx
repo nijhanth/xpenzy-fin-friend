@@ -53,6 +53,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { maskEmail, maskName } from '@/lib/security';
 import { useTheme } from 'next-themes';
+import { readLoadDiagnostic } from '@/lib/loadDiagnostics';
 
 interface SettingsProps {
   appUpdate: ReturnType<typeof useAppUpdate>;
@@ -1157,7 +1158,17 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               </Button>
             ) : null}
           </div>
-
+          {(() => {
+            const diagnostic = readLoadDiagnostic();
+            if (!diagnostic) return null;
+            const first = diagnostic.failures[0];
+            return (
+              <p className="text-xs text-muted-foreground">
+                Last data load issue: {new Date(diagnostic.at).toLocaleString('en-IN')}
+                {first ? ` · ${first.collection}${first.code ? ` (${first.code})` : ''}: ${first.message}` : ''}
+              </p>
+            );
+          })()}
         </CardContent>
       </Card>
 

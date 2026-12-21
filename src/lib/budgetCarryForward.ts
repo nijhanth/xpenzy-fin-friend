@@ -180,12 +180,10 @@ export interface CarryForwardSummary {
   previous: MonthCashFlow;
   /** Actual left last month — cash in hand carried into the target month. */
   openingBalance: number;
-  /** Estimate only: last month's income. Editable in the UI. */
-  expectedIncome: number;
-  /** False when last month has no income entries — expected income is
-   *  unknown (show blank, not ₹0) and a negative left is incomplete
-   *  history, not real negative cash. */
-  hasPreviousIncome: boolean;
+  /** Actual income received in the target month (income entries only).
+   *  Never an estimate: no entries means ₹0 / "Income not added yet". */
+  actualIncome: number;
+  hasActualIncome: boolean;
   totalAvailable: number;
   previousBudgetTotal: number;
   previousBudgetUsed: number;
@@ -200,7 +198,6 @@ export function carryForwardSummary(
   data: CarryData,
   targetYear: number,
   targetMonth: number,
-  expectedIncomeOverride?: number,
 ): CarryForwardSummary {
   const prev = new Date(targetYear, targetMonth - 1, 1);
   const previousYear = prev.getFullYear();
@@ -211,19 +208,20 @@ export function carryForwardSummary(
   // Unique matched spend so duplicate cards cannot double-count used.
   const previousBudgetUsed = uniqueMatchedTotal(rows);
   const previousBudgetRemaining = previousBudgetTotal - previousBudgetUsed;
-  const hasPreviousIncome = previous.income > 0;
-  const expectedIncome = expectedIncomeOverride ?? (hasPreviousIncome ? previous.income : 0);
+  const previousHasIncome = previous.income > 0;
+  // Actual income only: entries recorded in the target month itself.
+  const actualIncome = monthCashFlow(data, targetYear, targetMonth).income;
   // No income recorded last month: expenses alone make "left" negative,
   // but that is incomplete history, not money owed. Clamp to ₹0.
-  const openingBalance = hasPreviousIncome ? previous.left : Math.max(0, previous.left);
+  const openingBalance = previousHasIncome ? previous.left : Math.max(0, previous.left);
   return {
     previousYear,
     previousMonth,
     previous,
     openingBalance,
-    expectedIncome,
-    hasPreviousIncome,
-    totalAvailable: openingBalance + expectedIncome,
+    actualIncome,
+    hasActualIncome: actualIncome > 0,
+    totalAvailable: openingBalance + actualIncome,
     previousBudgetTotal,
     previousBudgetUsed,
     previousBudgetRemaining,

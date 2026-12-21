@@ -4,6 +4,7 @@ import { incomeService, expenseService, savingsService, investmentService, inves
 import { getOnline, getConnectivityState, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
 import { enqueueOp, loadQueue, removeOp, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
+import { describeLoadError, recordLoadDiagnostic, markCacheFresh, cacheAgeMs, shouldToastLoadFailure, isAuthLoadError, type LoadFailure } from '@/lib/loadDiagnostics';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -545,6 +546,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const dataRef = React.useRef(data);
   dataRef.current = data;
   const syncingRef = React.useRef(false);
+  const loadingRef = React.useRef(false);
 
   // Persist every local change (including optimistic offline saves) so a
   // reload offline shows exactly what the user saved.
@@ -828,159 +830,155 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   React.useEffect(() => {
     let cancelled = false;
     const loadAllData = async () => {
-      // Offline open: show last saved data immediately, make no network
-      // calls at all. Previously getUser() + 9 queries ran offline and the
-      // error path awaited getUser() again, so loading could hang forever.
-      // Show cache + queued offline saves immediately, then still try
-      // the server even if the probe says offline: the probe can fail
-      // on iOS while data is actually on, and trusting it left the app
-      // pinned to stale cache (synced expense missing, banner offline).
+      // Connectivity flaps on iOS fired overlapping loads; one at a time.
+      if (loadingRef.current) return;
+      loadingRef.current = true;
       const cachedFirst = loadOfflineCache();
       if (cachedFirst || loadQueue().length) {
         setData(applyQueueToData(cachedFirst || EMPTY_FINANCIAL_DATA));
         setIsLoading(false);
       }
-      // No probe gate before loading: attempting the load is the proof,
-      // and success calls markOnline() below.
-      // Watchdog: skeletons must never spin forever on a hung request.
       const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
       try {
-        // Local session check (no network), with timeout. getUser() is a
-        // network round trip and must not gate startup.
         const sessionResult = await Promise.race([
           supabase.auth.getSession(),
           new Promise<null>((resolve) => { setTimeout(() => resolve(null), 5000); }),
         ]);
         const user = sessionResult?.data?.session?.user ?? null;
-        if (!user) {
-          // No local session: only block if truly signed out. A stored
-          // session means keep cached data visible while auth settles.
-          if (!hasCachedAuthSession()) {
-            setIsLoading(false);
-            return;
-          }
+        if (!user && !hasCachedAuthSession()) {
+          setIsLoading(false);
+          return;
         }
 
-        const [incomeData, expenseData, savingsData, investmentData, budgetData, investmentTransactionData, investmentAssetDetailsData, investmentAssetEventData, savingsTransactionData] = await Promise.all([
-          incomeService.getAll(),
-          expenseService.getAll(),
-          savingsService.getAll(),
-          investmentService.getAll(),
-          budgetService.getAll(),
-          investmentTransactionService.getAll(),
-          investmentAssetDetailsService.getAll(),
-          investmentAssetEventService.getAll(),
-          savingsTransactionService.getAll()
-        ]);
-        let currentInvestmentData = investmentData;
-        if (investmentAssetDetailsData.length > 0) {
+        // Per-collection load with timeout + retry. Previously one
+        // Promise.all: a single slow/failed query (expired-token 401
+        // after iOS suspension, one table timing out) rejected the
+        // whole load and toasted "Could not load latest data" even
+        // though cache and the other collections were fine.
+        type CollectionKey = keyof FinancialData;
+        const collections: Array<[CollectionKey, () => Promise<any[]>]> = [
+          ['income', () => incomeService.getAll()],
+          ['expenses', () => expenseService.getAll()],
+          ['savings', () => savingsService.getAll()],
+          ['investments', () => investmentService.getAll()],
+          ['budgets', () => budgetService.getAll()],
+          ['investmentTransactions', () => investmentTransactionService.getAll()],
+          ['investmentAssetDetails', () => investmentAssetDetailsService.getAll()],
+          ['investmentAssetEvents', () => investmentAssetEventService.getAll()],
+          ['savingsTransactions', () => savingsTransactionService.getAll()],
+          ['accounts', () => financialAccountService.getAll()],
+          ['transfers', () => accountTransferService.getAll()],
+        ];
+        const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+          Promise.race([promise, new Promise<T>((_resolve, reject) => {
+            setTimeout(() => reject(Object.assign(new Error(`Load timed out after ${ms}ms`), { code: 'LOAD_TIMEOUT' })), ms);
+          })]);
+        const loaded: Partial<Record<CollectionKey, any[]>> = {};
+        let failures: LoadFailure[] = [];
+        let attempts = 0;
+        let pending = collections;
+        let authRefreshed = false;
+        while (pending.length && attempts < 3) {
+          attempts += 1;
+          const results = await Promise.allSettled(pending.map(([, fn]) => withTimeout(fn(), 10000)));
+          const retry: typeof collections = [];
+          failures = [];
+          results.forEach((result, i) => {
+            const [key] = pending[i];
+            if (result.status === 'fulfilled') loaded[key] = result.value;
+            else { failures.push(describeLoadError(key, result.reason)); retry.push(pending[i]); }
+          });
+          pending = retry;
+          if (!pending.length || attempts >= 3) break;
+          // Expired access token after iOS suspension: refresh once,
+          // then retry only the failed collections.
+          if (!authRefreshed && failures.some(isAuthLoadError)) {
+            authRefreshed = true;
+            try { await withTimeout(supabase.auth.refreshSession(), 8000); } catch { /* retry anyway */ }
+          }
+          await new Promise((resolve) => setTimeout(resolve, attempts === 1 ? 1200 : 3000));
+        }
+        const successCount = Object.keys(loaded).length;
+        if (failures.length) recordLoadDiagnostic(failures, attempts, getConnectivityState());
+
+        const base = cachedFirst || EMPTY_FINANCIAL_DATA;
+        const merged: FinancialData = { ...base, ...loaded } as FinancialData;
+        let currentInvestmentData = merged.investments;
+        if (loaded.investments && loaded.investmentAssetDetails && merged.investmentAssetDetails.length > 0) {
           try {
-            const { error: refreshError } = await supabase.rpc('refresh_investment_asset_totals');
+            const { error: refreshError } = await withTimeout(supabase.rpc('refresh_investment_asset_totals'), 10000);
             if (refreshError) throw refreshError;
-            currentInvestmentData = await investmentService.getAll();
+            currentInvestmentData = await withTimeout(investmentService.getAll(), 10000);
           } catch (refreshError) {
-            console.error('Automatic investment valuation refresh failed:', refreshError);
-            currentInvestmentData = investmentData.map(investment => {
-              const details = investmentAssetDetailsData.find(item => item.investment_id === investment.id);
+            // Silent: local recalculation is shown; no toast on load.
+            recordLoadDiagnostic([describeLoadError('refresh_investment_asset_totals', refreshError)], attempts, getConnectivityState());
+            currentInvestmentData = merged.investments.map(investment => {
+              const details = merged.investmentAssetDetails.find(item => item.investment_id === investment.id);
               if (!details) return investment;
-              const events = investmentAssetEventData.filter(item => item.investment_id === investment.id);
+              const events = merged.investmentAssetEvents.filter(item => item.investment_id === investment.id);
               const metrics = calculateInvestmentAssetMetrics(investment, details, events);
               return { ...investment, invested: metrics.invested, current: metrics.currentValue };
             });
-            toast({
-              variant: 'destructive',
-              title: 'Investment values recalculated temporarily',
-              description: 'Automatic values could not be saved. Current calculations are shown for this session.',
-            });
           }
         }
-        let accounts: FinancialAccount[] = [];
-        let transfers: AccountTransfer[] = [];
-        let accountSchemaAvailable = true;
-        try {
-          [accounts, transfers] = await Promise.all([
-            financialAccountService.getAll(),
-            accountTransferService.getAll(),
-          ]);
-        } catch (accountError) {
-          accountSchemaAvailable = false;
-          console.error('Account data could not be loaded:', accountError);
-          toast({
-            variant: 'destructive',
-            title: 'Account features are unavailable',
-            description: 'Apply the latest Supabase migration to enable account management. Existing finance records remain available.',
-          });
-        }
+        merged.investments = currentInvestmentData;
 
-        const existingInvestmentIds = new Set(currentInvestmentData.map(investment => investment.id));
-        const orphanedInvestmentIds = [...new Set(investmentTransactionData
-          .filter(transaction => !existingInvestmentIds.has(transaction.investment_id))
-          .map(transaction => transaction.investment_id))];
-        let visibleInvestmentTransactions = investmentTransactionData;
-        let visibleBudgets = budgetData;
-
-        if (orphanedInvestmentIds.length > 0) {
-          try {
-            await Promise.all(orphanedInvestmentIds.map(id => investmentTransactionService.deleteByInvestmentId(id)));
-            await budgetService.resetInvestmentBudgets(orphanedInvestmentIds);
-            visibleInvestmentTransactions = investmentTransactionData
-              .filter(transaction => !orphanedInvestmentIds.includes(transaction.investment_id));
-            visibleBudgets = await budgetService.getAll();
-            toast({
-              title: 'Deleted investment history cleaned up',
-              description: 'History and linked budget spending for removed holdings have been cleared.',
-            });
-          } catch (cleanupError) {
-            console.error('Failed to clean up deleted investment history:', cleanupError);
-            toast({
-              variant: 'destructive',
-              title: 'Could not clean up deleted investment history',
-              description: 'Reload the app to retry clearing history and linked budget spending for removed holdings.',
-            });
+        // Orphan cleanup only when its inputs are fresh from server.
+        if (loaded.investments && loaded.investmentTransactions && loaded.budgets) {
+          const existingInvestmentIds = new Set(currentInvestmentData.map(investment => investment.id));
+          const orphanedInvestmentIds = [...new Set(merged.investmentTransactions
+            .filter(transaction => !existingInvestmentIds.has(transaction.investment_id))
+            .map(transaction => transaction.investment_id))];
+          if (orphanedInvestmentIds.length > 0) {
+            try {
+              await Promise.all(orphanedInvestmentIds.map(id => investmentTransactionService.deleteByInvestmentId(id)));
+              await budgetService.resetInvestmentBudgets(orphanedInvestmentIds);
+              merged.investmentTransactions = merged.investmentTransactions
+                .filter(transaction => !orphanedInvestmentIds.includes(transaction.investment_id));
+              merged.budgets = await budgetService.getAll();
+            } catch (cleanupError) {
+              recordLoadDiagnostic([describeLoadError('orphan_cleanup', cleanupError)], attempts, getConnectivityState());
+            }
           }
         }
 
-        setData(applyQueueToData({
-          income: incomeData,
-          expenses: expenseData,
-          savings: savingsData,
-          investments: currentInvestmentData,
-          investmentTransactions: visibleInvestmentTransactions,
-          investmentAssetDetails: investmentAssetDetailsData,
-          investmentAssetEvents: investmentAssetEventData,
-          savingsTransactions: savingsTransactionData,
-          budgets: visibleBudgets,
-          accounts,
-          transfers
-        }));
-        setAccountFeaturesAvailable(accountSchemaAvailable);
-        // A successful Supabase load is proof of network by itself. The
-        // old `if (probeOnline)` gate left the offline banner up on an
-        // online launch whenever the probe failed through the SW.
-        markOnline();
-        // Anything still queued after a successful load gets a sync try.
-        if (loadQueue().length) void syncOfflineQueue(true);
-      } catch (error) {
-        console.error('Error loading financial data:', error);
-        // Never await a network call in the error path. Fall back to the
-        // last saved data so the app shell always opens.
-        if (hasCachedAuthSession()) {
-          const cached = loadOfflineCache();
-          setData(applyQueueToData(cached || dataRef.current));
-          // Only call it offline when verified offline or the failure
-          // itself is a network failure — a server error while online
-          // must not tell the user they are offline.
-          const looksOffline = getConnectivityState() === 'offline' || isNetworkError(error);
+        setData(applyQueueToData(merged));
+        setAccountFeaturesAvailable(Boolean(loaded.accounts) || (cachedFirst?.accounts.length ?? 0) > 0);
+        if (successCount > 0) {
+          markOnline();
+          markCacheFresh();
+          if (loadQueue().length) void syncOfflineQueue(true);
+        }
+        if (failures.length && shouldToastLoadFailure({
+          successCount,
+          hasCache: Boolean(cachedFirst),
+          cacheAge: cacheAgeMs(),
+          verifiedOffline: getConnectivityState() === 'offline',
+        })) {
           toast({
-            title: cached && looksOffline ? 'You are offline' : 'Could not load latest data',
-            description: cached
-              ? looksOffline
-                ? 'Showing last saved data. Anything you save will sync when internet returns.'
-                : 'Showing last saved data. Please try again in a moment.'
+            title: 'Could not load latest data',
+            description: cachedFirst
+              ? 'Showing last saved data. Please try again in a moment.'
               : 'Failed to load your financial data.',
           });
         }
+      } catch (error) {
+        recordLoadDiagnostic([describeLoadError('load', error)], 1, getConnectivityState());
+        if (hasCachedAuthSession()) {
+          const cached = loadOfflineCache();
+          setData(applyQueueToData(cached || dataRef.current));
+          if (shouldToastLoadFailure({
+            successCount: 0, hasCache: Boolean(cached), cacheAge: cacheAgeMs(),
+            verifiedOffline: getConnectivityState() === 'offline',
+          })) {
+            toast({
+              title: 'Could not load latest data',
+              description: cached ? 'Showing last saved data. Please try again in a moment.' : 'Failed to load your financial data.',
+            });
+          }
+        }
       } finally {
+        loadingRef.current = false;
         window.clearTimeout(watchdog);
         if (!cancelled) setIsLoading(false);
       }
