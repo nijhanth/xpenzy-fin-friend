@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { getNearestSavingsGoals, isSavingsContribution } from '@/lib/nearestSavingsGoal';
+import { formatDisplayDate } from '@/lib/dateFormat';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 
@@ -92,7 +94,9 @@ export const AIInsightsCard: React.FC<{
   showLanguageSelector?: boolean;
   reminders?: ReminderTipInput[];
   budgetView?: BudgetTipInput;
-}> = ({ title = 'AI tips for you', focus = 'expenses', isDataLoading = false, reminders = [], budgetView }) => {
+  /** Screen the card is shown on; actions pointing there are hidden. */
+  currentScreen?: string;
+}> = ({ title = 'AI tips for you', focus = 'expenses', isDataLoading = false, reminders = [], budgetView, currentScreen }) => {
   const { data } = useFinancial();
   const [expanded, setExpanded] = useState<number | null>(0);
   const [isDismissed, setIsDismissed] = useState(false);
@@ -307,22 +311,32 @@ export const AIInsightsCard: React.FC<{
 
     if (focus === 'savings') {
       const active = data.savings.filter((g) => g.status !== 'completed' && Number(g.target || 0) > 0);
-      const available = (g: (typeof active)[number]) => Math.max(0, Number(g.current || 0) - Number(g.used_amount || 0));
-      const nearest = [...active].filter((g) => available(g) < Number(g.target)).sort((a, b) => (Number(a.target) - available(a)) - (Number(b.target) - available(b)))[0];
-      if (nearest) {
-        const left = Number(nearest.target) - available(nearest);
-        const addedThisMonth = data.savingsTransactions.filter((t) => t.savings_goal_id === nearest.id && sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
+      const available = (g: (typeof active)[number]) => Math.max(0, Number(g.current || 0) - data.expenses.filter((e) => e.goalId === g.id).reduce((sum, e) => sum + Number(e.amount || 0), 0));
+      // Same shared selection as the Savings nearest-goal card, tie included.
+      const nearestGoals = getNearestSavingsGoals(data, now).filter((entry) => entry.remaining > 0);
+      if (nearestGoals.length) {
+        const names = nearestGoals.map((entry) => entry.goal.name).join(' and ');
+        const estimateLine = (entry: (typeof nearestGoals)[number]) => {
+          const { estimate } = entry;
+          if (!estimate.months) return `${entry.goal.name}: add money regularly to see a finish estimate.`;
+          const months = `${estimate.months} month${estimate.months === 1 ? '' : 's'}`;
+          return estimate.basis === 'recurring'
+            ? `At ${inr(estimate.monthlyRate)} a month for this goal, ${entry.goal.name} finishes in about ${months}.`
+            : `Based on the last addition of ${inr(estimate.monthlyRate)}, ${entry.goal.name} finishes in about ${months}.`;
+        };
         out.push({
           icon: '🎯', tone: 'sky', priority: 90,
-          title: `${nearest.name} needs only ${inr(left)} more`,
-          body: `${inr(available(nearest))} of ${inr(Number(nearest.target))} saved (${Math.round((available(nearest) / Number(nearest.target)) * 100)}%)${addedThisMonth ? ` · ${inr(addedThisMonth)} added in ${monthName}` : ` · nothing added in ${monthName}`}.`,
-          detail: addedThisMonth > 0
-            ? `At ${inr(addedThisMonth)} a month, ${nearest.name} finishes in about ${Math.max(1, Math.ceil(left / addedThisMonth))} month${Math.ceil(left / addedThisMonth) === 1 ? '' : 's'}.`
-            : `Add ${inr(Math.min(left, Math.max(500, Math.round(left / 3))))} now and this goal is visibly moving again.`,
-          actionLabel: 'Open Savings', screen: 'savings',
+          title: nearestGoals.length > 1
+            ? `${nearestGoals.length} nearest goals: ${names}`
+            : `${nearestGoals[0].goal.name} needs only ${inr(nearestGoals[0].remaining)} more`,
+          body: nearestGoals.map((entry) =>
+            `${entry.goal.name}: ${inr(entry.net)} of ${inr(Number(entry.goal.target))} saved (${Math.round(entry.pct)}%) · ${inr(entry.remaining)} left${entry.targetDate ? ` · target ${formatDisplayDate(entry.targetDate)}` : ''}`,
+          ).join(' · '),
+          detail: nearestGoals.map(estimateLine).join(' '),
+          actionLabel: 'Add money', screen: 'savings',
         });
       }
-      const addedTotal = data.savingsTransactions.filter((t) => sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
+      const addedTotal = data.savingsTransactions.filter((t) => sameMonth(t.date, now) && isSavingsContribution(t)).reduce((s, t) => s + Number(t.amount || 0), 0);
       if (active.length && addedTotal === 0) out.push({
         icon: '🐷', tone: 'amber', priority: 80,
         title: `No savings added in ${monthName}`,
@@ -332,7 +346,8 @@ export const AIInsightsCard: React.FC<{
           : 'Even a small fixed amount on salary day works better than saving whatever is left at month end.',
         actionLabel: 'Add Savings', screen: 'savings',
       });
-      const idle = active.find((g) => !data.savingsTransactions.some((t) => t.savings_goal_id === g.id && sameMonth(t.date, now)) && g.id !== nearest?.id);
+      const nearestIds = new Set(nearestGoals.map((entry) => entry.goal.id));
+      const idle = active.find((g) => !data.savingsTransactions.some((t) => t.savings_goal_id === g.id && sameMonth(t.date, now) && isSavingsContribution(t)) && !nearestIds.has(g.id));
       if (idle) out.push({
         icon: '⏸️', tone: 'violet', priority: 55,
         title: `${idle.name} got nothing in ${monthName}`,
@@ -487,7 +502,7 @@ export const AIInsightsCard: React.FC<{
                       <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                     </span>
                   </button>
-                  {isOpen && (
+                  {isOpen && tip.screen !== currentScreen && (
                     <div className="px-3.5 pb-3 pl-[4.25rem]">
                       <Button size="sm" className="h-9 rounded-full px-4 text-[13px] font-bold"
                         onClick={() => window.dispatchEvent(new CustomEvent('xpenzy:navigate', { detail: tip.screen }))}>
@@ -503,10 +518,10 @@ export const AIInsightsCard: React.FC<{
           <div className="py-6 text-center">
             <Sparkles className="mx-auto mb-3 h-10 w-10 text-primary/50" />
             <p className="mx-auto max-w-sm text-sm text-muted-foreground">{emptyAction[focus].text}</p>
-            <Button size="sm" className="mt-4 h-10 rounded-full px-5 font-bold"
+            {emptyAction[focus].screen !== currentScreen && <Button size="sm" className="mt-4 h-10 rounded-full px-5 font-bold"
               onClick={() => window.dispatchEvent(new CustomEvent('xpenzy:navigate', { detail: emptyAction[focus].screen }))}>
               {emptyAction[focus].label} <ArrowRight className="ml-1 h-4 w-4" />
-            </Button>
+            </Button>}
           </div>
         )}
       </CardContent>
