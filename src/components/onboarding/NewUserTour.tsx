@@ -24,49 +24,48 @@ const DummyBadge = () => (
 );
 
 const DummyHome = () => (
-  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 p-4 text-white">
+  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 p-3.5 text-white">
     <DummyBadge />
     <p className="text-[11px] font-semibold uppercase tracking-wider text-white/70">Left this month</p>
-    <p className="mt-1 text-3xl font-extrabold tabular-nums">₹8,568</p>
-    <p className="mt-1 text-xs text-white/85">Income ₹38,250 · Expenses ₹26,832</p>
+    <p className="mt-1 text-3xl font-extrabold tabular-nums">₹12,000</p>
+    <p className="mt-1 text-xs text-white/85">Income ₹40,000 · Expenses ₹28,000</p>
     <div className="mt-3 flex gap-2 text-[11px] font-semibold">
-      <span className="rounded-full bg-white/15 px-2.5 py-1">Savings ₹7,000</span>
-      <span className="rounded-full bg-white/15 px-2.5 py-1">Investments ₹2,000</span>
+      <span className="rounded-full bg-white/15 px-2.5 py-1">₹40,000 − ₹28,000 = ₹12,000</span>
     </div>
   </div>
 );
 
 
 const DummyAccount = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
-    <p className="pr-16 font-bold">🏦 ICICI Bank</p>
+    <p className="pr-16 font-bold">🏦 Example Bank</p>
     <p className="mt-1 text-3xl font-extrabold tabular-nums">₹25,000</p>
     <p className="mt-1 text-xs text-muted-foreground">Opening balance · Salary account</p>
   </div>
 );
 
 const DummyIncome = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <div className="flex items-start justify-between gap-2 pr-16">
       <div>
         <p className="font-bold">💼 Salary</p>
-        <p className="text-xs text-muted-foreground">1 Dec · ICICI Bank</p>
+        <p className="text-xs text-muted-foreground">1st of month · Example Bank</p>
       </div>
-      <p className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">+₹38,250</p>
+      <p className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">+₹40,000</p>
     </div>
-    <p className="mt-3 text-xs text-muted-foreground">Money coming in this month: <b className="text-foreground">₹38,250</b></p>
+    <p className="mt-3 text-xs text-muted-foreground">Money coming in this month: <b className="text-foreground">₹40,000</b></p>
   </div>
 );
 
 const DummyExpense = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <div className="flex items-start justify-between gap-2 pr-16">
       <div>
         <p className="font-bold">🍽️ Dinner</p>
-        <p className="text-xs text-muted-foreground">Food · UPI · ICICI Bank · Today</p>
+        <p className="text-xs text-muted-foreground">Food · UPI · Example Bank · Today</p>
       </div>
       <p className="font-bold tabular-nums text-rose-600 dark:text-rose-400">−₹100</p>
     </div>
@@ -75,56 +74,56 @@ const DummyExpense = () => (
 );
 
 const DummySavings = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <div className="flex items-center justify-between gap-2 pr-16">
       <p className="font-bold">🛟 Emergency Fund</p>
-      <p className="text-sm tabular-nums"><b>₹7,000</b> <span className="text-muted-foreground">/ ₹50,000</span></p>
+      <p className="text-sm tabular-nums"><b>₹6,000</b> <span className="text-muted-foreground">/ ₹40,000</span></p>
     </div>
     <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-border/70">
-      <div className="h-full w-[14%] rounded-full bg-sky-500" />
+      <div className="h-full w-[15%] rounded-full bg-sky-500" />
     </div>
-    <p className="mt-2 text-xs text-muted-foreground">14% saved · ₹43,000 more to reach the goal</p>
+    <p className="mt-2 text-xs text-muted-foreground">15% saved · ₹34,000 more to reach the goal</p>
   </div>
 );
 
 const DummyInvestments = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <div className="flex items-start justify-between gap-2 pr-16">
       <div>
         <p className="font-bold">📈 Mutual Fund SIP</p>
-        <p className="text-xs text-muted-foreground">₹1,000 every month · Auto debit</p>
+        <p className="text-xs text-muted-foreground">₹1,500 every month · Auto debit</p>
       </div>
-      <p className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">+8.2%</p>
+      <p className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">+6.4%</p>
     </div>
     <div className="my-3 border-t border-border/60" />
     <div className="flex items-start justify-between gap-2">
       <div>
         <p className="font-bold">🪙 Gold</p>
-        <p className="text-xs text-muted-foreground">0.136g · Digital gold</p>
+        <p className="text-xs text-muted-foreground">0.250g · Digital gold</p>
       </div>
-      <p className="font-bold tabular-nums">₹1,600</p>
+      <p className="font-bold tabular-nums">₹2,900</p>
     </div>
   </div>
 );
 
 const DummySettings = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <p className="pr-16 font-bold">More & Settings</p>
     <div className="mt-3 grid grid-cols-2 gap-2 text-sm font-semibold">
-      <span className="rounded-xl bg-muted/70 px-3 py-2.5">📰 News</span>
-      <span className="rounded-xl bg-muted/70 px-3 py-2.5">🌙 Appearance</span>
-      <span className="rounded-xl bg-muted/70 px-3 py-2.5">☁️ Backup</span>
-      <span className="rounded-xl bg-muted/70 px-3 py-2.5">🔒 Security</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2">📰 News</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2">🌙 Appearance</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2">☁️ Backup</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2">🔒 Security</span>
     </div>
     <p className="mt-3 text-xs text-muted-foreground">Replay this tour any time from Settings.</p>
   </div>
 );
 
 const DummyBudget = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <div className="flex items-center justify-between gap-2 pr-16">
       <p className="font-bold">🍔 Food</p>
@@ -138,7 +137,7 @@ const DummyBudget = () => (
 );
 
 const DummyAi = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4" aria-hidden="true">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5" aria-hidden="true">
     <DummyBadge />
     <div className="ml-10 rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm font-semibold text-primary-foreground">
       Spent ₹100 on dinner
@@ -156,36 +155,36 @@ const DummyAi = () => (
 );
 
 const DummyReminders = () => (
-  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
     <DummyBadge />
     <div className="flex items-start justify-between gap-2 pr-16">
       <div>
         <p className="font-bold">📱 Mobile recharge</p>
         <p className="text-xs text-muted-foreground">Due tomorrow · Monthly</p>
       </div>
-      <p className="font-bold tabular-nums text-amber-600 dark:text-amber-400">₹299</p>
+      <p className="font-bold tabular-nums text-amber-600 dark:text-amber-400">₹249</p>
     </div>
     <div className="my-3 border-t border-border/60" />
     <div className="flex items-start justify-between gap-2">
       <div>
         <p className="font-bold">📈 MF SIP</p>
-        <p className="text-xs text-muted-foreground">Due 5 Jan · Auto debit</p>
+        <p className="text-xs text-muted-foreground">Due 10th · Auto debit</p>
       </div>
-      <p className="font-bold tabular-nums">₹1,000</p>
+      <p className="font-bold tabular-nums">₹1,500</p>
     </div>
   </div>
 );
 
 const DummyReports = () => {
   const rows = [
-    { label: 'Rent', amount: '₹10,500', width: '90%', color: 'bg-emerald-600' },
-    { label: 'Food', amount: '₹4,104', width: '42%', color: 'bg-amber-500' },
-    { label: 'Petrol', amount: '₹1,565', width: '20%', color: 'bg-blue-600' },
+    { label: 'Rent', amount: '₹9,000', width: '100%', color: 'bg-emerald-600' },
+    { label: 'Food', amount: '₹3,600', width: '40%', color: 'bg-amber-500' },
+    { label: 'Petrol', amount: '₹1,400', width: '16%', color: 'bg-blue-600' },
   ];
   return (
-    <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <div className="relative rounded-2xl border border-border/70 bg-background/70 p-3.5">
       <DummyBadge />
-      <p className="pr-16 font-bold">December spending</p>
+      <p className="pr-16 font-bold">Example month spending</p>
       <div className="mt-3 space-y-3">
         {rows.map((row) => (
           <div key={row.label}>
@@ -302,10 +301,10 @@ const STEPS: TourStep[] = [
   {
     screen: 'reports',
     page: 'Reports',
-    target: '[data-tour="reports"]',
+    target: '[data-tour="reports-filter"]',
     title: 'Understand your month',
     why: 'Reports breaks your money down category, payment mode and account wise, with charts and Excel/PDF export. Calendar shows the same money date by date.',
-    what: 'Use the highlighted Reports summary and the date filter above it. Open Calendar from More for a date-wise view.',
+    what: 'Use the highlighted filter below the summary to choose the report type and date range. Export is at the bottom of the page. Open Calendar from More for a date-wise view.',
     Dummy: DummyReports,
   },
   {
@@ -334,6 +333,9 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   const decidedForUserRef = useRef<string | null>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const cardHeaderRef = useRef<HTMLDivElement>(null);
+  const cardBodyRef = useRef<HTMLDivElement>(null);
+  const cardFooterRef = useRef<HTMLDivElement>(null);
   // Real measured card height (scrollHeight = full content even when the
   // card is height-capped and scrolling). Conservative estimate first.
   const [cardHeight, setCardHeight] = useState(640);
@@ -479,6 +481,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   // Focus the primary button on open/step change; Escape skips.
   useEffect(() => {
     if (!open) return;
+    if (cardBodyRef.current) cardBodyRef.current.scrollTop = 0;
     nextButtonRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close();
@@ -490,20 +493,26 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   }, [open, step, close, goTo]);
 
   // Measure the card's full content height so placement can guarantee
-  // the card never overlaps the highlighted element.
+  // the card never overlaps the highlighted element. The body scrolls
+  // internally (footer buttons always visible), so full height is
+  // header + body scrollHeight + footer, not the capped card height.
   useLayoutEffect(() => {
     if (!open) return;
-    const el = cardRef.current;
-    if (!el) return;
+    const header = cardHeaderRef.current;
+    const body = cardBodyRef.current;
+    const footer = cardFooterRef.current;
+    if (!header || !body || !footer) return;
     const measure = () => {
-      const height = el.scrollHeight;
+      const height = header.offsetHeight + body.scrollHeight + footer.offsetHeight;
       if (height > 0) {
         setCardHeight((prev) => (Math.abs(prev - height) > 2 ? height : prev));
       }
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(el);
+    observer.observe(header);
+    observer.observe(body);
+    observer.observe(footer);
     window.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
@@ -551,78 +560,83 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
         aria-modal="true"
         aria-labelledby="xpenzy-tour-title"
         aria-describedby="xpenzy-tour-body"
-        className="fixed z-[122] overflow-y-auto rounded-[26px] border border-border/70 bg-card p-5 text-card-foreground shadow-2xl transition-all duration-300"
+        className="fixed z-[122] flex flex-col overflow-hidden rounded-[26px] border border-border/70 bg-card text-card-foreground shadow-2xl transition-all duration-300"
         style={{
           top: placement.top,
           left: placement.left,
           width: placement.width,
+          height: Math.min(cardHeight, placement.maxHeight),
           maxHeight: placement.maxHeight,
         }}
       >
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-bold">Step {step + 1} of {STEPS.length} · {current.page}</p>
-          <button
-            type="button"
-            onClick={close}
-            className="flex min-h-11 items-center gap-1 rounded-full px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            aria-label="Skip tour"
-          >
-            Skip <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+        {/* Header and footer are pinned; only the body scrolls, so
+            Back / Next / Start and the example note are always visible
+            without scrolling on every step. */}
+        <div ref={cardHeaderRef} className="shrink-0 px-5 pb-1 pt-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-bold">Step {step + 1} of {STEPS.length} · {current.page}</p>
+            <button
+              type="button"
+              onClick={close}
+              className="flex min-h-11 items-center gap-1 rounded-full px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              aria-label="Skip tour"
+            >
+              Skip <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="mt-1 flex gap-1.5" aria-hidden="true">
+            {STEPS.map((s, index) => (
+              <span
+                key={s.title}
+                className={`h-1.5 flex-1 rounded-full transition-colors ${index <= step ? 'bg-primary' : 'bg-border'}`}
+              />
+            ))}
+          </div>
+          <p className="sr-only" aria-live="polite">
+            Step {step + 1} of {STEPS.length}: {current.title}
+          </p>
         </div>
 
-        <div className="mt-1 flex gap-1.5" aria-hidden="true">
-          {STEPS.map((s, index) => (
-            <span
-              key={s.title}
-              className={`h-1.5 flex-1 rounded-full transition-colors ${index <= step ? 'bg-primary' : 'bg-border'}`}
-            />
-          ))}
-        </div>
-        <p className="sr-only" aria-live="polite">
-          Step {step + 1} of {STEPS.length}: {current.title}
-        </p>
-
-        <div className="mt-4">
+        <div ref={cardBodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
           <Dummy />
+          <h2 id="xpenzy-tour-title" className="mt-3 text-lg font-bold tracking-tight">
+            {current.title}
+          </h2>
+          <div id="xpenzy-tour-body" className="mt-1.5 space-y-2 text-sm leading-snug text-muted-foreground">
+            <p>
+              <b className="text-foreground">Why this page?</b>
+              <br />
+              {current.why}
+            </p>
+            <p>
+              <b className="text-foreground">What to do:</b> {current.what}
+            </p>
+          </div>
         </div>
 
-        <h2 id="xpenzy-tour-title" className="mt-4 text-lg font-bold tracking-tight">
-          {current.title}
-        </h2>
-        <div id="xpenzy-tour-body" className="mt-2 space-y-2.5 text-sm leading-relaxed text-muted-foreground">
-          <p>
-            <b className="text-foreground">Why this page?</b>
-            <br />
-            {current.why}
+        <div ref={cardFooterRef} className="shrink-0 border-t border-border/60 bg-card px-5 pb-4 pt-3">
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => goTo(step - 1)}
+              disabled={step === 0}
+              className="min-h-12 flex-1 rounded-full border border-border bg-card px-4 font-bold transition enabled:hover:bg-muted disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Back
+            </button>
+            <button
+              ref={nextButtonRef}
+              type="button"
+              onClick={() => (isLast ? close() : goTo(step + 1))}
+              className="min-h-12 flex-[2] rounded-full bg-primary px-4 font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+            >
+              {isLast ? 'Start using Xpenzy' : `Next: ${STEPS[step + 1].page} →`}
+            </button>
+          </div>
+          <p className="mt-2 text-center text-[11px] text-muted-foreground">
+            Example data only — nothing is saved · Settings → Replay tour
           </p>
-          <p>
-            <b className="text-foreground">What to do:</b> {current.what}
-          </p>
         </div>
-
-        <div className="mt-4 flex gap-2.5">
-          <button
-            type="button"
-            onClick={() => goTo(step - 1)}
-            disabled={step === 0}
-            className="min-h-12 flex-1 rounded-full border border-border bg-card px-4 font-bold transition enabled:hover:bg-muted disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            Back
-          </button>
-          <button
-            ref={nextButtonRef}
-            type="button"
-            onClick={() => (isLast ? close() : goTo(step + 1))}
-            className="min-h-12 flex-[2] rounded-full bg-primary px-4 font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-          >
-            {isLast ? 'Start using Xpenzy' : `Next: ${STEPS[step + 1].page} →`}
-          </button>
-        </div>
-
-        <p className="mt-3 text-center text-xs text-muted-foreground">
-          Example data only — nothing is saved · Settings → Replay tour
-        </p>
       </div>
     </>
   );

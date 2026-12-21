@@ -763,7 +763,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
   return (
     <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-28 pt-3 sm:px-6 md:pb-8 animate-fade-in">
-      <section data-tour="reports" className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
@@ -780,7 +780,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       </section>
 
       {/* One-row toolbar: report tabs + date chips in a single scroll row. Period is shown once, in the hero. */}
-      <div className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
+      <div data-tour="reports-filter" className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
         <div className="flex items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Report type">
             {reportTypes.map(type => {
