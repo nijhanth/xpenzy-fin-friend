@@ -19,7 +19,8 @@ import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
-import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, isDateInInterval, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { carryForwardSummary, copyCarryRows, matchedEntriesForBudget, plannedMonthlyTotal, type CarryForwardSummary } from '@/lib/budgetCarryForward';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
@@ -78,6 +79,91 @@ const emojiForCategory = (category: string) => {
 const displayBudgetIcon = (icon: string | undefined, category: string) =>
   !icon || /^[?�\s]+$/.test(icon) ? emojiForCategory(category) : icon;
 
+
+const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
+
+/**
+ * Carry-forward planning summary shown when creating/copying budgets.
+ * Opening balance is last month's ACTUAL left (Home formula), never the
+ * budget remaining plan balance. Expected income is an editable estimate.
+ */
+const CarryForwardCard = ({ summary, targetLabel, plannedTotal, plannedLabel, expectedIncome, onExpectedIncomeChange }: {
+  summary: CarryForwardSummary;
+  targetLabel: string;
+  plannedTotal: number;
+  plannedLabel: string;
+  expectedIncome?: string;
+  onExpectedIncomeChange?: (value: string) => void;
+}) => {
+  const buffer = summary.totalAvailable - plannedTotal;
+  const prevLabel = format(new Date(summary.previousYear, summary.previousMonth), 'MMMM yyyy');
+  return (
+    <div className="rounded-2xl border border-emerald-600/25 bg-emerald-50/70 p-3 dark:bg-emerald-950/20">
+      <p className="text-sm font-semibold">Planning {targetLabel}</p>
+      <p className="text-[11px] text-muted-foreground">Opening balance is {prevLabel} actual left in hand, not budget remaining.</p>
+      <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+        <div className="rounded-xl bg-background/80 p-2.5">
+          <p className="text-[11px] text-muted-foreground">Opening balance in hand</p>
+          <p className="font-bold tabular-nums">{inr(summary.openingBalance)}</p>
+          <p className="text-[11px] text-muted-foreground">{prevLabel} income {inr(summary.previous.income)} − expenses {inr(summary.previous.expenses)} − savings/investments added {inr(summary.previous.savingsAdded + summary.previous.investmentsAdded)}</p>
+        </div>
+        <div className="rounded-xl bg-background/80 p-2.5">
+          <p className="text-[11px] text-muted-foreground">Expected income (estimate)</p>
+          {onExpectedIncomeChange ? (
+            <Input type="number" min="0" inputMode="numeric" aria-label="Expected income estimate"
+              className="h-9 px-2 font-bold tabular-nums" value={expectedIncome ?? ''}
+              onChange={(e) => onExpectedIncomeChange(e.target.value)} />
+          ) : (
+            <p className="font-bold tabular-nums">{inr(summary.expectedIncome)}</p>
+          )}
+          <p className="text-[11px] text-muted-foreground">Based on {prevLabel} income. Change it if salary differs.</p>
+        </div>
+        <div className="rounded-xl bg-background/80 p-2.5">
+          <p className="text-[11px] text-muted-foreground">Total available to plan</p>
+          <p className="font-bold tabular-nums">{inr(summary.totalAvailable)}</p>
+          <p className="text-[11px] text-muted-foreground">Opening + expected income</p>
+        </div>
+        <div className="rounded-xl bg-background/80 p-2.5">
+          <p className="text-[11px] text-muted-foreground">{plannedLabel}</p>
+          <p className="font-bold tabular-nums">{inr(plannedTotal)}</p>
+          <p className={`text-[11px] font-medium ${buffer >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+            {buffer >= 0 ? `Buffer after budget ${inr(buffer)}` : `Over available by ${inr(Math.abs(buffer))}`}
+          </p>
+        </div>
+      </div>
+      <p className="mt-2 text-[11px] leading-4 text-muted-foreground">
+        {prevLabel} unused budget remaining was {inr(summary.previousBudgetRemaining)} of {inr(summary.previousBudgetTotal)}.
+        {summary.difference > 0
+          ? ` Actual left is ${inr(summary.difference)} less, so that difference is not counted again in opening balance.`
+          : summary.difference < 0
+            ? ` Actual left is ${inr(Math.abs(summary.difference))} more than budget remaining, so opening balance is higher.`
+            : ' It matches actual left.'}
+      </p>
+    </div>
+  );
+};
+
+/** Compact page-header version; full detail is in Copy/Add dialogs. */
+const CarryForwardStrip = ({ summary, targetLabel, plannedTotal }: {
+  summary: CarryForwardSummary; targetLabel: string; plannedTotal: number;
+}) => {
+  const buffer = summary.totalAvailable - plannedTotal;
+  return (
+    <div className="rounded-2xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2.5 dark:bg-emerald-950/20">
+      <p className="text-xs font-semibold">Planning {targetLabel}</p>
+      <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+        Opening in hand <b className="text-foreground tabular-nums">{inr(summary.openingBalance)}</b>
+        {' + expected income '}<b className="text-foreground tabular-nums">{inr(summary.expectedIncome)}</b>
+        {' = available '}<b className="text-foreground tabular-nums">{inr(summary.totalAvailable)}</b>
+        {' · Budget planned '}<b className="text-foreground tabular-nums">{inr(plannedTotal)}</b>
+        {' · '}<b className={buffer >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}>
+          {buffer >= 0 ? `Buffer ${inr(buffer)}` : `Over by ${inr(Math.abs(buffer))}`}
+        </b>
+      </p>
+    </div>
+  );
+};
+
 export const Budget = () => {
   const { toast } = useToast();
   const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
@@ -109,6 +195,9 @@ export const Budget = () => {
   const [copySourceYear, setCopySourceYear] = useState(getYear(new Date()));
   const [copySourceMonth, setCopySourceMonth] = useState(getMonth(new Date()));
   const [copySelected, setCopySelected] = useState<Set<string>>(new Set());
+  const [copyCarry, setCopyCarry] = useState<Set<string>>(new Set());
+  const [copyExpectedIncome, setCopyExpectedIncome] = useState('');
+  const [addExpectedIncome, setAddExpectedIncome] = useState('');
   const [copyBusy, setCopyBusy] = useState(false);
   const [isSavingBudget, setIsSavingBudget] = useState(false);
   const savingBudgetRef = useRef(false);
@@ -206,44 +295,10 @@ export const Budget = () => {
         year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
         month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
       });
-      let matchedEntries: MatchedEntry[] = [];
-
-      if (budget.linked_type === 'investment' && budget.linked_id) {
-        matchedEntries = [
-          ...data.investmentTransactions
-            .filter(transaction => transaction.investment_id === budget.linked_id
-              && Number(transaction.amount || 0) > 0
-              && isDateInInterval(transaction.date, interval))
-            .map(transaction => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0) })),
-          ...data.investmentAssetEvents
-            .filter(event => event.investment_id === budget.linked_id
-              && (event.event_type === 'purchase' || event.event_type === 'opening')
-              && isDateInInterval(event.date, interval))
-            .map(event => ({
-              id: `investment-event:${event.id}`,
-              amount: Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
-                + Number(event.fees || 0) + Number(event.taxes || 0)),
-            }))
-            .filter(entry => entry.amount > 0),
-        ];
-      } else if (budget.linked_type === 'savings') {
-        const goalTransactions = data.savingsTransactions
-          .filter(transaction => transaction.savings_goal_id === budget.linked_id);
-        matchedEntries = goalTransactions.length > 0
-          ? goalTransactions
-            .filter(transaction => isDateInInterval(transaction.date, interval))
-            .map(transaction => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0) }))
-          : (budget.current ? [{
-              id: `savings-current:${budget.linked_id || budget.id}:${interval.start.toISOString().slice(0, 10)}`,
-              amount: Number(budget.current || 0),
-            }] : []);
-      } else {
-        matchedEntries = data.expenses
-          .filter(expense => isDateInInterval(expense.date, interval)
-            && (normalizeBudgetName(expense.category) === normalizeBudgetName(budget.category)
-              || normalizeBudgetName((expense as any).customCategory) === normalizeBudgetName(budget.category)))
-          .map(expense => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0) }));
-      }
+      const matchedEntries: MatchedEntry[] = matchedEntriesForBudget(budget, data, {
+        year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+        month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      });
 
       return {
         ...budget,
@@ -493,6 +548,7 @@ export const Budget = () => {
       linkedId: budget.linked_id || undefined,
       startMonth: budget.period === 'yearly' ? (budget.month ?? 0) : undefined
     });
+    setAddExpectedIncome(String(carryForwardSummary(data, targetYear, targetMonth).expectedIncome));
     setIsDialogOpen(true);
   };
 
@@ -506,49 +562,93 @@ export const Budget = () => {
     }
   };
 
-  // --- Copy budgets from another month ---
+  // --- Copy budgets from another month, with carry-forward ---
   const copyTargetYear = selectedYear === -1 ? getYear(currentDate) : selectedYear;
   const copyTargetMonth = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
-  const copySourceBudgets = data.budgets.filter((b) => b.period === 'monthly'
-    && (b.year ?? null) === copySourceYear && (b.month ?? null) === copySourceMonth);
-  // Legacy undated budget already covers the target month (effective period).
-  const isCopyDuplicate = (budget: BudgetCategory) => {
-    const targetKey = duplicateBudgetKey({ ...budget, year: copyTargetYear, month: copyTargetMonth });
-    return data.budgets.some((b) => b.id !== budget.id && b.period === 'monthly'
-      && duplicateBudgetKey(b, { year: copyTargetYear, month: copyTargetMonth }) === targetKey);
+  // Source rows include legacy undated budgets (they apply to every month)
+  // with spent/unused and the carry amount. A row is selectable when the
+  // target month does not already have that category and no earlier
+  // selectable row already covers it, so duplicates copy only once.
+  const copyRows = copyCarryRows(data, copySourceYear, copySourceMonth, {
+    year: copyTargetYear, month: copyTargetMonth,
+  });
+  const copySelectableIds = new Set<string>();
+  {
+    const covered = new Set<string>();
+    copyRows.forEach((row) => {
+      const key = duplicateBudgetKey(row.budget, { year: copySourceYear, month: copySourceMonth });
+      if (!row.isTargetDuplicate && !covered.has(key)) {
+        copySelectableIds.add(row.budget.id);
+        covered.add(key);
+      }
+    });
+  }
+  const copyRowAmount = (row: (typeof copyRows)[number]) =>
+    Number(row.budget.limit_amount || 0) + (copyCarry.has(row.budget.id) ? row.carryAmount : 0);
+  const copySelectedRows = copyRows.filter((row) => copySelectableIds.has(row.budget.id) && copySelected.has(row.budget.id));
+  const copyNewTotal = copySelectedRows.reduce((sum, row) => sum + copyRowAmount(row), 0);
+  const copyCarryTotal = copySelectedRows.reduce(
+    (sum, row) => sum + (copyCarry.has(row.budget.id) ? row.carryAmount : 0), 0);
+  const copySummary = carryForwardSummary(
+    data, copyTargetYear, copyTargetMonth,
+    copyExpectedIncome.trim() === '' ? undefined : Number(copyExpectedIncome) || 0,
+  );
+  const copyPlannedTotal = plannedMonthlyTotal(data, copyTargetYear, copyTargetMonth) + copyNewTotal;
+
+  const resetCopySelection = (sourceYear: number, sourceMonth: number) => {
+    const rows = copyCarryRows(data, sourceYear, sourceMonth, { year: copyTargetYear, month: copyTargetMonth });
+    const covered = new Set<string>();
+    const selected = new Set<string>();
+    const carry = new Set<string>();
+    rows.forEach((row) => {
+      const key = duplicateBudgetKey(row.budget, { year: sourceYear, month: sourceMonth });
+      if (!row.isTargetDuplicate && !covered.has(key)) {
+        covered.add(key);
+        selected.add(row.budget.id);
+        // Default: carry unused expense money. Savings/investment unused
+        // is already moved, so it never carries as cash.
+        if (row.carryAmount > 0) carry.add(row.budget.id);
+      }
+    });
+    setCopySelected(selected);
+    setCopyCarry(carry);
   };
 
   const openCopyDialog = () => {
     // Default source: month before the target month
     const prev = new Date(copyTargetYear, copyTargetMonth - 1, 1);
-    const srcYear = prev.getFullYear();
-    const srcMonth = prev.getMonth();
-    setCopySourceYear(srcYear);
-    setCopySourceMonth(srcMonth);
-    const source = data.budgets.filter((b) => b.period === 'monthly' && (b.year ?? null) === srcYear && (b.month ?? null) === srcMonth);
-    setCopySelected(new Set(source.filter((b) => !isCopyDuplicate(b)).map((b) => b.id)));
+    setCopySourceYear(prev.getFullYear());
+    setCopySourceMonth(prev.getMonth());
+    setCopyExpectedIncome(String(carryForwardSummary(data, copyTargetYear, copyTargetMonth).expectedIncome));
+    resetCopySelection(prev.getFullYear(), prev.getMonth());
     setIsCopyOpen(true);
   };
 
   const changeCopySource = (year: number, month: number) => {
     setCopySourceYear(year);
     setCopySourceMonth(month);
-    const source = data.budgets.filter((b) => b.period === 'monthly' && (b.year ?? null) === year && (b.month ?? null) === month);
-    setCopySelected(new Set(source.filter((b) => !isCopyDuplicate(b)).map((b) => b.id)));
+    resetCopySelection(year, month);
   };
 
   const handleCopyBudgets = async () => {
-    const chosen = copySourceBudgets.filter((b) => copySelected.has(b.id));
+    const chosen = copySelectedRows;
     if (chosen.length === 0 || copyBusyRef.current) return;
     copyBusyRef.current = true;
     setCopyBusy(true);
     let copied = 0;
     let skipped = 0;
-    for (const budget of chosen) {
-      if (isCopyDuplicate(budget)) { skipped++; continue; }
+    let carried = 0;
+    const copiedKeys = new Set<string>();
+    for (const row of chosen) {
+      const budget = row.budget;
+      const key = duplicateBudgetKey({ ...budget, year: copyTargetYear, month: copyTargetMonth });
+      if (row.isTargetDuplicate || copiedKeys.has(key)) { skipped++; continue; }
+      copiedKeys.add(key);
+      const carry = copyCarry.has(budget.id) ? row.carryAmount : 0;
+      // Offline-safe: addBudget queues with this final limit when offline.
       const saved = await addBudget({
         category: budget.category,
-        limit_amount: budget.limit_amount,
+        limit_amount: Number(budget.limit_amount || 0) + carry,
         period: 'monthly',
         icon: budget.icon,
         year: copyTargetYear,
@@ -556,16 +656,29 @@ export const Budget = () => {
         linked_type: budget.linked_type,
         linked_id: budget.linked_id,
       });
-      if (saved) copied++; else skipped++;
+      if (saved) { copied++; carried += carry; } else skipped++;
     }
     copyBusyRef.current = false;
     setCopyBusy(false);
     setIsCopyOpen(false);
     toast({
       title: copied > 0 ? 'Budgets copied' : 'Nothing copied',
-      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skipped > 0 ? ` · ${skipped} skipped (already exists)` : ''}.`,
+      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${carried > 0 ? ` · ${inr(carried)} unused carried forward` : ''}${skipped > 0 ? ` · ${skipped} skipped (already exists)` : ''}.`,
     });
   };
+
+  // --- Carry-forward summary for the selected (target) month ---
+  const targetYear = copyTargetYear;
+  const targetMonth = copyTargetMonth;
+  const targetSummary = carryForwardSummary(data, targetYear, targetMonth);
+  const targetPlannedTotal = plannedMonthlyTotal(data, targetYear, targetMonth);
+  const addSummary = carryForwardSummary(
+    data, targetYear, targetMonth,
+    addExpectedIncome.trim() === '' ? undefined : Number(addExpectedIncome) || 0,
+  );
+  const addPlannedTotal = targetPlannedTotal
+    - (editingBudget?.period === 'monthly' ? Number(editingBudget.limit_amount || 0) : 0)
+    + (newBudget.period === 'monthly' && Number.isFinite(enteredBudgetLimit) ? enteredBudgetLimit : 0);
 
   const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
     .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
@@ -812,6 +925,14 @@ export const Budget = () => {
         </SheetContent>
       </Sheet>
 
+      {periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1 && (
+        <CarryForwardStrip
+          summary={targetSummary}
+          targetLabel={format(new Date(targetYear, targetMonth), 'MMMM yyyy')}
+          plannedTotal={targetPlannedTotal}
+        />
+      )}
+
       {/* Add Budget Button */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 shrink-0 text-primary" />Category budgets</h2>
@@ -848,39 +969,94 @@ export const Budget = () => {
                 </Select>
               </div>
             </div>
-            {copySourceBudgets.length === 0 ? (
+            <CarryForwardCard
+              summary={copySummary}
+              targetLabel={format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}
+              plannedTotal={copyPlannedTotal}
+              plannedLabel="New budget total"
+              expectedIncome={copyExpectedIncome}
+              onExpectedIncomeChange={setCopyExpectedIncome}
+            />
+            {copyCarryTotal > 0 && (
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Carrying {inr(copyCarryTotal)} unused uses opening balance — it is not extra money.
+                {copyCarryTotal > Math.max(0, copySummary.openingBalance)
+                  ? ' It is more than opening balance, so the balance will come from expected income.'
+                  : ''}
+              </p>
+            )}
+            {copyRows.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
             ) : (
               <>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">{copySelected.size} of {copySourceBudgets.length} selected</span>
+                  <span className="text-muted-foreground">{copySelectedRows.length} selected · {inr(copyNewTotal)}</span>
                   <span className="flex gap-3">
-                    <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set(copySourceBudgets.filter((b) => !isCopyDuplicate(b)).map((b) => b.id)))}>Select all</button>
-                    <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>
+                    <button type="button" className="font-medium text-primary" onClick={() => resetCopySelection(copySourceYear, copySourceMonth)}>Select all</button>
+                    <button type="button" className="font-medium text-primary" onClick={() => { setCopySelected(new Set()); setCopyCarry(new Set()); }}>Clear</button>
                   </span>
                 </div>
                 <ScrollArea className="min-h-0 flex-1 pr-2">
                   <div className="space-y-2">
-                    {copySourceBudgets.map((budget) => {
-                      const duplicate = isCopyDuplicate(budget);
+                    {copyRows.map((row) => {
+                      const budget = row.budget;
+                      const selectable = copySelectableIds.has(budget.id);
+                      const selected = selectable && copySelected.has(budget.id);
+                      const carryTicked = selected && copyCarry.has(budget.id) && row.carryAmount > 0;
                       return (
-                        <label key={budget.id} className={`flex items-center gap-3 rounded-xl border p-3 ${duplicate ? 'opacity-50' : 'cursor-pointer'}`}>
-                          <Checkbox
-                            checked={!duplicate && copySelected.has(budget.id)}
-                            disabled={duplicate}
-                            onCheckedChange={(checked) => setCopySelected((prev) => {
-                              const next = new Set(prev);
-                              if (checked) next.add(budget.id); else next.delete(budget.id);
-                              return next;
-                            })}
-                          />
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-xl shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium">{budget.category}</span>
-                            <span className="block text-xs text-muted-foreground">₹{budget.limit_amount.toLocaleString('en-IN')} / month</span>
-                          </span>
-                          {duplicate && <Badge variant="secondary" className="shrink-0">Already exists</Badge>}
-                        </label>
+                        <div key={budget.id} className={`rounded-xl border p-3 ${selectable ? '' : 'opacity-50'}`}>
+                          <label className={`flex items-center gap-3 ${selectable ? 'cursor-pointer' : ''}`}>
+                            <Checkbox
+                              checked={selected}
+                              disabled={!selectable}
+                              onCheckedChange={(checked) => setCopySelected((prev) => {
+                                const next = new Set(prev);
+                                if (checked) next.add(budget.id); else next.delete(budget.id);
+                                return next;
+                              })}
+                            />
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-xl shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{budget.category}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {inr(Number(budget.limit_amount || 0))} / month · used {inr(row.spent)}
+                                {row.isLegacy ? ' · applies every month' : ''}
+                              </span>
+                            </span>
+                            {row.isTargetDuplicate
+                              ? <Badge variant="secondary" className="shrink-0">Already exists</Badge>
+                              : !selectable
+                                ? <Badge variant="secondary" className="shrink-0">Duplicate</Badge>
+                                : null}
+                          </label>
+                          {selectable && row.overAmount > 0 && (
+                            <p className="mt-1.5 pl-9 text-xs font-medium text-red-500">{inr(row.overAmount)} over in {format(new Date(copySourceYear, copySourceMonth), 'MMMM')} — nothing to carry.</p>
+                          )}
+                          {selectable && !row.canCarryCash && row.unused > 0 && (
+                            <p className="mt-1.5 pl-9 text-xs text-muted-foreground">
+                              Unused {inr(row.unused)} already moved to {budget.linked_type === 'savings' ? 'savings' : 'investment'} — no cash carry.
+                            </p>
+                          )}
+                          {selectable && row.carryAmount > 0 && (
+                            <label className="mt-1.5 flex cursor-pointer items-center gap-2 pl-9 text-xs">
+                              <Checkbox
+                                checked={carryTicked}
+                                disabled={!selected}
+                                onCheckedChange={(checked) => setCopyCarry((prev) => {
+                                  const next = new Set(prev);
+                                  if (checked) next.add(budget.id); else next.delete(budget.id);
+                                  return next;
+                                })}
+                              />
+                              <span>
+                                Carry unused {inr(row.carryAmount)}
+                                <span className="block font-medium tabular-nums">
+                                  {inr(Number(budget.limit_amount || 0))} + {inr(carryTicked ? row.carryAmount : 0)} = {inr(copyRowAmount(row))}
+                                </span>
+                              </span>
+                            </label>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -889,20 +1065,24 @@ export const Budget = () => {
             )}
             <div className="flex gap-2 pt-1">
               <Button variant="outline" className="h-12 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
-              <Button className="h-12 flex-1 text-base" onClick={handleCopyBudgets} disabled={copyBusy || copySelected.size === 0}>
-                {copyBusy ? 'Copying…' : `Copy ${copySelected.size} budget${copySelected.size === 1 ? '' : 's'}`}
+              <Button className="h-12 flex-1 text-base" onClick={handleCopyBudgets} disabled={copyBusy || copySelectedRows.length === 0}>
+                {copyBusy ? 'Copying…' : `Copy ${copySelectedRows.length} budget${copySelectedRows.length === 1 ? '' : 's'} · ${inr(copyNewTotal)}`}
               </Button>
             </div>
           </DialogContent>
         </Dialog>
-        <Dialog open={isDialogOpen} onOpenChange={(open) => { if (!savingBudgetRef.current) setIsDialogOpen(open); }}>
+        <Dialog open={isDialogOpen} onOpenChange={(open) => {
+          if (savingBudgetRef.current) return;
+          if (open) setAddExpectedIncome(String(targetSummary.expectedIncome));
+          setIsDialogOpen(open);
+        }}>
           <DialogTrigger asChild>
             <Button data-tour="add-budget" className="h-10 flex-1 px-3 text-sm sm:flex-none sm:px-4">
               <Plus className="w-4 h-4 mr-1.5 shrink-0" />
               Add Budget
             </Button>
           </DialogTrigger>
-          <DialogContent className="bg-background border-border">
+          <DialogContent className="bg-background border-border max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editingBudget ? 'Edit Budget' : 'Add New Budget'}</DialogTitle>
               <div className="text-sm text-muted-foreground">
@@ -912,6 +1092,14 @@ export const Budget = () => {
               </div>
             </DialogHeader>
             <div className="space-y-4">
+              <CarryForwardCard
+                summary={addSummary}
+                targetLabel={format(new Date(targetYear, targetMonth), 'MMMM yyyy')}
+                plannedTotal={addPlannedTotal}
+                plannedLabel={editingBudget ? 'Budget planned after update' : 'Budget planned with this'}
+                expectedIncome={addExpectedIncome}
+                onExpectedIncomeChange={setAddExpectedIncome}
+              />
               <div>
                 <Label htmlFor="budget-type">Budget Type</Label>
                 <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => 

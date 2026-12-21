@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getOnline } from '@/lib/connectivity';
+import { probeConnectivity, useOnline } from '@/lib/connectivity';
+import { withSettingsTimeout } from '@/lib/settingsCache';
 import { Laptop, Loader2, MonitorSmartphone, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
@@ -23,25 +24,25 @@ const formatWhen = (iso: string) => {
 export const SignedInDevices = () => {
   const { user, signOut } = useAuth();
   const { toast } = useToast();
-  const [devices, setDevices] = useState<UserDeviceRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const online = useOnline();
+  const offline = !online;
+  // Cached devices render immediately; never a stuck "Loading devices…".
+  const [devices, setDevices] = useState<UserDeviceRow[]>(() => (user ? cachedUserDevices(user.id) : []));
+  const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const [offline, setOffline] = useState(!getOnline());
   const [busyId, setBusyId] = useState<string | null>(null);
   const myDeviceId = useMemo(() => getDeviceId(), []);
   const myInfo = useMemo(() => currentDeviceInfo(), []);
 
   const load = useCallback(async () => {
     if (!user) return;
-    setOffline(!getOnline());
-    if (!getOnline()) {
-      setDevices(cachedUserDevices(user.id));
-      setLoading(false);
-      return;
-    }
+    setDevices(cachedUserDevices(user.id));
+    // Verify connectivity first: stale online state + no timeout was
+    // leaving this section on "Loading devices…" offline.
+    if (!(await probeConnectivity(true))) { setLoading(false); return; }
     try {
-      await registerCurrentDevice(user.id, true);
-      const result = await fetchUserDevices(user.id);
+      await withSettingsTimeout(registerCurrentDevice(user.id, true));
+      const result = await withSettingsTimeout(fetchUserDevices(user.id));
       setDevices(result.devices);
       setUnavailable(result.unavailable);
     } catch {
@@ -49,7 +50,7 @@ export const SignedInDevices = () => {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, online]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -67,6 +68,10 @@ export const SignedInDevices = () => {
 
   const signOutDevice = async (device: UserDeviceRow) => {
     if (!user) return;
+    if (!(await probeConnectivity(true))) {
+      toast({ title: 'Needs internet', description: 'Signing out a device needs internet. Connect and try again.', variant: 'destructive' });
+      return;
+    }
     const isThis = device.device_id === myDeviceId;
     const ok = window.confirm(isThis
       ? 'Sign out on this device?'

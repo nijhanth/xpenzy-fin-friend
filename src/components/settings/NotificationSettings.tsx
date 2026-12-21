@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { loadNotificationPrefs, saveNotificationPrefs, type NotificationPrefs } from '@/lib/notificationCenter';
 import { syncPushSubscription } from '@/lib/pushNotifications';
+import { useOnline } from '@/lib/connectivity';
 
 const rows: {key:keyof NotificationPrefs;icon:string;title:string;desc:string}[]=[
  {key:'reminders',icon:'🔔',title:'Reminder due',desc:'Rent, recharge, EMI — tomorrow, today & overdue'},
@@ -17,22 +18,17 @@ const rows: {key:keyof NotificationPrefs;icon:string;title:string;desc:string}[]
  {key:'savingsInvestment',icon:'🐷',title:'Savings & investment',desc:'Goal progress, SIP/FD maturity'},
 ];
 export const NotificationSettings=()=>{
- const {toast}=useToast();
+ const {toast}=useToast(); const online=useOnline();
  const [prefs,setPrefs]=useState<NotificationPrefs>(()=>loadNotificationPrefs());
  const [permission,setPermission]=useState<string>(typeof Notification!=='undefined'?Notification.permission:'unsupported');
- const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone===true));
+ const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone===true);
  const isIOS=typeof navigator!=='undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
- useEffect(()=>{saveNotificationPrefs(prefs); if(typeof Notification!=='undefined'&&Notification.permission==='granted'){syncPushSubscription(prefs).catch(()=>{});}},[prefs]);
+ useEffect(()=>{saveNotificationPrefs(prefs); if(online&&typeof Notification!=='undefined'&&Notification.permission==='granted'){syncPushSubscription(prefs).catch(()=>{});}},[prefs,online]);
  const set=(key:keyof NotificationPrefs,value:boolean|string)=>setPrefs(p=>({...p,[key]:value}));
  const enable=async()=>{
    if(typeof Notification==='undefined'){toast({title:'Install Xpenzy first',description:isIOS?'On iPhone, Add to Home Screen, open installed Xpenzy, then enable notifications.':'This browser does not support notifications.',variant:'destructive'});return;}
    const result=await Notification.requestPermission(); setPermission(result);
-   if(result==='granted'){
-     const synced=await syncPushSubscription(prefs);
-     toast(synced.ok?{title:'Mobile push connected',description:'This phone will receive Xpenzy alerts even when app is closed.'}:{title:'Allowed, but push not connected',description:synced.reason||'Please try again.',variant:'destructive'});
-     return;
-   }
-   toast({title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'});
+   if(result==='granted'){const synced=await syncPushSubscription(prefs); toast(synced.ok?{title:'Mobile push connected',description:'This phone will receive Xpenzy alerts even when app is closed.'}:{title:'Allowed, but push not connected',description:synced.reason||'Please try again.',variant:'destructive'}); return;} toast({title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'}); if(false) toast(result==='granted'?{title:'Notifications allowed',description:'Tap Send test notification to check this phone.'}:{title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'});
  };
  const test=async()=>{
    if(permission!=='granted'){await enable();return;}
@@ -46,6 +42,7 @@ export const NotificationSettings=()=>{
  return <Card className="min-w-0 overflow-hidden border-border bg-gradient-card shadow-card">
   <CardHeader><CardTitle className="flex items-center gap-2 text-lg font-semibold"><Bell className="h-5 w-5"/>Notifications</CardTitle></CardHeader>
   <CardContent className="space-y-4">
+   {!online&&<p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">Offline — toggles save on this phone and sync when internet returns.</p>}
    <div className="rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-4 text-white">
     <div className="flex items-center justify-between gap-3"><div><p className="font-bold">{standalone?'Installed app':isIOS?'iPhone browser':'Browser / desktop'}</p><p className="text-xs text-white/80">{standalone?'Lock-screen notifications supported':isIOS?'Install to Home Screen for lock-screen notifications':'Notifications supported after permission'}</p></div>
     <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold">{permission==='granted'?'● Allowed':permission==='denied'?'Blocked':'Not allowed'}</span></div>

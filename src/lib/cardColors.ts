@@ -142,21 +142,27 @@ export const syncCardStylesToAccount = () => {
       enqueueOp({ entity: 'preference', action: 'rpc', payload: { card_styles: collectStyles() } });
       return;
     }
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    await supabase.from('user_preferences')
-      .upsert({ user_id: user.id, card_styles: collectStyles() } as never, { onConflict: 'user_id' });
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { error } = await supabase.from('user_preferences')
+        .upsert({ user_id: user.id, card_styles: collectStyles() } as never, { onConflict: 'user_id' });
+      if (error) throw error;
+    } catch {
+      // Network dropped after the online check: queue instead of losing it.
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: { card_styles: collectStyles() } });
+    }
   }, 600);
 };
 let loadedFromAccount = false;
 export const loadCardStylesFromAccount = async () => {
   if (loadedFromAccount) return;
   if (!getOnline()) return;
-  loadedFromAccount = true;
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return;
   const { data } = await supabase.from('user_preferences')
     .select('card_styles').eq('user_id', user.id).maybeSingle();
+  loadedFromAccount = true;
   const styles = (data as { card_styles?: Record<string, CardStyleConfig> } | null)?.card_styles;
   if (styles && Object.keys(styles).length) {
     Object.entries(styles).forEach(([page, config]) => {

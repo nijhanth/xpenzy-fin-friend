@@ -22,7 +22,8 @@ import {
   Play,
 } from 'lucide-react';
 import { REPLAY_TOUR_EVENT } from '@/lib/newUserTour';
-import { getOnline, isNetworkError } from '@/lib/connectivity';
+import { getOnline, isNetworkError, probeConnectivity, useOnline } from '@/lib/connectivity';
+import { loadCachedSettings, saveCachedSettings, withSettingsTimeout } from '@/lib/settingsCache';
 import { enqueueOp } from '@/lib/offlineQueue';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -63,6 +64,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { preferences } = usePrivacy();
   const { theme, resolvedTheme, setTheme } = useTheme();
   const { resetFinancialData, data: financialData } = useFinancial();
+  const online = useOnline();
   const [accountsOpen, setAccountsOpen] = useState(() => {
     // New-user tour step 2 highlights Add Account inside this section.
     try {
@@ -94,11 +96,14 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { toast } = useToast();
   const { requestPermission } = useNotifications();
   
-  const [pushNotifications, setPushNotifications] = useState(true);
-  const [aiMemoryEnabled, setAiMemoryEnabled] = useState(true);
-  const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>([]);
+  const [pushNotifications, setPushNotifications] = useState(() => loadCachedSettings(user?.id).pushNotifications ?? true);
+  const [aiMemoryEnabled, setAiMemoryEnabled] = useState(() => loadCachedSettings(user?.id).aiMemoryEnabled ?? true);
+  const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>(() => loadCachedSettings(user?.id).aiMemories ?? []);
+  const [cachedDisplayName, setCachedDisplayName] = useState(() => loadCachedSettings(user?.id).displayName || '');
   const [isUpdatingAIMemory, setIsUpdatingAIMemory] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  // Settings must never block on the network: cached/local values render
+  // immediately and server values only refresh them in the background.
+  const [isLoading, setIsLoading] = useState(false);
   
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [cropSrc, setCropSrc] = useState<string | null>(null);
@@ -136,40 +141,69 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   }, [cropSrc, cropZoom, cropX, cropY]);
   const { status: updateStatus, history, historyError, checkForUpdates, applyUpdate } = appUpdate;
 
-  // Load user preferences
+  // Load user preferences: cache first (fully usable offline), then a
+  // verified-connectivity background refresh. A network failure offline
+  // is expected and must not toast "could not be fully loaded".
   useEffect(() => {
-    const loadPreferences = async () => {
-      if (!getOnline()) { setIsLoading(false); return; }
-      try {
-        const prefs = await database.userPreferences.get();
-        if (prefs) {
-          if (!localStorage.getItem('vite-ui-theme')) setTheme(prefs.theme === 'dark' ? 'dark' : 'light');
-          setPushNotifications(prefs.push_notifications);
-          setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
-        }
+    if (!userId) return;
+    let cancelled = false;
+    const cached = loadCachedSettings(userId);
+    if (cached.pushNotifications !== undefined) setPushNotifications(cached.pushNotifications);
+    if (cached.aiMemoryEnabled !== undefined) setAiMemoryEnabled(cached.aiMemoryEnabled);
+    if (cached.aiMemories) setAiMemories(cached.aiMemories);
+    if (cached.displayName) setCachedDisplayName(cached.displayName);
 
-        const { data: memories, error: memoriesError } = await supabase
-          .from('ai_user_memories')
-          .select('id, memory')
-          .eq('user_id', userId!)
-          .order('created_at', { ascending: false });
-        if (memoriesError) throw memoriesError;
-        setAiMemories(memories || []);
-      } catch (error) {
-        console.error('Error loading preferences and AI memories:', error);
-        toast({
-          title: 'Settings could not be fully loaded',
-          description: error instanceof Error ? error.message : 'Please try again.',
-          variant: 'destructive',
+    const refresh = async () => {
+      // getOnline() can be stale-true when the network just dropped;
+      // verify before touching Supabase so offline opens stay silent.
+      if (!(await probeConnectivity(true)) || cancelled) return;
+      const [prefsResult, memoriesResult] = await Promise.allSettled([
+        withSettingsTimeout(database.userPreferences.get()),
+        withSettingsTimeout((async () => {
+          const { data, error } = await supabase
+            .from('ai_user_memories')
+            .select('id, memory')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return data || [];
+        })()),
+      ]);
+      if (cancelled) return;
+      if (prefsResult.status === 'fulfilled' && prefsResult.value) {
+        const prefs = prefsResult.value;
+        if (!localStorage.getItem('vite-ui-theme')) setTheme(prefs.theme === 'dark' ? 'dark' : 'light');
+        setPushNotifications(prefs.push_notifications);
+        setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
+        saveCachedSettings(userId, {
+          pushNotifications: prefs.push_notifications,
+          aiMemoryEnabled: prefs.ai_memory_enabled ?? true,
         });
-      } finally {
-        setIsLoading(false);
+      } else if (prefsResult.status === 'rejected' && !isNetworkError(prefsResult.reason)) {
+        console.error('Error loading preferences:', prefsResult.reason);
       }
+      if (memoriesResult.status === 'fulfilled') {
+        setAiMemories(memoriesResult.value);
+        saveCachedSettings(userId, { aiMemories: memoriesResult.value });
+      } else if (!isNetworkError(memoriesResult.reason)) {
+        console.error('Error loading AI memories:', memoriesResult.reason);
+      }
+      setIsLoading(false);
     };
-    if (userId) void loadPreferences();
-  }, [setTheme, toast, userId]);
+    void refresh();
+    return () => { cancelled = true; };
+    // Re-run when connectivity returns so cached values refresh themselves.
+  }, [setTheme, userId, online]);
+
+  const needsInternet = async (what: string) => {
+    if (await probeConnectivity(true)) return false;
+    toast({ title: 'Needs internet', description: `${what} needs internet. Connect and try again. Nothing was changed.`, variant: 'destructive' });
+    return true;
+  };
 
   const updatePreference = async (key: string, value: any) => {
+    if (key === 'push_notifications') saveCachedSettings(userId, { pushNotifications: value });
+    if (key === 'ai_memory_enabled') saveCachedSettings(userId, { aiMemoryEnabled: value });
     if (!getOnline()) {
       enqueueOp({ entity: 'preference', action: 'rpc', payload: { [key]: value } });
       toast({ title: 'Saved offline', description: 'Setting saved on this device. It will sync when internet returns.' });
@@ -221,11 +255,13 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       if (!getOnline()) {
         enqueueOp({ entity: 'preference', action: 'rpc', payload: { ai_memory_enabled: value } });
         setAiMemoryEnabled(value);
+        saveCachedSettings(userId, { aiMemoryEnabled: value });
         toast({ title: 'Saved offline', description: 'AI memory setting will sync when internet returns.' });
         return;
       }
       await database.userPreferences.upsert({ ai_memory_enabled: value });
       setAiMemoryEnabled(value);
+      saveCachedSettings(userId, { aiMemoryEnabled: value });
       toast({
         title: value ? 'AI memory enabled' : 'AI memory disabled',
         description: value
@@ -233,6 +269,13 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           : 'Xpenzy AI will stop saving and using personal memories.',
       });
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'preference', action: 'rpc', payload: { ai_memory_enabled: value } });
+        setAiMemoryEnabled(value);
+        saveCachedSettings(userId, { aiMemoryEnabled: value });
+        toast({ title: 'Saved offline', description: 'AI memory setting will sync when internet returns.' });
+        return;
+      }
       console.error('Error updating AI memory preference:', error);
       toast({
         title: 'Could not update AI memory setting',
@@ -251,13 +294,19 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     if (!getOnline()) {
       enqueueOp({ entity: 'preference', action: 'rpc', payload: {}, meta: { kind: 'clearAiMemories' } });
       setAiMemories([]);
+      saveCachedSettings(userId, { aiMemories: [] });
       toast({ title: 'Saved offline', description: 'AI memories will be deleted when internet returns.' });
       return;
     }
     setIsUpdatingAIMemory(true);
     const { error } = await supabase.from('ai_user_memories').delete().eq('user_id', user.id);
     setIsUpdatingAIMemory(false);
-    if (error) {
+    if (error && isNetworkError(error)) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: {}, meta: { kind: 'clearAiMemories' } });
+      setAiMemories([]);
+      saveCachedSettings(userId, { aiMemories: [] });
+      toast({ title: 'Saved offline', description: 'AI memories will be deleted when internet returns.' });
+    } else if (error) {
       toast({
         title: 'Could not delete AI memories',
         description: error.message,
@@ -265,6 +314,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       });
     } else {
       setAiMemories([]);
+      saveCachedSettings(userId, { aiMemories: [] });
       toast({ title: 'AI memories deleted' });
     }
   };
@@ -272,18 +322,30 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const handleEditProfile = async () => {
     if (!getOnline()) {
       enqueueOp({ entity: 'profile', action: 'rpc', payload: { displayName } });
+      setCachedDisplayName(displayName);
+      saveCachedSettings(userId, { displayName });
       setShowEditProfile(false);
       toast({ title: 'Saved offline', description: 'Name saved on this device. It will sync when internet returns.' });
       return;
     }
     try {
       await database.profile.update(displayName);
+      setCachedDisplayName(displayName);
+      saveCachedSettings(userId, { displayName });
       setShowEditProfile(false);
       toast({
         title: "Success",
         description: "Profile updated successfully",
       });
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'profile', action: 'rpc', payload: { displayName } });
+        setCachedDisplayName(displayName);
+        saveCachedSettings(userId, { displayName });
+        setShowEditProfile(false);
+        toast({ title: 'Saved offline', description: 'Name saved on this device. It will sync when internet returns.' });
+        return;
+      }
       console.error('Error updating profile:', error);
       toast({
         title: "Error",
@@ -296,7 +358,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
   const confirmCropAndUpload = async () => {
     if (!cropSrc || !user?.id) return;
-    if (!getOnline()) { toast({ title: 'Needs internet', description: 'Profile photo upload needs internet. Connect and try again.', variant: 'destructive' }); return; }
+    if (await needsInternet('Profile photo upload')) return;
     setIsUploadingAvatar(true);
     try {
       const img = new Image();
@@ -420,6 +482,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
   const handleRemoveAvatar = async () => {
     if (!user?.id) return;
+    if (await needsInternet('Profile photo remove')) return;
     setIsUploadingAvatar(true);
     try {
       const { error: updateError } = await supabase.auth.updateUser({
@@ -492,6 +555,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       return;
     }
 
+    if (await needsInternet('Change password')) return;
     setIsChangingPassword(true);
     try {
       const { error: verificationError } = await supabase.auth.signInWithPassword({
@@ -529,7 +593,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const handleExportData = async () => {
-    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
+    if (await needsInternet('Backup download')) return;
     try {
       const data = await database.dataExport.exportAllData();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -555,7 +619,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
 
   const handleDriveBackup = async () => {
-    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
+    if (await needsInternet('Google Drive backup')) return;
     try {
       const data = await database.dataExport.exportAllData();
       const file = await uploadBackupToDrive(data);
@@ -567,7 +631,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
   const handleDriveRestore = async () => {
-    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
+    if (await needsInternet('Google Drive restore')) return;
     try {
       const { backup } = await downloadLatestBackupFromDrive();
       if (!backup || (!Array.isArray(backup.expenses) && !Array.isArray(backup.income))) throw new Error('Latest Drive file is not an Xpenzy backup');
@@ -590,7 +654,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
   const confirmRestore = async () => {
-    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
+    if (await needsInternet('Backup restore')) return;
     if (!restorePreview) return;
     setIsRestoring(true);
     try {
@@ -605,7 +669,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const handleResetAllData = async () => {
-    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
+    if (await needsInternet('Reset financial data')) return;
     if (!user?.email) {
       toast({
         title: 'Unable to verify your account',
@@ -669,6 +733,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </div>
       </div>
 
+      {!online && (
+        <p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+          Offline — showing settings saved on this device. Changes here save on this phone and sync when internet returns.
+        </p>
+      )}
+
       {/* Profile Section */}
       <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardContent className="p-4">
@@ -710,7 +780,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             />
             <div className="flex-1">
               <p className="font-medium text-foreground">
-                {user?.user_metadata?.display_name || 'User'}
+                {cachedDisplayName || user?.user_metadata?.display_name || 'User'}
               </p>
               <p className="break-all text-sm text-muted-foreground">
                 {user?.email || ''}
@@ -720,7 +790,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               variant="ghost" 
               size="icon"
               onClick={() => {
-                setDisplayName(user?.user_metadata?.display_name || '');
+                setDisplayName(cachedDisplayName || user?.user_metadata?.display_name || '');
                 setShowEditProfile(true);
               }}
             >
@@ -911,7 +981,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
-              <p className="font-medium">Saved memories ({aiMemories.length})</p>
+              <p className="font-medium">Saved memories ({aiMemories.length}){!online ? ' · last known' : ''}</p>
             </div>
             <Button
               variant="outline"
@@ -1043,7 +1113,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               </div>
               <div>
                 <p className="text-sm font-semibold text-foreground">
-                  {updateStatus === 'available'
+                  {!online
+                    ? 'App updates need internet'
+                    : updateStatus === 'available'
                     ? 'A new Xpenzy update is ready'
                     : updateStatus === 'updating'
                       ? 'Updating Xpenzy…'

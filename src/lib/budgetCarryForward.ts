@@ -1,0 +1,286 @@
+import {
+  budgetInterval,
+  duplicateBudgetKey,
+  isDateInInterval,
+  normalizeBudgetName,
+  normalizeLinkedType,
+  uniqueMatchedTotal,
+  type MatchedEntry,
+} from './budgetTotals';
+
+/**
+ * Budget carry-forward planning numbers.
+ *
+ * Two different balances must never be mixed:
+ * - Budget remaining = plan limit - budgeted used (a plan balance)
+ * - Actual left = income - expenses - savings added - investments added
+ *   (the Home "Left this month" formula; real cash in hand)
+ * Next month's opening balance is the ACTUAL left. Carrying an unused
+ * category amount into next month only allocates that opening balance to
+ * the category — it is not extra money on top of it.
+ */
+
+export interface CarryBudget {
+  id: string;
+  category: string;
+  limit_amount: number;
+  current?: number;
+  period: 'monthly' | 'weekly' | 'yearly';
+  year?: number | null;
+  month?: number | null;
+  week?: number | null;
+  linked_type?: string | null;
+  linked_id?: string | null;
+}
+
+export interface CarryData {
+  income: { amount: number; date: string }[];
+  expenses: { id: string; amount: number; date: string; category: string; customCategory?: string }[];
+  savingsTransactions: { id: string; savings_goal_id: string; amount: number; date: string; notes?: string }[];
+  investmentTransactions: { id: string; investment_id: string; amount: number; date: string; notes?: string }[];
+  investmentAssetEvents: {
+    id: string; investment_id: string; event_type: string; date: string;
+    quantity?: number | null; unit_price?: number | null; fees?: number; taxes?: number;
+  }[];
+  budgets: CarryBudget[];
+}
+
+const monthKey = (year: number, month: number) => `${year}-${String(month + 1).padStart(2, '0')}`;
+const inMonth = (date: string | undefined, key: string) => Boolean(date?.startsWith(key));
+
+export interface MonthCashFlow {
+  income: number;
+  expenses: number;
+  savingsAdded: number;
+  investmentsAdded: number;
+  /** Actual left in hand — same formula as Home "Left this month". */
+  left: number;
+}
+
+export function monthCashFlow(data: CarryData, year: number, month: number): MonthCashFlow {
+  const key = monthKey(year, month);
+  const income = data.income
+    .filter((entry) => inMonth(entry.date, key))
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+  const expenses = data.expenses
+    .filter((entry) => inMonth(entry.date, key))
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+  // Same exclusions as Home: existing-balance bookkeeping is not new saving.
+  const savingsAdded = data.savingsTransactions
+    .filter((entry) => inMonth(entry.date, key) && Number(entry.amount || 0) > 0
+      && !entry.notes?.startsWith('Existing balance adjustment:')
+      && !entry.notes?.startsWith('Existing balance allocation:'))
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+  const investmentsAdded = data.investmentTransactions
+    .filter((entry) => inMonth(entry.date, key) && Number(entry.amount || 0) > 0)
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
+    + (data.investmentAssetEvents || [])
+      .filter((event) => inMonth(event.date, key)
+        && (event.event_type === 'purchase' || event.event_type === 'opening'))
+      .reduce((sum, event) => sum + Math.max(0,
+        Number(event.quantity || 0) * Number(event.unit_price || 0)
+        + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+  return {
+    income,
+    expenses,
+    savingsAdded,
+    investmentsAdded,
+    left: income - expenses - savingsAdded - investmentsAdded,
+  };
+}
+
+/** Matched spend entries for one budget inside its own period.
+ *  Same matching rules as the Budget page cards. */
+export function matchedEntriesForBudget(
+  budget: CarryBudget,
+  data: CarryData,
+  fallback: { year: number; month: number },
+): MatchedEntry[] {
+  const interval = budgetInterval(budget, fallback);
+  if (budget.linked_type === 'investment' && budget.linked_id) {
+    return [
+      ...data.investmentTransactions
+        .filter((transaction) => transaction.investment_id === budget.linked_id
+          && Number(transaction.amount || 0) > 0
+          && isDateInInterval(transaction.date, interval))
+        .map((transaction) => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0) })),
+      ...(data.investmentAssetEvents || [])
+        .filter((event) => event.investment_id === budget.linked_id
+          && (event.event_type === 'purchase' || event.event_type === 'opening')
+          && isDateInInterval(event.date, interval))
+        .map((event) => ({
+          id: `investment-event:${event.id}`,
+          amount: Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
+            + Number(event.fees || 0) + Number(event.taxes || 0)),
+        }))
+        .filter((entry) => entry.amount > 0),
+    ];
+  }
+  if (budget.linked_type === 'savings') {
+    const goalTransactions = data.savingsTransactions
+      .filter((transaction) => transaction.savings_goal_id === budget.linked_id);
+    return goalTransactions.length > 0
+      ? goalTransactions
+        .filter((transaction) => isDateInInterval(transaction.date, interval))
+        .map((transaction) => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0) }))
+      : (budget.current ? [{
+          id: `savings-current:${budget.linked_id || budget.id}:${interval.start.toISOString().slice(0, 10)}`,
+          amount: Number(budget.current || 0),
+        }] : []);
+  }
+  return data.expenses
+    .filter((expense) => isDateInInterval(expense.date, interval)
+      && (normalizeBudgetName(expense.category) === normalizeBudgetName(budget.category)
+        || normalizeBudgetName(expense.customCategory) === normalizeBudgetName(budget.category)))
+    .map((expense) => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0) }));
+}
+
+export interface MonthBudgetRow<T extends CarryBudget = CarryBudget> {
+  budget: T;
+  spent: number;
+  matchedEntries: MatchedEntry[];
+  /** limit - spent for this card alone (duplicates share the same spend). */
+  unused: number;
+  isLegacy: boolean;
+}
+
+/** Monthly budgets effective in a month: dated for that month plus legacy
+ *  undated budgets, which apply to every month. */
+export function monthlyBudgetsForMonth<T extends CarryBudget>(
+  budgets: T[],
+  year: number,
+  month: number,
+): T[] {
+  return budgets.filter((budget) => budget.period === 'monthly'
+    && ((budget.year === year && budget.month === month)
+      || (budget.year == null && budget.month == null)));
+}
+
+export function monthBudgetRows<T extends CarryBudget>(
+  data: CarryData & { budgets: T[] },
+  year: number,
+  month: number,
+): MonthBudgetRow<T>[] {
+  return monthlyBudgetsForMonth(data.budgets, year, month).map((budget) => {
+    const matchedEntries = matchedEntriesForBudget(budget, data, { year, month });
+    const spent = matchedEntries.reduce((sum, entry) => sum + entry.amount, 0);
+    return {
+      budget,
+      spent,
+      matchedEntries,
+      unused: Number(budget.limit_amount || 0) - spent,
+      isLegacy: budget.year == null && budget.month == null,
+    };
+  });
+}
+
+export interface CarryForwardSummary {
+  previousYear: number;
+  previousMonth: number;
+  previous: MonthCashFlow;
+  /** Actual left last month — cash in hand carried into the target month. */
+  openingBalance: number;
+  /** Estimate only: last month's income. Editable in the UI. */
+  expectedIncome: number;
+  totalAvailable: number;
+  previousBudgetTotal: number;
+  previousBudgetUsed: number;
+  /** Plan balance last month — NOT cash in hand. */
+  previousBudgetRemaining: number;
+  /** previousBudgetRemaining - openingBalance. Positive means some plan
+   *  balance was already used outside the budget (or income < budget). */
+  difference: number;
+}
+
+export function carryForwardSummary(
+  data: CarryData,
+  targetYear: number,
+  targetMonth: number,
+  expectedIncomeOverride?: number,
+): CarryForwardSummary {
+  const prev = new Date(targetYear, targetMonth - 1, 1);
+  const previousYear = prev.getFullYear();
+  const previousMonth = prev.getMonth();
+  const previous = monthCashFlow(data, previousYear, previousMonth);
+  const rows = monthBudgetRows(data, previousYear, previousMonth);
+  const previousBudgetTotal = rows.reduce((sum, row) => sum + Number(row.budget.limit_amount || 0), 0);
+  // Unique matched spend so duplicate cards cannot double-count used.
+  const previousBudgetUsed = uniqueMatchedTotal(rows);
+  const previousBudgetRemaining = previousBudgetTotal - previousBudgetUsed;
+  const expectedIncome = expectedIncomeOverride ?? previous.income;
+  return {
+    previousYear,
+    previousMonth,
+    previous,
+    openingBalance: previous.left,
+    expectedIncome,
+    totalAvailable: previous.left + expectedIncome,
+    previousBudgetTotal,
+    previousBudgetUsed,
+    previousBudgetRemaining,
+    difference: previousBudgetRemaining - previous.left,
+  };
+}
+
+export interface CopyCarryRow<T extends CarryBudget = CarryBudget> extends MonthBudgetRow<T> {
+  /** True when an earlier source row already covers this category. */
+  isSourceDuplicate: boolean;
+  /** True when the target month already has this category (incl. legacy). */
+  isTargetDuplicate: boolean;
+  /** Savings/investment money is already moved — it cannot carry as cash. */
+  canCarryCash: boolean;
+  /** Carry amount for this row. Duplicate groups carry once, on the first
+   *  row, using combined limit - unique spend so spend is not double-used. */
+  carryAmount: number;
+  overAmount: number;
+}
+
+export function copyCarryRows<T extends CarryBudget>(
+  data: CarryData & { budgets: T[] },
+  sourceYear: number,
+  sourceMonth: number,
+  target?: { year: number; month: number },
+): CopyCarryRow<T>[] {
+  const targetKeys = new Set(
+    (target ? monthlyBudgetsForMonth(data.budgets, target.year, target.month) : [])
+      .map((budget) => duplicateBudgetKey(budget, target)),
+  );
+  const rows = monthBudgetRows(data, sourceYear, sourceMonth);
+  const groups = new Map<string, MonthBudgetRow<T>[]>();
+  rows.forEach((row) => {
+    const key = duplicateBudgetKey(row.budget, { year: sourceYear, month: sourceMonth });
+    groups.set(key, [...(groups.get(key) || []), row]);
+  });
+  const seen = new Set<string>();
+  const carryAssigned = new Set<string>();
+  return rows.map((row) => {
+    const key = duplicateBudgetKey(row.budget, { year: sourceYear, month: sourceMonth });
+    const isSourceDuplicate = seen.has(key);
+    seen.add(key);
+    const isTargetDuplicate = targetKeys.has(
+      duplicateBudgetKey(row.budget, target ?? { year: sourceYear, month: sourceMonth }),
+    );
+    // Carry goes to the first row that can actually be copied, so a legacy
+    // row already covering the target does not swallow the group's carry.
+    const getsCarry = !isTargetDuplicate && !carryAssigned.has(key);
+    if (getsCarry) carryAssigned.add(key);
+    const group = groups.get(key) || [row];
+    const combinedLimit = group.reduce((sum, item) => sum + Number(item.budget.limit_amount || 0), 0);
+    const combinedUnused = combinedLimit - uniqueMatchedTotal(group);
+    const canCarryCash = normalizeLinkedType(row.budget.linked_type) === 'expenses';
+    return {
+      ...row,
+      isSourceDuplicate,
+      isTargetDuplicate,
+      canCarryCash,
+      carryAmount: getsCarry && canCarryCash ? Math.max(0, combinedUnused) : 0,
+      overAmount: Math.max(0, -combinedUnused),
+    };
+  });
+}
+
+/** Existing monthly budget total already planned for the target month. */
+export function plannedMonthlyTotal(data: CarryData, year: number, month: number): number {
+  return monthlyBudgetsForMonth(data.budgets, year, month)
+    .reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
+}

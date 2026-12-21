@@ -12,6 +12,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { SignedInDevices } from '@/components/settings/SignedInDevices';
 import { revokeAllDevices } from '@/lib/userDevices';
+import { probeConnectivity } from '@/lib/connectivity';
 
 export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigate?: (screen: string) => void; embedded?: boolean; onChangePassword?: () => void }) => {
   const { settings, loading, updateSetting } = useSecuritySettings();
@@ -29,6 +30,10 @@ export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigat
   const timeout = settings?.auto_lock_timeout ?? 300;
 
   const signOutAll = async () => {
+    if (!(await probeConnectivity(true))) {
+      toast({ title: 'Needs internet', description: 'Sign out all devices needs internet. Connect and try again. Nothing was changed.', variant: 'destructive' });
+      return;
+    }
     if (!window.confirm('Sign out from all devices? You will need to log in again everywhere.')) return;
     setSigningOut(true);
     // Mark every registered device revoked first so other devices sign

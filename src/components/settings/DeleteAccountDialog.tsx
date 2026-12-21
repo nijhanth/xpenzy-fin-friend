@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getOnline } from '@/lib/connectivity';
+import { probeConnectivity } from '@/lib/connectivity';
 import { Loader2, Trash2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -67,7 +67,7 @@ export const DeleteAccountDialog = ({
   }, [resendIn]);
 
   const sendOtp = async () => {
-    if (!getOnline()) {
+    if (!(await probeConnectivity(true))) {
       toast({ title: 'Needs internet', description: 'Account deletion needs internet for the email code. Connect and try again.', variant: 'destructive' });
       return false;
     }

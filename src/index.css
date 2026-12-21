@@ -27,6 +27,31 @@
 
 @layer base {
   html, body { overflow-x: clip; max-width: 100%; }
+  /* Real-app feel: no pinch zoom, no double-tap zoom, no rubber-band
+     page bounce. pan-x/pan-y keep normal scrolling (incl. horizontal
+     card strips); elements with their own touch-action (sliders,
+     scroll areas) are unaffected. Desktop browser zoom (Ctrl +/wheel)
+     still works for accessibility. */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
+  }
+  body {
+    touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* iOS Safari auto-zooms when a focused field is under 16px.
+     Force 16px on mobile only; larger display inputs keep their size. */
+  @media (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+    textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+    select {
+      font-size: 16px !important;
+    }
+  }
   :root {
     /* Background & Base */
     --background: 80 14% 97%;
