@@ -197,11 +197,15 @@ export const AIInsightsCard: React.FC<{
       const viewLabel = budgetView?.periodLabel ?? monthName;
       const viewOver = rows.find((row) => row.pct >= 100 && row.linkedType === 'expenses');
       const viewNear = rows.find((row) => row.pct >= 80 && row.pct < 100 && row.linkedType === 'expenses');
-      const duplicate = rows.find((row) => row.isDuplicate);
-      if (duplicate) out.push({
+      const duplicateCategories = [...new Set(
+        rows.filter((row) => row.isDuplicate).map((row) => row.category),
+      )];
+      if (duplicateCategories.length > 0) out.push({
         icon: '⚠️', tone: 'amber', priority: 95,
-        title: `Duplicate ${duplicate.category} budget`,
-        body: `Two ${duplicate.category} budgets cover the same period in ${viewLabel}. Spend is counted once in the total.`,
+        title: duplicateCategories.length === 1
+          ? `Duplicate ${duplicateCategories[0]} budget`
+          : `Duplicate budgets: ${duplicateCategories.join(', ')}`,
+        body: `${duplicateCategories.join(' and ')} ${duplicateCategories.length === 1 ? 'has' : 'have'} two budgets covering the same period in ${viewLabel}. Spend is counted once in the total.`,
         detail: 'Edit or delete one duplicate so each category has one clear limit. Nothing was deleted automatically.',
         actionLabel: 'Open Budgets', screen: 'budget',
       });

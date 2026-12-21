@@ -19,7 +19,7 @@ import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
-import { budgetInterval, duplicateBudgetKey, isDateInInterval, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, isDateInInterval, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
@@ -139,9 +139,16 @@ export const Budget = () => {
 
   // Filter budgets to show only those relevant to the selected period
   const filteredBudgets = useMemo(() => {
-    return data.budgets.filter(budget => {
+    // All months: expand legacy undated monthly budgets into one instance
+    // per month with dated budgets, so tracked count and Budget total add
+    // up with the single-month views instead of dropping a month instance.
+    const expanded = expandLegacyMonthlyBudgets(data.budgets, selectedYear, selectedMonth, {
+      year: getYear(currentDate),
+      month: getMonth(currentDate),
+    });
+    return expanded.filter(budget => {
       // If budget doesn't have date fields, show it (legacy budgets)
-      if (!budget.year && !budget.month && !budget.week) {
+      if (budget.year == null && budget.month == null && budget.week == null) {
         return true;
       }
 
@@ -182,9 +189,16 @@ export const Budget = () => {
   // every month's spending to one month's budget. Matched entry ids let the
   // header count each transaction once across duplicate/monthly+yearly cards.
   const budgetsWithRealSpent = useMemo(() => {
+    // Legacy undated budgets key against the viewed month, so an undated
+    // Food budget duplicates the dated Food budget shown beside it.
+    const duplicateFallback = {
+      year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+      month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      week: selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek,
+    };
     const duplicateCounts = new Map<string, number>();
     filteredBudgets.forEach((budget) => {
-      const key = duplicateBudgetKey(budget);
+      const key = duplicateBudgetKey(budget, duplicateFallback);
       duplicateCounts.set(key, (duplicateCounts.get(key) || 0) + 1);
     });
     return filteredBudgets.map(budget => {
@@ -236,7 +250,7 @@ export const Budget = () => {
         spent: matchedEntries.reduce((sum, entry) => sum + entry.amount, 0),
         matchedEntries,
         interval,
-        isDuplicate: (duplicateCounts.get(duplicateBudgetKey(budget)) || 0) > 1,
+        isDuplicate: (duplicateCounts.get(duplicateBudgetKey(budget, duplicateFallback)) || 0) > 1,
       };
     });
   }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth]);
@@ -421,15 +435,15 @@ export const Budget = () => {
       linked_id: newBudget.linkedId
     };
 
-    const normName = (value?: string) => (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    // Effective-period key: a legacy undated Food budget already covers
+    // this month, so creating another Food budget here is a duplicate.
+    const duplicateKey = duplicateBudgetKey(budgetData);
     const duplicate = data.budgets.find((budget) => budget.id !== editingBudget?.id
-      && normName(budget.category) === normName(budgetData.category)
-      && budget.period === budgetData.period
-      && (budget.linked_type || 'expenses') === (budgetData.linked_type || 'expenses')
-      && (budget.linked_id || null) === (budgetData.linked_id || null)
-      && (budget.year ?? null) === (budgetData.year ?? null)
-      && (budget.month ?? null) === (budgetData.month ?? null)
-      && (budget.week ?? null) === (budgetData.week ?? null));
+      && duplicateBudgetKey(budget, {
+        year: budgetData.year ?? getYear(currentDate),
+        month: budgetData.month ?? getMonth(currentDate),
+        week: budgetData.week,
+      }) === duplicateKey);
     if (duplicate) {
       toast({
         title: 'Budget already exists',
@@ -495,15 +509,14 @@ export const Budget = () => {
   // --- Copy budgets from another month ---
   const copyTargetYear = selectedYear === -1 ? getYear(currentDate) : selectedYear;
   const copyTargetMonth = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
-  const normBudgetName = (value?: string) => (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const copySourceBudgets = data.budgets.filter((b) => b.period === 'monthly'
     && (b.year ?? null) === copySourceYear && (b.month ?? null) === copySourceMonth);
-  const isCopyDuplicate = (budget: BudgetCategory) => data.budgets.some((b) => b.id !== budget.id
-    && b.period === 'monthly'
-    && normBudgetName(b.category) === normBudgetName(budget.category)
-    && (b.linked_type || 'expenses') === (budget.linked_type || 'expenses')
-    && (b.linked_id || null) === (budget.linked_id || null)
-    && (b.year ?? null) === copyTargetYear && (b.month ?? null) === copyTargetMonth);
+  // Legacy undated budget already covers the target month (effective period).
+  const isCopyDuplicate = (budget: BudgetCategory) => {
+    const targetKey = duplicateBudgetKey({ ...budget, year: copyTargetYear, month: copyTargetMonth });
+    return data.budgets.some((b) => b.id !== budget.id && b.period === 'monthly'
+      && duplicateBudgetKey(b, { year: copyTargetYear, month: copyTargetMonth }) === targetKey);
+  };
 
   const openCopyDialog = () => {
     // Default source: month before the target month
@@ -513,11 +526,7 @@ export const Budget = () => {
     setCopySourceYear(srcYear);
     setCopySourceMonth(srcMonth);
     const source = data.budgets.filter((b) => b.period === 'monthly' && (b.year ?? null) === srcYear && (b.month ?? null) === srcMonth);
-    setCopySelected(new Set(source.filter((b) => !data.budgets.some((x) => x.id !== b.id && x.period === 'monthly'
-      && normBudgetName(x.category) === normBudgetName(b.category)
-      && (x.linked_type || 'expenses') === (b.linked_type || 'expenses')
-      && (x.linked_id || null) === (b.linked_id || null)
-      && (x.year ?? null) === copyTargetYear && (x.month ?? null) === copyTargetMonth)).map((b) => b.id)));
+    setCopySelected(new Set(source.filter((b) => !isCopyDuplicate(b)).map((b) => b.id)));
     setIsCopyOpen(true);
   };
 
@@ -1096,7 +1105,7 @@ export const Budget = () => {
               const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
               const glow = pct > 100 ? 'rgba(220,38,38,.55)' : pct >= 80 ? 'rgba(245,158,11,.5)' : 'rgba(5,150,105,.45)';
               return (
-                <div key={budget.id} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
+                <div key={budget.rowKey} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
                     <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
                     <div className="min-w-0 flex-1">

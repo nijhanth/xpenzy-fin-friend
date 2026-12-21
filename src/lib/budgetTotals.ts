@@ -48,17 +48,80 @@ export function isDateInInterval(date: string, interval: DateInterval): boolean 
 export const normalizeBudgetName = (value?: string | null) =>
   (value || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/s$/, '');
 
-/** Same category/type/link in the same own-period = duplicate budget. */
-export function duplicateBudgetKey(budget: BudgetPeriodFields): string {
+export const normalizeLinkedType = (value?: string | null) => {
+  const type = (value || 'expenses').trim().toLowerCase();
+  return type === 'expense' ? 'expenses' : type;
+};
+
+/**
+ * Same category in the same EFFECTIVE period = duplicate budget.
+ * Legacy undated budgets (no year/month, e.g. an old Food ₹300) are shown
+ * in every month view, so they must key against the viewed month — with
+ * empty year/month they never matched the dated Food budget beside them
+ * and the duplicate warning silently missed them.
+ * Expense budgets ignore linked_id (a stray id does not make two Food
+ * budgets different); savings/investment budgets keep linked_id so two
+ * different funds/goals with the same name are not false duplicates.
+ */
+export function duplicateBudgetKey(
+  budget: BudgetPeriodFields,
+  fallback?: { year: number; month: number; week?: number },
+): string {
+  const linkedType = normalizeLinkedType(budget.linked_type);
+  const year = budget.year ?? fallback?.year ?? '';
+  const month = budget.month ?? (budget.period === 'yearly' && !fallback ? 0 : fallback?.month ?? '');
   return [
     normalizeBudgetName(budget.category),
     budget.period,
-    budget.linked_type || 'expenses',
-    budget.linked_id || '',
-    budget.year ?? '',
-    budget.month ?? '',
-    budget.period === 'weekly' ? (budget.week ?? '') : '',
+    linkedType,
+    linkedType === 'expenses' ? '' : (budget.linked_id || normalizeBudgetName(budget.category)),
+    year,
+    month,
+    budget.period === 'weekly' ? (budget.week ?? fallback?.week ?? '') : '',
   ].join('|');
+}
+
+export type BudgetRow<T> = T & { rowKey: string; isLegacyInstance?: boolean };
+
+/**
+ * All-months view: a legacy undated monthly budget applies to every month
+ * (it is shown in each month view), so expand it into one instance per
+ * month that has dated monthly budgets in the selection. Without this,
+ * December (17, incl. legacy Food ₹300) + November (2, incl. same legacy)
+ * showed only 18 tracked / ₹43,300 in All months instead of the 19
+ * month-instances / ₹43,600 the month views add up to. The original id is
+ * kept for edit/delete; rowKey makes each instance unique for rendering.
+ */
+export function expandLegacyMonthlyBudgets<T extends BudgetPeriodFields & { id: string }>(
+  budgets: T[],
+  selectedYear: number,
+  selectedMonth: number,
+  fallback: { year: number; month: number },
+): BudgetRow<T>[] {
+  if (selectedMonth !== -1) {
+    return budgets.map((budget) => ({ ...budget, rowKey: budget.id }));
+  }
+  const datedMonths = new Map<string, { year: number; month: number }>();
+  budgets.forEach((budget) => {
+    if (budget.period === 'monthly' && budget.year != null && budget.month != null
+      && (selectedYear === -1 || budget.year === selectedYear)) {
+      datedMonths.set(`${budget.year}-${budget.month}`, { year: budget.year, month: budget.month });
+    }
+  });
+  const months = datedMonths.size > 0
+    ? [...datedMonths.values()].sort((a, b) => a.year - b.year || a.month - b.month)
+    : [fallback];
+  return budgets.flatMap((budget): BudgetRow<T>[] => {
+    const isLegacyMonthly = budget.period === 'monthly' && budget.year == null && budget.month == null;
+    if (!isLegacyMonthly) return [{ ...budget, rowKey: budget.id }];
+    return months.map(({ year, month }) => ({
+      ...budget,
+      year,
+      month,
+      rowKey: `${budget.id}-legacy-${year}-${month}`,
+      isLegacyInstance: true,
+    }));
+  });
 }
 
 export interface MatchedEntry { id: string; amount: number }
