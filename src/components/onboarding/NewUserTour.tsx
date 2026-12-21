@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -8,6 +8,7 @@ import {
   readTourCompleted,
   shouldAutoShowTour,
 } from '@/lib/newUserTour';
+import { placeTourCard, spotlightHole } from '@/lib/tourPlacement';
 
 /**
  * Real-page tour: each step navigates to the actual app page, dims the
@@ -182,6 +183,10 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   const [rect, setRect] = useState<Rect | null>(null);
   const decidedForUserRef = useRef<string | null>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // Real measured card height (scrollHeight = full content even when the
+  // card is height-capped and scrolling). Conservative estimate first.
+  const [cardHeight, setCardHeight] = useState(470);
   const returnScreenRef = useRef<string>('dashboard');
   const screenRef = useRef(currentScreen);
   screenRef.current = currentScreen;
@@ -329,24 +334,40 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, step, close, goTo]);
 
+  // Measure the card's full content height so placement can guarantee
+  // the card never overlaps the highlighted element.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = cardRef.current;
+    if (!el) return;
+    const measure = () => {
+      const height = el.scrollHeight;
+      if (height > 0) {
+        setCardHeight((prev) => (Math.abs(prev - height) > 2 ? height : prev));
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [open, step]);
+
   if (!open || !userId) return null;
 
   const current = STEPS[step];
   const isLast = step === STEPS.length - 1;
   const Dummy = current.Dummy;
 
-  // Spotlight hole with padding, clamped to the viewport.
-  const pad = 8;
-  const hole = rect
-    ? {
-        top: Math.max(0, rect.top - pad),
-        left: Math.max(0, rect.left - pad),
-        width: Math.min(window.innerWidth, rect.left + rect.width + pad) - Math.max(0, rect.left - pad),
-        height: Math.min(window.innerHeight, rect.top + rect.height + pad) - Math.max(0, rect.top - pad),
-      }
-    : null;
-  // Card goes on the opposite side of the highlighted element.
-  const cardAtTop = hole ? hole.top + hole.height / 2 > window.innerHeight * 0.45 : false;
+  // Spotlight hole with padding, clamped inside the viewport with an
+  // inset so the ring is never clipped at a screen edge (AI button).
+  const hole = rect ? spotlightHole(rect, window.innerWidth, window.innerHeight) : null;
+  // Card placement uses the measured card height and never overlaps the
+  // hole: below/above/side, shrunk with internal scroll if needed.
+  const placement = placeTourCard(hole, window.innerWidth, window.innerHeight, cardHeight);
   const dim = 'fixed z-[120] bg-black/60 backdrop-blur-[1px] transition-all duration-300';
 
   return (
@@ -360,7 +381,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
           {/* Block taps on the real button during the tour; Next is the path. */}
           <div className="fixed z-[120]" style={{ top: hole.top, left: hole.left, width: hole.width, height: hole.height }} aria-hidden="true" />
           <div
-            className="pointer-events-none fixed z-[121] animate-pulse rounded-[20px] border-[3px] border-primary shadow-[0_0_0_6px_hsl(var(--primary)/0.25),0_0_24px_hsl(var(--primary)/0.45)] transition-all duration-300"
+            className="pointer-events-none fixed z-[121] animate-pulse rounded-[20px] border-[3px] border-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.25),0_0_18px_hsl(var(--primary)/0.45)] transition-all duration-300"
             style={{ top: hole.top, left: hole.left, width: hole.width, height: hole.height }}
             aria-hidden="true"
           />
@@ -370,16 +391,18 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
       )}
 
       <div
+        ref={cardRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="xpenzy-tour-title"
         aria-describedby="xpenzy-tour-body"
-        className="fixed left-1/2 z-[122] max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-[420px] -translate-x-1/2 overflow-y-auto rounded-[26px] border border-border/70 bg-card p-5 text-card-foreground shadow-2xl"
-        style={
-          cardAtTop
-            ? { top: 'max(0.75rem, env(safe-area-inset-top))' }
-            : { bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }
-        }
+        className="fixed z-[122] overflow-y-auto rounded-[26px] border border-border/70 bg-card p-5 text-card-foreground shadow-2xl transition-all duration-300"
+        style={{
+          top: placement.top,
+          left: placement.left,
+          width: placement.width,
+          maxHeight: placement.maxHeight,
+        }}
       >
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm font-bold">{current.page} · Step {step + 1}/{STEPS.length}</p>
