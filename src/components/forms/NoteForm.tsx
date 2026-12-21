@@ -25,7 +25,7 @@ interface NoteFormProps {
   initialData?: any;
 }
 
-const categories = ['Bills', 'EMI', 'Subscription', 'Insurance', 'Tax', 'Other'];
+const categories = ['Bills', 'EMI', 'Subscription', 'Insurance', 'Investment', 'Tax', 'Other'];
 const priorities = ['low', 'medium', 'high'];
 const reminders = ['1 day before', '3 days before', '1 week before', '2 weeks before'];
 
@@ -67,7 +67,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
         <Input
           id="title"
           className="h-12 rounded-xl text-base"
-          placeholder="e.g., Netflix, Electricity Bill"
+          placeholder="e.g., Netflix, Electricity Bill, Nippon MF SIP"
           value={formData.title}
           onChange={(e) => setFormData({ ...formData, title: e.target.value })}
           required

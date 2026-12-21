@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
-import { AlertCircle, Bell, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Search, Wallet } from 'lucide-react';
+import { AlertCircle, Bell, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Search, TrendingUp, Wallet } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -57,6 +57,32 @@ const filterOptions: Array<{ id: NotesFilter; label: string }> = [
   { id: 'completed', label: 'Completed' },
 ];
 
+type LinkType = 'expense' | 'savings' | 'investment' | 'investment-holding';
+
+const linkTypeOptions: Array<{ id: LinkType; label: string }> = [
+  { id: 'expense', label: 'Expense' },
+  { id: 'savings', label: 'Savings' },
+  { id: 'investment', label: 'Investment contribution' },
+  { id: 'investment-holding', label: 'Investment holding' },
+];
+
+// MF / SIP reminders should open on Investment contribution, not Expense.
+const isInvestmentReminder = (note: Pick<Note, 'title' | 'notes' | 'category'>) => {
+  const text = `${note.category || ''} ${note.title || ''} ${note.notes || ''}`.toLowerCase();
+  return /\binvestment\b|mutual\s*fund|\bmf\b|\bsip\b|auto[- ]?debit.*(fund|invest|sip)|(?:fund|invest|sip).*auto[- ]?debit/.test(text);
+};
+
+// Only real money-in contributions: no ₹0 statement snapshots, no redemptions.
+const isRealContribution = (item: { amount: number | string; notes?: string | null }) => {
+  const notes = String(item.notes || '');
+  return Number(item.amount) > 0
+    && !notes.startsWith('Statement snapshot:')
+    && !notes.startsWith('Manual redemption:');
+};
+
+const contributionSource = (notes?: string | null) =>
+  String(notes || '').startsWith('Statement contribution:') ? 'Statement contribution' : 'Monthly contribution';
+
 export const Notes = () => {
   const [notes, setNotes] = useState<Note[]>([]);
   const cardGradient = useCardGradient('notes');
@@ -65,11 +91,12 @@ export const Notes = () => {
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [reopeningNote, setReopeningNote] = useState<Note | null>(null);
   const [linkingNote, setLinkingNote] = useState<Note | null>(null);
-  const [linkingType, setLinkingType] = useState<'expense' | 'savings' | 'investment' | 'investment-holding'>('expense');
+  const [linkingType, setLinkingType] = useState<LinkType>('expense');
   const [expenseSearch, setExpenseSearch] = useState('');
   const [selectedExpenseId, setSelectedExpenseId] = useState('');
   const [linkingExpense, setLinkingExpense] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(new Set());
   const [activeFilter, setActiveFilter] = useState<NotesFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [dateFilter, setDateFilter] = useState<ReminderDateFilter>('all');
@@ -168,11 +195,19 @@ export const Notes = () => {
     const query = expenseSearch.trim().toLowerCase();
     return !query || [goalName, item.notes, item.date, item.amount].some((value) => String(value || '').toLowerCase().includes(query));
   });
-  const investmentCandidates = linkingNote ? financialData.investmentTransactions.filter((item) => !item.linked_note_id || item.linked_note_id === linkingNote.id) : [];
+  // All real contributions, newest first. Ones linked to another reminder stay
+  // visible (disabled, labelled) so the user understands why they cannot pick them.
+  const investmentCandidates = linkingNote
+    ? financialData.investmentTransactions
+        .filter(isRealContribution)
+        .slice()
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(b.amount) - Number(a.amount))
+    : [];
   const filteredInvestmentCandidates = investmentCandidates.filter((item) => {
     const investmentName = financialData.investments.find((investment) => investment.id === item.investment_id)?.name || '';
+    const linkedTitle = item.linked_note_id ? notes.find((note) => note.id === item.linked_note_id)?.title || '' : '';
     const query = expenseSearch.trim().toLowerCase();
-    return !query || [investmentName, item.notes, item.date, item.amount].some((value) => String(value || '').toLowerCase().includes(query));
+    return !query || [investmentName, item.notes, item.date, item.amount, linkedTitle].some((value) => String(value || '').toLowerCase().includes(query));
   });
   const investmentHoldingCandidates = linkingNote ? financialData.investments.filter((item) => !item.linked_note_id || item.linked_note_id === linkingNote.id) : [];
   const filteredInvestmentHoldingCandidates = investmentHoldingCandidates.filter((item) => {
@@ -180,14 +215,54 @@ export const Notes = () => {
     return !query || [item.name, item.type, item.notes, item.date].some((value) => String(value || '').toLowerCase().includes(query));
   });
 
+  // Best unlinked contribution for this reminder: same amount, fund name in
+  // title/notes, date near due date. Already-linked months stay as history,
+  // so a fresh month is preferred over re-selecting an old linked one.
+  const bestContributionMatch = (note: Note) => {
+    const noteAmount = Number(note.amount) || 0;
+    const noteText = `${note.title} ${note.notes || ''}`.toLowerCase();
+    const dueTime = localDate(note.due_date).getTime();
+    const scored = financialData.investmentTransactions
+      .filter(isRealContribution)
+      .filter((item) => !item.linked_note_id || item.linked_note_id === note.id)
+      .map((item) => {
+        const fundName = financialData.investments.find((investment) => investment.id === item.investment_id)?.name || '';
+        let score = 0;
+        if (!item.linked_note_id) score += 40;
+        if (noteAmount > 0 && Math.abs(Number(item.amount) - noteAmount) < 0.01) score += 50;
+        const nameWords = fundName.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3);
+        if (nameWords.some((word) => noteText.includes(word))) score += 25;
+        const daysApart = Math.abs(localDate(item.date).getTime() - dueTime) / 86400000;
+        if (Number.isFinite(daysApart)) score += Math.max(0, 20 - Math.min(20, daysApart));
+        return { item, score };
+      })
+      .sort((a, b) => b.score - a.score || String(b.item.date).localeCompare(String(a.item.date)));
+    return scored[0] && scored[0].score >= 40 ? scored[0].item : undefined;
+  };
+
+  const preselectForType = (note: Note, type: LinkType) => {
+    if (type === 'expense') return financialData.expenses.find((expense) => expense.linkedNoteId === note.id)?.id || '';
+    if (type === 'savings') return financialData.savingsTransactions.find((transaction) => transaction.linked_note_id === note.id)?.id || '';
+    if (type === 'investment') return bestContributionMatch(note)?.id || '';
+    return financialData.investments.find((investment) => investment.linked_note_id === note.id)?.id || '';
+  };
+
+  const selectLinkType = (type: LinkType) => {
+    setLinkingType(type);
+    setSelectedExpenseId(linkingNote ? preselectForType(linkingNote, type) : '');
+  };
+
   const openExpenseLinker = (note: Note) => {
-    const currentLink = financialData.expenses.find((expense) => expense.linkedNoteId === note.id);
-    const currentSavingsLink = financialData.savingsTransactions.find((transaction) => transaction.linked_note_id === note.id);
-    const currentInvestmentLink = financialData.investmentTransactions.find((transaction) => transaction.linked_note_id === note.id);
-    const currentInvestmentHoldingLink = financialData.investments.find((investment) => investment.linked_note_id === note.id);
+    const hasInvestmentLink = financialData.investmentTransactions.some((transaction) => transaction.linked_note_id === note.id)
+      || financialData.investments.some((investment) => investment.linked_note_id === note.id);
+    const hasExpenseLink = financialData.expenses.some((expense) => expense.linkedNoteId === note.id);
+    const hasSavingsLink = financialData.savingsTransactions.some((transaction) => transaction.linked_note_id === note.id);
+    const initialType: LinkType = isInvestmentReminder(note) || (hasInvestmentLink && !hasExpenseLink && !hasSavingsLink)
+      ? 'investment'
+      : hasExpenseLink ? 'expense' : hasSavingsLink ? 'savings' : 'expense';
     setLinkingNote(note);
-    setLinkingType(currentLink ? 'expense' : currentSavingsLink ? 'savings' : currentInvestmentLink ? 'investment' : currentInvestmentHoldingLink ? 'investment-holding' : 'expense');
-    setSelectedExpenseId(currentLink?.id || currentSavingsLink?.id || currentInvestmentLink?.id || currentInvestmentHoldingLink?.id || '');
+    setLinkingType(initialType);
+    setSelectedExpenseId(preselectForType(note, initialType));
     setExpenseSearch('');
   };
 
@@ -204,10 +279,8 @@ export const Notes = () => {
         if (linkingType === 'savings' && item.id === selectedExpenseId) continue;
         if (await updateSavingsTransaction(item.id, { linked_note_id: null }, false) === false) return;
       }
-      for (const item of financialData.investmentTransactions.filter((entry) => entry.linked_note_id === linkingNote.id)) {
-        if (linkingType === 'investment' && item.id === selectedExpenseId) continue;
-        if (await updateInvestmentTransaction(item.id, { linked_note_id: null }, false) === false) return;
-      }
+      // Investment contributions are monthly history: linking a new month
+      // must never unlink previous months (or any other link type switch).
       for (const item of financialData.investments.filter((entry) => entry.linked_note_id === linkingNote.id)) {
         if (linkingType === 'investment-holding' && item.id === selectedExpenseId) continue;
         await updateInvestmentEntry(item.id, { linked_note_id: null }, false);
@@ -230,7 +303,7 @@ export const Notes = () => {
         description = `Savings deposit - ${currency(selected.amount)} - ${formatDisplayDate(selected.date)}`;
       } else if (linkingType === 'investment') {
         const selected = financialData.investmentTransactions.find((entry) => entry.id === selectedExpenseId);
-        if (!selected) return;
+        if (!selected || (selected.linked_note_id && selected.linked_note_id !== linkingNote.id)) return;
         if (await updateInvestmentTransaction(selected.id, { linked_note_id: linkingNote.id }, false) === false) return;
         description = `Investment contribution - ${currency(selected.amount)} - ${formatDisplayDate(selected.date)}`;
       } else {
@@ -241,7 +314,7 @@ export const Notes = () => {
       }
 
       toast.success('Transaction linked', {
-        description: `${description}. You can mark the reminder complete from its card.`,
+        description: linkingType === 'investment' ? `${description}. Previous months stay linked as history.` : `${description}. You can mark the reminder complete from its card.`,
       });
       setLinkingNote(null);
     } catch (error: any) {
@@ -259,9 +332,8 @@ export const Notes = () => {
         ...financialData.savingsTransactions
           .filter((transaction) => transaction.linked_note_id === reopeningNote.id)
           .map((transaction) => updateSavingsTransaction(transaction.id, { linked_note_id: null }, false)),
-        ...financialData.investmentTransactions
-          .filter((transaction) => transaction.linked_note_id === reopeningNote.id)
-          .map((transaction) => updateInvestmentTransaction(transaction.id, { linked_note_id: null }, false)),
+        // Investment contribution history is kept on reopen so a recurring
+        // MF reminder can link next month without losing previous months.
         ...financialData.investments
           .filter((investment) => investment.linked_note_id === reopeningNote.id)
           .map((investment) => updateInvestmentEntry(investment.id, { linked_note_id: null }, false)),
@@ -271,7 +343,7 @@ export const Notes = () => {
       await Promise.all([refreshExpenses(), loadNotes()]);
       toast.success('Reminder reopened', {
         description: linkedExpenses.length || linkedSavingsTransactions.length || linkedInvestmentTransactions.length || linkedInvestmentEntries.length
-          ? `Linked transactions remain in history; their reminder links were cleared.`
+          ? `Expense/savings links cleared. Investment contribution history is kept.`
           : 'You can link this reminder to a future expense.',
       });
       setReopeningNote(null);
@@ -423,7 +495,7 @@ export const Notes = () => {
               const DueIcon = due.icon;
               const noteLinkedExpenses = financialData.expenses.filter((expense) => expense.linkedNoteId === note.id);
               const noteLinkedSavings = financialData.savingsTransactions.filter((transaction) => transaction.linked_note_id === note.id);
-              const noteLinkedInvestments = financialData.investmentTransactions.filter((transaction) => transaction.linked_note_id === note.id);
+              const noteLinkedInvestments = financialData.investmentTransactions.filter((transaction) => transaction.linked_note_id === note.id).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
               const noteLinkedInvestmentEntries = financialData.investments.filter((investment) => investment.linked_note_id === note.id);
               const hasLinkedTransactions = noteLinkedExpenses.length + noteLinkedSavings.length + noteLinkedInvestments.length + noteLinkedInvestmentEntries.length > 0;
               return (
@@ -468,14 +540,28 @@ export const Notes = () => {
                                 <span>· {currency(transaction.amount)} · {formatDisplayDate(transaction.date)}</span>
                               </p>
                             ))}
-                            {noteLinkedInvestments.map((transaction) => (
+                            {noteLinkedInvestments.length > 0 && (
+                              <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                                <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                                Investment history ({noteLinkedInvestments.length} {noteLinkedInvestments.length === 1 ? 'month' : 'months'})
+                              </p>
+                            )}
+                            {(expandedHistoryIds.has(note.id) ? noteLinkedInvestments : noteLinkedInvestments.slice(0, 3)).map((transaction) => (
                               <p key={transaction.id} className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                                 <Wallet className="h-3.5 w-3.5 shrink-0" />
-                                <span>Linked investment:</span>
                                 <span className="font-medium text-foreground">{financialData.investments.find((investment) => investment.id === transaction.investment_id)?.name || 'Investment'}</span>
                                 <span>· {currency(transaction.amount)} · {formatDisplayDate(transaction.date)}</span>
                               </p>
                             ))}
+                            {noteLinkedInvestments.length > 3 && (
+                              <button type="button" className="min-h-8 text-xs font-semibold text-primary" onClick={() => setExpandedHistoryIds((current) => {
+                                const next = new Set(current);
+                                if (next.has(note.id)) next.delete(note.id); else next.add(note.id);
+                                return next;
+                              })}>
+                                {expandedHistoryIds.has(note.id) ? 'Show less' : `Show all ${noteLinkedInvestments.length} months`}
+                              </button>
+                            )}
                             {noteLinkedInvestmentEntries.map((investment) => (
                               <p key={investment.id} className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                                 <Wallet className="h-3.5 w-3.5 shrink-0" />
@@ -493,7 +579,7 @@ export const Notes = () => {
                           </div>
                           <div className="grid grid-cols-2 gap-2 sm:flex">
                             <Button variant="outline" onClick={() => openExpenseLinker(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
-                              {hasLinkedTransactions ? 'Change link' : 'Link transaction'}
+                              {noteLinkedInvestments.length ? 'Link another month' : hasLinkedTransactions ? 'Change link' : 'Link transaction'}
                             </Button>
                             <Button variant={note.is_completed ? 'outline' : 'secondary'} onClick={() => handleMarkComplete(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
                               {note.is_completed ? 'Reopen' : 'Mark complete'}
@@ -532,30 +618,30 @@ export const Notes = () => {
         <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4">
             <DialogTitle>Link a transaction to {linkingNote?.title}</DialogTitle>
-            <DialogDescription>Choose one unlinked expense, savings deposit, investment holding, or investment contribution.</DialogDescription>
+            <DialogDescription>Choose the type, then pick the entry. Investment contributions keep every month as history.</DialogDescription>
           </DialogHeader>
           <div className="shrink-0 px-5 pt-4">
-            <Select value={linkingType} onValueChange={(value) => {
-              if (value === 'expense' || value === 'savings' || value === 'investment' || value === 'investment-holding') {
-                setLinkingType(value);
-                setSelectedExpenseId('');
-              }
-            }}>
-              <SelectTrigger className="min-h-11"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="expense">Expense</SelectItem>
-                <SelectItem value="savings">Savings deposit</SelectItem>
-                <SelectItem value="investment">Investment contribution</SelectItem>
-                <SelectItem value="investment-holding">Investment holding</SelectItem>
-              </SelectContent>
-            </Select>
+            <p className="mb-2 text-xs font-semibold text-muted-foreground">Link type</p>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Link type">
+              {linkTypeOptions.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={linkingType === option.id}
+                  onClick={() => selectLinkType(option.id)}
+                  className={`min-h-11 rounded-xl border px-2 text-sm font-semibold transition-colors ${linkingType === option.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted/60'}`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="relative shrink-0 px-5 pt-4">
             <Search className="pointer-events-none absolute left-8 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={expenseSearch}
               onChange={(event) => setExpenseSearch(event.target.value)}
-              placeholder={`Search ${linkingType === 'expense' ? 'category, payment method, notes, or date' : 'name, notes, or date'}`}
+              placeholder={linkingType === 'expense' ? 'Search category, payment method, notes, or date' : linkingType === 'investment' ? 'Search fund name, amount, or date' : 'Search name, notes, or date'}
               aria-label={`Search unlinked ${linkingType} transactions`}
               className="min-h-11 pl-9"
             />
@@ -582,15 +668,21 @@ export const Notes = () => {
                 </button>
               )) : <p className="py-8 text-center text-sm text-muted-foreground">No unlinked savings deposits match this search.</p>
             ) : linkingType === 'investment' ? (
-              filteredInvestmentCandidates.length ? filteredInvestmentCandidates.map((transaction) => (
-                <button key={transaction.id} type="button" aria-pressed={selectedExpenseId === transaction.id} onClick={() => setSelectedExpenseId(transaction.id)} className={`min-h-16 w-full rounded-xl border p-3 text-left transition-colors ${selectedExpenseId === transaction.id ? 'border-primary bg-primary/5' : 'border-border/70 hover:bg-muted/60'}`}>
+              filteredInvestmentCandidates.length ? filteredInvestmentCandidates.map((transaction) => {
+                const linkedToThis = transaction.linked_note_id === linkingNote?.id;
+                const linkedElsewhere = Boolean(transaction.linked_note_id) && !linkedToThis;
+                const linkedTitle = linkedElsewhere ? notes.find((note) => note.id === transaction.linked_note_id)?.title : '';
+                return (
+                <button key={transaction.id} type="button" disabled={linkedElsewhere} aria-pressed={selectedExpenseId === transaction.id} onClick={() => setSelectedExpenseId(transaction.id)} className={`min-h-16 w-full rounded-xl border p-3 text-left transition-colors ${linkedElsewhere ? 'cursor-not-allowed border-border/50 opacity-60' : selectedExpenseId === transaction.id ? 'border-primary bg-primary/5' : 'border-border/70 hover:bg-muted/60'}`}>
                   <div className="flex items-start justify-between gap-3"><div className="min-w-0">
                     <p className="truncate font-medium text-foreground">{financialData.investments.find((investment) => investment.id === transaction.investment_id)?.name || 'Investment'}</p>
-                    {transaction.notes && <p className="mt-0.5 truncate text-sm text-muted-foreground">{transaction.notes}</p>}
-                    <p className="mt-1 text-xs text-muted-foreground">{formatDisplayDate(transaction.date)} · Investment contribution</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{formatDisplayDate(transaction.date)} · {contributionSource(transaction.notes)}</p>
+                    {linkedToThis && <p className="mt-1 text-xs font-semibold text-primary">Linked to this reminder · in history</p>}
+                    {linkedElsewhere && <p className="mt-1 text-xs font-semibold text-muted-foreground">Linked to {linkedTitle || 'another reminder'}</p>}
                   </div><p className="shrink-0 font-semibold tabular-nums text-foreground">{currency(transaction.amount)}</p></div>
                 </button>
-              )) : <p className="py-8 text-center text-sm text-muted-foreground">No unlinked investment contributions match this search.</p>
+                );
+              }) : <p className="py-8 text-center text-sm text-muted-foreground">No investment contributions match. Add the month in Investments first.</p>
             ) : (
               filteredInvestmentHoldingCandidates.length ? filteredInvestmentHoldingCandidates.map((investment) => (
                 <button key={investment.id} type="button" aria-pressed={selectedExpenseId === investment.id} onClick={() => setSelectedExpenseId(investment.id)} className={`min-h-16 w-full rounded-xl border p-3 text-left transition-colors ${selectedExpenseId === investment.id ? 'border-primary bg-primary/5' : 'border-border/70 hover:bg-muted/60'}`}>
@@ -605,7 +697,7 @@ export const Notes = () => {
           </div>
           <DialogFooter className="shrink-0 border-t border-border/70 px-4 py-3 sm:px-5">
             <Button variant="outline" className="min-h-11" onClick={() => setLinkingNote(null)} disabled={linkingExpense}>Cancel</Button>
-            <Button className="min-h-11" onClick={handleLinkSelectedExpense} disabled={!selectedExpenseId || linkingExpense}>
+            <Button className="min-h-11" onClick={handleLinkSelectedExpense} disabled={!selectedExpenseId || linkingExpense || (linkingType === 'investment' && financialData.investmentTransactions.some((item) => item.id === selectedExpenseId && item.linked_note_id && item.linked_note_id !== linkingNote?.id))}>
               {linkingExpense ? 'Linking...' : `Link ${linkingType === 'expense' ? 'expense' : linkingType === 'savings' ? 'savings' : linkingType === 'investment-holding' ? 'holding' : 'investment'}`}
             </Button>
           </DialogFooter>
@@ -632,7 +724,7 @@ export const Notes = () => {
             <DialogTitle>Reopen this reminder?</DialogTitle>
             <DialogDescription>
               {linkedExpenses.length || linkedSavingsTransactions.length || linkedInvestmentTransactions.length || linkedInvestmentEntries.length
-                ? 'This reminder is linked to financial transactions. Reopening will clear those links, but keep every transaction in history.'
+                ? 'Reopening clears expense/savings/holding links. Linked investment contributions stay as monthly history.'
                 : 'This reminder has no linked transactions. Reopening it will make it available to link again.'}
             </DialogDescription>
           </DialogHeader>

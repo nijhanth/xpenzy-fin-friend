@@ -30,6 +30,7 @@ import { formatDisplayDate } from '@/lib/dateFormat';
 import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, propertySpendingKind, propertySpendingLabel, stripPropertyMarkers, stripRealEstateDetails, PROPERTY_RENT_MARKER } from '@/lib/realEstateDetails';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { useAuth } from '@/contexts/AuthContext';
+import { database } from '@/lib/database';
 
 type FundSnapshot = { date: string; invested: number; current: number; units: number; transaction?: InvestmentTransaction };
 type GrowthRange = '1m' | '3m' | '6m' | '1y' | 'all';
@@ -294,24 +295,30 @@ export const Investments = () => {
   const [importPreview, setImportPreview] = useState<ImportedSummary | null>(null);
   
   const { toast } = useToast();
+  // Only expense/savings links occupy a reminder. Investment contributions
+  // are monthly history, so the same MF reminder can link many months/funds.
   const occupiedReminderIds = useMemo(() => new Set([
     ...data.expenses.map(item => item.linkedNoteId).filter((id): id is string => !!id),
     ...data.savingsTransactions.map(item => item.linked_note_id).filter((id): id is string => !!id),
-    ...data.investmentTransactions.map(item => item.linked_note_id).filter((id): id is string => !!id),
-    ...data.investments.map(item => item.linked_note_id).filter((id): id is string => !!id),
-  ]), [data.expenses, data.savingsTransactions, data.investmentTransactions, data.investments]);
+  ]), [data.expenses, data.savingsTransactions]);
   const importReminderExclusions = useMemo(() => {
     const exclusions = new Map<string, ReadonlySet<string>>();
     if (!importPreview) return exclusions;
     for (const holding of importPreview.holdings) {
-      const excluded = new Set(occupiedReminderIds);
-      for (const other of importPreview.holdings) {
-        if ((other.name !== holding.name || other.type !== holding.type) && other.linkedReminderId) excluded.add(other.linkedReminderId);
-      }
-      exclusions.set(`${holding.type}:${holding.name}`, excluded);
+      exclusions.set(`${holding.type}:${holding.name}`, occupiedReminderIds);
     }
     return exclusions;
   }, [importPreview, occupiedReminderIds]);
+  const [reminderTitles, setReminderTitles] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    void database.notes.getAll()
+      .then((items: Array<{ id: string; title: string }>) => {
+        if (!cancelled) setReminderTitles(Object.fromEntries(items.map((item) => [item.id, item.title])));
+      })
+      .catch(() => { /* history simply shows no reminder name */ });
+    return () => { cancelled = true; };
+  }, []);
   const [transactionFormOpen, setTransactionFormOpen] = useState(false);
   const [currentInvestment, setCurrentInvestment] = useState<{
     id: string;
@@ -771,6 +778,7 @@ export const Investments = () => {
               date: importPreview.asOfDate,
               profit_loss: 0,
               notes: contributionNotes,
+              linked_note_id: holding.linkedReminderId || null,
             }, false);
           } else if (holding.monthlyContribution > 0) {
             await addInvestmentTransaction({
@@ -779,6 +787,7 @@ export const Investments = () => {
               date: importPreview.asOfDate,
               profit_loss: 0,
               notes: contributionNotes,
+              linked_note_id: holding.linkedReminderId || null,
             }, false);
           }
           if (holding.monthlyContribution > 0) contributionCount += 1;
@@ -886,6 +895,7 @@ export const Investments = () => {
             date: importPreview.asOfDate,
             profit_loss: 0,
             notes: contributionNotes,
+            linked_note_id: holding.linkedReminderId || null,
           }, false);
         } else if (holding.monthlyContribution > 0) {
           await addInvestmentTransaction({
@@ -894,6 +904,7 @@ export const Investments = () => {
             date: importPreview.asOfDate,
             profit_loss: 0,
             notes: contributionNotes,
+            linked_note_id: holding.linkedReminderId || null,
           }, false);
         }
         if (holding.monthlyContribution > 0) contributionCount += 1;
@@ -1167,6 +1178,7 @@ export const Investments = () => {
                       <p className="truncate font-medium text-foreground">{investment?.name || 'Investment'}</p>
                       <p className="text-xs text-muted-foreground">{formatDisplayDate(transaction.date)}{visibleNote(transaction.notes) ? ` · ${visibleNote(transaction.notes)}` : ''}</p>
                       {transaction.account_id && <p className="text-xs text-muted-foreground">{data.accounts.find(account => account.id === transaction.account_id)?.name || 'Archived account'}</p>}
+                      {transaction.linked_note_id && reminderTitles[transaction.linked_note_id] && <p className="text-xs font-medium text-primary">Linked reminder: {reminderTitles[transaction.linked_note_id]}</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <div className="text-right text-xs">
@@ -1779,6 +1791,7 @@ export const Investments = () => {
                                     <span className="font-medium">{transaction.notes?.startsWith('Manual redemption:') ? 'Redemption' : transaction.notes?.startsWith(statementSnapshotPrefix) ? 'Statement snapshot' : 'Monthly update'}</span>
                                     <p className="text-muted-foreground">{formatDisplayDate(transaction.date)}</p>
                                     {transaction.account_id && <p className="text-muted-foreground">{data.accounts.find(account => account.id === transaction.account_id)?.name || 'Archived account'}</p>}
+                                    {transaction.linked_note_id && reminderTitles[transaction.linked_note_id] && <p className="font-medium text-primary">Linked reminder: {reminderTitles[transaction.linked_note_id]}</p>}
                                     {visibleNote(transaction.notes) && (
                                       <p className="text-muted-foreground text-xs mt-1">{visibleNote(transaction.notes)}</p>
                                     )}

@@ -51,8 +51,8 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
   const remindersUsedElsewhere = useMemo(() => new Set([
     ...data.expenses.filter(item => item.id !== editingId && item.linkedNoteId).map(item => item.linkedNoteId as string),
     ...data.savingsTransactions.filter(item => item.linked_note_id).map(item => item.linked_note_id as string),
-    ...data.investmentTransactions.filter(item => item.id !== editingId && item.linked_note_id).map(item => item.linked_note_id as string),
-    ...data.investments.filter(item => item.linked_note_id).map(item => item.linked_note_id as string),
+    // Investment contributions/holdings do not occupy a reminder: the same
+    // MF reminder links every month's contribution as history.
   ]), [data.expenses, data.savingsTransactions, data.investmentTransactions, data.investments, editingId]);
 
   const form = useForm<TransactionFormData>({
