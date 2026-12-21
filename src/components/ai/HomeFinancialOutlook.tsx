@@ -95,7 +95,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
   const incomeProjection = useMemo(() => {
     const months = Array.from({ length: currentMonth + 1 }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`);
     const sumMonth = (entries: Array<{ date?: string; amount: number | string }>, month: string) => entries
-      .filter(entry => entry.date?.startsWith(month))
+      .filter(entry => entry.date?.startsWith(month) && entry.date <= todayKey)
       .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
     const monthTotals = months.map(month => ({
       income: sumMonth(data.income, month),
@@ -112,14 +112,15 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       averageMonthlySurplus,
       expectedMonthlyContribution: averageMonthlySurplus,
     };
-  }, [data.income, data.expenses, year, currentMonth]);
+  }, [data.income, data.expenses, year, currentMonth, todayKey]);
 
   const portfolioData = useMemo(() => {
-    const currentSavingsValue = data.savings.reduce(
-      (total, goal) => total + Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0)),
-      0,
-    );
-    const currentInvestmentValue = data.investments.reduce((total, investment) => total + Number(investment.current || 0), 0);
+    const currentSavingsValue = data.savings
+      .filter(goal => goal.date <= todayKey)
+      .reduce((total, goal) => total + Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0)), 0);
+    const currentInvestmentValue = data.investments
+      .filter(investment => investment.date <= todayKey)
+      .reduce((total, investment) => total + Number(investment.current || 0), 0);
     const currentPortfolioValue = currentSavingsValue + currentInvestmentValue;
     const months = Array.from({ length: 12 }, (_, index) => {
       const end = index === currentMonth ? todayKey : toDateKey(new Date(year, index + 1, 0));
@@ -136,10 +137,10 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
         if (goal.date > end) return total;
         const transactions = data.savingsTransactions.filter(item => item.savings_goal_id === goal.id);
         const transactionsAfterMonth = transactions
-          .filter(item => item.date > end)
+          .filter(item => item.date > end && item.date <= todayKey)
           .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const expensesAfterMonth = data.expenses
-          .filter(item => item.goalId === goal.id && item.date > end)
+          .filter(item => item.goalId === goal.id && item.date > end && item.date <= todayKey)
           .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const currentGoalBalance = Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0));
         return total + Math.max(0, currentGoalBalance - transactionsAfterMonth + expensesAfterMonth);
@@ -204,8 +205,8 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
     const incompleteGoal = data.savings.find(goal => Number(goal.target || 0) > Number(goal.current || 0));
     if (incompleteGoal) suggestions.push({ kind: 'savings_goal', name: incompleteGoal.name, saved: Number(incompleteGoal.current || 0), target: Number(incompleteGoal.target || 0) });
     if (data.investments.length || data.savings.length) {
-      const savings = data.savings.reduce((sum, item) => sum + Math.max(0, Number(item.current || 0) - Number(item.used_amount || 0)), 0);
-      const investments = data.investments.reduce((sum, item) => sum + Number(item.current || 0), 0);
+      const savings = data.savings.filter(item => item.date <= todayKey).reduce((sum, item) => sum + Math.max(0, Number(item.current || 0) - Number(item.used_amount || 0)), 0);
+      const investments = data.investments.filter(item => item.date <= todayKey).reduce((sum, item) => sum + Number(item.current || 0), 0);
       suggestions.push({ kind: 'portfolio', savings, investments });
     }
     if (incomeProjection.expectedMonthlyContribution > 0) {
@@ -213,7 +214,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
     }
     if (!suggestions.length) suggestions.push({ kind: 'no_records' });
     return suggestions.slice(0, 3);
-  }, [incomeProjection, data.savings, data.investments]);
+  }, [incomeProjection, data.savings, data.investments, todayKey]);
 
   const translateRecordTip = (tip: RecordTip) =>
     (copy.tips[tip.kind] as (value: RecordTip) => string)(tip);
@@ -271,7 +272,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
         <span>🟢 Actual <strong>{formatCurrency(actualValue)}</strong></span>
         <span>🟡 Expected <strong>{formatCurrency(expectedDecember)}</strong></span>
       </div>
-      {monthlyContribution !== 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month from income after expenses.</p>}
+      {monthlyContribution !== 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month that you add from income after expenses — money you add, not market growth (0% return assumed).</p>}
       <div className="mt-5 border-t border-border/70 pt-4">
         <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Smart Tips</p>
         <h3 className="mt-0.5 flex items-center gap-2 text-[20px] font-black text-foreground"><Lightbulb className="h-5 w-5 text-[#b8860b] dark:text-[#d4af37]" /> For you</h3>
@@ -292,7 +293,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
           })}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted/50 px-3.5 py-2.5">
-          <p className="text-[11px] text-muted-foreground">{copy.averageIncome} {formatCurrency(incomeProjection.totalIncome / incomeProjection.activeMonths)}. {copy.averageSurplus} {formatCurrency(incomeProjection.averageMonthlySurplus)}.</p>
+          <p className="text-[11px] text-muted-foreground">{copy.averageIncome} {formatCurrency(incomeProjection.totalIncome / incomeProjection.activeMonths)} · {incomeProjection.activeMonths} mo. {copy.averageSurplus} {formatCurrency(incomeProjection.averageMonthlySurplus)} · {incomeProjection.activeMonths} mo.</p>
           <div className="flex items-center gap-2">
             <label htmlFor="finance-tip-language" className="text-xs font-medium text-muted-foreground">{copy.translate}</label>
             <Select value={language} onValueChange={value => setLanguage(value as Language)}>

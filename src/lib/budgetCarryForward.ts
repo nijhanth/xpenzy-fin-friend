@@ -14,12 +14,23 @@ import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } f
  *
  * Two different balances must never be mixed:
  * - Budget plan left = plan limit - budgeted used (plan only, not cash)
- * - Actual cash left = income - expenses - savings added - investments
- *   added (the Home "Actual cash left" formula; calculated in hand)
+ * - Actual cash left = income - expenses - savings added (net of
+ *   withdrawals, see addedMoney) - investments added + investment
+ *   money returned (redemption proceeds, asset sales). Calculated in
+ *   hand is CUMULATIVE from the first
+ *   record / account-opening anchor: Nov left ₹80k and Dec left ₹80k
+ *   means January opens with ₹160k, and a month with no income does
+ *   not reset it. A negative cumulative is overspent, never clamped
+ *   to ₹0.
  * - Account balance is separate: opening balances + entries mapped to
  *   an account. It may differ from calculated in hand when entries are
- *   unmapped, and the two must never be added together.
- * Next month's opening balance is the ACTUAL cash left. Carrying an unused
+ *   unmapped, and the two must never be added together. Opening
+ *   balances enter calculated in hand once, at their opening date, as
+ *   the starting cash; entries mapped to an account but dated before
+ *   that account opened are already reflected in its opening balance
+ *   and are not counted again.
+ * Next month's opening balance is the cumulative cash left through the
+ * previous month. Carrying an unused
  * category amount into next month only allocates that opening balance to
  * the category — it is not extra money on top of it.
  */
@@ -38,17 +49,19 @@ export interface CarryBudget {
 }
 
 export interface CarryData {
-  income: { amount: number; date: string }[];
-  expenses: { id: string; amount: number; date: string; category: string; customCategory?: string }[];
-  savingsTransactions: { id: string; savings_goal_id: string; amount: number; date: string; notes?: string }[];
-  investmentTransactions: { id: string; investment_id: string; amount: number; date: string; notes?: string }[];
+  income: { amount: number; date: string; accountId?: string | null }[];
+  expenses: { id: string; amount: number; date: string; category: string; customCategory?: string; accountId?: string | null; goalId?: string | null }[];
+  savingsTransactions: { id: string; savings_goal_id: string; amount: number; date: string; notes?: string; account_id?: string | null }[];
+  investmentTransactions: { id: string; investment_id: string; amount: number; date: string; notes?: string; account_id?: string | null }[];
   investmentAssetEvents: {
     id: string; investment_id: string; event_type: string; date: string;
     quantity?: number | null; unit_price?: number | null;
     total_value?: number | null; fees?: number; taxes?: number; notes?: string;
+    account_id?: string | null;
   }[];
-  savings?: { id: string; current?: number; date?: string }[];
+  savings?: { id: string; current?: number; date?: string; created_at?: string | null }[];
   investments?: { id: string; invested?: number; initial_invested?: number; date?: string; notes?: string }[];
+  accounts?: { id: string; openingBalance?: number; openingBalanceDate?: string; isActive?: boolean }[];
   budgets: CarryBudget[];
 }
 
@@ -65,12 +78,40 @@ export function addMonths(year: number, month: number, delta: number): { year: n
 const monthKey = (year: number, month: number) => `${year}-${String(month + 1).padStart(2, '0')}`;
 const inMonth = (date: string | undefined, key: string) => Boolean(date?.startsWith(key));
 
+/**
+ * Investment cash returned to hand in [start, end]: redemption
+ * proceeds (the amount actually received, from the redemption note
+ * when present) and detailed asset sales. Savings withdrawals are
+ * NOT here — savingsAddedInRange is net of withdrawals, so they
+ * already add back. Without this, redeemed money would vanish from
+ * in-hand forever even after it comes back to the bank.
+ */
+export function returnedCashInRange(data: CarryData, start: string, end: string): number {
+  const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
+  let total = data.investmentTransactions
+    .filter((entry) => inRange(entry.date) && Number(entry.amount || 0) < 0
+      && !entry.notes?.startsWith('Statement snapshot:'))
+    .reduce((sum, entry) => {
+      const proceeds = entry.notes?.match(/Manual redemption: proceeds=([0-9.]+)/)?.[1];
+      return sum + (proceeds ? Number(proceeds) : Math.abs(Number(entry.amount || 0)));
+    }, 0);
+  total += (data.investmentAssetEvents || [])
+    .filter((event) => inRange(event.date) && event.event_type === 'sale')
+    .reduce((sum, event) => sum + Math.max(0,
+      Number(event.quantity || 0) * Number(event.unit_price || 0)
+      - Number(event.fees || 0) - Number(event.taxes || 0)), 0);
+  return total;
+}
+
 export interface MonthCashFlow {
   income: number;
   expenses: number;
   savingsAdded: number;
   investmentsAdded: number;
-  /** Actual cash left — same formula as Home "Actual cash left". */
+  /** Investment redemption proceeds / asset sales back in hand.
+   *  Savings withdrawals are already netted in savingsAdded. */
+  returned: number;
+  /** Actual cash left this month alone (not cumulative). */
   left: number;
 }
 
@@ -88,13 +129,129 @@ export function monthCashFlow(data: CarryData, year: number, month: number): Mon
   const monthEnd = `${key}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, '0')}`;
   const savingsAdded = savingsAddedInRange(data, monthStart, monthEnd);
   const investmentsAdded = investmentsAddedInRange(data, monthStart, monthEnd);
+  const returned = returnedCashInRange(data, monthStart, monthEnd);
   return {
     income,
     expenses,
     savingsAdded,
     investmentsAdded,
-    left: income - expenses - savingsAdded - investmentsAdded,
+    returned,
+    left: income - expenses - savingsAdded - investmentsAdded + returned,
   };
+}
+
+const validDateKey = (value?: string | null): string | null => {
+  const key = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
+  const parsed = new Date(`${key}T00:00:00`);
+  return Number.isNaN(parsed.getTime()) ? null : key;
+};
+
+export interface CumulativeCash {
+  /** Cumulative calculated in hand through `throughDate`. May be
+   *  negative — that is overspent, and is never clamped to ₹0. */
+  amount: number;
+  /** First record / account-opening date the cumulative starts from. */
+  anchorDate: string | null;
+  anchorKind: 'account' | 'record' | null;
+  /** False when there are no records and no accounts: cash is unknown,
+   *  not ₹0. */
+  hasAnchor: boolean;
+  /** Account opening balances included (opened on/before the cutoff). */
+  openingBalances: number;
+  income: number;
+  expenses: number;
+  savingsAdded: number;
+  investmentsAdded: number;
+  returned: number;
+}
+
+/**
+ * Cumulative calculated in hand from the anchor (earliest account
+ * opening or first cash record) through a cutoff date, inclusive.
+ * Opening balances count once as starting cash; flows mapped to an
+ * account but dated before it opened are already inside that opening
+ * balance and are skipped (same rule as account balances). Unmapped
+ * flows count from the anchor. Otherwise this is exactly the shared
+ * actual-cash-left formula summed from the anchor, so it reconciles
+ * with Home's monthly figures.
+ */
+export function cumulativeCashLeft(data: CarryData, throughDate: string): CumulativeCash {
+  const through = validDateKey(throughDate) || throughDate.slice(0, 10);
+  const accounts = (data.accounts || []).filter((account) => account.isActive !== false);
+  const accountDates = accounts
+    .map((account) => validDateKey(account.openingBalanceDate))
+    .filter((date): date is string => Boolean(date));
+  const recordDates = [
+    ...data.income.map((entry) => entry.date),
+    ...data.expenses.map((entry) => entry.date),
+    ...data.savingsTransactions.map((entry) => entry.date),
+    ...data.investmentTransactions.map((entry) => entry.date),
+    ...(data.investmentAssetEvents || []).map((entry) => entry.date),
+    // Goal creation, never its target date (savings.date).
+    ...(data.savings || []).map((entry) => entry.created_at || undefined),
+    ...(data.investments || []).map((entry) => entry.date),
+  ].map((date) => validDateKey(date)).filter((date): date is string => Boolean(date));
+  const anchorDate = [...accountDates, ...recordDates].sort()[0] ?? null;
+  const empty: CumulativeCash = {
+    amount: 0, anchorDate, anchorKind: null, hasAnchor: Boolean(anchorDate),
+    openingBalances: 0, income: 0, expenses: 0, savingsAdded: 0, investmentsAdded: 0, returned: 0,
+  };
+  if (!anchorDate || through < anchorDate) return empty;
+  empty.anchorKind = accountDates.includes(anchorDate) ? 'account' : 'record';
+
+  const accountsById = new Map(accounts.map((account) => [account.id, account]));
+  const countsFromOpening = (accountId: string | null | undefined, date: string) => {
+    const account = accountId ? accountsById.get(accountId) : undefined;
+    const opening = account ? validDateKey(account.openingBalanceDate) : null;
+    return !opening || date >= opening;
+  };
+  const inWindow = (date?: string) => {
+    const key = validDateKey(date);
+    return Boolean(key && key >= anchorDate && key <= through);
+  };
+  // Filtered copy for the shared "added" helpers: pre-opening mapped
+  // flows are inside the opening balance, so they must not subtract again.
+  const filtered: CarryData = {
+    ...data,
+    savingsTransactions: data.savingsTransactions.filter((entry) => countsFromOpening(entry.account_id, entry.date)),
+    investmentTransactions: data.investmentTransactions.filter((entry) => countsFromOpening(entry.account_id, entry.date)),
+    investmentAssetEvents: (data.investmentAssetEvents || []).filter((entry) => countsFromOpening(entry.account_id, entry.date)),
+  };
+  const openingBalances = accounts
+    .filter((account) => {
+      const opening = validDateKey(account.openingBalanceDate);
+      return opening && opening <= through;
+    })
+    .reduce((sum, account) => sum + Number(account.openingBalance || 0), 0);
+  const income = data.income
+    .filter((entry) => inWindow(entry.date) && countsFromOpening(entry.accountId, entry.date))
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+  const expenses = data.expenses
+    .filter((entry) => inWindow(entry.date)
+      && countsFromOpening(entry.accountId, entry.date))
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+  const savingsAdded = savingsAddedInRange(filtered, anchorDate, through);
+  const investmentsAdded = investmentsAddedInRange(filtered, anchorDate, through);
+  const returned = returnedCashInRange(filtered, anchorDate, through);
+  return {
+    amount: openingBalances + income - expenses - savingsAdded - investmentsAdded + returned,
+    anchorDate,
+    anchorKind: empty.anchorKind,
+    hasAnchor: true,
+    openingBalances,
+    income,
+    expenses,
+    savingsAdded,
+    investmentsAdded,
+    returned,
+  };
+}
+
+/** Cumulative in hand right now (through today, local date). */
+export function cumulativeCashNow(data: CarryData, now: Date = new Date()): CumulativeCash {
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return cumulativeCashLeft(data, today);
 }
 
 /** Matched spend entries for one budget inside its own period.
@@ -194,8 +351,12 @@ export interface CarryForwardSummary {
   previousYear: number;
   previousMonth: number;
   previous: MonthCashFlow;
-  /** Actual cash left last month — calculated in hand carried into the target month. */
+  /** Cumulative calculated in hand through the previous month (from the
+   *  anchor), carried into the target month. Negative = overspent. */
   openingBalance: number;
+  anchorDate: string | null;
+  anchorKind: 'account' | 'record' | null;
+  hasCashAnchor: boolean;
   /** Actual income received in the target month (income entries only).
    *  Never an estimate: no entries means ₹0 / "Income not added yet". */
   actualIncome: number;
@@ -224,17 +385,22 @@ export function carryForwardSummary(
   // Unique matched spend so duplicate cards cannot double-count used.
   const previousBudgetUsed = uniqueMatchedTotal(rows);
   const previousBudgetRemaining = previousBudgetTotal - previousBudgetUsed;
-  const previousHasIncome = previous.income > 0;
   // Actual income only: entries recorded in the target month itself.
   const actualIncome = monthCashFlow(data, targetYear, targetMonth).income;
-  // No income recorded last month: expenses alone make "left" negative,
-  // but that is incomplete history, not money owed. Clamp to ₹0.
-  const openingBalance = previousHasIncome ? previous.left : Math.max(0, previous.left);
+  // Cumulative in hand through the previous month-end, from the first
+  // record / account anchor. A no-income month does not reset it, and
+  // a negative result is overspent — shown as such, never clamped.
+  const previousMonthEnd = `${monthKey(previousYear, previousMonth)}-${String(new Date(previousYear, previousMonth + 1, 0).getDate()).padStart(2, '0')}`;
+  const cumulative = cumulativeCashLeft(data, previousMonthEnd);
+  const openingBalance = cumulative.amount;
   return {
     previousYear,
     previousMonth,
     previous,
     openingBalance,
+    anchorDate: cumulative.anchorDate,
+    anchorKind: cumulative.anchorKind,
+    hasCashAnchor: cumulative.hasAnchor,
     actualIncome,
     hasActualIncome: actualIncome > 0,
     totalAvailable: openingBalance + actualIncome,
@@ -316,11 +482,14 @@ export interface YearlyCarrySummary {
   startMonth: number;
   endYear: number;
   endMonth: number;
-  /** Month before the yearly period starts — its actual left is the
-   *  money in hand at the start, counted once, not every month. */
+  /** Month before the yearly period starts — cumulative in hand through
+   *  that month is the money in hand at the start, counted once. */
   previousYear: number;
   previousMonth: number;
   openingBalance: number;
+  anchorDate: string | null;
+  anchorKind: 'account' | 'record' | null;
+  hasCashAnchor: boolean;
   /** Actual income received during the 12-month period so far
    *  (months up to the current month only). */
   actualIncome: number;
@@ -335,8 +504,9 @@ export function yearlyCarrySummary(
   now: Date = new Date(),
 ): YearlyCarrySummary {
   const prev = addMonths(startYear, startMonth, -1);
-  const previous = monthCashFlow(data, prev.year, prev.month);
-  const openingBalance = previous.income > 0 ? previous.left : Math.max(0, previous.left);
+  const previousMonthEnd = `${monthKey(prev.year, prev.month)}-${String(new Date(prev.year, prev.month + 1, 0).getDate()).padStart(2, '0')}`;
+  const cumulative = cumulativeCashLeft(data, previousMonthEnd);
+  const openingBalance = cumulative.amount;
   const end = addMonths(startYear, startMonth, 11);
   const nowIndex = monthIndex(now.getFullYear(), now.getMonth());
   let actualIncome = 0;
@@ -353,6 +523,9 @@ export function yearlyCarrySummary(
     previousYear: prev.year,
     previousMonth: prev.month,
     openingBalance,
+    anchorDate: cumulative.anchorDate,
+    anchorKind: cumulative.anchorKind,
+    hasCashAnchor: cumulative.hasAnchor,
     actualIncome,
     hasActualIncome: actualIncome > 0,
     totalAvailable: openingBalance + actualIncome,

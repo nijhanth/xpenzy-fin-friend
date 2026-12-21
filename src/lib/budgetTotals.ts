@@ -126,6 +126,91 @@ export function expandLegacyMonthlyBudgets<T extends BudgetPeriodFields & { id: 
 
 export interface MatchedEntry { id: string; amount: number; date?: string }
 
+export interface MergedBudgetGroup<T> {
+  key: string;
+  rows: T[];
+  category: string;
+  period: 'monthly' | 'weekly' | 'yearly';
+  linkedType: string;
+  /** Duplicate limits added together (Food ₹300 + ₹1,500 = ₹1,800). */
+  limit: number;
+  /** Matched spend counted once, never once per duplicate card. */
+  spent: number;
+  remaining: number;
+  isDuplicate: boolean;
+}
+
+/**
+ * Duplicate budgets (same category + effective period) merged for every
+ * total: limits are summed, spend is counted once. This is the same
+ * grouping Home uses for its budget list, so Home, the Budgets header,
+ * over/near/safe counts and AI tips all agree. Individual cards stay
+ * visible with their duplicate warning — only aggregation merges.
+ * Rows in different periods (Nov Food vs Dec Food, monthly vs yearly)
+ * are separate groups because duplicateBudgetKey includes the period.
+ */
+export function mergedBudgetGroups<
+  T extends BudgetPeriodFields & { category: string; limit_amount: number; spent?: number; matchedEntries?: MatchedEntry[] },
+>(rows: T[], fallback?: { year: number; month: number; week?: number }): MergedBudgetGroup<T>[] {
+  const groups = new Map<string, T[]>();
+  rows.forEach((row) => {
+    const key = duplicateBudgetKey(row, fallback);
+    groups.set(key, [...(groups.get(key) || []), row]);
+  });
+  return [...groups.entries()].map(([key, groupRows]) => {
+    const limit = groupRows.reduce((sum, row) => sum + Number(row.limit_amount || 0), 0);
+    const spent = groupRows.some((row) => row.matchedEntries)
+      ? uniqueMatchedTotal(groupRows.map((row) => ({ matchedEntries: row.matchedEntries || [] })))
+      // No matched entries: duplicate cards share the same spend, so the
+      // largest card spend is the group spend (never the sum).
+      : Math.max(0, ...groupRows.map((row) => Number(row.spent || 0)));
+    return {
+      key,
+      rows: groupRows,
+      category: groupRows[0].category,
+      period: groupRows[0].period,
+      linkedType: normalizeLinkedType(groupRows[0].linked_type),
+      limit,
+      spent,
+      remaining: limit - spent,
+      isDuplicate: groupRows.length > 1,
+    };
+  });
+}
+
+export interface SafeSpendCap {
+  /** min(plan left, cash left) - bills due, floored at 0. */
+  safeTotal: number;
+  perDay: number;
+  cashKnown: boolean;
+  billsKnown: boolean;
+}
+
+/**
+ * Safe-to-spend cap: you cannot safely spend more than the budget plan
+ * left OR the actual cash left, and bills still due in the period are
+ * kept aside first. Unknown cash/bills (null) are not treated as ₹0 —
+ * they are left out of the cap and must be labelled as unknown/not
+ * counted wherever the figure is shown.
+ */
+export function safeSpendCap(input: {
+  planLeft: number;
+  cashLeft: number | null;
+  billsDue: number | null;
+  days: number;
+}): SafeSpendCap {
+  const base = input.cashLeft == null
+    ? input.planLeft
+    : Math.min(input.planLeft, input.cashLeft);
+  const safeTotal = Math.max(0, base - (input.billsDue ?? 0));
+  return {
+    safeTotal,
+    perDay: input.days > 0 ? safeTotal / input.days : 0,
+    cashKnown: input.cashLeft != null,
+    billsKnown: input.billsDue != null,
+  };
+}
+
 /** Header spend: every matched transaction counted once, even if two
  * duplicate (or monthly + yearly) budget cards both match it. */
 export function uniqueMatchedTotal(rows: { matchedEntries: MatchedEntry[] }[]): number {

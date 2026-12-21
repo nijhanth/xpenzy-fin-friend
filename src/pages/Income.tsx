@@ -70,19 +70,25 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const [viewingEntry, setViewingEntry] = useState<(typeof data.income)[number] | null>(null);
   const [timePeriod, setTimePeriod] = useState<'7d' | '30d' | '3m'>('30d');
   
-  const totalIncome = data.income.reduce((sum, entry) => sum + entry.amount, 0);
   const today = new Date();
-  const monthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-  const thisMonthEntries = data.income.filter(entry => entry.date?.startsWith(monthKey));
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  // Future-dated entries are scheduled: shown in history, excluded from totals.
+  const currentIncome = data.income.filter(entry => entry.date <= todayKey);
+  const scheduledIncome = data.income.filter(entry => entry.date > todayKey);
+  const scheduledTotal = scheduledIncome.reduce((sum, entry) => sum + entry.amount, 0);
+  const totalIncome = currentIncome.reduce((sum, entry) => sum + entry.amount, 0);
+  const monthKey = todayKey.slice(0, 7);
+  const monthLabel = today.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const thisMonthEntries = currentIncome.filter(entry => entry.date?.startsWith(monthKey));
   const thisMonthIncome = thisMonthEntries.reduce((sum, entry) => sum + entry.amount, 0);
-  const averageEntry = data.income.length ? totalIncome / data.income.length : 0;
+  const averageEntry = currentIncome.length ? totalIncome / currentIncome.length : 0;
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
   const { deleteIncome } = useFinancial();
   const { toast } = useToast();
 
   // Generate category data from actual income entries
   const categoryData = useMemo(() => {
-    const categories = data.income.reduce((acc, entry) => {
+    const categories = currentIncome.reduce((acc, entry) => {
       const category = entry.category;
       acc[category] = (acc[category] || 0) + entry.amount;
       return acc;
@@ -94,8 +100,22 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         amount,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [data.income]);
+  }, [currentIncome]);
   const topCategory = categoryData[0];
+  // Donut: top 5 + Other (when needed) so shares cover 100% of all-time income.
+  const donutData = categoryData.length > 6
+    ? [...categoryData.slice(0, 5), { category: 'Other', amount: categoryData.slice(5).reduce((sum, entry) => sum + entry.amount, 0) }]
+    : categoryData;
+  // Integer % by largest remainder, so displayed shares sum to exactly 100.
+  const donutPercentages = (() => {
+    if (!totalIncome) return donutData.map(() => 0);
+    const exact = donutData.map(entry => entry.amount / totalIncome * 100);
+    const floored = exact.map(value => Math.floor(value));
+    let remainder = 100 - floored.reduce((sum, value) => sum + value, 0);
+    const order = exact.map((value, index) => ({ index, fraction: value - Math.floor(value) })).sort((a, b) => b.fraction - a.fraction);
+    for (const item of order) { if (remainder <= 0) break; floored[item.index] += 1; remainder -= 1; }
+    return floored;
+  })();
   const sortedIncome = useMemo(
     () => [...data.income].sort((a, b) => b.date.localeCompare(a.date)),
     [data.income]
@@ -120,9 +140,9 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
 
     // Group income by date
     const dailyIncome: Record<string, number> = {};
-    data.income.forEach(entry => {
+    currentIncome.forEach(entry => {
       const entryDate = new Date(entry.date);
-      if (entryDate >= startDate && entryDate <= now) {
+      if (entryDate >= startDate && entry.date <= todayKey) {
         const dateKey = entry.date;
         dailyIncome[dateKey] = (dailyIncome[dateKey] || 0) + entry.amount;
       }
@@ -141,7 +161,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         daily: dailyIncome[date]
       };
     });
-  }, [data.income, timePeriod]);
+  }, [currentIncome, timePeriod, todayKey]);
 
   const monthlyData = useMemo(() => {
     const months: { label: string; amount: number }[] = [];
@@ -151,11 +171,11 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       months.push({
         label: d.toLocaleDateString('en-IN', { month: 'short' }),
-        amount: data.income.filter((e) => e.date.startsWith(key)).reduce((sum, e) => sum + e.amount, 0),
+        amount: currentIncome.filter((e) => e.date.startsWith(key)).reduce((sum, e) => sum + e.amount, 0),
       });
     }
     return months;
-  }, [data.income]);
+  }, [currentIncome]);
   const bestMonth = monthlyData.reduce((best, m) => (m.amount > best.amount ? m : best), monthlyData[0] || { label: '—', amount: 0 });
   // Compare complete months only: current month is partial, so including it
   // made "income up/down %" wrong. Last 3 complete vs previous 3 complete.
@@ -164,10 +184,10 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
     for (let i = 6; i >= 1; i--) {
       const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      months.push(data.income.filter((e) => e.date.startsWith(key)).reduce((sum, e) => sum + e.amount, 0));
+      months.push(currentIncome.filter((e) => e.date.startsWith(key)).reduce((sum, e) => sum + e.amount, 0));
     }
     return months;
-  }, [data.income]);
+  }, [currentIncome]);
   const firstHalf = completeMonths.slice(0, 3).reduce((sum, amount) => sum + amount, 0);
   const secondHalf = completeMonths.slice(3).reduce((sum, amount) => sum + amount, 0);
   const growthPct = firstHalf > 0 ? Math.round(((secondHalf - firstHalf) / firstHalf) * 100) : null;
@@ -175,10 +195,6 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const maxMonth = Math.max(1, ...monthlyData.map((m) => m.amount));
   const donutColors = ['#059669', '#f59e0b', '#3b82f6', '#8b5cf6', '#ec4899', '#64748b'];
   let donutOffset = 0;
-
-  const avgIncome = growthData.length > 0
-    ? growthData.reduce((sum, point) => sum + point.amount, 0) / growthData.length
-    : 0;
 
   const handleEdit = (entryId: string) => {
     setEditingEntry(entryId);
@@ -209,13 +225,14 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
             <Plus className="mr-1 h-4 w-4" /> Add Income
           </Button>
         </div>
-        <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-white/60">This month</p>
+        <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-white/60">This month · {monthLabel} so far · {thisMonthEntries.length} {thisMonthEntries.length === 1 ? 'entry' : 'entries'}</p>
         <p className="mt-1 text-4xl font-extrabold tabular-nums">{formatCurrency(thisMonthIncome)}</p>
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Total income</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(totalIncome)}</p></div>
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Average</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageEntry)}</p></div>
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top source</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.category || '—'}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">All-time total</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(totalIncome)}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Avg/entry · {currentIncome.length} {currentIncome.length === 1 ? 'entry' : 'entries'}</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageEntry)}</p></div>
+          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top source (all-time)</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.category || '—'}</p></div>
         </div>
+        {scheduledIncome.length > 0 && <p className="mt-2 text-[12px] text-white/70">+ {scheduledIncome.length} scheduled {scheduledIncome.length === 1 ? 'entry' : 'entries'} ({formatCurrency(scheduledTotal)}) not included in totals.</p>}
       </section>
 
       <BulkAccountMap type="income" />
@@ -233,8 +250,8 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
             points={monthlyData.map((m, i) => `${i * 60},${44 - (m.amount / maxMonth) * 36}`).join(' ')} />
         </svg>
         <p className="text-[13px] opacity-85">
-          Avg/month {formatCurrency(avgMonth)} · Best {bestMonth.label} {formatCurrency(bestMonth.amount)}
-          {topCategory ? ` · ${topCategory.category} is ${totalIncome ? Math.round((topCategory.amount / totalIncome) * 100) : 0}% of income` : ''}
+          Avg/month {formatCurrency(avgMonth)} · last 6 months incl. this month so far · Best month {bestMonth.label} {formatCurrency(bestMonth.amount)}
+          {topCategory ? ` · ${topCategory.category} is ${totalIncome ? Math.round((topCategory.amount / totalIncome) * 100) : 0}% of all-time income` : ''}
         </p>
       </section>
 
@@ -243,7 +260,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
           <CardContent className="p-4">
             <h2 className="text-[17px] font-bold">Income growth</h2>
-            <p className="text-xs text-muted-foreground">Last 6 months · best month in gold</p>
+            <p className="text-xs text-muted-foreground">Monthly total · last 6 months incl. this month so far · best month in gold</p>
             <div className={`mt-4 flex items-end gap-2 ${totalIncome ? "h-36" : "h-16"}`}>
               {monthlyData.map((m, i) => (
                 <div key={`${m.label}-${i}`} className="flex flex-1 flex-col items-center gap-1">
@@ -261,12 +278,12 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
           <CardContent className="p-4">
             <h2 className="text-[17px] font-bold">Income by category</h2>
-            <p className="text-xs text-muted-foreground">{categoryData.length} categories</p>
+            <p className="text-xs text-muted-foreground">All-time · {categoryData.length} categories{categoryData.length > 6 ? ' · smaller ones grouped as Other' : ''} · shares sum to 100%</p>
             {categoryData.length ? (
               <div className="mt-3 flex items-center gap-4">
                 <svg viewBox="0 0 120 120" className="h-32 w-32 shrink-0 -rotate-90" aria-hidden>
                   <circle cx="60" cy="60" r="46" fill="none" stroke="hsl(var(--muted))" strokeWidth="16" />
-                  {categoryData.slice(0, 6).map((entry, i) => {
+                  {donutData.map((entry, i) => {
                     const fraction = totalIncome ? entry.amount / totalIncome : 0;
                     const dash = fraction * 289;
                     const offset = -donutOffset;
@@ -278,13 +295,13 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                   })}
                 </svg>
                 <div className="min-w-0 flex-1 space-y-2">
-                  <p className="text-sm text-muted-foreground">Total <span className="font-extrabold text-foreground">{formatCurrency(totalIncome)}</span></p>
-                  {categoryData.slice(0, 6).map((entry, i) => (
+                  <p className="text-sm text-muted-foreground">All-time total <span className="font-extrabold text-foreground">{formatCurrency(totalIncome)}</span></p>
+                  {donutData.map((entry, i) => (
                     <p key={entry.category} className="flex items-center gap-2 truncate text-sm">
                       <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: donutColors[i % donutColors.length] }} />
                       <span className="min-w-0 flex-1 truncate">{entry.category}</span>
                       <b className="tabular-nums">{formatCurrency(entry.amount)}</b>
-                      <span className="text-muted-foreground">{totalIncome ? Math.round((entry.amount / totalIncome) * 100) : 0}%</span>
+                      <span className="text-muted-foreground">{donutPercentages[i] ?? 0}%</span>
                     </p>
                   ))}
                 </div>
@@ -299,7 +316,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
             <DollarSign className="w-5 h-5" />
-            Income history <Badge variant="secondary">{data.income.length} {data.income.length === 1 ? 'entry' : 'entries'}</Badge>
+            Income history <Badge variant="secondary">{currentIncome.length} {currentIncome.length === 1 ? 'entry' : 'entries'}{scheduledIncome.length ? ` · ${scheduledIncome.length} scheduled` : ''}</Badge>
           </CardTitle>
           <Button variant="outline" className="h-11" onClick={onViewReport}>
             <BarChart3 className="w-4 h-4 mr-2" />
@@ -327,7 +344,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                       )}
                     </p>
                     <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-                      {entry.category} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
+                      {entry.date > todayKey ? 'Scheduled — not in totals · ' : ''}{entry.category} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
                     </p>
                   </button>
                   <div className="flex shrink-0 items-center gap-1">

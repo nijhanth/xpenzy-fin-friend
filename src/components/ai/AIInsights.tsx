@@ -18,6 +18,11 @@ export interface BudgetTipInput {
   remaining: number;
   safePerDay: number | null;
   safeLabel: string;
+  /** Plain cap formula from the Budgets header, e.g.
+   *  "Plan left ₹X · Cash left ₹Y · Bills due ₹Z => Safe ₹A/day". */
+  safeFormula?: string;
+  /** Days the safe/day figure is divided by (left incl. today, or period days). */
+  daysLeft?: number | null;
   periodLabel: string;
   unbudgeted?: { name: string; total: number };
 }
@@ -133,8 +138,31 @@ export const AIInsightsCard: React.FC<{
         return { budget, used, limit, pct: limit ? (used / limit) * 100 : 0 };
       })
       .sort((a, b) => b.pct - a.pct);
-    const overBudget = budgetRows.find((row) => row.pct >= 100 && row.budget.linked_type !== 'savings' && row.budget.linked_type !== 'investment');
-    const nearBudget = budgetRows.find((row) => row.pct >= 80 && row.pct < 100 && row.budget.linked_type !== 'savings' && row.budget.linked_type !== 'investment');
+    // Duplicate budgets merged before any over/near judgement: limits
+    // summed, spend counted once (same grouping as Home/Budgets
+    // header). Food ₹300 + ₹1,500 with ₹1,000 spent is safe, not over.
+    const mergedBudgetRows = (() => {
+      const groups = new Map<string, { budget: (typeof budgetRows)[number]['budget']; used: number; limit: number; count: number }>();
+      budgetRows.forEach((row) => {
+        const linkedType = row.budget.linked_type || 'expenses';
+        const key = linkedType === 'expenses'
+          ? `expenses:${norm(row.budget.category)}`
+          : `${linkedType}:${row.budget.linked_id || norm(row.budget.category)}`;
+        const existing = groups.get(key);
+        if (existing) {
+          existing.limit += row.limit;
+          existing.used = Math.max(existing.used, row.used);
+          existing.count += 1;
+        } else {
+          groups.set(key, { budget: row.budget, used: row.used, limit: row.limit, count: 1 });
+        }
+      });
+      return [...groups.values()]
+        .map((row) => ({ ...row, pct: row.limit ? (row.used / row.limit) * 100 : 0, isDuplicate: row.count > 1 }))
+        .sort((a, b) => b.pct - a.pct);
+    })();
+    const overBudget = mergedBudgetRows.find((row) => row.pct >= 100 && row.budget.linked_type !== 'savings' && row.budget.linked_type !== 'investment');
+    const nearBudget = mergedBudgetRows.find((row) => row.pct >= 80 && row.pct < 100 && row.budget.linked_type !== 'savings' && row.budget.linked_type !== 'investment');
 
     if (focus === 'expenses') {
       if (overBudget) out.push({
@@ -189,13 +217,13 @@ export const AIInsightsCard: React.FC<{
     if (focus === 'budget') {
       // When the Budget page passes its filtered view, tips use exactly the
       // header numbers for that period/month/year selection.
-      const rows = (budgetView?.rows ?? budgetRows.map((row) => ({
+      const rows = (budgetView?.rows ?? mergedBudgetRows.map((row) => ({
         category: row.budget.category,
         used: row.used,
         limit: row.limit,
         period: row.budget.period,
         linkedType: row.budget.linked_type || 'expenses',
-        isDuplicate: false,
+        isDuplicate: row.isDuplicate,
       }))).map((row) => ({ ...row, pct: row.limit ? (row.used / row.limit) * 100 : 0 }))
         .sort((a, b) => b.pct - a.pct);
       const viewLabel = budgetView?.periodLabel ?? monthName;
@@ -209,7 +237,7 @@ export const AIInsightsCard: React.FC<{
         title: duplicateCategories.length === 1
           ? `Duplicate ${duplicateCategories[0]} budget`
           : `Duplicate budgets: ${duplicateCategories.join(', ')}`,
-        body: `${duplicateCategories.join(' and ')} ${duplicateCategories.length === 1 ? 'has' : 'have'} two budgets covering the same period in ${viewLabel}. Spend is counted once in the total.`,
+        body: `${duplicateCategories.join(' and ')} ${duplicateCategories.length === 1 ? 'has' : 'have'} two budgets covering the same period in ${viewLabel}. Their limits are added together and spend is counted once in totals.`,
         detail: 'Edit or delete one duplicate so each category has one clear limit. Nothing was deleted automatically.',
         actionLabel: 'Open Budgets', screen: 'budget',
       });
@@ -223,20 +251,16 @@ export const AIInsightsCard: React.FC<{
       if (viewNear) out.push({
         icon: '⏳', tone: 'amber', priority: 85,
         title: `${viewNear.category} has only ${inr(viewNear.limit - viewNear.used)} left`,
-        body: `${Math.round(viewNear.pct)}% used in ${viewLabel}${budgetView?.safePerDay != null ? ` · about ${inr(Math.max(0, viewNear.limit - viewNear.used) / Math.max(1, Math.round(Math.max(0, budgetView.remaining) / Math.max(1, budgetView.safePerDay))))}/day for this category` : ''}.`,
+        body: `${Math.round(viewNear.pct)}% used in ${viewLabel}${budgetView?.daysLeft ? ` · about ${inr(Math.max(0, viewNear.limit - viewNear.used) / Math.max(1, budgetView.daysLeft))}/day for this category` : ''}.`,
         detail: `Keep ${viewNear.category} inside the remaining ${inr(viewNear.limit - viewNear.used)} and this budget finishes green.`,
         actionLabel: 'Open Budgets', screen: 'budget',
       });
+      // Merged duplicate groups: limit summed, spend once — same totals
+      // as the Budgets header when a view is passed.
       const totalLimit = budgetView?.totalLimit
-        ?? budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment').reduce((sum, r) => sum + r.limit, 0);
-      // Unique spend: duplicate category cards must not double-count. Without
-      // a passed view, approximate by counting each category once (largest).
-      const totalUsed = budgetView?.totalUsed ?? (() => {
-        const byName = new Map<string, number>();
-        budgetRows.filter((r) => r.budget.linked_type !== 'savings' && r.budget.linked_type !== 'investment')
-          .forEach((r) => byName.set(norm(r.budget.category), Math.max(byName.get(norm(r.budget.category)) || 0, r.used)));
-        return [...byName.values()].reduce((sum, value) => sum + value, 0);
-      })();
+        ?? mergedBudgetRows.reduce((sum, r) => sum + r.limit, 0);
+      const totalUsed = budgetView?.totalUsed
+        ?? mergedBudgetRows.reduce((sum, r) => sum + r.used, 0);
       if (totalLimit > 0) out.push({
         icon: '🛡️', tone: totalUsed > totalLimit ? 'rose' : 'emerald', priority: 70,
         title: totalUsed > totalLimit
@@ -245,7 +269,7 @@ export const AIInsightsCard: React.FC<{
             ? (budgetView.safePerDay != null ? `${budgetView.safeLabel} ${inr(budgetView.safePerDay)}/day` : `${inr(budgetView.remaining)} remaining`)
             : `Safe to spend ${inr(Math.max(0, totalLimit - totalUsed) / daysLeft)}/day`,
         body: `${inr(totalUsed)} used of ${inr(totalLimit)} total budget · ${inr(Math.abs(totalLimit - totalUsed))} ${totalUsed > totalLimit ? 'over' : 'left'} · ${viewLabel}.`,
-        detail: 'This matches the Budgets header for the selected filter. Spending outside a budget is shown as Unbudgeted.',
+        detail: `This matches the Budgets header for the selected filter.${budgetView?.safeFormula ? ` ${budgetView.safeFormula}.` : ''} Spending outside a budget is shown as Unbudgeted.`,
         actionLabel: 'View Expenses', screen: 'expenses',
       });
       const unbudgeted = budgetView?.unbudgeted ?? (() => {

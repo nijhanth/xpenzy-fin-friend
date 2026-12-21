@@ -28,9 +28,12 @@ import { useToast } from '@/hooks/use-toast';
 import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
-import { formatBudgetPeriod, normalizeBudgetName, normalizeLinkedType, periodSafeGuidance, uniqueMatchedTotal } from '@/lib/budgetTotals';
-import { matchedEntriesForBudget } from '@/lib/budgetCarryForward';
-import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from '@/lib/addedMoney';
+import { formatBudgetPeriod, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, safeSpendCap, uniqueMatchedTotal } from '@/lib/budgetTotals';
+import { cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget } from '@/lib/budgetCarryForward';
+import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
+import { getOnline } from '@/lib/connectivity';
+import { assetEventAddedAmount } from '@/lib/addedMoney';
+import { ACTUAL_CASH_LEFT_FORMULA, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Cell,
@@ -41,6 +44,7 @@ import {
 } from 'recharts';
 
 const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
+const inrSigned = (amount: number) => amount < 0 ? `-${inr(Math.abs(amount))}` : inr(amount);
 const chartColors = ['hsl(var(--primary))', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa'];
 type RangePreset = 'this_week' | 'this_month' | 'last_month' | 'last_3_months' | 'this_year' | 'custom';
 const toDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -122,6 +126,22 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [openInfo, setOpenInfo] = useState<'left' | 'income' | 'expenses' | 'savings' | 'investments' | null>(null);
   const toggleInfo = (id: NonNullable<typeof openInfo>) => setOpenInfo((open) => (open === id ? null : id));
+  // Reminders for the safe-spend cap (bills still due), same loading as
+  // the Budgets page. Null = not loaded yet, so bills are labelled
+  // unknown instead of shown as ₹0.
+  const [reminders, setReminders] = useState<CachedNote[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadNotesOfflineFirst()
+      .then((notes) => {
+        if (cancelled) return;
+        // Offline with an empty cache may mean "never loaded", not
+        // "no bills" — keep bills unknown in that case.
+        setReminders(!getOnline() && notes.length === 0 ? null : notes);
+      })
+      .catch(() => { if (!cancelled) setReminders(null); });
+    return () => { cancelled = true; };
+  }, []);
   const accountBalances = useMemo(() => getAccountBalances(data), [data]);
   const activeAccounts = data.accounts.filter((item) => item.isActive);
   const totalAccountBalance = activeAccounts.reduce((total, item) => total + (accountBalances.get(item.id) || 0), 0);
@@ -189,14 +209,16 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       .filter((entry) => inRange(entry.date, topExpensesDateFilter.range))
       .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0) || b.date.localeCompare(a.date))
       .slice(0, 5);
-    const spent = monthExpenses.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    // Shared "added" definition (transactions + detailed asset events
-    // + starting holdings/goals) so tiles, formula and Monthly Flow agree.
+    // One shared definition (moneySelectors + addedMoney) for Actual
+    // cash left and savings rate, identical on Home/Calendar/Reports:
+    // cash left = income - expenses - savings added - investments added.
     const monthStart = `${monthKey}-01`;
     const monthEnd = toDateKey(new Date(year, month, 0));
-    const monthInvestmentContributions = investmentsAddedInRange(data, monthStart, monthEnd);
-    const received = monthIncome.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    const monthSavingsContributions = savingsAddedInRange(data, monthStart, monthEnd);
+    const monthMoney = moneyForRange(data, monthStart, monthEnd);
+    const spent = monthMoney.expenses;
+    const monthInvestmentContributions = monthMoney.investmentsAdded;
+    const received = monthMoney.income;
+    const monthSavingsContributions = monthMoney.savingsAdded;
     const rangeStartMonth = new Date(`${budgetPeriodRange.start.slice(0, 7)}-01T00:00:00`);
     const rangeEndMonth = new Date(`${budgetPeriodRange.end.slice(0, 7)}-01T00:00:00`);
     const monthlyBudgets = data.budgets.filter((budget) => {
@@ -282,25 +304,33 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         return { budget: instance, matchedEntries };
       });
     });
-    const budget = budgetInstances.reduce((total, row) => total + Number(row.budget.limit_amount || 0), 0);
+    // Duplicates merged exactly like the Budgets page
+    // (mergedBudgetGroups / duplicateBudgetKey): same category in the
+    // same effective month is one row, limits summed (Food ₹300 +
+    // ₹1,500 = ₹1,800), matched spend counted once — never once per
+    // duplicate. Different months stay separate rows, so a multi-month
+    // range cannot charge one month's spend to another month's budget.
+    const mergedMonthly = mergedBudgetGroups(
+      budgetInstances.map((row) => ({ ...row.budget, matchedEntries: row.matchedEntries })),
+    );
+    const budget = mergedMonthly.reduce((total, group) => total + group.limit, 0);
     const rangeSpent = uniqueMatchedTotal(budgetInstances);
-    const budgetGroups = new Map<string, {
-      category: string; type: 'expenses' | 'savings' | 'investment'; linkedId?: string;
-      limit: number; icon?: string; rows: typeof budgetInstances;
-    }>();
-    budgetInstances.forEach((row) => {
-      const entry = row.budget;
-      const type = normalizeLinkedType(entry.linked_type) as 'expenses' | 'savings' | 'investment';
-      const key = `${type}:${type === 'expenses' ? normalizeBudgetName(entry.category) : (entry.linked_id || normalizeBudgetName(entry.category))}`;
-      const existing = budgetGroups.get(key);
-      if (existing) { existing.limit += Number(entry.limit_amount || 0); existing.rows.push(row); }
-      else budgetGroups.set(key, {
-        category: entry.category, type, linkedId: entry.linked_id,
-        limit: Number(entry.limit_amount || 0), icon: (entry as any).icon, rows: [row],
-      });
-    });
-    const budgetCategories = Array.from(budgetGroups.values())
-      .map(({ rows, ...entry }) => ({ ...entry, spent: uniqueMatchedTotal(rows) }))
+    const budgetCategories = mergedMonthly
+      .map((group) => ({
+        key: group.key,
+        category: group.category,
+        type: normalizeLinkedType(group.linkedType) as 'expenses' | 'savings' | 'investment',
+        linkedId: group.rows[0].linked_id,
+        limit: group.limit,
+        spent: group.spent,
+        icon: group.rows.find((row) => row.icon)?.icon,
+        duplicateCount: group.rows.length,
+        // Only label the month when the range spans months, otherwise
+        // identical-looking rows (Dec Food vs Nov Food) would confuse.
+        periodLabel: periodMonths.length > 1 && group.rows[0].year != null && group.rows[0].month != null
+          ? new Date(group.rows[0].year, group.rows[0].month).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+          : '',
+      }))
       .sort((a, b) => (b.limit > 0 ? b.spent / b.limit : 0) - (a.limit > 0 ? a.spent / a.limit : 0));
 
     const periodBudgetRows = (period: 'weekly' | 'yearly') => {
@@ -310,7 +340,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       const end = period === 'yearly' ? `${year}-12-31`
         : new Date(new Date(`${start}T00:00:00`).getTime() + 6 * 86400000).toISOString().slice(0, 10);
       const range = { start, end };
-      return data.budgets.filter((b) => b.period === period
+      const rows = data.budgets.filter((b) => b.period === period
         && (period === 'yearly'
           ? today >= new Date(b.year ?? year, b.month ?? 0, 1) && today < new Date((b.year ?? year) + 1, b.month ?? 0, 1)
           : (b.year == null || b.year === year) && (b.month == null || b.month === today.getMonth())))
@@ -323,8 +353,27 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           else if (type === 'investment' && b.linked_id) spent = data.investmentTransactions.filter((t) => t.investment_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0)
             + (data.investmentAssetEvents || []).filter((e) => e.investment_id === b.linked_id && inRange(e.date, range)).reduce((sum, e) => sum + assetEventAddedAmount(e), 0);
           else { const norm = (v?: string) => (v || '').trim().toLowerCase().replace(/s$/, ''); spent = data.expenses.filter((e) => inRange(e.date, range) && (norm(e.category) === norm(b.category) || norm((e as any).customCategory) === norm(b.category))).reduce((sum, e) => sum + Number(e.amount || 0), 0); }
-          return { id: b.id, category: b.category, type, limit: Number(b.limit_amount || 0), spent, icon: (b as any).icon };
+          return { ...b, type, spent };
         });
+      // Same duplicate merging as monthly/Budgets page: limits summed,
+      // shared spend counted once (mergedBudgetGroups takes the largest
+      // duplicate card spend when there are no matched entries).
+      return mergedBudgetGroups(rows, {
+        year, month: today.getMonth(), week: Math.ceil(today.getDate() / 7),
+      }).map((group) => ({
+        id: group.key,
+        category: group.category,
+        type: group.rows[0].type,
+        limit: group.limit,
+        spent: group.spent,
+        icon: group.rows.find((row) => row.icon)?.icon,
+        duplicateCount: group.rows.length,
+        periodLabel: period === 'weekly' && group.rows[0].week != null
+          ? `Week ${group.rows[0].week}`
+          : period === 'yearly'
+            ? `from ${new Date(group.rows[0].year ?? year, group.rows[0].month ?? 0).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`
+            : '',
+      }));
     };
     const weeklyBudgets = periodBudgetRows('weekly');
     const yearlyBudgets = periodBudgetRows('yearly');
@@ -364,8 +413,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     for (const bucket of monthlyMoneyBreakdown) {
       const start = `${bucket.monthKey}-01`;
       const end = toDateKey(new Date(Number(bucket.monthKey.slice(0, 4)), Number(bucket.monthKey.slice(5, 7)), 0));
-      bucket.setAside = savingsAddedInRange(data, start, end)
-        + investmentsAddedInRange(data, start, end);
+      bucket.setAside = moneyForRange(data, start, end).setAside;
     }
     const activity = [
       ...activityExpenses.map((entry) => ({
@@ -385,8 +433,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         amount: Number(entry.amount || 0),
       })),
     ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
-    const savings = data.savings.reduce((total, goal) => total + Number(goal.current || 0), 0);
-    const investments = data.investments.reduce((total, investment) => total + Number(investment.current || investment.invested || 0), 0);
+    // Current snapshot (today), separate from this month's added amounts:
+    // available in goals (saved - used) and holdings' current value.
+    const savings = currentSavingsInGoals(data.savings);
+    const investments = currentInvestmentsValue(data.investments);
 
     return {
       spent,
@@ -395,7 +445,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       budget,
       rangeSpent,
       remaining: budget - rangeSpent,
-      net: received - spent - monthSavingsContributions - monthInvestmentContributions,
+      net: monthMoney.cashLeft,
+      savingsRatePercent: monthMoney.savingsRatePercent,
       monthSavingsContributions,
       monthExpenses,
       monthIncome,
@@ -414,18 +465,72 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
 
   const firstName = (user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/)[0];
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const budgetUsed = stats.budget > 0 ? Math.min(100, (stats.rangeSpent / stats.budget) * 100) : 0;
-  // Same helper as the Budgets page: plan left / days left in the
-  // period including today (21 Dec in 1-31 Dec = 11 days).
+  const budgetUsed = stats.budget > 0 ? Math.max(0, Math.min(100, (stats.rangeSpent / stats.budget) * 100)) : 0;
+  // Same helpers as the Budgets page: days left in the period including
+  // today (21 Dec in 1-31 Dec = 11 days), then safe/day capped at
+  // min(plan left, cumulative cash in hand) - bills due, floored at ₹0.
+  // Cash is cumulative through today (through the period end for a past
+  // period; future income is never assumed). Bills are incomplete
+  // reminders due on/before the period end — for the monthly widget
+  // that is month end, overdue included. Unknown cash/bills stay null
+  // and are labelled, never treated as ₹0.
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
+  const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
+  const cashForCap = budgetGuidance.phase === 'past'
+    ? cumulativeCashLeft(data, budgetPeriodRange.end)
+    : cumulativeCashNow(data);
+  const cashLeftForCap = cashForCap.hasAnchor ? cashForCap.amount : null;
+  const billsDueInfo = (() => {
+    if (budgetGuidance.phase === 'past') {
+      return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
+    }
+    if (reminders === null) {
+      return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'reminders not loaded yet' };
+    }
+    const due = reminders.filter((reminder) =>
+      !reminder.is_completed
+      && typeof reminder.due_date === 'string'
+      && reminder.due_date.slice(0, 10) <= budgetPeriodRange.end);
+    return {
+      billsDue: due.reduce((sum, reminder) => sum + Math.max(0, Number(reminder.amount || 0)), 0),
+      noAmountCount: due.filter((reminder) => !(Number(reminder.amount || 0) > 0)).length,
+      unknownReason: '',
+    };
+  })();
+  const safeCap = budgetGuidance.amount !== null && guidanceDays
+    ? safeSpendCap({
+      planLeft: stats.remaining,
+      cashLeft: cashLeftForCap,
+      billsDue: billsDueInfo.billsDue,
+      days: guidanceDays,
+    })
+    : null;
+  const safePerDay = safeCap ? safeCap.perDay : budgetGuidance.amount;
+  const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
+    .toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const safeFormula = safeCap && guidanceDays
+    ? `Safe/day = smaller of plan left ${inrSigned(stats.remaining)} and cash in hand ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}, minus bills due by ${billsDueByLabel} (incl. overdue) ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}, ÷ ${guidanceDays} ${guidanceDays === 1 ? 'day' : 'days'} = ${inr(safeCap.perDay)}/day`
+    : null;
+  const safeFormulaNote = safeCap
+    ? [
+      cashLeftForCap === null ? 'Cash in hand unknown (no records yet) — not counted in Safe.' : '',
+      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
+      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
+      cashLeftForCap !== null && cashLeftForCap < 0 ? `Cash in hand is negative — overspent by ${inr(Math.abs(cashLeftForCap))}.` : '',
+    ].filter(Boolean).join(' ')
+    : '';
   const currentMonthShort = now.toLocaleDateString('en-IN', { month: 'short' });
+  // Savings "added" is net of withdrawals: a negative month means more
+  // was withdrawn than added, so label it withdrawn (net), not added -₹.
+  const savingsNetLabel = stats.monthSavingsContributions < 0 ? 'Withdrawn (net)' : 'Added';
+  const savingsNetAmount = isLoading ? '—' : inr(Math.abs(stats.monthSavingsContributions));
   const activeCategoryDetails = stats.categoryDetails[categoryType];
   const activeCategoryTotal = activeCategoryDetails.chart.reduce((total, entry) => total + entry.value, 0);
   const topCategory = activeCategoryDetails.chart[0];
   const flowMax = Math.max(1, ...stats.monthlyMoneyBreakdown.flatMap((item) => [item.income, item.expenses, item.setAside]));
   const selectedFlow = stats.monthlyMoneyBreakdown.find((item) => item.monthKey === selectedFlowMonth)
     || stats.monthlyMoneyBreakdown[stats.monthlyMoneyBreakdown.length - 1];
-  const savedPercent = selectedFlow && selectedFlow.income > 0 ? Math.round((selectedFlow.setAside / selectedFlow.income) * 100) : null;
+  const savedPercent = selectedFlow ? savingsRatePercent(selectedFlow.income, selectedFlow.setAside) : null;
   const categoryEmoji = (name: string) => {
     const n = name.toLowerCase();
     if (n.includes('rent') || n.includes('home') || n.includes('house')) return '🏠';
@@ -524,10 +629,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   <Info className="h-4 w-4" aria-hidden />
                 </button>
               </p>
-              <p className="mt-0.5 text-[11px] leading-4 text-white/60">{currentMonthShort} · Income − Expenses − Saved/Invested</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-white/60">{currentMonthShort} · {ACTUAL_CASH_LEFT_FORMULA}</p>
               {openInfo === 'left' && (
                 <p id="left-this-month-info" className="mt-1 max-w-[17rem] text-[11px] leading-4 text-white/65">
-                  <span className="block">Saved in {currentMonthShort} {isLoading ? '—' : inr(stats.monthSavingsContributions)} · Invested in {currentMonthShort} {isLoading ? '—' : inr(stats.monthInvestmentContributions)} · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'}</span>
+                  <span className="block">Savings {savingsNetLabel.toLowerCase()} in {currentMonthShort} {savingsNetAmount} · Investments added in {currentMonthShort} {isLoading ? '—' : inr(stats.monthInvestmentContributions)}</span>
+                  <span className="block">Savings rate {isLoading ? '—' : formatSavingsRate(stats.savingsRatePercent)} of income · (Savings added (net) + Investments added) ÷ Income</span>
                 </p>
               )}
               {isLoading ? <Skeleton className="mt-2 h-10 w-40 bg-white/15" /> : (
@@ -554,13 +660,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               },
               {
                 id: 'savings' as const, label: 'Savings', value: stats.savings, icon: PiggyBank,
-                sub: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthSavingsContributions)}`,
-                info: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthSavingsContributions)} · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · Total saved ${isLoading ? '—' : inr(stats.savings)}`,
+                sub: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount}`,
+                info: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount} · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · Current saved in goals ${isLoading ? '—' : inr(stats.savings)}`,
               },
               {
                 id: 'investments' as const, label: 'Investments', value: stats.investments, icon: CircleDollarSign,
                 sub: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)}`,
-                info: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)} · ${data.investments.length} ${data.investments.length === 1 ? 'holding' : 'holdings'} · Total value ${isLoading ? '—' : inr(stats.investments)}`,
+                info: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)} · ${data.investments.length} ${data.investments.length === 1 ? 'holding' : 'holdings'} · Current value ${isLoading ? '—' : inr(stats.investments)}`,
               },
             ]).map(({ id, label, value, icon: Icon, sub, info }) => (
               <div key={id} className="min-w-0">
@@ -612,20 +718,22 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'} <span className="font-semibold normal-case tracking-normal">· Plan only, not cash in hand</span></p>
                   <p className={`truncate text-[28px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
                   <p className="mt-1 text-xs tabular-nums text-muted-foreground">{inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
-                  <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{stats.remaining > 0 && budgetGuidance.amount !== null ? <>{budgetGuidance.label} <span className="text-foreground">{inr(budgetGuidance.amount)} / day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left including today</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod}-day period</> : null} · {budgetPeriodLabel}</> : 'Budget plan fully used for this period'}</p>
+                  <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{safePerDay !== null && stats.remaining > 0 ? <>{budgetGuidance.label} <span className="text-foreground">{inr(safePerDay)} / day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left including today</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod}-day period</> : null} · {budgetPeriodLabel}</> : 'Budget plan fully used for this period'}</p>
+                  {safeFormula && <p className="mt-1 text-[11px] leading-4 tabular-nums text-muted-foreground">{safeFormula}</p>}
+                  {safeFormulaNote && <p className="mt-0.5 text-[11px] leading-4 text-amber-700 dark:text-amber-300">{safeFormulaNote}</p>}
                 </div>
               </div>
               <div className="mt-3 space-y-2">
                 {stats.budgetCategories.length ? <div className={stats.budgetCategories.length > 5 ? 'max-h-[300px] space-y-1.5 overflow-y-auto pr-1' : 'space-y-1.5'} role="region" aria-label="Budget progress list" tabIndex={0}>
                 {stats.budgetCategories.map((item) => {
-                const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0;
+                const percent = item.limit > 0 ? Math.max(0, Math.min(100, item.spent / item.limit * 100)) : 0;
                 const left = item.limit - item.spent;
                 const tone = percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600';
                 const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? (item.type === 'savings' ? '🎯' : item.type === 'investment' ? '📈' : '💰') : item.icon;
-                return <div key={`${item.type}:${item.linkedId || item.category}`} className="rounded-2xl border border-amber-500/40 bg-white/80 px-3 py-2 shadow-sm dark:bg-white/[0.04]">
+                return <div key={item.key} className="rounded-2xl border border-amber-500/40 bg-white/80 px-3 py-2 shadow-sm dark:bg-white/[0.04]">
                   <div className="flex items-center gap-2.5">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-lg leading-none shadow-[0_4px_14px_rgba(0,0,0,.14)] dark:border-white/25 dark:bg-zinc-100" aria-hidden>{icon}</span>
-                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{inr(item.spent)} / {inr(item.limit)}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{item.periodLabel ? `${item.periodLabel} · ` : ''}{inr(item.spent)} / {inr(item.limit)}{item.duplicateCount > 1 ? ` · ${item.duplicateCount} budgets combined` : ''}</p></div>
                     <div className="shrink-0 text-right"><p className={`text-sm font-black tabular-nums ${left < 0 ? 'text-destructive' : percent >= 80 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{left < 0 ? `${inr(Math.abs(left))} over` : `${inr(left)} left`}</p><p className="text-[11px] text-muted-foreground">{Math.round(percent)}% used</p></div>
                   </div>
                   <div role="progressbar" aria-label={`${item.category} budget used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${tone}`} style={{ width: `${percent}%` }} /></div>
@@ -645,11 +753,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           {([['This week budget', stats.weeklyBudgets], ['Yearly budget', stats.yearlyBudgets]] as const).map(([label, rows]) => rows.length > 0 && (
             <div key={label} className="mt-4 space-y-2">
               <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#b8860b] dark:text-[#d4af37]">{label}</div>
-              {rows.map((item) => { const percent = item.limit > 0 ? Math.min(100, item.spent / item.limit * 100) : 0; const left = item.limit - item.spent; const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? '💰' : item.icon; return (
+              {rows.map((item) => { const percent = item.limit > 0 ? Math.max(0, Math.min(100, item.spent / item.limit * 100)) : 0; const left = item.limit - item.spent; const icon = !item.icon || /^[?�\s]+$/.test(item.icon) ? '💰' : item.icon; return (
                 <div key={item.id} className="rounded-2xl border border-amber-500/40 bg-white/80 px-3 py-2 dark:bg-white/[0.04]">
                   <div className="flex items-center gap-2.5">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-lg leading-none shadow dark:bg-zinc-100" aria-hidden>{icon}</span>
-                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{inr(item.spent)} / {inr(item.limit)}{label === 'Yearly budget' ? ` · ≈ ${inr(item.limit / 12)}/month` : ''}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-foreground">{item.category}</p><p className="text-xs tabular-nums text-muted-foreground">{item.periodLabel ? `${item.periodLabel} · ` : ''}{inr(item.spent)} / {inr(item.limit)}{label === 'Yearly budget' ? ` · ≈ ${inr(item.limit / 12)}/month` : ''}{item.duplicateCount > 1 ? ` · ${item.duplicateCount} budgets combined` : ''}</p></div>
                     <p className={`shrink-0 text-sm font-black tabular-nums ${left < 0 ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{left < 0 ? `${inr(Math.abs(left))} over` : `${inr(left)} left`}</p>
                   </div>
                   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-all duration-700 ${percent >= 100 ? 'bg-gradient-to-r from-red-400 to-red-600' : percent >= 80 ? 'bg-gradient-to-r from-amber-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-green-600'}`} style={{ width: `${percent}%` }} /></div>
@@ -770,7 +878,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     {selectedFlow.withdrawals > 0 && <span>Withdrawals <b className="tabular-nums">{inr(selectedFlow.withdrawals)}</b></span>}
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-[linear-gradient(135deg,#052e16,#14532d)] px-4 py-3 text-sm text-white dark:border dark:border-[#22c55e]/60">
-                    <span>💡 {savedPercent !== null ? `Saved ${savedPercent}% of income in ${selectedFlow.month}` : `Saved ${inr(selectedFlow.setAside)} in ${selectedFlow.month}`}</span>
+                    <span>💡 {savedPercent !== null ? `Savings rate ${formatSavingsRate(savedPercent)} of income in ${selectedFlow.month}` : `Saved ${inr(selectedFlow.setAside)} in ${selectedFlow.month} · add income to see savings rate`}</span>
                     <span className="shrink-0 font-bold text-[#f5d76e]">{savedPercent !== null && savedPercent >= 20 ? 'Good month' : savedPercent !== null && savedPercent > 0 ? 'Keep going' : 'Start saving'}</span>
                   </div>
                 </>
@@ -872,7 +980,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
-            <DialogDescription className="text-[13px] leading-5">Account balance and calculated cash left are separate — don't add them together.</DialogDescription>
+            <DialogDescription className="text-[13px] leading-5">Account balance and actual cash left are separate — don't add them together.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
               <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
@@ -883,10 +991,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               </div>
               <div className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-[13px] font-semibold">Calculated cash left in {currentMonthShort}</p>
+                  <p className="text-[13px] font-semibold">Actual cash left in {currentMonthShort}</p>
                   <p className="shrink-0 text-base font-bold tabular-nums">{isLoading ? '—' : inr(stats.net)}</p>
                 </div>
-                <p className="mt-1 text-[11px] leading-4 text-muted-foreground">Income − Expenses − Saved/Invested in {currentMonthShort}. Account balance may differ if some entries are not mapped to an account.</p>
+                <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{ACTUAL_CASH_LEFT_FORMULA} in {currentMonthShort}. Account balance may differ if some entries are not mapped to an account.</p>
               </div>
               {activeAccounts.length === 0 ? (
                 <p className="py-2 text-center text-sm text-muted-foreground">No accounts yet. Add your bank, wallet or cash account in Settings.</p>

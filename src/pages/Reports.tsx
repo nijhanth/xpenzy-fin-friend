@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth, startOfDay, endOfDay, subMonths, startOfYear, endOfYear, subDays, addDays, addMonths, differenceInCalendarDays } from 'date-fns';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell, AreaChart, Area } from 'recharts';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { ACTUAL_CASH_LEFT_FORMULA, NET_WORTH_FORMULA, formatSavingsRate, moneyForRange, netWorthSnapshot } from '@/lib/moneySelectors';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -18,8 +19,8 @@ const reportTypes: { id: ReportType; label: string; description: string; icon: L
   { id: 'overview', label: 'Overview', description: 'Your complete financial snapshot', icon: FileText },
   { id: 'expenses', label: 'Expenses', description: 'Spending totals by category and all transactions', icon: TrendingDown },
   { id: 'income', label: 'Income', description: 'Income totals by source and all transactions', icon: TrendingUp },
-  { id: 'savings', label: 'Savings', description: 'Current savings goals and balances', icon: IndianRupee },
-  { id: 'investments', label: 'Investments', description: 'Current investment balances', icon: Wallet },
+  { id: 'savings', label: 'Savings', description: 'Current saved in goals, plus added in period', icon: IndianRupee },
+  { id: 'investments', label: 'Investments', description: 'Current value and profit, plus added in period', icon: Wallet },
   { id: 'payments', label: 'Payment methods', description: 'Transactions grouped by payment method', icon: CreditCard },
 ];
 
@@ -237,7 +238,6 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const [dateRange, setDateRangeState] = useState<DateRange>('thisMonth');
   const [customStartDate, setCustomStartDate] = useState<Date | undefined>(undefined);
   const [customEndDate, setCustomEndDate] = useState<Date | undefined>(undefined);
-  const isSnapshotReport = reportType === 'savings' || reportType === 'investments';
   const customInvalid = dateRange === 'custom' && (!customStartDate || !customEndDate || customStartDate > customEndDate);
 
   // Calculate date range. Presets apply instantly; 7/30/90 include today.
@@ -285,25 +285,38 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     };
   }, [data, startDate, endDate]);
 
-  // Calculate totals
-  const totals = useMemo(() => {
-    const totalIncome = filteredData.income.reduce((sum, item) => sum + item.amount, 0);
-    const totalExpenses = filteredData.expenses.reduce((sum, item) => sum + item.amount, 0);
-    const lifetimeSavings = filteredData.savings.reduce((sum, item) => sum + (item.current || 0), 0);
-    const totalUsedFromGoals = filteredData.savings.reduce((sum, item) => sum + (item.used_amount || 0), 0);
-    const totalSavings = Math.max(0, lifetimeSavings - totalUsedFromGoals);
-    const totalInvestments = filteredData.investments.reduce((sum, item) => sum + item.current, 0);
-    const netBalance = totalIncome - totalExpenses;
+  // Period money via the shared selector, so Actual cash left and
+  // savings rate match Home/Calendar for the same period:
+  // cash left = income - expenses - savings added - investments added;
+  // savings rate = (savings added + investments added) / income.
+  const periodMoney = useMemo(
+    () => moneyForRange(data, format(startDate, 'yyyy-MM-dd'), format(endDate, 'yyyy-MM-dd')),
+    [data, startDate, endDate],
+  );
+  // Current snapshot (today), not a period total: net worth =
+  // accounts balance + savings in goals + investments current value.
+  // Mapped savings/investment transfers already leave the account
+  // balance, so the three parts do not double-count (see
+  // moneySelectors.ts). Accounts are bank/cash kept separate from
+  // goals and holdings.
+  const snapshot = useMemo(() => netWorthSnapshot(data), [data]);
 
-    return {
-      income: totalIncome,
-      expenses: totalExpenses,
-      savings: totalSavings,
-      investments: totalInvestments,
-      netBalance,
-      totalWealth: totalSavings + totalInvestments,
-    };
-  }, [filteredData]);
+  const totals = useMemo(() => ({
+    income: periodMoney.income,
+    expenses: periodMoney.expenses,
+    savingsAdded: periodMoney.savingsAdded,
+    investmentsAdded: periodMoney.investmentsAdded,
+    setAside: periodMoney.setAside,
+    cashLeft: periodMoney.cashLeft,
+    savingsRatePercent: periodMoney.savingsRatePercent,
+    // Current snapshot values:
+    savings: snapshot.savingsInGoals,
+    investments: snapshot.investmentsValue,
+    investmentsInvested: snapshot.investmentsInvested,
+    investmentsProfit: snapshot.investmentsProfit,
+    accountsBalance: snapshot.accountsBalance,
+    netWorth: snapshot.netWorth,
+  }), [periodMoney, snapshot]);
 
   // Breakdowns: every type with amount, % share and entry count.
   const breakdown = (entries: { name: string; amount: number }[]): BreakdownRow[] => {
@@ -375,8 +388,9 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       }))
       .sort((a, b) => b.value - a.value);
   }, [filteredData.investments]);
-  // Savings rate: share of income kept after expenses.
-  const savingsRate = totals.income > 0 ? Math.round(((totals.income - totals.expenses) / totals.income) * 100) : null;
+  // Savings rate: (savings added + investments added) / income for the
+  // period; null (shown as —) when there is no income. Same as Home.
+  const savingsRate = totals.savingsRatePercent;
 
   // Monthly income vs expenses: months in the period, or last 6 months for short periods.
   const monthlyBars = useMemo(() => {
@@ -424,33 +438,45 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
   const savingsTarget = filteredData.savings.reduce((sum, goal) => sum + goal.target, 0);
   const savingsGoalProgress = savingsTarget > 0 ? Math.min(100, Math.round((totals.savings / savingsTarget) * 100)) : 0;
-  const investmentNetChange = filteredData.investments.reduce((sum, item) => sum + item.current - item.invested, 0);
+  const investmentNetChange = totals.investmentsProfit;
   const mostUsedPaymentMode = paymentModeData[0];
 
   const kpis = useMemo(() => {
+    const cashLeftKpi = { title: 'Actual cash left', value: currency(totals.cashLeft), detail: ACTUAL_CASH_LEFT_FORMULA, icon: totals.cashLeft >= 0 ? ArrowUpRight : ArrowDownRight, tone: totals.cashLeft >= 0 ? 'blue' as const : 'red' as const };
+    const savingsRateKpi = { title: 'Savings rate', value: formatSavingsRate(savingsRate), detail: savingsRate === null ? 'Add income in this period' : 'Saved + invested ÷ income', icon: IndianRupee, tone: 'amber' as const };
     const overview = [
-      { title: 'Income', value: currency(totals.income), detail: `${filteredData.income.length} transaction${filteredData.income.length === 1 ? '' : 's'}`, icon: TrendingUp, tone: 'green' as const },
-      { title: 'Expenses', value: currency(totals.expenses), detail: `${filteredData.expenses.length} transaction${filteredData.expenses.length === 1 ? '' : 's'}`, icon: TrendingDown, tone: 'red' as const },
-      { title: 'Money left', value: currency(totals.netBalance), detail: totals.netBalance >= 0 ? 'Income minus expenses' : 'Spent more than income', icon: totals.netBalance >= 0 ? ArrowUpRight : ArrowDownRight, tone: totals.netBalance >= 0 ? 'blue' as const : 'red' as const },
-      { title: 'Savings rate', value: savingsRate === null ? '—' : `${savingsRate}%`, detail: savingsRate === null ? 'Add income to see this' : savingsRate >= 0 ? `You kept ${savingsRate}% of income` : 'Expenses above income', icon: IndianRupee, tone: 'amber' as const },
+      { title: 'Income', value: currency(totals.income), detail: `${filteredData.income.length} transaction${filteredData.income.length === 1 ? '' : 's'} in period`, icon: TrendingUp, tone: 'green' as const },
+      { title: 'Expenses', value: currency(totals.expenses), detail: `${filteredData.expenses.length} transaction${filteredData.expenses.length === 1 ? '' : 's'} in period`, icon: TrendingDown, tone: 'red' as const },
+      { title: 'Savings added', value: currency(totals.savingsAdded), detail: 'Moved to goals in period', icon: PiggyBank, tone: 'blue' as const },
+      { title: 'Investments added', value: currency(totals.investmentsAdded), detail: 'Moved to holdings in period', icon: Wallet, tone: 'violet' as const },
+      savingsRateKpi,
     ];
     switch (reportType) {
-      case 'expenses': return [overview[1], { title: 'Largest category', value: expensesByCategory[0]?.name || '—', detail: expensesByCategory[0] ? currency(expensesByCategory[0].value) : 'No spending recorded', icon: Layers3, tone: 'amber' as const }];
-      case 'income': return [overview[0], { title: 'Income sources', value: String(incomeByCategory.length), detail: 'Categories in this period', icon: Layers3, tone: 'blue' as const }];
+      case 'expenses': return [
+        { title: 'Largest category', value: expensesByCategory[0]?.name || '—', detail: expensesByCategory[0] ? currency(expensesByCategory[0].value) : 'No spending recorded', icon: Layers3, tone: 'amber' as const },
+        cashLeftKpi, savingsRateKpi,
+      ];
+      case 'income': return [
+        { title: 'Income sources', value: String(incomeByCategory.length), detail: 'Categories in this period', icon: Layers3, tone: 'blue' as const },
+        cashLeftKpi, savingsRateKpi,
+      ];
       case 'savings':
         return [
-          { title: 'Available savings', value: currency(totals.savings), detail: `${filteredData.savings.length} goals · after goal spending`, icon: IndianRupee, tone: 'green' as const },
-          { title: 'Goal progress', value: `${savingsGoalProgress}%`, detail: `Of ${currency(savingsTarget)} total target`, icon: Layers3, tone: 'blue' as const },
+          { title: 'Added in period', value: currency(totals.savingsAdded), detail: 'Moved to goals in period', icon: PiggyBank, tone: 'green' as const },
+          { title: 'Goal progress', value: `${savingsGoalProgress}%`, detail: `Of ${currency(savingsTarget)} total target · snapshot`, icon: Layers3, tone: 'blue' as const },
+          savingsRateKpi,
         ];
       case 'investments':
         return [
-          { title: 'Portfolio value', value: currency(totals.investments), detail: `${filteredData.investments.length} investments`, icon: TrendingUp, tone: 'violet' as const },
-          { title: 'Net change', value: `${investmentNetChange >= 0 ? '+' : '−'}${currency(Math.abs(investmentNetChange))}`, detail: 'Current value compared with invested', icon: investmentNetChange >= 0 ? ArrowUpRight : ArrowDownRight, tone: investmentNetChange >= 0 ? 'green' as const : 'red' as const },
+          { title: investmentNetChange >= 0 ? 'Profit' : 'Loss', value: `${investmentNetChange >= 0 ? '+' : '−'}${currency(Math.abs(investmentNetChange))}`, detail: 'Current value − invested · snapshot', icon: investmentNetChange >= 0 ? ArrowUpRight : ArrowDownRight, tone: investmentNetChange >= 0 ? 'green' as const : 'red' as const },
+          { title: 'Added in period', value: currency(totals.investmentsAdded), detail: 'Moved to holdings in period', icon: Wallet, tone: 'violet' as const },
+          { title: 'Invested', value: currency(totals.investmentsInvested), detail: `${filteredData.investments.length} holdings · snapshot`, icon: Layers3, tone: 'blue' as const },
         ];
       case 'payments': {
         return [
           { title: 'Transactions', value: String(paymentModeData.reduce((sum, item) => sum + item.count, 0)), detail: `${paymentModeData.length} payment methods`, icon: ReceiptText, tone: 'blue' as const },
           { title: 'Most used', value: mostUsedPaymentMode?.name || '—', detail: mostUsedPaymentMode ? `${mostUsedPaymentMode.count} transactions · ${currency(mostUsedPaymentMode.value)}` : 'No payments recorded', icon: Wallet, tone: 'violet' as const },
+          cashLeftKpi,
         ];
       }
       default: return overview;
@@ -507,20 +533,26 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const exportData = (exportFormat: 'csv' | 'json' | 'pdf') => {
     const reportDate = new Date();
     const asOfDate = format(reportDate, 'yyyy-MM-dd');
-    const periodString = isSnapshotReport
-      ? `Current balance snapshot as of ${formatDisplayDate(reportDate)}`
-      : `${formatDisplayDate(startDate)} - ${formatDisplayDate(endDate)}`;
-    const fileName = isSnapshotReport
-      ? `xpenzy-${reportType}-report-as-of-${asOfDate}`
-      : `xpenzy-${reportType}-report-${format(startDate, 'yyyy-MM-dd')}-to-${format(endDate, 'yyyy-MM-dd')}`;
+    const periodString = `Period ${formatDisplayDate(startDate)} - ${formatDisplayDate(endDate)} · Current snapshot as of ${formatDisplayDate(reportDate)}`;
+    const fileName = `xpenzy-${reportType}-report-${format(startDate, 'yyyy-MM-dd')}-to-${format(endDate, 'yyyy-MM-dd')}`;
     const summary = reportType === 'overview'
       ? {
-          income: totals.income,
-          expenses: totals.expenses,
-          netBalance: totals.netBalance,
-          currentSavings: totals.savings,
-          currentInvestments: totals.investments,
-          currentWealth: totals.totalWealth,
+          period: {
+            income: totals.income,
+            expenses: totals.expenses,
+            savingsAdded: totals.savingsAdded,
+            investmentsAdded: totals.investmentsAdded,
+            actualCashLeft: totals.cashLeft,
+            actualCashLeftFormula: ACTUAL_CASH_LEFT_FORMULA,
+            savingsRatePercent: totals.savingsRatePercent,
+          },
+          currentSnapshot: {
+            accountsBalance: totals.accountsBalance,
+            savingsInGoals: totals.savings,
+            investmentsValue: totals.investments,
+            netWorth: totals.netWorth,
+            netWorthFormula: NET_WORTH_FORMULA,
+          },
         }
       : reportType === 'expenses'
           ? {
@@ -533,13 +565,14 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             ? { totalIncome: totals.income, transactionCount: sortedIncome.length, incomeSources: incomeByCategory.length }
           : reportType === 'savings'
               ? {
-                  currentSavings: totals.savings,
+                  currentSavedInGoals: totals.savings,
+                  addedInPeriod: totals.savingsAdded,
                   goalCount: filteredData.savings.length,
                   goalTarget: savingsTarget,
                   goalProgressPercent: savingsGoalProgress,
                 }
             : reportType === 'investments'
-                ? { currentInvestments: totals.investments, investmentCount: filteredData.investments.length, netChange: investmentNetChange }
+                ? { currentInvestmentsValue: totals.investments, invested: totals.investmentsInvested, profitLoss: investmentNetChange, addedInPeriod: totals.investmentsAdded, investmentCount: filteredData.investments.length }
                 : {
                     transactionCount: paymentModeData.reduce((sum, item) => sum + item.count, 0),
                     paymentMethodCount: paymentModeData.length,
@@ -548,12 +581,11 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     const reportData = {
       reportType,
       generatedAt: new Date().toISOString(),
-      ...(isSnapshotReport ? { asOfDate } : {
-        period: {
-          startDate: format(startDate, 'yyyy-MM-dd'),
-          endDate: format(endDate, 'yyyy-MM-dd'),
-        },
-      }),
+      period: {
+        startDate: format(startDate, 'yyyy-MM-dd'),
+        endDate: format(endDate, 'yyyy-MM-dd'),
+      },
+      snapshotAsOfDate: asOfDate,
       summary,
       ...(reportType === 'overview' || reportType === 'income' ? { incomeTransactions: sortedIncome, incomeByCategory } : {}),
       ...(reportType === 'overview' || reportType === 'expenses' ? { expenseTransactions: sortedExpenses, expensesByCategory } : {}),
@@ -569,13 +601,16 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     } else if (exportFormat === 'csv') {
       const csvRows: (string | number)[][] = [
         ['Xpenzy Financial Report'],
-        [isSnapshotReport ? 'Snapshot' : 'Period', periodString],
+        ['Period / snapshot', periodString],
         [],
         ['Summary'],
         ['Metric', 'Value'],
         ...(reportType === 'overview' ? [
-          ['Total Income', totals.income], ['Total Expenses', totals.expenses], ['Net Cash Flow', totals.netBalance],
-          ['Current Savings', totals.savings], ['Current Investments', totals.investments], ['Current Wealth', totals.totalWealth],
+          ['Total Income (period)', totals.income], ['Total Expenses (period)', totals.expenses],
+          ['Savings Added (period)', totals.savingsAdded], ['Investments Added (period)', totals.investmentsAdded],
+          ['Actual Cash Left (period)', totals.cashLeft], ['Savings Rate % (period)', totals.savingsRatePercent ?? ''],
+          ['Accounts Balance (snapshot)', totals.accountsBalance], ['Savings in Goals (snapshot)', totals.savings],
+          ['Investments Value (snapshot)', totals.investments], ['Net Worth (snapshot)', totals.netWorth],
         ] : reportType === 'expenses' ? [
           ['Total Expenses', totals.expenses], ['Transactions', sortedExpenses.length],
           ['Largest Category', expensesByCategory[0]?.name || '—'],
@@ -583,10 +618,10 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         ] : reportType === 'income' ? [
           ['Total Income', totals.income], ['Transactions', sortedIncome.length], ['Income Sources', incomeByCategory.length],
         ] : reportType === 'savings' ? [
-          ['Current Savings', totals.savings], ['Goals', filteredData.savings.length],
+          ['Current Saved in Goals (snapshot)', totals.savings], ['Added in Period', totals.savingsAdded], ['Goals', filteredData.savings.length],
           ['Goal Target', savingsTarget], ['Goal Progress', `${savingsGoalProgress}%`],
         ] : reportType === 'investments' ? [
-          ['Current Investments', totals.investments], ['Investments', filteredData.investments.length], ['Net Change', investmentNetChange],
+          ['Current Investments Value (snapshot)', totals.investments], ['Invested (snapshot)', totals.investmentsInvested], ['Profit/Loss (snapshot)', investmentNetChange], ['Added in Period', totals.investmentsAdded], ['Investments', filteredData.investments.length],
         ] : [
           ['Transactions', paymentModeData.reduce((sum, item) => sum + item.count, 0)],
           ['Payment Methods', paymentModeData.length], ['Most Used Method', mostUsedPaymentMode?.name || '—'],
@@ -663,12 +698,16 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
       const pdfSummaryRows: string[][] = reportType === 'overview'
         ? [
-            ['Total Income', currency(totals.income)],
-            ['Total Expenses', currency(totals.expenses)],
-            ['Net Cash Flow', currency(totals.netBalance)],
-            ['Current Savings', currency(totals.savings)],
-            ['Current Investments', currency(totals.investments)],
-            ['Current Wealth', currency(totals.totalWealth)],
+            ['Total Income (period)', currency(totals.income)],
+            ['Total Expenses (period)', currency(totals.expenses)],
+            ['Savings Added (period)', currency(totals.savingsAdded)],
+            ['Investments Added (period)', currency(totals.investmentsAdded)],
+            ['Actual Cash Left (period)', currency(totals.cashLeft)],
+            ['Savings Rate (period)', formatSavingsRate(totals.savingsRatePercent)],
+            ['Accounts Balance (snapshot)', currency(totals.accountsBalance)],
+            ['Savings in Goals (snapshot)', currency(totals.savings)],
+            ['Investments Value (snapshot)', currency(totals.investments)],
+            ['Net Worth (snapshot)', currency(totals.netWorth)],
           ]
         : reportType === 'expenses'
             ? [
@@ -681,16 +720,19 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
               ? [['Total Income', currency(totals.income)], ['Transactions', String(sortedIncome.length)], ['Income Sources', String(incomeByCategory.length)]]
             : reportType === 'savings'
                 ? [
-                    ['Current Savings', currency(totals.savings)],
+                    ['Current Saved in Goals (snapshot)', currency(totals.savings)],
+                    ['Added in Period', currency(totals.savingsAdded)],
                     ['Goals', String(filteredData.savings.length)],
                     ['Goal Target', currency(savingsTarget)],
                     ['Goal Progress', `${savingsGoalProgress}%`],
                   ]
               : reportType === 'investments'
                   ? [
-                      ['Current Investments', currency(totals.investments)],
+                      ['Current Investments Value (snapshot)', currency(totals.investments)],
+                      ['Invested (snapshot)', currency(totals.investmentsInvested)],
+                      ['Profit/Loss (snapshot)', currency(investmentNetChange)],
+                      ['Added in Period', currency(totals.investmentsAdded)],
                       ['Investments', String(filteredData.investments.length)],
-                      ['Net Change', currency(investmentNetChange)],
                     ]
                 : [
                     ['Transactions', String(paymentModeData.reduce((sum, item) => sum + item.count, 0))],
@@ -755,11 +797,37 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     }
   };
 
-  // KPIs live inside the hero strip; Money left is the hero amount, so it is not repeated as a tile.
-  const heroKpis = reportType === 'overview'
-    ? [...kpis.filter(kpi => kpi.title !== 'Money left'),
-       { title: 'Wealth', value: currency(totals.totalWealth), detail: 'Savings + investments', icon: Wallet, tone: 'violet' as const }]
-    : kpis;
+  // Hero amount follows the selected tab. Period amounts use the date
+  // filter; savings/investments hero amounts are the current snapshot
+  // (today), with the amount added in the period shown alongside.
+  const hero = (() => {
+    switch (reportType) {
+      case 'expenses': return {
+        label: 'Total expenses · period', value: totals.expenses,
+        detail: `${filteredData.expenses.length} entries · Actual cash left ${currency(totals.cashLeft)}`,
+      };
+      case 'income': return {
+        label: 'Total income · period', value: totals.income,
+        detail: `${filteredData.income.length} entries · ${incomeByCategory.length} sources · Actual cash left ${currency(totals.cashLeft)}`,
+      };
+      case 'savings': return {
+        label: 'Current saved in goals · snapshot today', value: totals.savings,
+        detail: `Added in period ${currency(totals.savingsAdded)} · ${filteredData.savings.length} goals · after goal spending`,
+      };
+      case 'investments': return {
+        label: 'Current investments value · snapshot today', value: totals.investments,
+        detail: `${investmentNetChange >= 0 ? 'Profit +' : 'Loss −'}${currency(Math.abs(investmentNetChange))} · Added in period ${currency(totals.investmentsAdded)} · Invested ${currency(totals.investmentsInvested)}`,
+      };
+      case 'payments': return {
+        label: 'Money moved · period', value: totals.income + totals.expenses,
+        detail: `Income ${currency(totals.income)} + Expenses ${currency(totals.expenses)} · Actual cash left ${currency(totals.cashLeft)}`,
+      };
+      default: return {
+        label: 'Actual cash left · period', value: totals.cashLeft,
+        detail: `${ACTUAL_CASH_LEFT_FORMULA} · ${currency(totals.income)} − ${currency(totals.expenses)} − ${currency(totals.savingsAdded)} − ${currency(totals.investmentsAdded)}`,
+      };
+    }
+  })();
 
   return (
     <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-28 pt-3 sm:px-6 md:pb-8 animate-fade-in">
@@ -767,16 +835,31 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
-            <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Money left</p>
-            <p className="text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(totals.income - totals.expenses)}</p>
+            <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">{hero.label}</p>
+            <p className="text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(hero.value)}</p>
+            <p className="mt-0.5 text-[11px] leading-4 text-white/65">{hero.detail}</p>
           </div>
           <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/85 backdrop-blur-sm">
-            {isSnapshotReport ? 'Current balances' : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`}
+            Period: {formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}
           </span>
         </div>
         <div aria-label={`${reportType} key metrics`} className="mt-3 flex gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {heroKpis.map(kpi => <ReportKpi key={kpi.title} {...kpi} />)}
+          {kpis.map(kpi => <ReportKpi key={kpi.title} {...kpi} />)}
         </div>
+        {reportType === 'overview' && (
+          <div className="mt-3 rounded-2xl border border-white/15 bg-white/[0.07] p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-white/65">Net worth · current snapshot today</p>
+              <p className="text-lg font-extrabold tabular-nums text-amber-300">{currency(totals.netWorth)}</p>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
+              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">Accounts balance</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.accountsBalance)}</p><p className="truncate text-[10px] text-white/50">Bank / cash / wallet</p></div>
+              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">+ Savings in goals</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.savings)}</p><p className="truncate text-[10px] text-white/50">Available in goals</p></div>
+              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">+ Investments value</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.investments)}</p><p className="truncate text-[10px] text-white/50">Current value</p></div>
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-white/60">{NET_WORTH_FORMULA}. Accounts are bank/cash balances separate from goals and investments — mapped savings/investment transfers already leave the account, so they are not counted twice. Snapshot today, not the period above.</p>
+          </div>
+        )}
       </section>
 
       {/* One-row toolbar: report tabs + date chips in a single scroll row. Period is shown once, in the hero. */}
@@ -789,7 +872,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
               return <Button key={type.id} type="button" data-tour={type.id === 'overview' ? 'reports-filter' : undefined} aria-pressed={selected} variant="ghost" className={'h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-3.5 w-3.5" />{type.label}</Button>;
             })}
           </div>
-          {!isSnapshotReport && (
+          {(
             <>
               <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
               <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Date range">
@@ -816,7 +899,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             </>
           )}
         </div>
-        {!isSnapshotReport && dateRange === 'custom' && (
+        {dateRange === 'custom' && (
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className="min-w-0 space-y-1 text-[11px] font-semibold text-foreground">From
               <input type="date" value={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : ''} max={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : undefined}
@@ -830,7 +913,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             </label>
           </div>
         )}
-        {!isSnapshotReport && customInvalid && (
+        {customInvalid && (
           <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-400">Pick a From date and a To date (From must be before To).</p>
         )}
       </div>
@@ -912,7 +995,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             {(reportType === 'overview' || reportType === 'savings') && (
               <SectionCard theme="sky" icon={PiggyBank} title="Savings goals"
                 total={currency(totals.savings)}
-                detail={`${filteredData.savings.length} goals · ${savingsGoalProgress}% of ${currency(savingsTarget)} target`}>
+                detail={`Snapshot today · ${filteredData.savings.length} goals · ${savingsGoalProgress}% of ${currency(savingsTarget)} target · Added in period ${currency(totals.savingsAdded)}`}>
                 <BreakdownRows rows={savingsBreakdown} theme="sky" emptyText="No savings goals yet." />
               </SectionCard>
             )}
@@ -920,7 +1003,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             {(reportType === 'overview' || reportType === 'investments') && (
               <SectionCard theme="amber" icon={Wallet} title="Investments by type"
                 total={currency(totals.investments)}
-                detail={`${filteredData.investments.length} holdings · ${investmentNetChange >= 0 ? 'Gain +' : 'Loss −'}${currency(Math.abs(investmentNetChange))}`}>
+                detail={`Snapshot today · ${filteredData.investments.length} holdings · ${investmentNetChange >= 0 ? 'Profit +' : 'Loss −'}${currency(Math.abs(investmentNetChange))} · Added in period ${currency(totals.investmentsAdded)}`}>
                 {investmentsByType.length > 0 && (
                   <div className="mb-4 h-36">
                     <ResponsiveContainer width="100%" height="100%">

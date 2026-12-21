@@ -28,7 +28,9 @@ interface SavingsTransactionFormProps {
   editingId?: string | null;
   savingsGoalId: string;
   savingsGoalName: string;
+  /** Add mode: bank balance available to add. Withdraw: goal balance available. */
   availableBalance: number;
+  mode?: 'add' | 'withdraw';
 }
 
 export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
@@ -37,9 +39,12 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
   editingId,
   savingsGoalId,
   savingsGoalName,
-  availableBalance
+  availableBalance,
+  mode = 'add'
 }) => {
-  const { data, addSavingsTransaction, updateSavingsTransaction } = useFinancial();
+  const isWithdraw = mode === 'withdraw';
+  const { data, addSavingsTransaction, updateSavingsTransaction, withdrawFromSavingsGoal } = useFinancial();
+  const activeAccounts = data.accounts.filter(account => account.isActive);
   const [relatedReminderId, setRelatedReminderId] = useState('');
   const submitLock = useRef(false);
   const remindersUsedElsewhere = useMemo(() => new Set([
@@ -80,12 +85,33 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         account_id: getDefaultAccountId(data.accounts)
       });
     }
-  }, [editingId, open, form, data.savingsTransactions, data.accounts]);
+  }, [editingId, open, form, data.savingsTransactions, data.accounts, mode]);
 
   const onSubmit = async (formData: TransactionFormData) => {
     if (submitLock.current) return;
     submitLock.current = true;
     try {
+      if (isWithdraw) {
+        if (formData.amount > availableBalance) {
+          form.setError('amount', { message: `You can withdraw up to ${formatCurrency(availableBalance)} from this goal.` });
+          return;
+        }
+        const destination = activeAccounts.find(account => account.id === formData.account_id);
+        if (!destination) {
+          form.setError('account_id', { message: 'Select the destination account for this withdrawal.' });
+          return;
+        }
+        if (destination.openingBalanceDate && formData.date < destination.openingBalanceDate) {
+          form.setError('date', { message: `${destination.name} opening balance starts ${destination.openingBalanceDate}. Choose that date or later, or another account.` });
+          return;
+        }
+        const saved = await withdrawFromSavingsGoal(
+          savingsGoalId, formData.amount, formData.date, formData.notes, destination.id,
+        );
+        if (!saved) return;
+        onClose();
+        return;
+      }
       if (formData.amount > availableBalance) {
         form.setError('amount', { message: `You can add up to ${formatCurrency(availableBalance)} from your estimated bank balance.` });
         return;
@@ -131,7 +157,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>
-            {editingId ? 'Edit Transaction' : `Add Money to ${savingsGoalName}`}
+            {isWithdraw ? `Withdraw from ${savingsGoalName}` : editingId ? 'Edit Transaction' : `Add Money to ${savingsGoalName}`}
           </DialogTitle>
         </DialogHeader>
         
@@ -151,7 +177,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                       disabled={availableBalance < 1}
                       onClick={() => form.setValue('amount', availableBalance, { shouldDirty: true, shouldValidate: true })}
                     >
-                      Use all available
+                      {isWithdraw ? 'Withdraw all' : 'Use all available'}
                     </Button>
                   </div>
                   <FormControl>
@@ -166,9 +192,15 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                       step="1"
                     />
                   </FormControl>
-                  <p className={`text-xs ${availableBalance < 1 ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
-                    {availableBalance < 1 ? 'No available bank balance yet. Add an account opening balance or income first, then add money to this goal. ' : ''}Available to add: {formatCurrency(availableBalance)}. Estimated bank balance after transfer: {formatCurrency(remainingBalance)}.
-                  </p>
+                  {isWithdraw ? (
+                    <p className="text-xs text-muted-foreground">
+                      Available to withdraw: {formatCurrency(availableBalance)}. Goal balance after withdrawal: {formatCurrency(remainingBalance)}. The destination account balance will increase by the withdrawal amount.
+                    </p>
+                  ) : (
+                    <p className={`text-xs ${availableBalance < 1 ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
+                      {availableBalance < 1 ? 'No available bank balance yet. Add an account opening balance or income first, then add money to this goal. ' : ''}Available to add: {formatCurrency(availableBalance)}. Estimated bank balance after transfer: {formatCurrency(remainingBalance)}.
+                    </p>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}
@@ -193,10 +225,38 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               name="account_id"
               render={({ field }) => (
                 <FormItem>
-                  <FormControl>
-                    <AccountPicker id="savings-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
-                  </FormControl>
-                  {data.accounts.length > 0 && <p className="text-xs text-muted-foreground">For a transfer between your own accounts, use Settings → Accounts and link the savings goal there instead.</p>}
+                  {isWithdraw ? (
+                    <>
+                      <FormLabel htmlFor="savings-withdrawal-account">Destination account (required)</FormLabel>
+                      <FormControl>
+                        <select
+                          id="savings-withdrawal-account"
+                          value={field.value || ''}
+                          onChange={(event) => field.onChange(event.target.value || null)}
+                          disabled={activeAccounts.length === 0}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="">Select destination account</option>
+                          {activeAccounts.map(account => (
+                            <option key={account.id} value={account.id}>
+                              {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </FormControl>
+                      {activeAccounts.length === 0 && (
+                        <p className="text-xs font-semibold text-destructive">Add an account in Settings → Accounts first, then withdraw to it.</p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <FormControl>
+                        <AccountPicker id="savings-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
+                      </FormControl>
+                      {data.accounts.length > 0 && <p className="text-xs text-muted-foreground">For a transfer between your own accounts, use Settings → Accounts and link the savings goal there instead.</p>}
+                    </>
+                  )}
+                  <FormMessage />
                 </FormItem>
               )}
             />
@@ -209,7 +269,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                   <FormLabel>Notes (Optional)</FormLabel>
                   <FormControl>
                     <Textarea
-                      placeholder="Add any notes about this transaction..."
+                      placeholder={isWithdraw ? 'For example, returned to bank balance' : 'Add any notes about this transaction...'}
                       className="resize-none"
                       {...field}
                     />
@@ -219,14 +279,14 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               )}
             />
 
-            <ReminderCompletionField value={relatedReminderId} onChange={setRelatedReminderId} refreshKey={open} excludedReminderIds={remindersUsedElsewhere} />
+            {!isWithdraw && <ReminderCompletionField value={relatedReminderId} onChange={setRelatedReminderId} refreshKey={open} excludedReminderIds={remindersUsedElsewhere} />}
 
             <div className="flex justify-end space-x-2">
               <Button type="button" variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-savings text-white" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? 'Saving…' : editingId ? 'Update Transaction' : 'Add Money'}
+              <Button type="submit" className="bg-savings text-white" disabled={form.formState.isSubmitting || (isWithdraw && activeAccounts.length === 0)}>
+                {form.formState.isSubmitting ? 'Saving…' : isWithdraw ? 'Withdraw to account' : editingId ? 'Update Transaction' : 'Add Money'}
               </Button>
             </div>
           </form>

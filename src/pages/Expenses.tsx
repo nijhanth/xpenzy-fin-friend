@@ -232,13 +232,35 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
     });
   }, [data.expenses, selectedYear, selectedMonth, selectedWeek, selectedDate, availableWeeks, searchQuery, categoryFilter]);
 
-  const totalExpenses = filteredExpenses.reduce((sum, entry) => sum + entry.amount, 0);
-  const averageTransaction = filteredExpenses.length ? totalExpenses / filteredExpenses.length : 0;
+  // Future-dated entries are scheduled: shown in the list, excluded from totals.
+  const todayKey = (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
+  const currentFilteredExpenses = filteredExpenses.filter(entry => entry.date <= todayKey);
+  const scheduledFilteredExpenses = filteredExpenses.filter(entry => entry.date > todayKey);
+  const scheduledTotal = scheduledFilteredExpenses.reduce((sum, entry) => sum + entry.amount, 0);
+  const totalExpenses = currentFilteredExpenses.reduce((sum, entry) => sum + entry.amount, 0);
+  const averageTransaction = currentFilteredExpenses.length ? totalExpenses / currentFilteredExpenses.length : 0;
+  const monthsWithEntries = new Set(currentFilteredExpenses.map(entry => entry.date.slice(0, 7))).size;
+  const averagePerMonth = monthsWithEntries ? totalExpenses / monthsWithEntries : 0;
+  const scopeLabel = (() => {
+    const parts: string[] = [];
+    if (selectedDate !== 'all') parts.push(formatDisplayDate(selectedDate));
+    else if (selectedWeek !== 'all' && selectedMonth !== 'all' && selectedYear !== 'all') {
+      parts.push(availableWeeks.find(week => week.value === selectedWeek)?.label || `Week ${selectedWeek}`);
+      parts.push(`${availableMonths[parseInt(selectedMonth) - 1]?.label || ''} ${selectedYear}`.trim());
+    } else if (selectedMonth !== 'all') {
+      const monthName = availableMonths[parseInt(selectedMonth) - 1]?.label || '';
+      parts.push(selectedYear === 'all' ? `${monthName} · all years` : `${monthName} ${selectedYear}`);
+    } else if (selectedYear !== 'all') parts.push(selectedYear);
+    else parts.push('All-time');
+    if (categoryFilter !== 'all') parts.push(categoryFilter);
+    if (searchQuery.trim()) parts.push(`“${searchQuery.trim()}”`);
+    return parts.filter(Boolean).join(' · ');
+  })();
   const hasActiveFilters = selectedYear !== 'all' || selectedMonth !== 'all' || selectedWeek !== 'all' || selectedDate !== 'all' || categoryFilter !== 'all' || !!searchQuery.trim();
 
   // Generate category data from filtered expense entries with percentages
   const categoryExpenses = useMemo(() => {
-    const categories = filteredExpenses.reduce((acc, entry) => {
+    const categories = currentFilteredExpenses.reduce((acc, entry) => {
       const category = entry.category;
       acc[category] = (acc[category] || 0) + entry.amount;
       return acc;
@@ -253,7 +275,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         percentage: total > 0 ? (value / total) * 100 : 0
       }))
       .sort((a, b) => b.value - a.value);
-  }, [filteredExpenses]);
+  }, [currentFilteredExpenses]);
   const topCategory = categoryExpenses[0];
 
   const graphData = useMemo(() => {
@@ -273,11 +295,12 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
     }
     const query = searchQuery.trim().toLocaleLowerCase();
     const totals = new Map<string, number>();
+    const expenseTodayKey = (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
     data.expenses.forEach(expense => {
       const matchesQuery = !query || [expense.category, expense.notes, expense.subcategory, expense.paymentMode]
         .some(value => value?.toLocaleLowerCase().includes(query));
       const matchesCategory = categoryFilter === 'all' || expense.category === categoryFilter;
-      if (matchesQuery && matchesCategory) totals.set(expense.date, (totals.get(expense.date) || 0) + expense.amount);
+      if (matchesQuery && matchesCategory && expense.date <= expenseTodayKey) totals.set(expense.date, (totals.get(expense.date) || 0) + expense.amount);
     });
     const points: { date: string; label: string; fullLabel: string; amount: number }[] = [];
     for (const cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
@@ -297,6 +320,8 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
     return {
       points,
       total,
+      elapsedDays,
+      periodLabel: graphPeriod === 'this-week' ? 'This week so far' : graphPeriod === 'last-week' ? 'Last week' : graphPeriod === 'this-month' ? 'This month so far' : 'Last month',
       average: elapsedDays > 0 ? total / elapsedDays : 0,
       highest,
       rangeLabel: `${format(start, 'd MMM')} – ${format(end, 'd MMM yyyy')}`,
@@ -415,9 +440,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             <Plus className="mr-1 h-4 w-4" /> Add expense
           </Button>
         </div>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend</p>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Total spend · {scopeLabel}</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalExpenses)}</p>
-        <p className="mt-2 text-[13px] text-white/75">{filteredExpenses.length} {filteredExpenses.length === 1 ? 'entry' : 'entries'} · Avg/entry {formatCurrency(averageTransaction)} · Top {topCategory?.name || '—'}</p>
+        <p className="mt-2 text-[13px] text-white/75">Avg/entry {formatCurrency(averageTransaction)} · {currentFilteredExpenses.length} {currentFilteredExpenses.length === 1 ? 'entry' : 'entries'} · Avg/month {formatCurrency(averagePerMonth)} · {monthsWithEntries} {monthsWithEntries === 1 ? 'month' : 'months'} with entries · Top {topCategory?.name || '—'}</p>
+        {scheduledFilteredExpenses.length > 0 && <p className="mt-1 text-[12px] text-white/70">+ {scheduledFilteredExpenses.length} scheduled {scheduledFilteredExpenses.length === 1 ? 'entry' : 'entries'} ({formatCurrency(scheduledTotal)}) not included in total.</p>}
       </section>
       <RecurringSplit />
       <BulkAccountMap type="expense" />
@@ -553,7 +579,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
               <p className="mt-1 text-xs text-muted-foreground">{graphData.rangeLabel}</p>
             </div>
             <div className="text-right">
-              <p className="text-xs text-muted-foreground">Total</p>
+              <p className="text-xs text-muted-foreground">Total · {graphData.periodLabel}</p>
               <p className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(graphData.total)}</p>
             </div>
           </div>
@@ -579,7 +605,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         <CardContent className="relative px-3 pb-4 pt-1 sm:px-5">
           <div className="mb-2 grid grid-cols-2 gap-3 px-1 text-sm">
             <div>
-              <p className="text-xs text-muted-foreground">Average / day</p>
+              <p className="text-xs text-muted-foreground">Avg/day · {graphData.elapsedDays} {graphData.elapsedDays === 1 ? 'day' : 'days'}{graphPeriod.startsWith('this') ? ' so far' : ''} (excl. scheduled)</p>
               <p className="font-semibold tabular-nums text-foreground">{formatCurrency(graphData.average)}</p>
             </div>
             <div className="text-right">
@@ -604,7 +630,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 <YAxis axisLine={false} tickLine={false} width={48} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} tickFormatter={(value) => value >= 1000 ? `₹${Math.round(value / 1000)}k` : `₹${value}`} />
                 <Tooltip content={<SpendingTooltip />} />
                 {graphData.average > 0 && (
-                  <ReferenceLine y={graphData.average} stroke="hsl(var(--muted-foreground))" strokeDasharray="5 5" strokeOpacity={0.55} label={{ value: 'Avg', position: 'insideTopRight', fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} />
+                  <ReferenceLine y={graphData.average} stroke="hsl(var(--muted-foreground))" strokeDasharray="5 5" strokeOpacity={0.55} label={{ value: 'Avg/day', position: 'insideTopRight', fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} />
                 )}
                 <Area type="monotone" dataKey="amount" stroke="hsl(0 84% 60%)" strokeWidth={2.5} fill="url(#expenseSpendingGradient)" dot={graphPeriod.includes('week') ? { fill: 'hsl(0 84% 60%)', strokeWidth: 0, r: 3.5 } : false} activeDot={{ r: 6, fill: 'hsl(0 84% 60%)', stroke: 'white', strokeWidth: 2 }} />
               </AreaChart>
@@ -624,7 +650,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 {hasActiveFilters ? 'Matching expenses' : 'All expenses'}
               </CardTitle>
               <p className="mt-1 truncate pl-11 text-xs text-muted-foreground">
-                {filteredExpenses.length} {filteredExpenses.length === 1 ? 'entry' : 'entries'} · {formatCurrency(totalExpenses)}
+                {currentFilteredExpenses.length} {currentFilteredExpenses.length === 1 ? 'entry' : 'entries'} · Total {formatCurrency(totalExpenses)} ({scopeLabel}){scheduledFilteredExpenses.length ? ` · +${scheduledFilteredExpenses.length} scheduled not in total` : ''}
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -650,6 +676,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                   ? data.accounts.find((a) => a.id === entry.accountId)?.name
                   : undefined;
                 const metadata = [
+                  entry.date > todayKey ? 'Scheduled — not in totals' : '',
                   title !== entry.category ? entry.category : '',
                   shortPaymentMode(entry.paymentMode),
                   accountName || '',

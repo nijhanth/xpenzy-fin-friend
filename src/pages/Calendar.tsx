@@ -10,6 +10,7 @@ import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMont
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ACTUAL_CASH_LEFT_FORMULA, formatSavingsRate, moneyForRange, setAsideByDate } from '@/lib/moneySelectors';
 
 export const Calendar = () => {
   const { data } = useFinancial();
@@ -103,6 +104,17 @@ export const Calendar = () => {
     return totals;
   }, [transactionsByDate]);
 
+  // Savings/investments added per day (SIP, goal transfer, ...), same
+  // definition as Home/Reports. Such a day is not a no-spend day.
+  const setAsideDates = useMemo(() => {
+    if (!calendarDays.length) return new Map<string, number>();
+    return setAsideByDate(
+      data,
+      format(calendarDays[0], 'yyyy-MM-dd'),
+      format(calendarDays[calendarDays.length - 1], 'yyyy-MM-dd'),
+    );
+  }, [data, calendarDays]);
+
   // Get day information for calendar rendering
   const getDayInfo = (day: Date) => {
     const dateKey = format(day, 'yyyy-MM-dd');
@@ -121,6 +133,7 @@ export const Calendar = () => {
       isToday,
       isSelected,
       isCurrentMonth,
+      setAside: setAsideDates.get(dateKey) || 0,
       reminderCount: remindersByDate[dateKey]?.filter(r => !r.is_completed).length || 0
     };
   };
@@ -139,6 +152,8 @@ export const Calendar = () => {
         : dayInfo.expenses >= 1000 ? "bg-rose-500/15 text-rose-900 dark:text-rose-100 font-medium hover:bg-rose-500/25 "
         : dayInfo.expenses > 0 ? "bg-rose-500/[0.07] font-medium hover:bg-rose-500/15 "
         : "bg-emerald-500/10 font-medium hover:bg-emerald-500/20 ";
+    } else if (dayInfo.setAside > 0) {
+      baseStyle += "bg-violet-500/10 font-medium hover:bg-violet-500/20 ";
     } else {
       baseStyle += "text-foreground hover:bg-secondary/50 ";
     }
@@ -151,27 +166,34 @@ export const Calendar = () => {
   const selectedDateTransactions = transactionsByDate[selectedDateKey] || [];
   const selectedDateTotals = dailyTotals[selectedDateKey] || { income: 0, expenses: 0 };
   const selectedReminders = remindersByDate[selectedDateKey] || [];
+  const selectedSetAside = setAsideDates.get(selectedDateKey) || 0;
 
-  // Calculate month totals by calendar month key, matching the grid.
-  const monthTotals = useMemo(() => {
-    const monthKey = format(currentDate, 'yyyy-MM');
-    const sumForMonth = (entries: any[]) => entries
-      .filter(entry => String(entry.date || '').slice(0, 7) === monthKey)
-      .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
-    return { income: sumForMonth(data.income), expenses: sumForMonth(data.expenses) };
-  }, [data.income, data.expenses, currentDate]);
+  // Selected month totals via the shared selector, so Actual cash left
+  // and savings rate match Home and Reports for the same month:
+  // cash left = income - expenses - savings added - investments added.
+  const monthMoney = useMemo(() => moneyForRange(
+    data,
+    format(startOfMonth(currentDate), 'yyyy-MM-dd'),
+    format(endOfMonth(currentDate), 'yyyy-MM-dd'),
+  ), [data, currentDate]);
+  const monthTotals = monthMoney;
 
   const monthInsights = useMemo(() => {
     const days = eachDayOfInterval({ start: startOfMonth(currentDate), end: endOfMonth(currentDate) });
     const todayKey = format(new Date(), 'yyyy-MM-dd');
     const elapsed = days.filter(day => format(day, 'yyyy-MM-dd') <= todayKey);
-    const noSpendDays = elapsed.filter(day => !(dailyTotals[format(day, 'yyyy-MM-dd')]?.expenses > 0)).length;
+    // A day money was moved to savings/investments (e.g. SIP day) is
+    // not a no-spend day, even with zero expenses.
+    const noSpendDays = elapsed.filter(day => {
+      const key = format(day, 'yyyy-MM-dd');
+      return !(dailyTotals[key]?.expenses > 0) && !(setAsideDates.get(key) > 0);
+    }).length;
     const highest = days.reduce((best, day) => {
       const amount = dailyTotals[format(day, 'yyyy-MM-dd')]?.expenses || 0;
       return amount > best.amount ? { day, amount } : best;
     }, { day: days[0], amount: 0 });
-    return { noSpendDays, highest, net: monthTotals.income - monthTotals.expenses };
-  }, [currentDate, dailyTotals, monthTotals]);
+    return { noSpendDays, highest, net: monthMoney.cashLeft };
+  }, [currentDate, dailyTotals, monthMoney, setAsideDates]);
 
   const money = (value: number) => `₹${Math.round(value).toLocaleString('en-IN')}`;
 
@@ -201,21 +223,25 @@ export const Calendar = () => {
       {/* Premium month summary */}
       <section className="relative overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Money left this month</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Actual cash left · {format(currentDate, 'MMMM yyyy')}</p>
         <p className={`mt-0.5 text-[28px] leading-8 font-extrabold sm:text-3xl tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>
-        <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2">
-          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">Income</p><p className="font-bold tabular-nums">{money(monthTotals.income)}</p></div>
-          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">Expenses</p><p className="font-bold tabular-nums">{money(monthTotals.expenses)}</p></div>
-          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">No-spend days</p><p className="font-bold tabular-nums">{monthInsights.noSpendDays}</p></div>
-          <div className="rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="text-[11px] text-emerald-100/80">Highest spend</p><p className="font-bold tabular-nums">{money(monthInsights.highest.amount)}</p><p className="text-[11px] text-emerald-100/80">{monthInsights.highest.amount ? format(monthInsights.highest.day, 'd MMM') : '—'}</p></div>
+        <p className="mt-0.5 text-[11px] leading-4 text-emerald-100/70">{ACTUAL_CASH_LEFT_FORMULA}</p>
+        <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6 sm:gap-2">
+          <div className="min-w-0 rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="truncate text-[11px] text-emerald-100/80">Income</p><p className="truncate font-bold tabular-nums">{money(monthTotals.income)}</p></div>
+          <div className="min-w-0 rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="truncate text-[11px] text-emerald-100/80">Expenses</p><p className="truncate font-bold tabular-nums">{money(monthTotals.expenses)}</p></div>
+          <div className="min-w-0 rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="truncate text-[11px] text-emerald-100/80">Savings added</p><p className="truncate font-bold tabular-nums">{money(monthTotals.savingsAdded)}</p></div>
+          <div className="min-w-0 rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="truncate text-[11px] text-emerald-100/80">Investments added</p><p className="truncate font-bold tabular-nums">{money(monthTotals.investmentsAdded)}</p></div>
+          <div className="min-w-0 rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="truncate text-[11px] text-emerald-100/80">Savings rate</p><p className="truncate font-bold tabular-nums">{formatSavingsRate(monthTotals.savingsRatePercent)}</p><p className="truncate text-[11px] text-emerald-100/80">{monthTotals.savingsRatePercent === null ? 'Add income' : 'of income'}</p></div>
+          <div className="min-w-0 rounded-xl bg-white/10 px-2 py-2 sm:rounded-2xl sm:p-3"><p className="truncate text-[11px] text-emerald-100/80">No-spend days</p><p className="truncate font-bold tabular-nums">{monthInsights.noSpendDays}</p><p className="truncate text-[11px] text-emerald-100/80">SIP day not counted</p></div>
         </div>
+        <p className="mt-2 text-[11px] text-emerald-100/70">Highest spend {money(monthInsights.highest.amount)}{monthInsights.highest.amount ? ` on ${format(monthInsights.highest.day, 'd MMM')}` : ''} · Savings rate = (Savings added + Investments added) ÷ Income</p>
         {(() => {
           const monthKey = format(currentDate, 'yyyy-MM');
           const due = reminders.filter(r => !r.is_completed && String(r.due_date || '').slice(0, 7) === monthKey);
           const dueAmount = due.reduce((sum, r) => sum + Number(r.amount || 0), 0);
           return due.length ? (
             <div className="mt-3 flex items-center gap-2 rounded-2xl bg-amber-300/20 px-3 py-2 text-sm font-semibold text-amber-100">
-              <Bell className="h-4 w-4 shrink-0" /> {due.length} reminder{due.length === 1 ? '' : 's'} due this month{dueAmount > 0 ? ` · ${money(dueAmount)}` : ''}
+              <Bell className="h-4 w-4 shrink-0" /> {due.length} reminder{due.length === 1 ? '' : 's'} due in {format(currentDate, 'MMMM')}{dueAmount > 0 ? ` · ${money(dueAmount)}` : ''}
             </div>
           ) : null;
         })()}
@@ -258,16 +284,17 @@ export const Calendar = () => {
                     setSelectedDate(day);
                     if (!dayInfo.isCurrentMonth) setCurrentDate(day);
                   }}
-                  aria-label={`${format(day, 'd MMMM yyyy')}${transactionCount ? `, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}` : ''}`}
+                  aria-label={`${format(day, 'd MMMM yyyy')}${transactionCount ? `, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}` : ''}${dayInfo.setAside > 0 ? `, saved/invested ${money(dayInfo.setAside)}` : ''}`}
                   aria-current={dayInfo.isToday ? 'date' : undefined}
                   aria-pressed={dayInfo.isSelected}
                   className={getDayStyle(dayInfo)}
                 >
                   <span>{format(day, 'd')}</span>
-                  {(dayInfo.hasTransactions || dayInfo.reminderCount > 0) && (
+                  {(dayInfo.hasTransactions || dayInfo.reminderCount > 0 || dayInfo.setAside > 0) && (
                     <span className="absolute bottom-1 left-1/2 flex -translate-x-1/2 gap-1" aria-hidden="true">
                       {dayInfo.income > 0 && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
                       {dayInfo.expenses > 0 && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
+                      {dayInfo.setAside > 0 && <span className="h-1.5 w-1.5 rounded-full bg-violet-500" />}
                       {dayInfo.reminderCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 ring-1 ring-amber-200" />}
                     </span>
                   )}
@@ -278,6 +305,7 @@ export const Calendar = () => {
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Income day</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-red-500" />Expense day</span>
+            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-violet-500" />Saved/invested day</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-500" />Reminder due</span><span>Darker pink = higher spending</span>
           </div>
         </CardContent>
@@ -314,10 +342,16 @@ export const Calendar = () => {
               })}
             </div>
           )}
+          {selectedSetAside > 0 && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-violet-500/25 bg-violet-500/[0.07] p-3">
+              <p className="text-sm font-semibold">Saved / invested this day</p>
+              <p className="shrink-0 font-bold tabular-nums text-violet-700 dark:text-violet-300">{money(selectedSetAside)}</p>
+            </div>
+          )}
           {selectedDateTransactions.length === 0 ? (
             <div className="text-center text-muted-foreground py-8">
               <div className="text-4xl mb-2">📅</div>
-              <p>{selectedReminders.length ? 'No transactions on this date' : 'Nothing on this date'}</p>
+              <p>{selectedReminders.length || selectedSetAside > 0 ? 'No income/expense transactions on this date' : 'Nothing on this date'}</p>
               <p className="text-sm">Select a date with indicators to view transactions</p>
             </div>
           ) : (

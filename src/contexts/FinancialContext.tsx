@@ -50,7 +50,7 @@ interface FinancialContextType {
   getInvestmentTransactions: (investmentId: string) => InvestmentTransaction[];
   addSavingsTransaction: (transaction: Omit<SavingsTransaction, 'id'>) => Promise<boolean>;
   allocateExistingSavingsBalance: (goalId: string, amount: number, date: string) => Promise<boolean>;
-  withdrawFromSavingsGoal: (goalId: string, amount: number, date: string, notes?: string) => Promise<boolean>;
+  withdrawFromSavingsGoal: (goalId: string, amount: number, date: string, notes?: string, accountId?: string | null) => Promise<boolean>;
   updateSavingsTransaction: (id: string, transaction: Partial<SavingsTransaction>, showToast?: boolean) => Promise<boolean>;
   deleteSavingsTransaction: (id: string) => Promise<void>;
   getSavingsTransactions: (savingsGoalId: string) => SavingsTransaction[];
@@ -403,8 +403,28 @@ const applyQueueToData = (
       // server data may already include them.
       const payload = rewriteRefs(op.payload, map) as Record<string, any>;
       if (op.entity === 'savingsGoal' && payload.goal_id) {
-        next = { ...next, savings: next.savings.map((g: any) => g.id === payload.goal_id
-          ? { ...g, current: Math.max(0, Number(g.current || 0) - Number(payload.withdrawal_amount || 0)) } : g) };
+        // Goal down AND a negative transaction into the destination
+        // account, so account balance and net savings added (hence
+        // Home cash left) already reflect the queued withdrawal.
+        // Legacy queued ops have no destination: goal-only, as before.
+        const tempTransactionId = `temp-withdrawal-${op.operationId ?? op.opId}`;
+        // Cache reopen already carries the optimistic row + reduced
+        // goal; only apply on top of server data that lacks both.
+        if (!next.savingsTransactions.some((t: any) => t.id === tempTransactionId)) {
+          next = {
+            ...next,
+            savings: next.savings.map((g: any) => g.id === payload.goal_id
+              ? { ...g, current: Math.max(0, Number(g.current || 0) - Number(payload.withdrawal_amount || 0)) } : g),
+            savingsTransactions: [{
+              id: tempTransactionId,
+              savings_goal_id: payload.goal_id,
+              amount: -Number(payload.withdrawal_amount || 0),
+              date: payload.withdrawal_date,
+              notes: payload.withdrawal_notes || 'Withdrawal to account',
+              account_id: payload.destination_account_id ?? null,
+            }, ...next.savingsTransactions],
+          };
+        }
       } else if (op.entity === 'investment' && payload.target_investment_id) {
         const investedPart = Number((op.meta as any)?.investedPart ?? payload.invested_amount ?? 0);
         next = { ...next, investments: next.investments.map((i: any) => i.id === payload.target_investment_id
@@ -431,14 +451,17 @@ const attemptWindowStart = (op: OfflineOp): string =>
   new Date((op.attemptedAt ?? op.createdAt) - 120000).toISOString();
 
 const verifySavingsWithdrawalApplied = async (op: OfflineOp, payload: Record<string, any>): Promise<boolean> => {
-  const { data, error } = await supabase
+  let query = supabase
     .from('savings_transactions')
     .select('id')
     .eq('savings_goal_id', payload.goal_id)
     .eq('amount', -Number(payload.withdrawal_amount))
     .eq('date', payload.withdrawal_date)
-    .gte('created_at', attemptWindowStart(op))
-    .limit(1);
+    .gte('created_at', attemptWindowStart(op));
+  // New withdrawals name their destination account; an identical
+  // withdrawal to a different account is not this operation.
+  if (payload.destination_account_id) query = query.eq('account_id', payload.destination_account_id);
+  const { data, error } = await query.limit(1);
   if (error) throw error;
   return Boolean(data?.length);
 };
@@ -1008,7 +1031,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     // rpc
-    if (op.entity === 'savingsGoal') adjustGoal(payload.goal_id, Number(payload.withdrawal_amount || 0));
+    if (op.entity === 'savingsGoal') {
+      adjustGoal(payload.goal_id, Number(payload.withdrawal_amount || 0));
+      const tempTransactionId = `temp-withdrawal-${op.operationId ?? op.opId}`;
+      data = { ...data, savingsTransactions: data.savingsTransactions.filter(t => t.id !== tempTransactionId) };
+    }
     else if (op.entity === 'investment') {
       adjustInvestment(payload.target_investment_id, Number(op.meta?.investedPart ?? payload.invested_amount ?? 0), Number(payload.proceeds_amount || 0));
     } else if (op.entity === 'account') {
@@ -1186,6 +1213,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshSavings = async () => {
     try {
+      // Transactions too: a queued withdrawal's optimistic row must be
+      // replaced by server rows before applyQueueToData re-applies it,
+      // or the fresh goal balance would lose the withdrawal.
+      const savingsTransactions = acceptRefresh('savingsTransactions', await savingsTransactionService.getAll());
+      setData(prev => ({ ...prev, savingsTransactions }));
       const savings = acceptRefresh('savings', await savingsService.getAll());
       setData(prev => applyQueueToData({ ...prev, savings }));
     } catch (error) {
@@ -2583,7 +2615,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const withdrawFromSavingsGoal = async (goalId: string, amount: number, date: string, notes?: string): Promise<boolean> => {
+  const withdrawFromSavingsGoal = async (goalId: string, amount: number, date: string, notes?: string, accountId?: string | null): Promise<boolean> => {
     const goal = data.savings.find(item => item.id === goalId);
     const usedAmount = data.expenses
       .filter(expense => expense.goalId === goalId)
@@ -2593,6 +2625,31 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({ variant: 'destructive', title: 'Invalid withdrawal', description: `Enter an amount up to ${available.toLocaleString('en-IN')}.` });
       return false;
     }
+    // Destination account is required: without it the money would
+    // leave the goal but never reach any account balance.
+    const destination = accountId
+      ? data.accounts.find(account => account.id === accountId && account.isActive)
+      : undefined;
+    if (!destination) {
+      toast({
+        variant: 'destructive',
+        title: 'Choose destination account',
+        description: data.accounts.some(account => account.isActive)
+          ? 'Select the account this withdrawal should go to.'
+          : 'Add an account in Settings → Accounts first, then withdraw to it.',
+      });
+      return false;
+    }
+    // Account balances ignore entries before the opening-balance
+    // date, so a withdrawal dated earlier would never show there.
+    if (destination.openingBalanceDate && date < destination.openingBalanceDate) {
+      toast({
+        variant: 'destructive',
+        title: 'Withdrawal date is before this account opened',
+        description: `${destination.name} opening balance starts ${destination.openingBalanceDate}. Choose that date or later, or another account.`,
+      });
+      return false;
+    }
 
     const operationId = newClientId();
     const rpcArgs = {
@@ -2600,10 +2657,28 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       withdrawal_amount: amount,
       withdrawal_date: date,
       withdrawal_notes: notes?.trim() || null,
+      destination_account_id: destination.id,
     };
-    const applyLocally = () => setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === goalId ? { ...g, current: Math.max(0, Number(g.current || 0) - amount) } : g) }));
-    if (!getOnline() || isTempId(goalId)) {
-      queueRpc('savingsGoal', rpcArgs, 'Savings withdrawal', undefined, operationId);
+    const queueLabel = `₹${amount.toLocaleString('en-IN')} withdrawal from ${goal.name} to ${destination.name}`;
+    // Goal down + negative transaction into the destination account:
+    // account balance rises (balances apply -amount) and net savings
+    // added falls, which adds the money back to Home cash left.
+    const applyLocally = () => setData(prev => ({
+      ...prev,
+      savings: prev.savings.map(g => g.id === goalId ? { ...g, current: Math.max(0, Number(g.current || 0) - amount) } : g),
+      savingsTransactions: prev.savingsTransactions.some(t => t.id === `temp-withdrawal-${operationId}`)
+        ? prev.savingsTransactions
+        : [{
+          id: `temp-withdrawal-${operationId}`,
+          savings_goal_id: goalId,
+          amount: -amount,
+          date,
+          notes: notes?.trim() || 'Withdrawal to account',
+          account_id: destination.id,
+        }, ...prev.savingsTransactions],
+    }));
+    if (!getOnline() || isTempId(goalId) || isTempId(destination.id)) {
+      queueRpc('savingsGoal', rpcArgs, queueLabel, undefined, operationId);
       applyLocally();
       return true;
     }
@@ -2612,6 +2687,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       await callIdempotentRpc('withdraw_from_savings_goal', rpcArgs, operationId, {
         onFallbackAttempt: () => { fallbackAttempted = true; },
       });
+      applyLocally();
 
       try {
         const [savings, savingsTransactions, budgets] = await Promise.all([
@@ -2623,11 +2699,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       } catch (refreshError) {
         console.error('Withdrawal saved but refresh failed:', refreshError);
       }
-      toast({ title: 'Withdrawal recorded', description: `${amount.toLocaleString('en-IN')} withdrawn from ${goal.name} to your bank balance.` });
+      toast({ title: 'Withdrawal recorded', description: `₹${amount.toLocaleString('en-IN')} withdrawn from ${goal.name} to ${destination.name}.` });
       return true;
     } catch (error) {
       if (isNetworkError(error)) {
-        queueRpc('savingsGoal', rpcArgs, 'Savings withdrawal', { fallbackAttempted }, operationId, true);
+        queueRpc('savingsGoal', rpcArgs, queueLabel, { fallbackAttempted }, operationId, true);
         applyLocally();
         return true;
       }

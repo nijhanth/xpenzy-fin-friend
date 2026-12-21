@@ -26,12 +26,12 @@ import { useAuth } from '@/contexts/AuthContext';
 import { SavingsForm } from '@/components/forms/SavingsForm';
 import { SavingsTransactionForm } from '@/components/forms/SavingsTransactionForm';
 import { GoalSpendingForm } from '@/components/forms/GoalSpendingForm';
-import { GoalWithdrawalForm } from '@/components/forms/GoalWithdrawalForm';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
 import { getNearestSavingsGoals } from '@/lib/nearestSavingsGoal';
+import { savedInGoalsTotal, savingsAddedInRange } from '@/lib/addedMoney';
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
@@ -41,7 +41,7 @@ const isExistingBalanceAllocation = (notes?: string) => notes?.startsWith('Exist
 type GoalActivityType = 'contribution' | 'withdrawal' | 'adjustment' | 'allocation' | 'spending';
 const goalActivityLabel = (type: GoalActivityType) => ({
   contribution: 'Added to goal',
-  withdrawal: 'Withdrawn to bank',
+  withdrawal: 'Withdrawn to account',
   adjustment: 'Existing balance recorded',
   allocation: 'Existing savings assigned',
   spending: 'Spent from goal',
@@ -100,12 +100,9 @@ export const Savings = () => {
     .filter(expense => expense.goalId === goalId)
     .reduce((total, expense) => total + Number(expense.amount || 0), 0);
   
-  // Lifetime: total ever saved across all goals (active + completed)
-  const currentGoalBalances = data.savings.reduce((sum, goal) => sum + Number(goal.current || 0), 0);
-  const lifetimeAddMoneyContributions = data.savingsTransactions
-    .filter(transaction => Number(transaction.amount || 0) > 0 && !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes))
-    .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-  const totalUsedFromGoals = data.savings.reduce((sum, goal) => sum + getGoalUsedAmount(goal.id), 0);
+  // Shared definition (addedMoney): goal current balances minus
+  // goal-linked spending, incl. existing assignments + completed goals.
+  const savingsBalance = savedInGoalsTotal(data);
 
   // Active-only buckets — KPI/circle should reflect only active goals
   const activeGoals = Array.from(new Map(data.savings.filter(g => (g.status ?? 'active') === 'active').map(goal => [goal.id, goal])).values());
@@ -119,21 +116,19 @@ export const Savings = () => {
   }, [activeGoals, savingsGoalLimit, savingsLimitLoaded]);
   const hasRestrictedActiveGoals = savingsLimitLoaded && savingsGoalLimit !== null && activeGoals.length > savingsGoalLimit;
   const hasReachedSavingsGoalLimit = savingsLimitLoaded && savingsGoalLimit !== null && activeGoals.length >= savingsGoalLimit;
-  const activeGoalAllocation = activeGoals.reduce((sum, g) => sum + g.current, 0);
   const activeTargets = activeGoals.reduce((sum, g) => sum + g.target, 0);
-  const activeUsed = activeGoals.reduce((sum, goal) => sum + getGoalUsedAmount(goal.id), 0);
-  const activeRemainingSaved = Math.max(0, activeGoalAllocation - activeUsed);
+  const activeRemainingSaved = savedInGoalsTotal({ savings: activeGoals, expenses: data.expenses });
   const overallProgress = activeTargets > 0 ? Math.min((activeRemainingSaved / activeTargets) * 100, 100) : 0;
   const hasActiveGoals = activeGoals.length > 0;
   const today = new Date();
   const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-  const monthlyContributions = data.savingsTransactions
-    .filter(transaction => transaction.date?.startsWith(currentMonthKey) && !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes))
-    .reduce((sum, transaction) => sum + transaction.amount, 0);
+  const currentMonthEnd = `${currentMonthKey}-${String(new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
+  // Net added (additions − withdrawals + starting balances), same
+  // selector Home cash-left uses, so the two always reconcile.
+  const monthlyContributions = savingsAddedInRange(data, `${currentMonthKey}-01`, currentMonthEnd);
   const completedGoalsCount = data.savings.filter(goal => (goal.status ?? 'active') === 'completed').length;
 
   // Account balances are the source of truth for available cash; goal assignments earmark part of it.
-  const savingsBalance = Math.max(0, currentGoalBalances - totalUsedFromGoals);
   const accountBalances = useMemo(() => getAccountBalances(data), [data]);
   const estimatedBankBalance = data.accounts
     .filter(account => account.isActive)
@@ -313,7 +308,7 @@ export const Savings = () => {
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Savings</h1>
-            <p className="mt-0.5 text-[13px] text-white/70">{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'} · {formatCurrency(monthlyContributions)} added this month</p>
+            <p className="mt-0.5 text-[13px] text-white/70">{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'} · {monthlyContributions >= 0 ? `${formatCurrency(monthlyContributions)} added this month` : `${formatCurrency(Math.abs(monthlyContributions))} withdrawn net this month`}</p>
           </div>
           <Button data-tour="add-goal" className="h-11 shrink-0 rounded-full bg-sky-500 px-4 font-semibold text-white hover:bg-sky-400" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
             <Plus className="mr-1 h-4 w-4" /> New goal
@@ -397,7 +392,7 @@ export const Savings = () => {
               {activeGoals.map((goal) => {
                 const canManageGoal = savingsLimitLoaded && (savingsGoalLimit === null || manageableGoalIds.has(goal.id));
                 const used = getGoalUsedAmount(goal.id);
-                const netSaved = Math.max(0, goal.current - used);
+                const netSaved = savedInGoalsTotal({ savings: [goal], expenses: data.expenses });
                 const progress = goal.target > 0 ? (netSaved / goal.target) * 100 : 0;
                 const remaining = Math.max(0, goal.target - netSaved);
 
@@ -429,7 +424,7 @@ export const Savings = () => {
                               <History className="mr-2 h-4 w-4" />{expandedGoals.has(goal.id) ? 'Hide history' : 'History'}
                             </DropdownMenuItem>
                             <DropdownMenuItem className="min-h-11" disabled={netSaved <= 0} onSelect={() => setWithdrawalGoalId(goal.id)}>
-                              <ArrowUpFromLine className="mr-2 h-4 w-4" />Withdraw to bank
+                              <ArrowUpFromLine className="mr-2 h-4 w-4" />Withdraw to account
                             </DropdownMenuItem>
                             {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => setSpendingGoalId(goal.id)}>
                               <ArrowDownToLine className="mr-2 h-4 w-4" />Spend from goal
@@ -555,7 +550,7 @@ export const Savings = () => {
             <div className="space-y-3">
               {data.savings.filter(g => (g.status ?? 'active') === 'completed').map(goal => {
                 const activity = getSavingsGoalActivity(goal.id);
-                const withdrawable = Math.max(0, Number(goal.current || 0) - getGoalUsedAmount(goal.id));
+                const withdrawable = savedInGoalsTotal({ savings: [goal], expenses: data.expenses });
                 return (
                   <div key={goal.id} className="rounded-xl border border-success/20 bg-success/5 p-3 sm:p-4">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -577,7 +572,7 @@ export const Savings = () => {
                           {expandedGoals.has(goal.id) ? 'Hide history' : 'View history'}
                         </Button>
                         <Button variant="outline" className="h-11 w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
-                          Withdraw to bank
+                          Withdraw to account
                         </Button>
                         <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Upgrade to Premium or free an active goal slot before restoring this goal.' : undefined}>Restore goal</Button>
                         <EditDeleteMenu
@@ -716,11 +711,20 @@ export const Savings = () => {
         onClose={() => setSpendingGoalId(null)}
         goalId={spendingGoalId ?? ''}
       />
-      <GoalWithdrawalForm
-        open={Boolean(withdrawalGoalId)}
-        onClose={() => setWithdrawalGoalId(null)}
-        goalId={withdrawalGoalId ?? ''}
-      />
+      {withdrawalGoalId && (() => {
+        const withdrawalGoal = data.savings.find(goal => goal.id === withdrawalGoalId);
+        if (!withdrawalGoal) return null;
+        return (
+          <SavingsTransactionForm
+            open
+            mode="withdraw"
+            onClose={() => setWithdrawalGoalId(null)}
+            savingsGoalId={withdrawalGoal.id}
+            savingsGoalName={withdrawalGoal.name}
+            availableBalance={savedInGoalsTotal({ savings: [withdrawalGoal], expenses: data.expenses })}
+          />
+        );
+      })()}
       <ExpenseForm
         open={Boolean(editingGoalExpenseId)}
         onClose={() => setEditingGoalExpenseId(null)}

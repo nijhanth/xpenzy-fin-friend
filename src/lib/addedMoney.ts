@@ -2,8 +2,13 @@
  * One definition of "added" money, shared by Home tiles, Home formula,
  * Monthly Flow and budget carry-forward so they always reconcile.
  *
- * Savings added = positive savings transactions (existing-balance
- * bookkeeping excluded) + a goal's starting balance in its start month.
+ * Savings added (NET) = savings additions − savings withdrawals
+ * (existing-balance bookkeeping excluded) + a goal's starting balance
+ * in the month the goal was created / first transacted — never its
+ * target date. Because Home cash-left subtracts savings added, a
+ * withdrawal in the period adds the money back to cash left.
+ * Existing-balance assignment (earmarking money already in the bank)
+ * is excluded from added but included in the saved-in-goals total.
  * Investments added = positive investment transactions (statement
  * snapshots excluded — they are valuations, not cash added) + detailed
  * asset-event purchases/openings + a holding's starting invested amount
@@ -13,8 +18,10 @@
  */
 
 export interface AddedMoneyData {
-  savings?: { id: string; current?: number; date?: string }[];
+  savings?: { id: string; current?: number; date?: string; created_at?: string | null }[];
   savingsTransactions?: { savings_goal_id: string; amount: number; date: string; notes?: string }[];
+  /** Goal-linked spending (expenses with goalId) reduces saved-in-goals. */
+  expenses?: { amount: number; goalId?: string | null }[];
   investments?: { id: string; invested?: number; initial_invested?: number; date?: string; notes?: string }[];
   investmentTransactions?: { investment_id: string; amount: number; date: string; notes?: string }[];
   investmentAssetEvents?: {
@@ -24,9 +31,12 @@ export interface AddedMoneyData {
   }[];
 }
 
+const isExistingBalanceAdjustment = (notes?: string) =>
+  Boolean(notes?.startsWith('Existing balance adjustment:'));
+const isExistingBalanceAllocation = (notes?: string) =>
+  Boolean(notes?.startsWith('Existing balance allocation:'));
 const isExistingBalanceNote = (notes?: string) =>
-  Boolean(notes?.startsWith('Existing balance adjustment:')
-    || notes?.startsWith('Existing balance allocation:'));
+  isExistingBalanceAdjustment(notes) || isExistingBalanceAllocation(notes);
 
 export function assetEventAddedAmount(event: NonNullable<AddedMoneyData['investmentAssetEvents']>[number]): number {
   if (event.event_type === 'opening') {
@@ -43,19 +53,81 @@ export function assetEventAddedAmount(event: NonNullable<AddedMoneyData['investm
     + Number(event.fees || 0) + Number(event.taxes || 0));
 }
 
-/** Savings added with date in [start, end] (yyyy-mm-dd, inclusive). */
+/**
+ * Total still saved in goals: sum of goal current balances minus
+ * goal-linked spending, per goal never below zero. Includes
+ * existing-balance assignments and completed goals (their money is
+ * still saved until withdrawn/spent). This is the one "Saved in
+ * goals" definition; callers wanting active-only pass active goals.
+ */
+export function savedInGoalsTotal(data: AddedMoneyData): number {
+  const usedByGoal = new Map<string, number>();
+  for (const expense of data.expenses || []) {
+    if (!expense.goalId) continue;
+    usedByGoal.set(expense.goalId, (usedByGoal.get(expense.goalId) || 0) + Number(expense.amount || 0));
+  }
+  return (data.savings || []).reduce(
+    (sum, goal) => sum + Math.max(0, Number(goal.current || 0) - (usedByGoal.get(goal.id) || 0)),
+    0,
+  );
+}
+
+/** yyyy-mm-dd for a created_at timestamp, in local time when parseable. */
+const createdDateKey = (createdAt?: string | null): string | undefined => {
+  if (!createdAt) return undefined;
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return /^\d{4}-\d{2}-\d{2}/.test(createdAt) ? createdAt.slice(0, 10) : undefined;
+  }
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+};
+
+/**
+ * A goal's starting balance: current not explained by recorded
+ * additions/withdrawals/assignments. "Existing balance adjustment"
+ * rows are that starting balance materialised (e.g. inserted by the
+ * withdrawal RPC before withdrawing), so they do not reduce it;
+ * "Existing balance allocation" rows do, because assigned existing
+ * money is not new saving. Dated to the earlier of goal creation and
+ * its first real (non-bookkeeping) transaction — never target date.
+ */
+function goalStartingBalance(
+  data: AddedMoneyData,
+  goal: NonNullable<AddedMoneyData['savings']>[number],
+): { amount: number; date?: string } {
+  const goalTransactions = (data.savingsTransactions || [])
+    .filter((entry) => entry.savings_goal_id === goal.id);
+  const recordedAmount = goalTransactions
+    .filter((entry) => !isExistingBalanceAdjustment(entry.notes))
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+  const amount = Math.max(0, Number(goal.current || 0) - recordedAmount);
+  if (amount <= 0) return { amount: 0 };
+  const firstTransactionDate = goalTransactions
+    .filter((entry) => !isExistingBalanceNote(entry.notes) && entry.date)
+    .map((entry) => entry.date)
+    .sort()[0];
+  const dates = [createdDateKey(goal.created_at), firstTransactionDate]
+    .filter((date): date is string => Boolean(date))
+    .sort();
+  return { amount, date: dates[0] };
+}
+
+/**
+ * Net savings added with date in [start, end] (yyyy-mm-dd, inclusive):
+ * additions − withdrawals + starting balances dated in range.
+ * Existing-balance adjustment/allocation bookkeeping never counts.
+ * Can be negative in a withdrawal-only period — that is what adds
+ * the withdrawn money back to Home actual cash left.
+ */
 export function savingsAddedInRange(data: AddedMoneyData, start: string, end: string): number {
   const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
   let total = (data.savingsTransactions || [])
-    .filter((entry) => inRange(entry.date) && Number(entry.amount || 0) > 0
-      && !isExistingBalanceNote(entry.notes))
+    .filter((entry) => inRange(entry.date) && !isExistingBalanceNote(entry.notes))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   for (const goal of data.savings || []) {
-    const transactionTotal = (data.savingsTransactions || [])
-      .filter((entry) => entry.savings_goal_id === goal.id)
-      .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
-    const startingBalance = Math.max(0, Number(goal.current || 0) - transactionTotal);
-    if (startingBalance > 0 && inRange(goal.date)) total += startingBalance;
+    const starting = goalStartingBalance(data, goal);
+    if (starting.amount > 0 && inRange(starting.date)) total += starting.amount;
   }
   return total;
 }

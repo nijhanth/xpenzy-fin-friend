@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -19,9 +19,11 @@ import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
-import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, mergedBudgetGroups, normalizeBudgetName, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
 import { getAccountBalances } from '@/lib/financialAccounts';
-import { addMonths, carryForwardSummary, copyCarryRows, matchedEntriesForBudget, monthIndex, monthCashFlow, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary } from '@/lib/budgetCarryForward';
+import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
+import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
+import { getOnline } from '@/lib/connectivity';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
@@ -82,6 +84,14 @@ const displayBudgetIcon = (icon: string | undefined, category: string) =>
 
 
 const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
+/** Signed rupees for formulas: -₹5,000, never ₹-5,000. */
+const inrSigned = (amount: number) => amount < 0 ? `-${inr(Math.abs(amount))}` : inr(amount);
+/** Negative in-hand is overspent, not a negative balance to puzzle over. */
+const inHandLabel = (amount: number) => amount < 0 ? `Overspent by ${inr(Math.abs(amount))}` : inr(amount);
+const anchorLabel = (anchorDate: string | null, anchorKind: 'account' | 'record' | null) =>
+  anchorDate
+    ? `Cumulative from ${format(new Date(`${anchorDate}T00:00:00`), 'd MMM yyyy')} (${anchorKind === 'account' ? 'account opening' : 'first record'})`
+    : 'No records yet — cash in hand not known';
 
 /**
  * Simple planning summary inside Copy/Add dialogs.
@@ -90,13 +100,13 @@ const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')
  * separately and is never added in: it may differ from calculated
  * in hand if some entries are not mapped to an account.
  */
-const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, currentLeft, accountBalance }: {
+const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashNow, accountBalance }: {
   summary: CarryForwardSummary;
   targetLabel: string;
   targetYear: number;
   targetMonth: number;
-  /** Actual cash left in the current month (Home "Actual cash left"). */
-  currentLeft: number;
+  /** Cumulative calculated in hand through today. */
+  cashNow: CumulativeCash;
   /** Sum of active account balances (opening + mapped entries). */
   accountBalance: number;
 }) => {
@@ -105,19 +115,30 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, curre
   const targetIndex = monthIndex(targetYear, targetMonth);
   const nowIndex = monthIndex(now.getFullYear(), now.getMonth());
   const isCurrentMonth = targetIndex === nowIndex;
-  const inHandIsNow = summary.previousYear === now.getFullYear() && summary.previousMonth === now.getMonth();
-  const inHandLabel = isCurrentMonth || inHandIsNow
+  // Current month: cumulative in hand right now. Any other month: the
+  // cumulative opening carried into it (through the previous month) —
+  // never just last month's left, and a no-income month keeps it.
+  const rowLabel = isCurrentMonth
     ? 'Calculated in hand now'
-    : `Calculated in hand from ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')}`;
-  const inHandAmount = isCurrentMonth ? currentLeft : summary.openingBalance;
+    : `In hand at start of ${targetLabel.split(' ')[0]} (through ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')})`;
+  const inHandAmount = isCurrentMonth ? cashNow.amount : summary.openingBalance;
+  const hasAnchor = isCurrentMonth ? cashNow.hasAnchor : summary.hasCashAnchor;
   return (
     <div className="rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
       <p className="text-[13px] font-semibold">Planning {targetLabel}</p>
       <div className="mt-0.5">
         <div className={row}>
-          <span className="text-muted-foreground">{inHandLabel}</span>
-          <b className="tabular-nums">{inr(inHandAmount)}</b>
+          <span className="text-muted-foreground">{rowLabel}</span>
+          <b className={`tabular-nums ${inHandAmount < 0 ? 'text-red-500' : ''}`}>
+            {hasAnchor ? inHandLabel(inHandAmount) : 'Not known yet'}
+          </b>
         </div>
+        <p className="text-[11px] leading-4 text-muted-foreground">
+          {anchorLabel(
+            isCurrentMonth ? cashNow.anchorDate : summary.anchorDate,
+            isCurrentMonth ? cashNow.anchorKind : summary.anchorKind,
+          )}
+        </p>
         <div className={row}>
           <span className="text-muted-foreground">Account balance (all accounts)</span>
           <b className="tabular-nums">{inr(accountBalance)}</b>
@@ -131,7 +152,7 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, curre
         {!isCurrentMonth && (
           <div className={`${row} border-t border-emerald-600/20 font-semibold`}>
             <span>Total to plan with</span>
-            <b className="tabular-nums">{inr(summary.totalAvailable)}</b>
+            <b className={`tabular-nums ${summary.totalAvailable < 0 ? 'text-red-500' : ''}`}>{inHandLabel(summary.totalAvailable)}</b>
           </div>
         )}
         <p className="pt-0.5 text-[11px] leading-4 text-muted-foreground">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</p>
@@ -199,6 +220,21 @@ export const Budget = () => {
   const [dialogMonth, setDialogMonth] = useState(getMonth(new Date()));
   const [dialogWeek, setDialogWeek] = useState(1);
   const [copyBusy, setCopyBusy] = useState(false);
+  // Reminders for the safe-spend cap (bills still due). Null = not
+  // loaded yet, so bills are labelled unknown instead of shown as ₹0.
+  const [reminders, setReminders] = useState<CachedNote[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadNotesOfflineFirst()
+      .then((notes) => {
+        if (cancelled) return;
+        // Offline with an empty cache may mean "never loaded", not
+        // "no bills" — keep bills unknown in that case.
+        setReminders(!getOnline() && notes.length === 0 ? null : notes);
+      })
+      .catch(() => { if (!cancelled) setReminders(null); });
+    return () => { cancelled = true; };
+  }, []);
   const [isSavingBudget, setIsSavingBudget] = useState(false);
   const savingBudgetRef = useRef(false);
   const copyBusyRef = useRef(false);
@@ -604,8 +640,20 @@ export const Budget = () => {
       }
     });
   }
+  // Duplicate source budgets copy once at their MERGED limit (Food
+  // ₹300 + ₹1,500 copies as one ₹1,800 budget), so the target month's
+  // plan equals the source month's merged plan instead of dropping
+  // the duplicate's limit.
+  const copyGroupLimit = new Map<string, number>();
+  const copyGroupCount = new Map<string, number>();
+  copyRows.forEach((row) => {
+    const key = duplicateBudgetKey(row.budget, { year: copySourceYear, month: copySourceMonth });
+    copyGroupLimit.set(key, (copyGroupLimit.get(key) || 0) + Number(row.budget.limit_amount || 0));
+    copyGroupCount.set(key, (copyGroupCount.get(key) || 0) + 1);
+  });
   const copyRowAmount = (row: (typeof copyRows)[number]) =>
-    Number(row.budget.limit_amount || 0);
+    copyGroupLimit.get(duplicateBudgetKey(row.budget, { year: copySourceYear, month: copySourceMonth }))
+    ?? Number(row.budget.limit_amount || 0);
   const copySelectedRows = copyRows.filter((row) => copySelectableIds.has(row.budget.id) && copySelected.has(row.budget.id));
   const copyNewTotal = copySelectedRows.reduce((sum, row) => sum + copyRowAmount(row), 0);
   // Count excluded ROWS by reason so the summary adds up with the list:
@@ -671,10 +719,11 @@ export const Budget = () => {
       const key = duplicateBudgetKey({ ...budget, year: copyTargetYear, month: copyTargetMonth });
       if (row.isTargetDuplicate || copiedKeys.has(key)) { continue; }
       copiedKeys.add(key);
-      // Exact copy. Offline-safe: addBudget queues when offline.
+      // Exact copy; duplicates copy once at the merged limit.
+      // Offline-safe: addBudget queues when offline.
       const saved = await addBudget({
         category: budget.category,
-        limit_amount: Number(budget.limit_amount || 0),
+        limit_amount: copyRowAmount(row),
         period: 'monthly',
         icon: budget.icon,
         year: copyTargetYear,
@@ -702,7 +751,10 @@ export const Budget = () => {
 
   // --- Planning summary for the Add/Edit dialog month ---
   const addSummary = carryForwardSummary(data, dialogYear, dialogMonth);
-  const currentLeft = monthCashFlow(data, getYear(currentDate), getMonth(currentDate)).left;
+  // Cumulative in hand through today (from the anchor), not just this
+  // month's left — last month's leftover is still in hand.
+  const cashNow = cumulativeCashNow(data);
+  const currentLeft = cashNow.amount;
   const accountBalances = getAccountBalances(data);
   const totalAccountBalance = data.accounts
     .filter((account) => account.isActive)
@@ -719,13 +771,24 @@ export const Budget = () => {
 
   const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
     .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
-  const totalBudget = shownBudgets.reduce((sum, budget) => sum + budget.limit_amount, 0);
-  // Unique matched spend: duplicate cards show the same category spend, but
-  // the header counts each transaction once so Remaining reconciles.
+  // Duplicates merged for every total/count: limits summed (Food
+  // ₹300 + ₹1,500 = ₹1,800 plan), spend counted once. Cards stay
+  // individual with their warning; only aggregation merges, matching
+  // Home's merged budget list.
+  const shownDuplicateFallback = {
+    year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+    month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+    week: selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek,
+  };
+  const mergedGroups = mergedBudgetGroups(shownBudgets, shownDuplicateFallback);
+  const mergedGroupByKey = new Map(mergedGroups.map((group) => [group.key, group]));
+  const totalBudget = mergedGroups.reduce((sum, group) => sum + group.limit, 0);
+  // Unique matched spend across all shown cards (also stops a monthly +
+  // yearly card pair double-counting the same transaction).
   const totalSpent = uniqueMatchedTotal(shownBudgets);
   const remainingBudget = totalBudget - totalSpent;
   const budgetUsage = totalBudget > 0 ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
-  const overBudgetCount = shownBudgets.filter(budget => budget.spent > budget.limit_amount).length;
+  const overBudgetCount = mergedGroups.filter((group) => group.spent > group.limit).length;
   const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
     style: 'currency', currency: 'INR', maximumFractionDigits: 0,
   }).format(amount);
@@ -761,9 +824,65 @@ export const Budget = () => {
   const guidancePeriodLabel = guidance.periodStart && guidance.periodEnd
     ? formatBudgetPeriod({ start: guidance.periodStart, end: guidance.periodEnd })
     : null;
-  const overCount = shownBudgets.filter((b) => b.spent > b.limit_amount).length;
-  const nearCount = shownBudgets.filter((b) => b.spent <= b.limit_amount && b.spent >= b.limit_amount * 0.8).length;
-  const safeCount = shownBudgets.filter((b) => b.spent < b.limit_amount * 0.8).length;
+  // Over / near / safe counts use merged duplicate groups, so Food
+  // ₹300 + ₹1,500 with ₹1,000 spent is one safe budget, not one over
+  // plus one safe.
+  const overCount = mergedGroups.filter((g) => g.spent > g.limit).length;
+  const nearCount = mergedGroups.filter((g) => g.spent <= g.limit && g.limit > 0 && g.spent >= g.limit * 0.8).length;
+  const safeCount = mergedGroups.filter((g) => g.limit <= 0 || g.spent < g.limit * 0.8).length;
+
+  // --- Safe-spend cap ---
+  // Safe total = min(budget plan left, actual cash left) - bills still
+  // due in the period, floored at ₹0. Cash left is cumulative in hand:
+  // through today for the current/future period (future income is
+  // never assumed), through the period end for a past period. Bills
+  // are incomplete reminders due on/before the period end (overdue
+  // included). Unknown cash/bills stay null and are labelled, not ₹0.
+  const guidanceDays = guidance.phase === 'current' ? guidance.daysLeft : guidance.daysInPeriod;
+  const cashForCap = guidance.periodEnd
+    ? (guidance.phase === 'past'
+      ? cumulativeCashLeft(data, format(guidance.periodEnd, 'yyyy-MM-dd'))
+      : cashNow)
+    : null;
+  const cashLeftForCap = cashForCap?.hasAnchor ? cashForCap.amount : null;
+  const billsDueInfo = (() => {
+    if (!guidance.periodEnd || guidance.phase === 'past') {
+      return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
+    }
+    if (reminders === null) {
+      return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'reminders not loaded yet' };
+    }
+    const periodEndKey = format(guidance.periodEnd, 'yyyy-MM-dd');
+    const due = reminders.filter((reminder) =>
+      !reminder.is_completed
+      && typeof reminder.due_date === 'string'
+      && reminder.due_date.slice(0, 10) <= periodEndKey);
+    return {
+      billsDue: due.reduce((sum, reminder) => sum + Math.max(0, Number(reminder.amount || 0)), 0),
+      noAmountCount: due.filter((reminder) => !(Number(reminder.amount || 0) > 0)).length,
+      unknownReason: '',
+    };
+  })();
+  const safeCap = guidance.amount !== null && guidanceDays
+    ? safeSpendCap({
+      planLeft: remainingBudget,
+      cashLeft: cashLeftForCap,
+      billsDue: billsDueInfo.billsDue,
+      days: guidanceDays,
+    })
+    : null;
+  const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
+  const safeFormula = safeCap
+    ? `Plan left ${inrSigned(remainingBudget)} · Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} · Bills due ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)} => Safe ${inr(safeCap.perDay)}/day`
+    : null;
+  const safeFormulaNote = safeCap
+    ? [
+      cashLeftForCap === null ? 'Cash left unknown (no records yet) — not counted in Safe.' : '',
+      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
+      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
+      cashLeftForCap !== null && cashLeftForCap < 0 ? `Cash left is negative — ${inHandLabel(cashLeftForCap).toLowerCase()}.` : '',
+    ].filter(Boolean).join(' ')
+    : '';
   const budgetPeriodLabel = (budget: (typeof shownBudgets)[number]) => {
     if (budget.period === 'yearly') {
       return `${format(budget.interval.start, 'MMM yyyy')} – ${format(budget.interval.end, 'MMM yyyy')} · Yearly`;
@@ -792,8 +911,8 @@ export const Budget = () => {
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
         <p className="mt-2 text-[13px] text-white/85">
-          {guidance.amount !== null && remainingBudget > 0
-            ? <>{guidance.label} <b>₹{Math.round(guidance.amount).toLocaleString('en-IN')} / day</b>
+          {safePerDay !== null && remainingBudget > 0
+            ? <>{guidance.label} <b>₹{Math.round(safePerDay).toLocaleString('en-IN')} / day</b>
               {guidance.phase === 'current' && guidance.daysLeft !== null
                 ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left including today</>
                 : guidance.daysInPeriod ? <> · {guidance.daysInPeriod}-day period</> : null}</>
@@ -801,6 +920,12 @@ export const Budget = () => {
           {guidancePeriodLabel ? <> · {guidancePeriodLabel}</> : null}
           {' · '}{overCount} over · {nearCount} near limit · {safeCount} safe
           {guidance.note ? <span className="block text-xs text-white/65">{guidance.note}</span> : null}
+          {safeFormula && shownBudgets.length > 0
+            ? <span className="block text-xs text-white/70">{safeFormula}</span>
+            : null}
+          {safeFormulaNote && shownBudgets.length > 0
+            ? <span className="block text-xs text-amber-200/90">{safeFormulaNote}</span>
+            : null}
         </p>
         <div className="mt-3 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-white/10 px-2 py-2.5">
@@ -1021,13 +1146,14 @@ export const Budget = () => {
               </Select>
             </div>
             <p className="shrink-0 px-4 pt-2 text-[13px] text-muted-foreground">
-              Calculated in hand now <b className="text-foreground tabular-nums">{inr(currentLeft)}</b>
+              Calculated in hand now <b className={`tabular-nums ${currentLeft < 0 ? 'text-red-500' : 'text-foreground'}`}>{cashNow.hasAnchor ? inHandLabel(currentLeft) : 'Not known yet'}</b>
+              {' · '}Opening for {format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')} <b className={`tabular-nums ${copySummary.openingBalance < 0 ? 'text-red-500' : 'text-foreground'}`}>{copySummary.hasCashAnchor ? inHandLabel(copySummary.openingBalance) : 'Not known yet'}</b>
               {' · '}Account balance <b className="text-foreground tabular-nums">{inr(totalAccountBalance)}</b>
               {' · '}{format(new Date(copyTargetYear, copyTargetMonth), 'MMM')} income{' '}
               {copySummary.hasActualIncome
                 ? <b className="text-foreground tabular-nums">{inr(copySummary.actualIncome)}</b>
                 : 'not added yet'}
-              <span className="block text-[11px] leading-4">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</span>
+              <span className="block text-[11px] leading-4">{anchorLabel(cashNow.anchorDate, cashNow.anchorKind)}. Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</span>
             </p>
             {copyRows.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
@@ -1062,7 +1188,9 @@ export const Budget = () => {
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium leading-tight">{budget.category}</span>
                               <span className="block text-xs text-muted-foreground">
-                                {inr(Number(budget.limit_amount || 0))} / month
+                                {selectable
+                                  ? <>{inr(copyRowAmount(row))} / month{(copyGroupCount.get(duplicateBudgetKey(budget, { year: copySourceYear, month: copySourceMonth })) || 1) > 1 ? ' · duplicates merged' : ''}</>
+                                  : <>{inr(Number(budget.limit_amount || 0))} / month</>}
                                 {row.isLegacy ? ' · applies every month' : ''}
                               </span>
                               {row.isTargetDuplicate && (
@@ -1150,7 +1278,7 @@ export const Budget = () => {
                 targetLabel={format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}
                 targetYear={dialogYear}
                 targetMonth={dialogMonth}
-                currentLeft={currentLeft}
+                cashNow={cashNow}
                 accountBalance={totalAccountBalance}
               />
               )}
@@ -1298,9 +1426,10 @@ export const Budget = () => {
                     <p className="text-[13px] font-semibold">Planning {yearlyPeriodLabel}</p>
                     <div className="mt-0.5 text-[13px]">
                       <div className="flex items-center justify-between gap-3 py-0.5">
-                        <span className="text-muted-foreground">Calculated in hand at start ({format(new Date(yearlySummary.previousYear, yearlySummary.previousMonth), 'MMM yyyy')} actual cash left)</span>
-                        <b className="tabular-nums">{inr(yearlySummary.openingBalance)}</b>
+                        <span className="text-muted-foreground">Calculated in hand at start (cumulative through {format(new Date(yearlySummary.previousYear, yearlySummary.previousMonth), 'MMM yyyy')})</span>
+                        <b className={`tabular-nums ${yearlySummary.openingBalance < 0 ? 'text-red-500' : ''}`}>{yearlySummary.hasCashAnchor ? inHandLabel(yearlySummary.openingBalance) : 'Not known yet'}</b>
                       </div>
+                      <p className="text-[11px] leading-4 text-muted-foreground">{anchorLabel(yearlySummary.anchorDate, yearlySummary.anchorKind)}</p>
                       <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Account balance (all accounts)</span>
                         <b className="tabular-nums">{inr(totalAccountBalance)}</b>
@@ -1314,7 +1443,7 @@ export const Budget = () => {
                       </div>
                       <div className="flex items-center justify-between gap-3 border-t border-emerald-600/20 py-1 font-semibold">
                         <span>Total available</span>
-                        <b className="tabular-nums">{inr(yearlySummary.totalAvailable)}</b>
+                        <b className={`tabular-nums ${yearlySummary.totalAvailable < 0 ? 'text-red-500' : ''}`}>{inHandLabel(yearlySummary.totalAvailable)}</b>
                       </div>
                       <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Yearly budget total</span>
@@ -1401,12 +1530,15 @@ export const Budget = () => {
                         {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}
                       </p>
                       <p className="truncate text-[11px] text-muted-foreground">{budgetPeriodLabel(budget)}</p>
-                      {budget.isDuplicate && (
-                        <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-                          Duplicate budget — spend counted once in total
-                        </p>
-                      )}
+                      {budget.isDuplicate && (() => {
+                        const group = mergedGroupByKey.get(duplicateBudgetKey(budget, shownDuplicateFallback));
+                        return (
+                          <p className="mt-0.5 flex items-start gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            <AlertTriangle className="mt-px h-3 w-3 shrink-0" aria-hidden />
+                            <span>Duplicate budget{group ? <> — merged limit {inr(group.limit)}, spend {inr(group.spent)} counted once in totals</> : ' — spend counted once in total'}</span>
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="shrink-0 text-right">
                       <p className={`text-sm font-bold tabular-nums ${leftColor}`}>
@@ -1460,19 +1592,23 @@ export const Budget = () => {
         autoGenerate
         isDataLoading={isFinancialLoading}
         budgetView={{
-          rows: shownBudgets.map((budget) => ({
-            category: budget.category,
-            used: budget.spent,
-            limit: budget.limit_amount,
-            period: budget.period,
-            linkedType: budget.linked_type || 'expenses',
-            isDuplicate: budget.isDuplicate,
+          // Merged duplicate groups, same numbers as the header: limits
+          // summed, spend once, warning kept via isDuplicate.
+          rows: mergedGroups.map((group) => ({
+            category: group.category,
+            used: group.spent,
+            limit: group.limit,
+            period: group.period,
+            linkedType: group.linkedType,
+            isDuplicate: group.isDuplicate,
           })),
           totalLimit: totalBudget,
           totalUsed: totalSpent,
           remaining: remainingBudget,
-          safePerDay: shownBudgets.length > 0 ? guidance.amount : null,
+          safePerDay: shownBudgets.length > 0 ? safePerDay : null,
           safeLabel: shownBudgets.length > 0 ? guidance.label : 'No budgets in this view',
+          safeFormula: shownBudgets.length > 0 ? safeFormula ?? undefined : undefined,
+          daysLeft: guidanceDays,
           periodLabel: `${periodFilter === 'all' ? 'All periods' : periodFilter[0].toUpperCase() + periodFilter.slice(1)} · ${selectedPeriodLabel}`,
           unbudgeted: unbudgetedCategoryGroups[0]
             ? { name: unbudgetedCategoryGroups[0].category, total: unbudgetedCategoryGroups[0].total }
