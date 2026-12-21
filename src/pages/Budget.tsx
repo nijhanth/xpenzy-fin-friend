@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy, Loader2 } from 'lucide-react';
+import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy, Loader2, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -20,7 +20,7 @@ import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
 import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
-import { addMonths, carryForwardSummary, copyCarryRows, matchedEntriesForBudget, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary } from '@/lib/budgetCarryForward';
+import { addMonths, carryForwardSummary, copyCarryRows, matchedEntriesForBudget, monthIndex, monthCashFlow, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary } from '@/lib/budgetCarryForward';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
@@ -89,23 +89,31 @@ const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')
  * before income is added there is no red "Over by" — only how much
  * income is still needed to cover the budget.
  */
-const CarryForwardCard = ({ summary, targetLabel }: {
+const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, currentLeft }: {
   summary: CarryForwardSummary;
   targetLabel: string;
+  targetYear: number;
+  targetMonth: number;
+  /** Actual left in the current month (Home "Left this month"). */
+  currentLeft: number;
 }) => {
-  const row = "flex items-center justify-between gap-3 py-1 text-sm";
+  const row = "flex items-center justify-between gap-3 py-0.5 text-[13px]";
   const now = new Date();
+  const targetIndex = monthIndex(targetYear, targetMonth);
+  const nowIndex = monthIndex(now.getFullYear(), now.getMonth());
+  const isCurrentMonth = targetIndex === nowIndex;
   const inHandIsNow = summary.previousYear === now.getFullYear() && summary.previousMonth === now.getMonth();
-  const inHandLabel = inHandIsNow
+  const inHandLabel = isCurrentMonth || inHandIsNow
     ? 'Money in hand now'
-    : `Money in hand from ${format(new Date(summary.previousYear, summary.previousMonth), 'MMMM yyyy')}`;
+    : `Money in hand from ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')}`;
+  const inHandAmount = isCurrentMonth ? currentLeft : summary.openingBalance;
   return (
-    <div className="rounded-2xl border border-emerald-600/25 bg-emerald-50/70 p-3 dark:bg-emerald-950/20">
-      <p className="text-sm font-semibold">Planning {targetLabel}</p>
-      <div className="mt-1">
+    <div className="rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
+      <p className="text-[13px] font-semibold">Planning {targetLabel}</p>
+      <div className="mt-0.5">
         <div className={row}>
           <span className="text-muted-foreground">{inHandLabel}</span>
-          <b className="tabular-nums">{inr(summary.openingBalance)}</b>
+          <b className="tabular-nums">{inr(inHandAmount)}</b>
         </div>
         <div className={row}>
           <span className="text-muted-foreground">{targetLabel.split(' ')[0]} income received</span>
@@ -113,14 +121,35 @@ const CarryForwardCard = ({ summary, targetLabel }: {
             ? <b className="tabular-nums">{inr(summary.actualIncome)}</b>
             : <b className="text-muted-foreground">Income not added yet</b>}
         </div>
-        <div className={`${row} border-t border-emerald-600/20 font-semibold`}>
-          <span>Total</span>
-          <b className="tabular-nums">{inr(summary.totalAvailable)}</b>
-        </div>
+        {!isCurrentMonth && (
+          <div className={`${row} border-t border-emerald-600/20 font-semibold`}>
+            <span>Total</span>
+            <b className="tabular-nums">{inr(summary.totalAvailable)}</b>
+          </div>
+        )}
       </div>
     </div>
   );
 };
+
+/** Sticky compact dialog header: title left, always-visible X right,
+ *  clear of the phone status bar / notch. */
+const BudgetDialogHeader = ({ title, subtitle, closeDisabled }: {
+  title: string; subtitle: string; closeDisabled?: boolean;
+}) => (
+  <DialogHeader className="shrink-0 space-y-0 border-b border-border px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] text-left sm:pt-4">
+    <div className="flex items-center justify-between gap-3">
+      <DialogTitle className="text-base leading-tight">{title}</DialogTitle>
+      <DialogClose asChild>
+        <button type="button" aria-label="Close" disabled={closeDisabled}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground disabled:opacity-50">
+          <X className="h-5 w-5" />
+        </button>
+      </DialogClose>
+    </div>
+    <div className="text-xs text-muted-foreground">{subtitle}</div>
+  </DialogHeader>
+);
 
 export const Budget = () => {
   const { toast } = useToast();
@@ -656,6 +685,8 @@ export const Budget = () => {
 
   // --- Planning summary for the Add/Edit dialog month ---
   const addSummary = carryForwardSummary(data, dialogYear, dialogMonth);
+  const currentLeft = monthCashFlow(data, getYear(currentDate), getMonth(currentDate)).left;
+  const copySummary = carryForwardSummary(data, copyTargetYear, copyTargetMonth);
   const yearlyStartMonth = newBudget.startMonth ?? 0;
   const yearlySummary = yearlyCarrySummary(data, dialogYear, yearlyStartMonth);
   const editingCountsInYearlyPeriod = editingBudget?.period === 'yearly'
@@ -920,14 +951,10 @@ export const Budget = () => {
           Copy
         </Button>
         <Dialog open={isCopyOpen} onOpenChange={setIsCopyOpen}>
-          <DialogContent className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-2 overflow-hidden rounded-none border-0 p-3 data-[state=open]:animate-none data-[state=closed]:animate-none pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6">
-            <DialogHeader className="shrink-0 space-y-0 pr-12 text-left">
-              <DialogTitle className="text-base">Copy budgets</DialogTitle>
-              <div className="text-xs text-muted-foreground">
-                {format(new Date(copySourceYear, copySourceMonth), 'MMM yyyy')} → <b>{format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')}</b> · untick any you don't want
-              </div>
-            </DialogHeader>
-            <div className="grid shrink-0 grid-cols-[2.2rem_1fr_5.5rem] items-center gap-2">
+          <DialogContent hideCloseButton className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 data-[state=open]:animate-none data-[state=closed]:animate-none sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border">
+            <BudgetDialogHeader title="Copy budgets" closeDisabled={copyBusy}
+              subtitle={`${format(new Date(copySourceYear, copySourceMonth), 'MMM yyyy')} → ${format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')} · untick any you don't want`} />
+            <div className="grid shrink-0 grid-cols-[2.2rem_1fr_5.5rem] items-center gap-2 px-4 pt-3">
               <Label className="text-xs">From</Label>
               <Select value={copySourceMonth.toString()} onValueChange={(v) => changeCopySource(copySourceYear, parseInt(v))}>
                 <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
@@ -955,18 +982,25 @@ export const Budget = () => {
                 </SelectContent>
               </Select>
             </div>
+            <p className="shrink-0 px-4 pt-2 text-[13px] text-muted-foreground">
+              In hand now <b className="text-foreground tabular-nums">{inr(currentLeft)}</b>
+              {' · '}{format(new Date(copyTargetYear, copyTargetMonth), 'MMM')} income{' '}
+              {copySummary.hasActualIncome
+                ? <b className="text-foreground tabular-nums">{inr(copySummary.actualIncome)}</b>
+                : 'not added yet'}
+            </p>
             {copyRows.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
+              <p className="px-4 py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
             ) : (
               <>
-                <div className="flex shrink-0 items-center justify-between text-xs">
+                <div className="flex shrink-0 items-center justify-between px-4 pt-2 text-xs">
                   <span className="text-muted-foreground">{copySelectedRows.length} selected · {inr(copyNewTotal)}</span>
                   <span className="flex gap-3">
                     <button type="button" className="font-medium text-primary" onClick={() => resetCopySelection(copySourceYear, copySourceMonth)}>Select all</button>
                     <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>
                   </span>
                 </div>
-                <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain pr-1 [-webkit-overflow-scrolling:touch]">
+                <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-4 pb-3 pt-2 [-webkit-overflow-scrolling:touch]">
                   <div className="space-y-1.5 pb-1">
                     {copyRows.map((row) => {
                       const budget = row.budget;
@@ -1005,7 +1039,7 @@ export const Budget = () => {
                 </div>
               </>
             )}
-            <div className="sticky bottom-0 flex shrink-0 gap-2 border-t border-border bg-background pt-3">
+            <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
               <Button variant="outline" className="h-11 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
               <Button className="h-11 flex-[1.4] text-sm" onClick={handleCopyBudgets} disabled={copyBusy || copySelectedRows.length === 0}>
                 {copyBusy ? 'Copying…' : `Copy ${copySelectedRows.length} budget${copySelectedRows.length === 1 ? '' : 's'} · ${inr(copyNewTotal)}`}
@@ -1021,27 +1055,22 @@ export const Budget = () => {
             <Plus className="w-4 h-4 mr-1.5 shrink-0" />
             Add Budget
           </Button>
-          <DialogContent className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-2 overflow-hidden rounded-none border-0 p-3 data-[state=open]:animate-none data-[state=closed]:animate-none pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6">
-            <DialogHeader className="shrink-0 pr-12 text-left">
-              <DialogTitle>{editingBudget ? 'Edit Budget' : 'Add New Budget'}</DialogTitle>
-              <div className="text-sm text-muted-foreground">
-                {editingBudget ? 'Budget for' : 'Creating budget for'}: <b>{newBudget.period === 'yearly' ? `Year ${dialogYear}` :
+          <DialogContent hideCloseButton className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 data-[state=open]:animate-none data-[state=closed]:animate-none sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border">
+            <BudgetDialogHeader title={editingBudget ? 'Edit Budget' : 'Add New Budget'} closeDisabled={isSavingBudget}
+              subtitle={newBudget.period === 'yearly' ? `Year ${dialogYear}` :
                 newBudget.period === 'monthly' ? format(new Date(dialogYear, dialogMonth), 'MMMM yyyy') :
-                `Week ${dialogWeek} of ${format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}`}</b>
-                {' '}— change month below, no need to change the page filter.
-              </div>
-            </DialogHeader>
-            <div className="min-h-0 flex-1 touch-pan-y space-y-3 overflow-y-auto overscroll-contain pb-2 pr-1 [-webkit-overflow-scrolling:touch]">
-              <div className={`grid gap-3 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                `Week ${dialogWeek} of ${format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}`} />
+            <div className="min-h-0 flex-1 touch-pan-y space-y-2.5 overflow-y-auto overscroll-contain px-4 pb-4 pt-3 [-webkit-overflow-scrolling:touch]">
+              <div className={`grid gap-2 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {newBudget.period !== 'yearly' && (
                 <div>
-                  <Label>Month</Label>
+                  <Label className="text-xs">Month</Label>
                   <Select value={dialogMonth.toString()} onValueChange={(v) => {
                     const month = parseInt(v);
                     setDialogMonth(month);
                     setDialogWeek((week) => Math.min(week, weeksInMonth(dialogYear, month)));
                   }}>
-                    <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
                     <SelectContent className="bg-background border-border z-50">
                       {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
                     </SelectContent>
@@ -1049,13 +1078,13 @@ export const Budget = () => {
                 </div>
                 )}
                 <div>
-                  <Label>Year</Label>
+                  <Label className="text-xs">Year</Label>
                   <Select value={dialogYear.toString()} onValueChange={(v) => {
                     const year = parseInt(v);
                     setDialogYear(year);
                     setDialogWeek((week) => Math.min(week, weeksInMonth(year, dialogMonth)));
                   }}>
-                    <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
                     <SelectContent className="bg-background border-border z-50">
                       {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
                     </SelectContent>
@@ -1063,9 +1092,9 @@ export const Budget = () => {
                 </div>
                 {newBudget.period === 'weekly' && (
                 <div>
-                  <Label>Week</Label>
+                  <Label className="text-xs">Week</Label>
                   <Select value={dialogWeek.toString()} onValueChange={(v) => setDialogWeek(parseInt(v))}>
-                    <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
                     <SelectContent className="bg-background border-border z-50">
                       {Array.from({ length: weeksInMonth(dialogYear, dialogMonth) }, (_, i) => i + 1)
                         .map((w) => <SelectItem key={w} value={w.toString()}>Week {w}</SelectItem>)}
@@ -1078,14 +1107,17 @@ export const Budget = () => {
               <CarryForwardCard
                 summary={addSummary}
                 targetLabel={format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}
+                targetYear={dialogYear}
+                targetMonth={dialogMonth}
+                currentLeft={currentLeft}
               />
               )}
               <div>
-                <Label htmlFor="budget-type">Budget Type</Label>
+                <Label className="text-xs" htmlFor="budget-type">Budget Type</Label>
                 <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => 
                   setNewBudget({...newBudget, type: value, name: '', linkedId: undefined, icon: value === 'savings' ? '🎯' : value === 'investment' ? '📈' : '💰'})
                 }>
-                  <SelectTrigger className="h-12 text-base">
+                  <SelectTrigger className="h-11 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-background border-border z-50">
@@ -1098,17 +1130,18 @@ export const Budget = () => {
 
               {newBudget.type === 'expenses' ? (
                 <div>
-                  <Label htmlFor="category">Category Name</Label>
+                  <Label className="text-xs" htmlFor="category">Category Name</Label>
                   <Input
                     id="category"
                     value={newBudget.name}
                     onChange={(e) => setNewBudget({...newBudget, name: e.target.value, icon: emojiForCategory(e.target.value)})}
                     placeholder="e.g., Petrol, Groceries, Entertainment"
+                    className="h-11"
                   />
                 </div>
               ) : newBudget.type === 'savings' ? (
                 <div>
-                  <Label htmlFor="savings-goal">Savings Goal</Label>
+                  <Label className="text-xs" htmlFor="savings-goal">Savings Goal</Label>
                   {data.savings.length === 0 ? (
                     <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                       No savings goals yet. Create a savings goal in Savings before adding a savings budget.
@@ -1122,7 +1155,7 @@ export const Budget = () => {
                         name: selectedGoal ? selectedGoal.name : ''
                       });
                     }}>
-                      <SelectTrigger className="h-12 text-base">
+                      <SelectTrigger className="h-11 text-sm">
                         <SelectValue placeholder="Select a savings goal" />
                       </SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
@@ -1137,7 +1170,7 @@ export const Budget = () => {
                 </div>
               ) : (
                 <div>
-                  <Label htmlFor="investment">Investment</Label>
+                  <Label className="text-xs" htmlFor="investment">Investment</Label>
                   {data.investments.length === 0 ? (
                     <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                       No investments yet. Add an investment in Investments before creating an investment budget.
@@ -1151,7 +1184,7 @@ export const Budget = () => {
                         name: selectedInvestment ? selectedInvestment.name : ''
                       });
                     }}>
-                      <SelectTrigger className="h-12 text-base">
+                      <SelectTrigger className="h-11 text-sm">
                         <SelectValue placeholder="Select an investment" />
                       </SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
@@ -1166,7 +1199,7 @@ export const Budget = () => {
                 </div>
               )}
               <div>
-                <Label htmlFor="limit">Budget Limit (₹)</Label>
+                <Label className="text-xs" htmlFor="limit">Budget Limit (₹)</Label>
                 <Input
                   id="limit"
                   type="number"
@@ -1174,6 +1207,7 @@ export const Budget = () => {
                   onChange={(e) => setNewBudget({...newBudget, limit: e.target.value})}
                   placeholder="5000"
                   min="1"
+                  className="h-11"
                 />
                 {savingsGoalRemainingTarget !== undefined && selectedSavingsGoal && (
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -1185,9 +1219,9 @@ export const Budget = () => {
                 )}
               </div>
               <div>
-                <Label htmlFor="period">Period</Label>
+                <Label className="text-xs" htmlFor="period">Period</Label>
                 <Select value={newBudget.period} onValueChange={(value: 'monthly' | 'weekly' | 'yearly') => setNewBudget({...newBudget, period: value})}>
-                  <SelectTrigger className="h-12 text-base">
+                  <SelectTrigger className="h-11 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-background border-border z-50">
@@ -1198,9 +1232,9 @@ export const Budget = () => {
                 </Select>
                 {newBudget.period === 'yearly' && (
                   <div className="mt-3">
-                    <Label>Year starts in</Label>
+                    <Label className="text-xs">Year starts in</Label>
                     <Select value={String(newBudget.startMonth ?? 0)} onValueChange={(value) => setNewBudget({ ...newBudget, startMonth: Number(value) })}>
-                      <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                      <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
                         {['January','February','March','April','May','June','July','August','September','October','November','December'].map((name, index) => (
                           <SelectItem key={name} value={String(index)}>{name}</SelectItem>
@@ -1218,14 +1252,14 @@ export const Budget = () => {
                   </p>
                 )}
                 {newBudget.period === 'yearly' && (
-                  <div className="mt-3 rounded-2xl border border-emerald-600/25 bg-emerald-50/70 p-3 dark:bg-emerald-950/20">
-                    <p className="text-sm font-semibold">Planning {yearlyPeriodLabel}</p>
-                    <div className="mt-1 text-sm">
-                      <div className="flex items-center justify-between gap-3 py-1">
+                  <div className="mt-2 rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
+                    <p className="text-[13px] font-semibold">Planning {yearlyPeriodLabel}</p>
+                    <div className="mt-0.5 text-[13px]">
+                      <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Money in hand at start ({format(new Date(yearlySummary.previousYear, yearlySummary.previousMonth), 'MMM yyyy')} left)</span>
                         <b className="tabular-nums">{inr(yearlySummary.openingBalance)}</b>
                       </div>
-                      <div className="flex items-center justify-between gap-3 py-1">
+                      <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Income received in this period</span>
                         {yearlySummary.hasActualIncome
                           ? <b className="tabular-nums">{inr(yearlySummary.actualIncome)}</b>
@@ -1235,11 +1269,11 @@ export const Budget = () => {
                         <span>Total available</span>
                         <b className="tabular-nums">{inr(yearlySummary.totalAvailable)}</b>
                       </div>
-                      <div className="flex items-center justify-between gap-3 py-1">
+                      <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Yearly budget total</span>
                         <b className="tabular-nums">{inr(yearlyBudgetTotal)}</b>
                       </div>
-                      <div className="flex items-center justify-between gap-3 py-1">
+                      <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Left after budget</span>
                         <b className={`tabular-nums ${yearlySummary.totalAvailable - yearlyBudgetTotal >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
                           {yearlySummary.totalAvailable - yearlyBudgetTotal >= 0
@@ -1253,8 +1287,8 @@ export const Budget = () => {
               </div>
               {(
                 <div>
-                  <Label>Icon</Label>
-                  <div className="mt-2 grid max-h-52 grid-cols-6 gap-2 overflow-y-auto rounded-2xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
+                  <Label className="text-xs">Icon</Label>
+                  <div className="mt-1.5 grid grid-cols-6 gap-1.5 rounded-xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
                     {budgetEmojisFor(newBudget.type).map(item => (
                       <button
                         key={`${item.emoji}-${item.label}`}
@@ -1263,7 +1297,7 @@ export const Budget = () => {
                         aria-label={item.label}
                         aria-pressed={newBudget.icon === item.emoji}
                         onClick={() => setNewBudget({ ...newBudget, icon: item.emoji })}
-                        className={`flex h-12 items-center justify-center rounded-xl text-2xl transition-all ${newBudget.icon === item.emoji ? 'bg-primary/15 ring-2 ring-primary scale-105' : 'bg-background hover:bg-muted'}`}
+                        className={`flex h-10 items-center justify-center rounded-lg text-xl transition-all ${newBudget.icon === item.emoji ? 'bg-primary/15 ring-2 ring-primary scale-105' : 'bg-background hover:bg-muted'}`}
                       >
                         {item.emoji}
                       </button>
@@ -1272,7 +1306,11 @@ export const Budget = () => {
                   <p className="mt-1 text-xs text-muted-foreground">Selected: {budgetEmojisFor(newBudget.type).find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
                 </div>
               )}
-              <Button onClick={handleAddBudget} className="sticky bottom-0 h-12 w-full text-base shadow-lg" disabled={missingLinkedRecord || isSavingBudget} aria-busy={isSavingBudget}>
+            </div>
+            <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+              <Button variant="outline" className="h-11 flex-1" disabled={isSavingBudget}
+                onClick={() => { if (!savingBudgetRef.current) setIsDialogOpen(false); }}>Cancel</Button>
+              <Button onClick={handleAddBudget} className="h-11 flex-[1.4] text-sm" disabled={missingLinkedRecord || isSavingBudget} aria-busy={isSavingBudget}>
                 {isSavingBudget ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden />{editingBudget ? 'Updating…' : 'Saving…'}</> : (editingBudget ? 'Update Budget' : 'Add Budget')}
               </Button>
             </div>
