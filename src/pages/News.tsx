@@ -309,9 +309,10 @@ export const News = () => {
     const clean = cleanHeadline(story.headline);
     return translated[clean] || clean;
   };
-  // Only a price clearly tied to the selected state/city in the headline is
-  // used; other-city amounts (e.g. Mumbai ₹111.21 in a Tamil Nadu feed) are
-  // rejected and the indicative state table below is shown instead.
+  // Only a price explicitly tied to the reference city (e.g. Chennai for
+  // Tamil Nadu) and within ₹0.30 of the indicative price is used; other-city
+  // amounts (Mumbai ₹111.21, Coimbatore ₹108.51, state averages) are rejected
+  // and the indicative state table below is shown instead.
   const fallbackFuel = STATE_FUEL_PRICES[state] || STATE_FUEL_PRICES['Tamil Nadu'];
   const fuelStories = [...petrolStories, ...visible];
   const reportedPetrol = extractFuelPrice(fuelStories, 'petrol', state, fallbackFuel.petrol) ?? fallbackFuel.petrol;
