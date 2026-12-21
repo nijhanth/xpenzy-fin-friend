@@ -247,3 +247,15 @@ export const subscribeQueue = (listener: () => void) => {
 
 export const usePendingSyncCount = (): number =>
   useSyncExternalStore(subscribeQueue, pendingCount, () => 0);
+
+// 'error' = head op was rejected by the server and is kept for retry.
+// The banner must say "could not sync yet", not "Syncing…" forever and
+// never "offline" — a rejection proves the server was reachable.
+export type QueueSyncState = 'none' | 'pending' | 'error';
+const queueSyncState = (): QueueSyncState => {
+  const queue = loadQueue();
+  if (!queue.length) return 'none';
+  return queue[0].syncError ? 'error' : 'pending';
+};
+export const useQueueSyncState = (): QueueSyncState =>
+  useSyncExternalStore(subscribeQueue, queueSyncState, () => 'none' as QueueSyncState);

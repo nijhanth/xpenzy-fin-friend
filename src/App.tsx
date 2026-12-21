@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { useState } from "react";
-import { useOnline } from "@/lib/connectivity";
-import { usePendingSyncCount } from "@/lib/offlineQueue";
+import { useConnectivityState } from "@/lib/connectivity";
+import { usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
 import NotFound from "./pages/NotFound";
@@ -60,8 +60,10 @@ const OfflineScreen = () => (
 const AppRoutes = () => {
   const { user, loading } = useAuth();
   const location = useLocation();
-  const online = useOnline();
+  const connectivity = useConnectivityState();
+  const online = connectivity !== 'offline';
   const pendingSync = usePendingSyncCount();
+  const queueState = useQueueSyncState();
 
   if (loading) {
     return (
@@ -90,13 +92,18 @@ const AppRoutes = () => {
 
   return (
     <>
-      {(!online || pendingSync > 0) && (
-        <div className={`fixed inset-x-0 top-0 z-[100] px-4 py-1.5 text-center text-xs font-semibold text-white ${online ? 'bg-emerald-600' : 'bg-amber-500'}`}>
-          {!online
+      {/* Offline banner only on *verified* offline (two failed probes).
+          Launch starts 'unknown': no banner flash while checking, and a
+          pending queue online/unknown reads "Syncing", never offline. */}
+      {(connectivity === 'offline' || pendingSync > 0) && (
+        <div className={`fixed inset-x-0 top-0 z-[100] px-4 py-1.5 text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`}>
+          {connectivity === 'offline'
             ? pendingSync > 0
               ? `Offline — ${pendingSync} change${pendingSync === 1 ? '' : 's'} saved on this device, will sync when internet returns`
               : 'You are offline — showing last saved data. Anything you save will sync later.'
-            : `Syncing ${pendingSync} offline change${pendingSync === 1 ? '' : 's'}…`}
+            : queueState === 'error'
+              ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved on this device, will retry automatically`
+              : `Syncing ${pendingSync} offline change${pendingSync === 1 ? '' : 's'}…`}
         </div>
       )}
     <Routes>

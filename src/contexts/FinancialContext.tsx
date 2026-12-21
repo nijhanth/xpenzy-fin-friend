@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
 import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, database } from '@/lib/database';
-import { getOnline, probeConnectivity, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
+import { getOnline, getConnectivityState, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
 import { enqueueOp, loadQueue, removeOp, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
@@ -675,6 +675,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           // visible, retry on next open/online (5-min cooldown), and
           // tell the user. Deleting the entry cancels the queued op.
           console.error('Offline sync rejected op', op, error);
+          markOnline(); // the server answered: never show "offline" for this
           updateOp(op.opId, { syncError: getErrorMessage(error), rejectedAt: Date.now() });
           toast({
             variant: 'destructive',
@@ -839,7 +840,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         setData(applyQueueToData(cachedFirst || EMPTY_FINANCIAL_DATA));
         setIsLoading(false);
       }
-      const probeOnline = getOnline() || await probeConnectivity(true);
+      // No probe gate before loading: attempting the load is the proof,
+      // and success calls markOnline() below.
       // Watchdog: skeletons must never spin forever on a hung request.
       const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
       try {
@@ -952,7 +954,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           transfers
         }));
         setAccountFeaturesAvailable(accountSchemaAvailable);
-        if (probeOnline) markOnline();
+        // A successful Supabase load is proof of network by itself. The
+        // old `if (probeOnline)` gate left the offline banner up on an
+        // online launch whenever the probe failed through the SW.
+        markOnline();
         // Anything still queued after a successful load gets a sync try.
         if (loadQueue().length) void syncOfflineQueue(true);
       } catch (error) {
@@ -962,9 +967,17 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (hasCachedAuthSession()) {
           const cached = loadOfflineCache();
           setData(applyQueueToData(cached || dataRef.current));
+          // Only call it offline when verified offline or the failure
+          // itself is a network failure — a server error while online
+          // must not tell the user they are offline.
+          const looksOffline = getConnectivityState() === 'offline' || isNetworkError(error);
           toast({
-            title: cached ? 'You are offline' : 'Error',
-            description: cached ? 'Showing last saved data. Anything you save will sync when internet returns.' : 'Failed to load your financial data.',
+            title: cached && looksOffline ? 'You are offline' : 'Could not load latest data',
+            description: cached
+              ? looksOffline
+                ? 'Showing last saved data. Anything you save will sync when internet returns.'
+                : 'Showing last saved data. Please try again in a moment.'
+              : 'Failed to load your financial data.',
           });
         }
       } finally {
