@@ -94,7 +94,9 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
             : override?.record_limit ?? assignment?.record_limit ?? null;
           const limit = !included || counting === 'none' || unlimited ? null : rawLimit;
           const used = serverCounts[label] ?? localCounts[label] ?? null;
-          const limitLabel = feature.availability === 'coming_soon'
+          // Real usage/inclusion beats a stale coming_soon flag (AI
+          // tokens are used today, so never label them Coming soon).
+          const limitLabel = feature.availability === 'coming_soon' && !included && used === null
             ? 'Coming soon'
             : !included
               ? 'Not included'

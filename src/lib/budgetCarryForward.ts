@@ -7,6 +7,7 @@ import {
   uniqueMatchedTotal,
   type MatchedEntry,
 } from './budgetTotals';
+import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney';
 
 /**
  * Budget carry-forward planning numbers.
@@ -43,8 +44,11 @@ export interface CarryData {
   investmentTransactions: { id: string; investment_id: string; amount: number; date: string; notes?: string }[];
   investmentAssetEvents: {
     id: string; investment_id: string; event_type: string; date: string;
-    quantity?: number | null; unit_price?: number | null; fees?: number; taxes?: number;
+    quantity?: number | null; unit_price?: number | null;
+    total_value?: number | null; fees?: number; taxes?: number; notes?: string;
   }[];
+  savings?: { id: string; current?: number; date?: string }[];
+  investments?: { id: string; invested?: number; initial_invested?: number; date?: string; notes?: string }[];
   budgets: CarryBudget[];
 }
 
@@ -78,21 +82,12 @@ export function monthCashFlow(data: CarryData, year: number, month: number): Mon
   const expenses = data.expenses
     .filter((entry) => inMonth(entry.date, key))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
-  // Same exclusions as Home: existing-balance bookkeeping is not new saving.
-  const savingsAdded = data.savingsTransactions
-    .filter((entry) => inMonth(entry.date, key) && Number(entry.amount || 0) > 0
-      && !entry.notes?.startsWith('Existing balance adjustment:')
-      && !entry.notes?.startsWith('Existing balance allocation:'))
-    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
-  const investmentsAdded = data.investmentTransactions
-    .filter((entry) => inMonth(entry.date, key) && Number(entry.amount || 0) > 0)
-    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
-    + (data.investmentAssetEvents || [])
-      .filter((event) => inMonth(event.date, key)
-        && (event.event_type === 'purchase' || event.event_type === 'opening'))
-      .reduce((sum, event) => sum + Math.max(0,
-        Number(event.quantity || 0) * Number(event.unit_price || 0)
-        + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+  // Shared "added" definition with Home (incl. starting holdings like
+  // Digi Gold and detailed asset events) so in-hand reconciles.
+  const monthStart = `${key}-01`;
+  const monthEnd = `${key}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, '0')}`;
+  const savingsAdded = savingsAddedInRange(data, monthStart, monthEnd);
+  const investmentsAdded = investmentsAddedInRange(data, monthStart, monthEnd);
   return {
     income,
     expenses,
@@ -115,6 +110,7 @@ export function matchedEntriesForBudget(
       ...data.investmentTransactions
         .filter((transaction) => transaction.investment_id === budget.linked_id
           && Number(transaction.amount || 0) > 0
+          && !transaction.notes?.startsWith('Statement snapshot:')
           && isDateInInterval(transaction.date, interval))
         .map((transaction) => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date })),
       ...(data.investmentAssetEvents || [])
@@ -124,8 +120,7 @@ export function matchedEntriesForBudget(
         .map((event) => ({
           id: `investment-event:${event.id}`,
           date: event.date,
-          amount: Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
-            + Number(event.fees || 0) + Number(event.taxes || 0)),
+          amount: assetEventAddedAmount(event),
         }))
         .filter((entry) => entry.amount > 0),
     ];

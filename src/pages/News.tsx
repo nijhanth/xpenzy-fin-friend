@@ -366,7 +366,7 @@ export const News = () => {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <span className="rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-extrabold text-white">● LIVE</span>
+              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">News · Rates delayed</span>
               <button type="button" onClick={() => setReloadKey((key) => key + 1)} aria-label="Refresh news" className="rounded-full bg-muted p-2 transition hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
               </button>

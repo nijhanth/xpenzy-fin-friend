@@ -608,12 +608,12 @@ export const Budget = () => {
     Number(row.budget.limit_amount || 0);
   const copySelectedRows = copyRows.filter((row) => copySelectableIds.has(row.budget.id) && copySelected.has(row.budget.id));
   const copyNewTotal = copySelectedRows.reduce((sum, row) => sum + copyRowAmount(row), 0);
-  // Distinct categories already in the target month (duplicate source
-  // rows for one category count once) — these will not copy again.
-  const copyAlreadyCount = new Set(
-    copyRows.filter((row) => row.isTargetDuplicate)
-      .map((row) => duplicateBudgetKey({ ...row.budget, year: copyTargetYear, month: copyTargetMonth })),
-  ).size;
+  // Count excluded ROWS by reason so the summary adds up with the list:
+  // every row is to-copy, already in target, or a source duplicate.
+  const copyAlreadyCount = copyRows.filter((row) => row.isTargetDuplicate).length;
+  const copyDuplicateCount = copyRows.filter(
+    (row) => !row.isTargetDuplicate && !copySelectableIds.has(row.budget.id),
+  ).length;
   const copyTargetMonthName = format(new Date(copyTargetYear, copyTargetMonth), 'MMMM');
 
   const resetCopySelection = (sourceYear: number, sourceMonth: number, targetYear = copyTargetYear, targetMonth = copyTargetMonth) => {
@@ -664,6 +664,7 @@ export const Budget = () => {
     let copied = 0;
     let failed = 0;
     const skippedAlready = copyAlreadyCount;
+    const skippedDuplicate = copyDuplicateCount;
     const copiedKeys = new Set<string>();
     for (const row of chosen) {
       const budget = row.budget;
@@ -695,7 +696,7 @@ export const Budget = () => {
     }
     toast({
       title: copied > 0 ? 'Budgets copied' : 'Nothing copied',
-      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skippedAlready > 0 ? ` · ${skippedAlready} skipped, already exists` : ''}${failed > 0 ? ` · ${failed} could not be saved` : ''}.`,
+      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skippedAlready > 0 ? ` · ${skippedAlready} already in ${copyTargetMonthName}` : ''}${skippedDuplicate > 0 ? ` · ${skippedDuplicate} duplicate skipped` : ''}${failed > 0 ? ` · ${failed} could not be saved` : ''}.`,
     });
   };
 
@@ -1033,7 +1034,7 @@ export const Budget = () => {
             ) : (
               <>
                 <div className="flex shrink-0 items-center justify-between px-4 pt-2 text-xs">
-                  <span className="text-muted-foreground">{copySelectedRows.length} to copy · {copyAlreadyCount} already in {copyTargetMonthName} · {inr(copyNewTotal)}</span>
+                  <span className="text-muted-foreground">{copySelectedRows.length} to copy · {copyAlreadyCount} already in {copyTargetMonthName} · {copyDuplicateCount} duplicate · {inr(copyNewTotal)}</span>
                   <span className="flex gap-3">
                     <button type="button" className="font-medium text-primary" onClick={() => resetCopySelection(copySourceYear, copySourceMonth)}>Select all</button>
                     <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>

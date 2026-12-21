@@ -30,6 +30,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { formatBudgetPeriod, normalizeBudgetName, normalizeLinkedType, periodSafeGuidance, uniqueMatchedTotal } from '@/lib/budgetTotals';
 import { matchedEntriesForBudget } from '@/lib/budgetCarryForward';
+import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from '@/lib/addedMoney';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Cell,
@@ -189,20 +190,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0) || b.date.localeCompare(a.date))
       .slice(0, 5);
     const spent = monthExpenses.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    const mutualFundAdded = data.investmentTransactions
-      .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0)
-      .reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    const detailedAdded = (data.investmentAssetEvents || [])
-      .filter((event) => event.date?.startsWith(monthKey)
-        && (event.event_type === 'purchase' || event.event_type === 'opening'))
-      .reduce((total, event) => total + Math.max(0,
-        Number(event.quantity || 0) * Number(event.unit_price || 0)
-        + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
-    const monthInvestmentContributions = mutualFundAdded + detailedAdded;
+    // Shared "added" definition (transactions + detailed asset events
+    // + starting holdings/goals) so tiles, formula and Monthly Flow agree.
+    const monthStart = `${monthKey}-01`;
+    const monthEnd = toDateKey(new Date(year, month, 0));
+    const monthInvestmentContributions = investmentsAddedInRange(data, monthStart, monthEnd);
     const received = monthIncome.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    const monthSavingsContributions = data.savingsTransactions
-      .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Existing balance adjustment:') && !entry.notes?.startsWith('Existing balance allocation:'))
-      .reduce((total, entry) => total + Number(entry.amount || 0), 0);
+    const monthSavingsContributions = savingsAddedInRange(data, monthStart, monthEnd);
     const rangeStartMonth = new Date(`${budgetPeriodRange.start.slice(0, 7)}-01T00:00:00`);
     const rangeEndMonth = new Date(`${budgetPeriodRange.end.slice(0, 7)}-01T00:00:00`);
     const monthlyBudgets = data.budgets.filter((budget) => {
@@ -245,8 +239,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       if (!inRange(event.date, categoryDateFilter.range) || (event.event_type !== 'purchase' && event.event_type !== 'opening')) continue;
       const investment = data.investments.find((item) => item.id === event.investment_id);
       const name = investment?.name || 'Other investments';
-      investmentCategories[name] = (investmentCategories[name] || 0) + Math.max(0,
-        Number(event.quantity || 0) * Number(event.unit_price || 0) + Number(event.fees || 0) + Number(event.taxes || 0));
+      investmentCategories[name] = (investmentCategories[name] || 0) + assetEventAddedAmount(event);
     }
     for (const investment of data.investments) {
       if (investment.notes?.startsWith('Imported from mutual fund statement snapshots.') || investment.notes?.startsWith('Imported from Angel One statement snapshots.')) continue;
@@ -328,7 +321,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           const type = b.linked_type || 'expenses'; let spent = 0;
           if (type === 'savings' && b.linked_id) spent = data.savingsTransactions.filter((t) => t.savings_goal_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0);
           else if (type === 'investment' && b.linked_id) spent = data.investmentTransactions.filter((t) => t.investment_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0)
-            + (data.investmentAssetEvents || []).filter((e) => e.investment_id === b.linked_id && inRange(e.date, range) && (e.event_type === 'purchase' || e.event_type === 'opening')).reduce((sum, e) => sum + Math.max(0, Number(e.quantity || 0) * Number(e.unit_price || 0) + Number(e.fees || 0) + Number(e.taxes || 0)), 0);
+            + (data.investmentAssetEvents || []).filter((e) => e.investment_id === b.linked_id && inRange(e.date, range)).reduce((sum, e) => sum + assetEventAddedAmount(e), 0);
           else { const norm = (v?: string) => (v || '').trim().toLowerCase().replace(/s$/, ''); spent = data.expenses.filter((e) => inRange(e.date, range) && (norm(e.category) === norm(b.category) || norm((e as any).customCategory) === norm(b.category))).reduce((sum, e) => sum + Number(e.amount || 0), 0); }
           return { id: b.id, category: b.category, type, limit: Number(b.limit_amount || 0), spent, icon: (b as any).icon };
         });
@@ -360,25 +353,19 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     for (const entry of cashFlowExpenses) addToMonth(entry.date, 'expenses', Number(entry.amount || 0));
     for (const transaction of cashFlowSavingsTransactions) {
       const amount = Number(transaction.amount || 0);
-      addToMonth(transaction.date, amount < 0 ? 'withdrawals' : 'setAside', Math.abs(amount));
+      if (amount < 0) addToMonth(transaction.date, 'withdrawals', Math.abs(amount));
     }
     for (const transaction of cashFlowInvestmentTransactions) {
       const amount = Number(transaction.amount || 0);
-      addToMonth(transaction.date, amount < 0 ? 'withdrawals' : 'setAside', Math.abs(amount));
+      if (amount < 0) addToMonth(transaction.date, 'withdrawals', Math.abs(amount));
     }
-    for (const goal of data.savings) {
-      const transactionTotal = data.savingsTransactions
-        .filter((transaction) => transaction.savings_goal_id === goal.id)
-        .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-      const startingBalance = Math.max(0, Number(goal.current || 0) - transactionTotal);
-      if (startingBalance > 0 && inRange(goal.date, cashFlowRange)) addToMonth(goal.date, 'setAside', startingBalance);
-    }
-    for (const investment of data.investments) {
-      if (investment.notes?.startsWith('Imported from mutual fund statement snapshots.') ||
-        investment.notes?.startsWith('Imported from Angel One statement snapshots.')) continue;
-      const hasTransactions = data.investmentTransactions.some((transaction) => transaction.investment_id === investment.id);
-      const startingInvestment = Number(investment.initial_invested || (!hasTransactions ? investment.invested : 0) || 0);
-      if (startingInvestment > 0 && inRange(investment.date, cashFlowRange)) addToMonth(investment.date, 'setAside', startingInvestment);
+    // Saved = savings added + investments added, same helper as the
+    // Home tiles/formula, so Dec Saved always equals the two Added lines.
+    for (const bucket of monthlyMoneyBreakdown) {
+      const start = `${bucket.monthKey}-01`;
+      const end = toDateKey(new Date(Number(bucket.monthKey.slice(0, 4)), Number(bucket.monthKey.slice(5, 7)), 0));
+      bucket.setAside = savingsAddedInRange(data, start, end)
+        + investmentsAddedInRange(data, start, end);
     }
     const activity = [
       ...activityExpenses.map((entry) => ({

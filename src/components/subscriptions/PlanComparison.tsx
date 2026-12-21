@@ -168,9 +168,9 @@ export const PlanComparison = ({
       includedInFree,
       includedInStandard,
       includedInPremium,
-      freeLimitLabel: feature.availability === 'coming_soon' ? 'Coming soon' : includedInFree ? formatFeatureLimit(freeAssignment) : 'Not included',
-      standardLimitLabel: feature.availability === 'coming_soon' ? 'Coming soon' : includedInStandard ? formatFeatureLimit(standardAssignment) : 'Not included',
-      premiumLimitLabel: feature.availability === 'coming_soon' ? 'Coming soon' : includedInPremium ? formatFeatureLimit(premiumAssignment) : 'Not included',
+      freeLimitLabel: includedInFree ? formatFeatureLimit(freeAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not included',
+      standardLimitLabel: includedInStandard ? formatFeatureLimit(standardAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not included',
+      premiumLimitLabel: includedInPremium ? formatFeatureLimit(premiumAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not included',
     };
   }).filter((feature) => feature.includedInFree || feature.includedInStandard || feature.includedInPremium);
   const renderPlanFeatures = (plan: Plan) => {
