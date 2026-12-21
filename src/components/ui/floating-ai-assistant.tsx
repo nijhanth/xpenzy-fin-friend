@@ -15,6 +15,7 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 import { parseExpenseTextStatement, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
+import { getOnline } from '@/lib/connectivity';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -268,6 +269,12 @@ export const FloatingAIAssistant = () => {
     addIncome,
     addSavingsGoal,
     addSavingsTransaction,
+    addBudget,
+    updateBudget,
+    updateIncome,
+    updateExpense,
+    addInvestment,
+    addInvestmentTransaction,
     getMonthlyExpenseLimitReached,
     getActiveSavingsGoalLimitReached,
     refreshBudgets,
@@ -814,6 +821,7 @@ export const FloatingAIAssistant = () => {
   };
 
   const persistWithNotice = async (message: Message, userId: string) => {
+    if (!getOnline()) return; // chat history sync needs internet; finance save already queued
     try {
       await persistMessage(message, userId);
     } catch (error) {
@@ -1461,7 +1469,7 @@ export const FloatingAIAssistant = () => {
 
 
     // Basic offline AI: local rules + saved data, no internet needed.
-    if (!navigator.onLine) {
+    if (!getOnline()) {
       const text = outgoingText.toLowerCase();
       const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
       const today = new Date(); const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -1482,6 +1490,10 @@ export const FloatingAIAssistant = () => {
       } else if (amount > 0 && /(spent|spend|paid|pay|bought|buy|expense)/.test(text)) {
         const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: offlineAccountId });
         reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline expense.';
+      } else if (amount > 0 && parseExpenseTextStatement(outgoingText)) {
+        const parsed = parseExpenseTextStatement(outgoingText)!;
+        const ok = await addExpense({ amount: parsed.amount, date: parsed.date || date, category: parsed.category, subcategory: 'General', paymentMode: (parsed.paymentMode || paymentMode) as never, notes: parsed.notes || outgoingText, accountId: offlineAccountId });
+        reply = ok ? `Saved offline: ${parsed.category} expense ${inr(parsed.amount)}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline expense.';
       } else if (/(spent|spend|expense)/.test(text)) {
         const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === iso(today)) : monthExpenses;
         reply = `You spent ${inr(list.reduce((a, e) => a + e.amount, 0))} ${/today/.test(text) ? 'today' : 'this month'} (${list.length} entries, from saved offline data).`;
@@ -1826,7 +1838,7 @@ export const FloatingAIAssistant = () => {
     if (!beginConfirmSave()) return;
     setIsLoading(true);
     try {
-      if (change.mode === 'create_expense') {
+      if (change.mode === 'create_expense' && getOnline()) {
         const expenseLimit = await getMonthlyExpenseLimitReached();
         if (expenseLimit !== null) {
           setPendingRecordChange(null);
@@ -1834,7 +1846,7 @@ export const FloatingAIAssistant = () => {
           return;
         }
       }
-      if (change.mode === 'create_savings_goal') {
+      if (change.mode === 'create_savings_goal' && getOnline()) {
         const savingsGoalLimit = await getActiveSavingsGoalLimitReached();
         if (savingsGoalLimit !== null) {
           setPendingRecordChange(null);
@@ -1848,32 +1860,22 @@ export const FloatingAIAssistant = () => {
           category: change.category.trim(), limit_amount: change.amount,
           period: change.budgetPeriod!, icon: change.budgetType === 'investment' ? '📈' : change.budgetType === 'savings' ? '🎯' : '💰',
           linked_type: change.budgetType!, linked_id: change.budgetType === 'expenses' ? null : change.targetId!,
-          year: change.year, month: change.month, week: change.week, user_id: user.id,
+          year: change.year, month: change.month, week: change.week, current: 0,
         };
         if (change.mode === 'edit_budget') {
-          const { data, error } = await supabase.from('budget_categories').update(budgetValues)
-            .eq('id', change.id!).eq('user_id', user.id).select('id').maybeSingle();
-          if (error) throw error;
-          if (!data) throw new Error('That budget is no longer available. No changes were saved.');
-        } else {
-          const { error } = await supabase.from('budget_categories').insert(budgetValues);
-          if (error) throw error;
+          if (!(await updateBudget(change.id!, budgetValues as any))) throw new Error('Could not update that budget.');
+        } else if (!(await addBudget(budgetValues as any))) {
+          throw new Error('Could not create that budget.');
         }
-        await refreshBudgets();
       } else if (change.mode === 'create_income') {
         const category = change.category.trim();
-        const { error } = await supabase.from('income_entries').insert({
-          amount: change.amount,
-          category,
-          custom_category: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? null : category,
-          date: change.date,
-          payment_mode: change.paymentMode,
-          notes: change.notes.trim(),
-          account_id: change.accountId ?? null,
-          user_id: user.id,
+        const saved = await addIncome({
+          amount: change.amount, category: category as any,
+          customCategory: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? undefined : category,
+          date: change.date, paymentMode: change.paymentMode as any,
+          notes: change.notes.trim(), accountId: change.accountId ?? null,
         });
-        if (error) throw error;
-        await refreshIncome();
+        if (!saved) throw new Error('Could not save that income.');
       } else if (change.mode === 'create_expense') {
         const saved = await addExpense({
           amount: change.amount,
@@ -1914,48 +1916,36 @@ export const FloatingAIAssistant = () => {
         });
         if (!saved) return;
       } else if (change.mode === 'create_investment_holding') {
-        const customType = change.investmentType === 'Custom' ? change.customType!.trim() : null;
-        const { error } = await supabase.from('investment_entries').insert({
-          type: customType || change.investmentType!, name: change.name!.trim(), initial_invested: 0,
-          invested: 0, current: 0, date: change.date, notes: change.notes.trim(), custom_type: customType, user_id: user.id,
+        const customType = change.investmentType === 'Custom' ? change.customType!.trim() : undefined;
+        const saved = await addInvestment({
+          type: (customType || change.investmentType!) as any, name: change.name!.trim(),
+          initial_invested: 0, invested: 0, current: 0, date: change.date,
+          notes: change.notes.trim(), customType,
         });
-        if (error) throw error;
-        await refreshInvestmentTransactions();
+        if (!saved) throw new Error('Could not create that investment holding.');
       } else if (change.mode === 'create_investment_contribution') {
-        const { error } = await supabase.from('investment_transactions').insert({
+        await addInvestmentTransaction({
           investment_id: change.targetId!, amount: change.amount, date: change.date,
-          notes: change.notes.trim(), account_id: change.accountId ?? null, profit_loss: 0, user_id: user.id,
-        });
-        if (error) throw error;
-        await refreshInvestmentTransactions();
+          notes: change.notes.trim(), account_id: change.accountId ?? null, profit_loss: 0,
+        } as any);
       } else if (!change.id) {
         throw new Error('The record to edit could not be identified. No changes were saved.');
       } else if (change.mode === 'edit_income') {
         const category = change.category.trim();
-        const { data, error } = await supabase.from('income_entries').update({
-          amount: change.amount,
-          category,
-          custom_category: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? null : category,
-          date: change.date,
-          payment_mode: change.paymentMode,
-          notes: change.notes.trim(),
-          account_id: change.accountId ?? null,
-        }).eq('id', change.id).eq('user_id', user.id).select('id').maybeSingle();
-        if (error) throw error;
-        if (!data) throw new Error('That income record is no longer available. No changes were saved.');
-        await refreshIncome();
+        const updated = await updateIncome(change.id, {
+          amount: change.amount, category: category as any,
+          customCategory: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? undefined : category,
+          date: change.date, paymentMode: change.paymentMode as any,
+          notes: change.notes.trim(), accountId: change.accountId ?? null,
+        });
+        if (!updated) throw new Error('Could not update that income record.');
       } else {
-        const { data, error } = await supabase.from('expense_entries').update({
-          amount: change.amount,
-          category: change.category.trim(),
-          date: change.date,
-          payment_mode: change.paymentMode,
-          notes: change.notes.trim(),
-          account_id: change.accountId ?? null,
-        }).eq('id', change.id).eq('user_id', user.id).select('id').maybeSingle();
-        if (error) throw error;
-        if (!data) throw new Error('That expense record is no longer available. No changes were saved.');
-        await refreshExpenses();
+        const updated = await updateExpense(change.id, {
+          amount: change.amount, category: change.category.trim(),
+          date: change.date, paymentMode: change.paymentMode as any,
+          notes: change.notes.trim(), accountId: change.accountId ?? null,
+        });
+        if (!updated) throw new Error('Could not update that expense record.');
       }
 
       const successText = change.mode === 'create_income'
@@ -2074,49 +2064,31 @@ export const FloatingAIAssistant = () => {
           return;
         }
       } else if (transactionType === 'income') {
-        const { error } = await supabase.from('income_entries').insert({
-          amount,
-          date,
-          category: category.trim(),
-          custom_category: INCOME_CATEGORIES.includes(category.trim() as (typeof INCOME_CATEGORIES)[number]) ? null : category.trim(),
-          payment_mode: paymentMode,
-          notes: description.trim(),
-          account_id: draftAccountId,
-          user_id: user.id,
+        const saved = await addIncome({
+          amount, date, category: category.trim() as any,
+          customCategory: INCOME_CATEGORIES.includes(category.trim() as (typeof INCOME_CATEGORIES)[number]) ? undefined : category.trim(),
+          paymentMode: paymentMode as any, notes: description.trim(), accountId: draftAccountId,
         });
-        if (error) throw error;
-        await refreshIncome();
+        if (!saved) throw new Error('Could not save that income.');
       } else if (transactionType === 'savings') {
         if (!selectedTargetId || !financialData.savings.some((goal) => goal.id === selectedTargetId && goal.status !== 'completed')) {
           toast.error('Choose an active savings goal for this deposit.');
           return;
         }
-        const { error } = await supabase.from('savings_transactions').insert({
-          savings_goal_id: selectedTargetId,
-          amount,
-          date,
-          notes: description.trim(),
-          account_id: draftAccountId,
-          user_id: user.id,
-        });
-        if (error) throw error;
-        await refreshSavingsTransactions();
+        const saved = await addSavingsTransaction({
+          savings_goal_id: selectedTargetId, amount, date,
+          notes: description.trim(), account_id: draftAccountId,
+        } as any);
+        if (!saved) throw new Error('Could not save that savings deposit.');
       } else {
         if (!selectedTargetId || !financialData.investments.some((investment) => investment.id === selectedTargetId)) {
           toast.error('Choose an investment holding for this contribution.');
           return;
         }
-        const { error } = await supabase.from('investment_transactions').insert({
-          investment_id: selectedTargetId,
-          amount,
-          date,
-          notes: description.trim(),
-          account_id: draftAccountId,
-          profit_loss: 0,
-          user_id: user.id,
-        });
-        if (error) throw error;
-        await refreshInvestmentTransactions();
+        await addInvestmentTransaction({
+          investment_id: selectedTargetId, amount, date,
+          notes: description.trim(), account_id: draftAccountId, profit_loss: 0,
+        } as any);
       }
 
       const targetName = transactionType === 'savings'

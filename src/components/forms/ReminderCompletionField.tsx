@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { database } from '@/lib/database';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -30,7 +31,7 @@ export const ReminderCompletionField = ({
 
   useEffect(() => {
     let cancelled = false;
-    void database.notes.getAll().then((items) => {
+    void loadNotesOfflineFirst().then((items) => {
       if (!cancelled) {
         setReminders(items.filter((item) => item.id === value || !excludedReminderIds?.has(item.id)));
       }

@@ -1,4 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,7 +22,7 @@ export const Calendar = () => {
 
   useEffect(() => {
     let active = true;
-    database.notes.getAll()
+    loadNotesOfflineFirst()
       .then(rows => { if (active) setReminders(rows || []); })
       .catch(() => { if (active) setReminders([]); });
     return () => { active = false; };

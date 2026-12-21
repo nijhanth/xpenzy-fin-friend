@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { getOnline } from '@/lib/connectivity';
 import { X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -365,7 +366,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   // Auto-show decision, once per user per session, after data has loaded.
   useEffect(() => {
     if (!userId || isLoading || decidedForUserRef.current === userId) return;
-    if (!navigator.onLine) return; // defer offline; rechecked on 'online' below
+    if (!getOnline()) return; // defer offline; rechecked on 'online' below
     decidedForUserRef.current = userId;
     if (
       shouldAutoShowTour({

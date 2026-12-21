@@ -4,7 +4,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useOnline } from "@/lib/connectivity";
+import { usePendingSyncCount } from "@/lib/offlineQueue";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
 import NotFound from "./pages/NotFound";
@@ -37,20 +39,6 @@ const AppLockWrapper = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
-const useOnline = () => {
-  const [online, setOnline] = useState(() => navigator.onLine);
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    window.addEventListener('online', update);
-    window.addEventListener('offline', update);
-    return () => {
-      window.removeEventListener('online', update);
-      window.removeEventListener('offline', update);
-    };
-  }, []);
-  return online;
-};
-
 const OfflineScreen = () => (
   <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-3 p-6 text-center">
     <div className="text-4xl" aria-hidden="true">🌿</div>
@@ -73,6 +61,7 @@ const AppRoutes = () => {
   const { user, loading } = useAuth();
   const location = useLocation();
   const online = useOnline();
+  const pendingSync = usePendingSyncCount();
 
   if (loading) {
     return (
@@ -101,9 +90,13 @@ const AppRoutes = () => {
 
   return (
     <>
-      {!online && (
-        <div className="fixed inset-x-0 top-0 z-[100] bg-amber-500 px-4 py-1.5 text-center text-xs font-semibold text-white">
-          You are offline — showing last saved data
+      {(!online || pendingSync > 0) && (
+        <div className={`fixed inset-x-0 top-0 z-[100] px-4 py-1.5 text-center text-xs font-semibold text-white ${online ? 'bg-emerald-600' : 'bg-amber-500'}`}>
+          {!online
+            ? pendingSync > 0
+              ? `Offline — ${pendingSync} change${pendingSync === 1 ? '' : 's'} saved on this device, will sync when internet returns`
+              : 'You are offline — showing last saved data. Anything you save will sync later.'
+            : `Syncing ${pendingSync} offline change${pendingSync === 1 ? '' : 's'}…`}
         </div>
       )}
     <Routes>

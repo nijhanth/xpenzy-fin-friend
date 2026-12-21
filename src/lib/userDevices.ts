@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { getOnline } from '@/lib/connectivity';
 
 // Signed-in devices: a lightweight registry so the user can see where the
 // account is signed in and sign out a lost/other device. Only a parsed
@@ -56,7 +57,7 @@ export function parseDeviceInfo(userAgent: string, isInstalledApp = false): Devi
 export function currentDeviceInfo(): DeviceInfo {
   const standalone =
     (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)').matches) ||
-    (typeof navigator !== 'undefined' && (navigator as Navigator & { standalone?: boolean }).standalone === true);
+    ((navigator as Navigator & { standalone?: boolean }).standalone === true);
   return parseDeviceInfo(typeof navigator !== 'undefined' ? navigator.userAgent : '', Boolean(standalone));
 }
 
@@ -108,7 +109,7 @@ export type RegisterResult = 'ok' | 'revoked' | 'unavailable' | 'offline' | 'err
  * last fresh sign-in, so signing in again after a revoke works normally.
  */
 export async function registerCurrentDevice(userId: string, force = false): Promise<RegisterResult> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline';
+  if (!getOnline()) return 'offline';
   const deviceId = getDeviceId();
   try {
     const { data: existing, error: readError } = await devicesTable()
@@ -149,7 +150,7 @@ export async function registerCurrentDevice(userId: string, force = false): Prom
     try { localStorage.setItem(LAST_REGISTER_KEY, String(Date.now())); } catch { /* optional */ }
     return 'ok';
   } catch {
-    return typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error';
+    return !getOnline() ? 'offline' : 'error';
   }
 }
 

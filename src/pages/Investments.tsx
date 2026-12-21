@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { PieChart, Pie, Cell, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend, AreaChart, Area, ReferenceLine } from 'recharts';
 import { TrendingUp, Plus, DollarSign, Calendar, Target, Wallet, History, ChevronDown, ChevronUp, Sparkles, WalletCards, CircleDollarSign, CalendarDays, FileUp, CheckCircle2 } from 'lucide-react';
@@ -312,7 +313,7 @@ export const Investments = () => {
   const [reminderTitles, setReminderTitles] = useState<Record<string, string>>({});
   useEffect(() => {
     let cancelled = false;
-    void database.notes.getAll()
+    void loadNotesOfflineFirst()
       .then((items: Array<{ id: string; title: string }>) => {
         if (!cancelled) setReminderTitles(Object.fromEntries(items.map((item) => [item.id, item.title])));
       })

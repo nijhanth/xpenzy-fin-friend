@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getOnline } from '@/lib/connectivity';
 import { Laptop, Loader2, MonitorSmartphone, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
@@ -25,15 +26,15 @@ export const SignedInDevices = () => {
   const [devices, setDevices] = useState<UserDeviceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
-  const [offline, setOffline] = useState(typeof navigator !== 'undefined' && !navigator.onLine);
+  const [offline, setOffline] = useState(!getOnline());
   const [busyId, setBusyId] = useState<string | null>(null);
   const myDeviceId = useMemo(() => getDeviceId(), []);
   const myInfo = useMemo(() => currentDeviceInfo(), []);
 
   const load = useCallback(async () => {
     if (!user) return;
-    setOffline(!navigator.onLine);
-    if (!navigator.onLine) {
+    setOffline(!getOnline());
+    if (!getOnline()) {
       setDevices(cachedUserDevices(user.id));
       setLoading(false);
       return;

@@ -1,6 +1,9 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
-import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService } from '@/lib/database';
+import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, database } from '@/lib/database';
+import { getOnline, probeConnectivity, subscribeOnline, isNetworkError } from '@/lib/connectivity';
+import { enqueueOp, loadQueue, removeOp, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
+import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -285,7 +288,6 @@ export const useFinancial = () => {
 };
 
 const OFFLINE_CACHE_KEY = 'xpenzy-offline-financial-data';
-const OFFLINE_QUEUE_KEY = 'xpenzy-offline-queue';
 const EMPTY_FINANCIAL_DATA: FinancialData = {
   income: [], expenses: [], savings: [], investments: [],
   investmentTransactions: [], investmentAssetDetails: [], investmentAssetEvents: [],
@@ -322,47 +324,372 @@ const hasCachedAuthSession = (): boolean => {
   return false;
 };
 
+
+const ENTITY_COLLECTION: Partial<Record<OfflineEntity, keyof FinancialData>> = {
+  expense: 'expenses', income: 'income', account: 'accounts', transfer: 'transfers',
+  budget: 'budgets', savingsGoal: 'savings', savingsTransaction: 'savingsTransactions',
+  investment: 'investments', investmentTransaction: 'investmentTransactions',
+  investmentAssetDetails: 'investmentAssetDetails', investmentAssetEvent: 'investmentAssetEvents',
+};
+
+// Re-apply still-queued ops on top of freshly loaded server data, so an
+// online reload racing the sync never wipes offline saves from the UI.
+const applyQueueToData = (server: FinancialData): FinancialData => {
+  let next = server;
+  const map = loadIdMap();
+  for (const op of loadQueue()) {
+    const key = ENTITY_COLLECTION[op.entity];
+    if (!key) continue;
+    const list = [...(next[key] as any[])];
+    if (op.action === 'create' && op.tempId) {
+      const serverId = op.clientId;
+      if (!list.some((item) => item.id === op.tempId || item.id === serverId)) {
+        list.unshift({ ...rewriteRefs(op.payload || {}, map), id: op.tempId });
+      }
+    } else if (op.action === 'update' && op.targetId) {
+      const target = map[op.targetId] ?? op.targetId;
+      const index = list.findIndex((item) => item.id === target || item.id === op.targetId);
+      if (index >= 0) list[index] = { ...list[index], ...rewriteRefs(op.payload || {}, map) };
+    } else if (op.action === 'rpc' && !op.uncertain && op.payload) {
+      // Withdrawal queued offline (never sent): keep the optimistic
+      // balance after a server reload. Uncertain ops are skipped: the
+      // server data may already include them.
+      const payload = rewriteRefs(op.payload, map) as Record<string, any>;
+      if (op.entity === 'savingsGoal' && payload.goal_id) {
+        next = { ...next, savings: next.savings.map((g: any) => g.id === payload.goal_id
+          ? { ...g, current: Math.max(0, Number(g.current || 0) - Number(payload.withdrawal_amount || 0)) } : g) };
+      } else if (op.entity === 'investment' && payload.target_investment_id) {
+        const investedPart = Number((op.meta as any)?.investedPart ?? payload.invested_amount ?? 0);
+        next = { ...next, investments: next.investments.map((i: any) => i.id === payload.target_investment_id
+          ? { ...i, invested: Math.max(0, Number(i.invested || 0) - investedPart), current: Math.max(0, Number(i.current || 0) - Number(payload.proceeds_amount || 0)) } : i) };
+      }
+      continue;
+    } else if (op.action === 'delete' && op.targetId) {
+      const target = map[op.targetId] ?? op.targetId;
+      next = { ...next, [key]: list.filter((item) => item.id !== target && item.id !== op.targetId) };
+      continue;
+    } else {
+      continue;
+    }
+    next = { ...next, [key]: list };
+  }
+  return next;
+};
+
+// Before re-sending a legacy (pre-migration) withdrawal/event whose first
+// attempt outcome was lost, check whether the applied row already exists.
+// Only rows created at/after the attempt start count, so an older identical
+// transaction is never mistaken for this operation.
+const attemptWindowStart = (op: OfflineOp): string =>
+  new Date((op.attemptedAt ?? op.createdAt) - 120000).toISOString();
+
+const verifySavingsWithdrawalApplied = async (op: OfflineOp, payload: Record<string, any>): Promise<boolean> => {
+  const { data, error } = await supabase
+    .from('savings_transactions')
+    .select('id')
+    .eq('savings_goal_id', payload.goal_id)
+    .eq('amount', -Number(payload.withdrawal_amount))
+    .eq('date', payload.withdrawal_date)
+    .gte('created_at', attemptWindowStart(op))
+    .limit(1);
+  if (error) throw error;
+  return Boolean(data?.length);
+};
+
+const verifyInvestmentWithdrawalApplied = async (op: OfflineOp, payload: Record<string, any>): Promise<number | null> => {
+  const { data, error } = await supabase
+    .from('investment_transactions')
+    .select('id, notes')
+    .eq('investment_id', payload.target_investment_id)
+    .eq('date', payload.withdrawal_date)
+    .like('notes', `Manual redemption: proceeds=${payload.proceeds_amount}%`)
+    .gte('created_at', attemptWindowStart(op))
+    .limit(1);
+  if (error) throw error;
+  if (!data?.length) return null;
+  const match = /realized=(-?[0-9.]+)/.exec(String(data[0].notes || ''));
+  return match ? Number(match[1]) : 0;
+};
+
+const verifyAssetEventApplied = async (op: OfflineOp, payload: Record<string, any>): Promise<string | null> => {
+  let query = supabase
+    .from('investment_asset_events')
+    .select('id')
+    .eq('investment_id', payload.investment_id)
+    .eq('event_type', payload.event_type)
+    .eq('date', payload.date)
+    .gte('created_at', attemptWindowStart(op));
+  if (payload.quantity != null) query = query.eq('quantity', payload.quantity);
+  if (payload.unit_price != null) query = query.eq('unit_price', payload.unit_price);
+  const { data, error } = await query.limit(1);
+  if (error) throw error;
+  return data?.[0]?.id ?? null;
+};
+
+const executeOfflineOp = async (
+  op: OfflineOp,
+  payload: Record<string, any>,
+  meta: Record<string, any>,
+  targetId?: string,
+): Promise<any> => {
+  const withId = op.clientId ? { ...payload, id: op.clientId } : payload;
+  try {
+    switch (`${op.entity}:${op.action}`) {
+      case 'expense:create': return await expenseService.create(withId as any);
+      case 'expense:update': return await expenseService.update(targetId!, payload as any);
+      case 'expense:delete': return await expenseService.delete(targetId!);
+      case 'income:create': return await incomeService.create(withId as any);
+      case 'income:update': return await incomeService.update(targetId!, payload as any);
+      case 'income:delete': return await incomeService.delete(targetId!);
+      case 'account:create': return await financialAccountService.create(withId as any);
+      case 'account:update': return await financialAccountService.update(targetId!, payload as any);
+      case 'account:rpc': return await financialAccountService.setDefault(payload.accountId ?? null);
+      case 'transfer:create': return await accountTransferService.create(withId as any);
+      case 'transfer:delete': return await accountTransferService.delete(targetId!);
+      case 'budget:create': return await budgetService.create(withId as any);
+      case 'budget:update': return await budgetService.update(targetId!, payload as any);
+      case 'budget:delete': return await budgetService.delete(targetId!);
+      case 'savingsGoal:create': return await savingsService.create(withId as any);
+      case 'savingsGoal:update': return await savingsService.update(targetId!, payload as any);
+      case 'savingsGoal:delete': return await savingsService.delete(targetId!);
+      case 'savingsGoal:rpc': {
+        const { operation_id: _ignored, ...args } = payload;
+        await callIdempotentRpc('withdraw_from_savings_goal', args, op.operationId ?? op.opId, {
+          verifyExisting: op.meta?.fallbackAttempted
+            ? async () => ((await verifySavingsWithdrawalApplied(op, args)) ? true : undefined)
+            : undefined,
+          onFallbackAttempt: () => updateOp(op.opId, { uncertain: true, attemptedAt: Date.now(), meta: { ...(op.meta || {}), fallbackAttempted: true } }),
+        });
+        return null;
+      }
+      case 'savingsTransaction:create': return await savingsTransactionService.create(withId as any);
+      case 'savingsTransaction:update': return await savingsTransactionService.update(targetId!, payload as any);
+      case 'savingsTransaction:delete': return await savingsTransactionService.delete(targetId!);
+      case 'investment:create': return await investmentService.create(withId as any);
+      case 'investment:update': return await investmentService.update(targetId!, payload as any);
+      case 'investment:delete': {
+        const { error } = await supabase.rpc('delete_investment', { target_investment_id: targetId! });
+        if (error) throw error;
+        return null;
+      }
+      case 'investment:rpc': {
+        const { operation_id: _ignored, ...args } = payload;
+        return await callIdempotentRpc<number>('withdraw_from_investment', args, op.operationId ?? op.opId, {
+          verifyExisting: op.meta?.fallbackAttempted
+            ? () => verifyInvestmentWithdrawalApplied(op, args)
+            : undefined,
+          onFallbackAttempt: () => updateOp(op.opId, { uncertain: true, attemptedAt: Date.now(), meta: { ...(op.meta || {}), fallbackAttempted: true } }),
+        });
+      }
+      case 'investmentTransaction:create': return await investmentTransactionService.create(withId as any);
+      case 'investmentTransaction:update': return await investmentTransactionService.update(targetId!, payload as any);
+      case 'investmentTransaction:delete': return await investmentTransactionService.delete(targetId!);
+      case 'investmentAssetDetails:create': return await investmentAssetDetailsService.create(payload as any);
+      case 'investmentAssetDetails:update': return await investmentAssetDetailsService.update(payload.investment_id, payload.fields);
+      case 'investmentAssetEvent:create': return await investmentAssetEventService.create(
+        payload as any, meta.invested, meta.current, op.operationId ?? op.clientId ?? op.opId, {
+          verifyExisting: op.meta?.fallbackAttempted
+            ? () => verifyAssetEventApplied(op, payload)
+            : undefined,
+          onFallbackAttempt: () => updateOp(op.opId, { uncertain: true, attemptedAt: Date.now(), meta: { ...(op.meta || {}), fallbackAttempted: true } }),
+        });
+      case 'investmentAssetEvent:update': return await investmentAssetEventService.update(targetId!, payload as any, meta.invested, meta.current);
+      case 'investmentAssetEvent:delete': return await investmentAssetEventService.delete(targetId!);
+      case 'note:create': return await database.notes.create(withId);
+      case 'note:update': return await database.notes.update(targetId!, payload);
+      case 'note:delete': return await database.notes.delete(targetId!);
+      case 'preference:rpc': {
+        if (meta?.kind === 'clearAiMemories') {
+          const uid = await currentUserId();
+          const { error } = await supabase.from('ai_user_memories').delete().eq('user_id', uid!);
+          if (error) throw error;
+          return null;
+        }
+        return await database.userPreferences.upsert(payload);
+      }
+      case 'profile:rpc': return await database.profile.update(payload.displayName);
+      default: throw new Error(`Unsupported offline operation ${op.entity}:${op.action}`);
+    }
+  } catch (error: any) {
+    // Create already landed before an ambiguous failure: the client UUID
+    // primary key proves it. Treat as synced, return the existing row.
+    if (op.action === 'create' && op.clientId && error?.code === '23505') {
+      const getters: Partial<Record<OfflineEntity, () => Promise<any[]>>> = {
+        expense: () => expenseService.getAll(), income: () => incomeService.getAll(),
+        account: () => financialAccountService.getAll(), transfer: () => accountTransferService.getAll(),
+        budget: () => budgetService.getAll(), savingsGoal: () => savingsService.getAll(),
+        savingsTransaction: () => savingsTransactionService.getAll(),
+        investment: () => investmentService.getAll(),
+        investmentTransaction: () => investmentTransactionService.getAll(),
+        note: () => database.notes.getAll(),
+      };
+      const getter = getters[op.entity];
+      if (getter) {
+        const existing = (await getter()).find((item) => item.id === op.clientId);
+        if (existing) return existing;
+      }
+      return { id: op.clientId };
+    }
+    // Update target already gone on the server: nothing left to sync.
+    if (op.action === 'update' && error?.code === 'PGRST116') return null;
+    // Delete already applied before an ambiguous failure.
+    if (op.action === 'delete' && (error?.code === 'P0002' || error?.code === 'PGRST116')) return null;
+    throw error;
+  }
+};
+
 export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [data, setData] = useState<FinancialData>(() => loadOfflineCache() || EMPTY_FINANCIAL_DATA);
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
+  const dataRef = React.useRef(data);
+  dataRef.current = data;
+  const syncingRef = React.useRef(false);
+
+  // Persist every local change (including optimistic offline saves) so a
+  // reload offline shows exactly what the user saved.
   React.useEffect(() => {
-    try {
-      if (Object.values(data).some((list) => Array.isArray(list) && list.length > 0))
-        localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(data));
-    } catch { /* storage full */ }
+    try { localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(data)); } catch { /* storage full */ }
   }, [data]);
-  React.useEffect(() => {
-    const syncOfflineQueue = async () => {
-      if (!navigator.onLine) return;
-      let queue: any[] = [];
-      try { queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); } catch { queue = []; }
-      if (!queue.length) return;
-      const remaining: any[] = [];
-      for (const item of queue) {
+
+  const savedOfflineToast = (label: string) => toast({
+    title: 'Saved offline',
+    description: `${label} saved on this device. It will sync automatically when internet returns.`,
+  });
+
+  const queueCreate = <T extends Record<string, any>>(entity: OfflineEntity, payload: T, label: string): T & { id: string } => {
+    const clientId = newClientId();
+    const tempId = tempIdFor(clientId);
+    enqueueOp({ entity, action: 'create', tempId, clientId, payload: payload as Record<string, unknown> });
+    const local = { ...payload, id: tempId } as T & { id: string };
+    const key = ENTITY_COLLECTION[entity];
+    if (key) setData(prev => ({ ...prev, [key]: [local, ...(prev[key] as any[]).filter((item: any) => item.id !== tempId)] }));
+    savedOfflineToast(label);
+    return local;
+  };
+
+  const queueUpdate = (entity: OfflineEntity, targetId: string, payload: Record<string, unknown>, label: string) => {
+    enqueueOp({ entity, action: 'update', targetId, payload });
+    const key = ENTITY_COLLECTION[entity];
+    if (key) {
+      setData(prev => ({
+        ...prev,
+        [key]: (prev[key] as any[]).map((item: any) => item.id === targetId ? { ...item, ...payload } : item),
+      }));
+    }
+    savedOfflineToast(label);
+  };
+
+  const queueDelete = (entity: OfflineEntity, targetId: string, label: string) => {
+    enqueueOp({ entity, action: 'delete', targetId });
+    const key = ENTITY_COLLECTION[entity];
+    if (key) setData(prev => ({ ...prev, [key]: (prev[key] as any[]).filter((item: any) => item.id !== targetId) }));
+    savedOfflineToast(label);
+  };
+
+  const queueRpc = (
+    entity: OfflineEntity,
+    payload: Record<string, unknown>,
+    label: string,
+    meta?: Record<string, unknown>,
+    operationId?: string,
+    uncertain = false,
+  ) => {
+    enqueueOp({
+      entity, action: 'rpc', payload, meta,
+      operationId, opId: operationId,
+      uncertain: uncertain || undefined,
+      attemptedAt: uncertain ? Date.now() : undefined,
+    });
+    savedOfflineToast(label);
+  };
+
+  // Replay queued writes in order. Temp ids are rewritten to server ids
+  // as creates land, so linked records (expense->account, deposit->goal,
+  // contribution->investment, budget->goal/investment, reminder links)
+  // sync against the real rows. Creates use the client UUID as row id:
+  // a retry after an ambiguous failure hits the PK and is treated as
+  // already-synced, never a duplicate.
+  const syncOfflineQueue = React.useCallback(async () => {
+    if (syncingRef.current) return;
+    if (!loadQueue().length) return;
+    if (!(await probeConnectivity(true))) return;
+    const uid = await currentUserId().catch(() => null);
+    if (uid && loadQueue().some((op) => op.userId && op.userId !== uid)) {
+      toast({ variant: 'destructive', title: 'Offline changes belong to another account', description: 'Sign back in with the account that saved them so they can sync. Nothing was sent.' });
+      return;
+    }
+    syncingRef.current = true;
+    let synced = 0;
+    try {
+      for (;;) {
+        const queue = loadQueue();
+        if (!queue.length) break;
+        const op = queue[0];
+        const map = loadIdMap();
+        const payload = rewriteRefs(op.payload || {}, map) as Record<string, any>;
+        const meta = rewriteRefs(op.meta || {}, map) as Record<string, any>;
+        const targetId = op.targetId ? (map[op.targetId] ?? op.targetId) : undefined;
         try {
-          if (item.type === 'expense') {
-            const created = await expenseService.create(item.payload);
-            setData(prev => ({ ...prev, expenses: prev.expenses.map(e => e.id === item.tempId ? created : e) }));
-          } else if (item.type === 'income') {
-            const created = await incomeService.create(item.payload);
-            setData(prev => ({ ...prev, income: prev.income.map(e => e.id === item.tempId ? created : e) }));
+          if (op.action === 'rpc' || (op.entity === 'investmentAssetEvent' && op.action === 'create')) {
+            markOpUncertain(op.opId);
           }
-        } catch { remaining.push(item); }
+          const created = await executeOfflineOp(op, payload, meta, targetId);
+          if (op.action === 'create' && op.tempId) {
+            const serverId = created?.id ?? op.clientId;
+            if (serverId) {
+              rememberIdMapping(op.tempId, serverId);
+              const key = ENTITY_COLLECTION[op.entity];
+              if (key && created) {
+                setData(prev => ({
+                  ...prev,
+                  [key]: (prev[key] as any[]).map((item: any) => item.id === op.tempId ? created : item),
+                }));
+              }
+              // Rewrite temp references still sitting in local state.
+              setData(prev => rewriteRefs(prev, { [op.tempId as string]: serverId }));
+            }
+          }
+          removeOp(op.opId);
+          synced += 1;
+        } catch (error) {
+          if (isNetworkError(error)) break; // still offline: keep queue, retry later
+          // Server rejected this op (validation/limit/deleted target).
+          // Drop it so one bad op cannot block everything behind it, and
+          // tell the user instead of failing silently.
+          console.error('Offline sync rejected op', op, error);
+          removeOp(op.opId);
+          toast({
+            variant: 'destructive',
+            title: 'One offline change could not sync',
+            description: `${op.entity} ${op.action}: ${getErrorMessage(error)}`,
+          });
+        }
       }
-      if (remaining.length < queue.length) {
-        try {
-          const [expenses, income] = await Promise.all([expenseService.getAll(), incomeService.getAll()]);
-          setData(prev => ({ ...prev, expenses, income }));
-        } catch { /* keep local */ }
-      }
-      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
-      if (remaining.length < queue.length) toast({ title: 'Back online', description: 'Offline entries synced to your account.' });
-    };
-    window.addEventListener('online', syncOfflineQueue);
-    void syncOfflineQueue();
-    return () => window.removeEventListener('online', syncOfflineQueue);
+    } finally {
+      syncingRef.current = false;
+    }
+    if (synced > 0 && loadQueue().length === 0) {
+      toast({ title: 'Back online', description: 'All offline changes synced to your account.' });
+      window.dispatchEvent(new Event('xpenzy:offline-synced'));
+    }
   }, [toast]);
+
+  React.useEffect(() => {
+    const unsubscribe = subscribeOnline(() => { if (getOnline()) void syncOfflineQueue(); });
+    const onVisible = () => { if (document.visibilityState === 'visible') void syncOfflineQueue(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    const retry = window.setInterval(() => { void syncOfflineQueue(); }, 20000);
+    void syncOfflineQueue();
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      window.clearInterval(retry);
+    };
+  }, [syncOfflineQueue]);
+
   const [accountFeaturesAvailable, setAccountFeaturesAvailable] = useState(false);
 
   const resetFinancialData = () => {
@@ -384,7 +711,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const refreshBudgets = async () => {
     try {
       const budgets = await budgetService.getAll();
-      setData(prev => ({ ...prev, budgets }));
+      setData(prev => applyQueueToData({ ...prev, budgets }));
     } catch (error) {
       console.error('Error refreshing budgets after AI update:', error);
       toast({
@@ -398,7 +725,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const refreshExpenses = async () => {
     try {
       const expenses = await expenseService.getAll();
-      setData(prev => ({ ...prev, expenses }));
+      setData(prev => applyQueueToData({ ...prev, expenses }));
     } catch (error) {
       console.error('Error refreshing expenses after AI update:', error);
       toast({
@@ -412,7 +739,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const refreshIncome = async () => {
     try {
       const income = await incomeService.getAll();
-      setData(prev => ({ ...prev, income }));
+      setData(prev => applyQueueToData({ ...prev, income }));
     } catch (error) {
       console.error('Error refreshing income after AI update:', error);
       toast({
@@ -426,7 +753,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const refreshSavings = async () => {
     try {
       const savings = await savingsService.getAll();
-      setData(prev => ({ ...prev, savings }));
+      setData(prev => applyQueueToData({ ...prev, savings }));
     } catch (error) {
       console.error('Error refreshing savings after AI update:', error);
       toast({
@@ -442,7 +769,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       const savingsTransactions = await savingsTransactionService.getAll();
       setData(prev => ({ ...prev, savingsTransactions }));
       const savings = await savingsService.getAll();
-      setData(prev => ({ ...prev, savings }));
+      setData(prev => applyQueueToData({ ...prev, savings }));
     } catch (error) {
       console.error('Error refreshing savings transactions after AI update:', error);
       toast({
@@ -474,7 +801,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       financialAccountService.getAll(),
       accountTransferService.getAll(),
     ]);
-    setData(prev => ({ ...prev, accounts, transfers }));
+    setData(prev => applyQueueToData({ ...prev, accounts, transfers }));
     setAccountFeaturesAvailable(true);
   };
 
@@ -485,14 +812,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       // Offline open: show last saved data immediately, make no network
       // calls at all. Previously getUser() + 9 queries ran offline and the
       // error path awaited getUser() again, so loading could hang forever.
-      if (!navigator.onLine) {
+      if (!getOnline() && !(await probeConnectivity(true))) {
         const cached = loadOfflineCache();
         if (cached) setData(cached);
         setIsLoading(false);
         if (cached && hasCachedAuthSession()) {
           toast({
             title: 'You are offline',
-            description: 'Showing last saved data. New expense/income will sync when internet returns.',
+            description: 'Showing last saved data. Anything you save will sync when internet returns.',
           });
         }
         return;
@@ -595,7 +922,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           }
         }
 
-        setData({
+        setData(applyQueueToData({
           income: incomeData,
           expenses: expenseData,
           savings: savingsData,
@@ -607,7 +934,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           budgets: visibleBudgets,
           accounts,
           transfers
-        });
+        }));
         setAccountFeaturesAvailable(accountSchemaAvailable);
       } catch (error) {
         console.error('Error loading financial data:', error);
@@ -618,7 +945,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           if (cached) setData(cached);
           toast({
             title: cached ? 'You are offline' : 'Error',
-            description: cached ? 'Showing last saved data. New expense/income will sync when internet returns.' : 'Failed to load your financial data.',
+            description: cached ? 'Showing last saved data. Anything you save will sync when internet returns.' : 'Failed to load your financial data.',
           });
         }
       } finally {
@@ -628,35 +955,50 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     };
 
     void loadAllData();
-    const reloadWhenOnline = () => { void loadAllData(); };
-    window.addEventListener('online', reloadWhenOnline);
+    let wasOnline = getOnline();
+    const unsubscribe = subscribeOnline(() => {
+      const nowOnline = getOnline();
+      if (nowOnline && !wasOnline) {
+        void (async () => { await syncOfflineQueue(); if (!cancelled) await loadAllData(); })();
+      }
+      wasOnline = nowOnline;
+    });
     return () => {
       cancelled = true;
-      window.removeEventListener('online', reloadWhenOnline);
+      unsubscribe();
     };
-  }, [toast]);
+  }, [toast, syncOfflineQueue]);
 
   const addAccount = async (account: Omit<FinancialAccount, 'id'>) => {
+    if (!getOnline()) return queueCreate('account', account as any, 'Account');
     try {
       const saved = await financialAccountService.create(account);
       setData(prev => ({ ...prev, accounts: [...prev.accounts, saved] }));
     } catch (error) {
+      if (isNetworkError(error)) return queueCreate('account', account as any, 'Account');
       console.error('Error adding financial account:', error);
       throw error;
     }
   };
 
   const updateAccount = async (id: string, account: Omit<FinancialAccount, 'id'>) => {
+    if (!getOnline() || isTempId(id)) { queueUpdate('account', id, account as any, 'Account'); return; }
     try {
       const saved = await financialAccountService.update(id, account);
       setData(prev => ({ ...prev, accounts: prev.accounts.map(item => item.id === id ? saved : item) }));
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('account', id, account as any, 'Account'); return; }
       console.error('Error updating financial account:', error);
       throw error;
     }
   };
 
   const setDefaultAccount = async (id: string | null) => {
+    if (!getOnline() || isTempId(id)) {
+      queueRpc('account', { accountId: id }, 'Default account');
+      setData(prev => ({ ...prev, accounts: prev.accounts.map(item => ({ ...item, isDefault: item.id === id })) }));
+      return;
+    }
     try {
       await financialAccountService.setDefault(id);
       setData(prev => ({
@@ -664,12 +1006,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         accounts: prev.accounts.map(item => ({ ...item, isDefault: item.id === id })),
       }));
     } catch (error) {
+      if (isNetworkError(error)) {
+        queueRpc('account', { accountId: id }, 'Default account');
+        setData(prev => ({ ...prev, accounts: prev.accounts.map(item => ({ ...item, isDefault: item.id === id })) }));
+        return;
+      }
       console.error('Error setting default financial account:', error);
       throw error;
     }
   };
 
   const addAccountTransfer = async (transfer: Omit<AccountTransfer, 'id'>) => {
+    if (!getOnline()) return queueCreate('transfer', transfer as any, 'Transfer');
     try {
       const saved = await accountTransferService.create(transfer);
       setData(prev => ({ ...prev, transfers: [saved, ...prev.transfers] }));
@@ -684,12 +1032,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         toast({ variant: 'destructive', title: 'Transfer saved, but savings progress could not refresh', description: 'Reload the app to see updated goal totals.' });
       }
     } catch (error) {
+      if (isNetworkError(error)) return queueCreate('transfer', transfer as any, 'Transfer');
       console.error('Error adding account transfer:', error);
       throw error;
     }
   };
 
   const deleteAccountTransfer = async (id: string) => {
+    if (!getOnline() || isTempId(id)) { queueDelete('transfer', id, 'Transfer'); return; }
     try {
       await accountTransferService.delete(id);
       setData(prev => ({ ...prev, transfers: prev.transfers.filter(item => item.id !== id) }));
@@ -704,45 +1054,28 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         toast({ variant: 'destructive', title: 'Transfer deleted, but savings progress could not refresh', description: 'Reload the app to see updated goal totals.' });
       }
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('transfer', id, 'Transfer'); return; }
       console.error('Error deleting account transfer:', error);
       throw error;
     }
   };
 
   const addIncome = async (income: Omit<IncomeEntry, 'id'>): Promise<boolean> => {
+    if (!getOnline()) { queueCreate('income', income as any, 'Income'); return true; }
     try {
       const newIncome = await incomeService.create(income);
-      setData(prev => ({
-        ...prev,
-        income: [newIncome, ...prev.income]
-      }));
+      setData(prev => ({ ...prev, income: [newIncome, ...prev.income] }));
       return true;
     } catch (error) {
-      console.error('Error adding income:', error);
       const limitReached = getMonthlyLimitReached(error);
       if (limitReached) {
         showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
         return false;
       }
-      const tempId = `offline-${Date.now()}`;
-      if (!navigator.onLine) {
-        try {
-          const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
-          queue.push({ type: 'income', payload: income, tempId });
-          localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
-        } catch { /* ignore */ }
-      }
-      const newIncome: IncomeEntry = { ...income, id: tempId };
-    setData(prev => ({
-      ...prev,
-      income: [...prev.income, newIncome]
-    }));
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: navigator.onLine ? "Failed to save income to database. Saved locally instead." : "Saved offline. Income will sync when internet returns."
-      });
-      return true;
+      if (isNetworkError(error)) { queueCreate('income', income as any, 'Income'); return true; }
+      console.error('Error adding income:', error);
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save income: ${getErrorMessage(error)}` });
+      return false;
     }
   };
 
@@ -780,6 +1113,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({ variant: 'destructive', title: 'This goal name is still in use', description: 'Close the active goal or release its remaining saved amount before restoring this one.' });
       return;
     }
+    if (!getOnline() || isTempId(id)) {
+      queueUpdate('savingsGoal', id, { status: 'active', completed_date: null } as any, 'Savings goal');
+      return;
+    }
     try {
       let updated = await savingsService.update(id, { status: 'active' } as any);
       try {
@@ -793,6 +1130,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         savings: prev.savings.map(g => (g.id === id ? updated : g)),
       }));
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('savingsGoal', id, { status: 'active', completed_date: null } as any, 'Savings goal'); return; }
       console.error('Error restoring goal:', error);
       const { toast: sonnerToast } = await import('sonner');
       sonnerToast.error('Failed to restore goal');
@@ -806,6 +1144,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
     const goalToComplete = data.savings.find(goal => goal.id === id);
     if (!goalToComplete) return;
+    if (!getOnline() || isTempId(id)) {
+      queueUpdate('savingsGoal', id, { status: 'completed', completed_date: new Date().toISOString() } as any, 'Savings goal');
+      return;
+    }
     try {
       let updated = await savingsService.update(id, { status: 'completed' } as any);
       const completedAt = new Date().toISOString();
@@ -824,6 +1166,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         description: `${updated.name} moved to completed goals. You can restore it from the completed goals section.`,
       });
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('savingsGoal', id, { status: 'completed', completed_date: new Date().toISOString() } as any, 'Savings goal'); return; }
       console.error('Error marking goal completed:', error);
       toast({
         variant: 'destructive',
@@ -834,48 +1177,34 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const addExpense = async (expense: Omit<ExpenseEntry, 'id'>) => {
+    // Offline: save locally immediately. The old path first awaited a
+    // network limit check, so the form hung and nothing was saved.
+    if (!getOnline()) return queueCreate('expense', expense as any, 'Expense') as ExpenseEntry;
     try {
       const monthlyLimit = await getMonthlyExpenseLimitReached();
       if (monthlyLimit !== null) {
         showMonthlyLimitReached('transaction', monthlyLimit, toast);
         return undefined;
       }
-
       const newExpense = await expenseService.create(expense);
-      setData(prev => ({
-        ...prev,
-        expenses: [newExpense, ...prev.expenses]
-      }));
+      setData(prev => ({ ...prev, expenses: [newExpense, ...prev.expenses] }));
       await refreshGoalAfterLinkedExpense(newExpense.goalId ?? null);
       return newExpense;
     } catch (error) {
-      console.error('Error adding expense:', error);
       const limitReached = getMonthlyLimitReached(error);
       if (limitReached) {
         showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
         return undefined;
       }
-      if (!navigator.onLine) {
-        const queued = { ...expense, id: `offline-${Date.now()}` } as ExpenseEntry;
-        try {
-          const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
-          queue.push({ type: 'expense', payload: expense, tempId: queued.id });
-          localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
-        } catch { /* ignore */ }
-        setData(prev => ({ ...prev, expenses: [queued, ...prev.expenses] }));
-        toast({ title: 'Saved offline', description: 'Expense will sync automatically when internet returns.' });
-        return queued;
-      }
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: `Failed to save expense: ${getErrorMessage(error)}`
-      });
+      if (isNetworkError(error)) return queueCreate('expense', expense as any, 'Expense') as ExpenseEntry;
+      console.error('Error adding expense:', error);
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save expense: ${getErrorMessage(error)}` });
       return undefined;
     }
   };
 
   const addSavingsGoal = async (savings: Omit<SavingsGoal, 'id'>): Promise<boolean> => {
+    if (!getOnline()) { queueCreate('savingsGoal', savings as any, 'Savings goal'); return true; }
     try {
       const limit = await getActiveSavingsGoalLimitReached();
       if (limit !== null) {
@@ -883,9 +1212,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         return false;
       }
     } catch (error) {
-      console.error('Could not check savings goal limit:', error);
-      toast({ variant: 'destructive', title: 'Could not check savings goal limit', description: 'Try again before creating this goal.' });
-      return false;
+      if (!isNetworkError(error)) {
+        console.error('Could not check savings goal limit:', error);
+        toast({ variant: 'destructive', title: 'Could not check savings goal limit', description: 'Try again before creating this goal.' });
+        return false;
+      }
     }
 
     const nameStillInUse = data.savings.some(goal => {
@@ -912,24 +1243,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         toast({ variant: 'destructive', title: 'Savings goal limit reached', description: `Your plan allows ${limitReached} active savings ${limitReached === 1 ? 'goal' : 'goals'}. Upgrade to Premium to create more goals.` });
         return false;
       }
-      const newSavings: SavingsGoal = {
-      ...savings,
-      id: Date.now().toString()
-    };
-    setData(prev => ({
-      ...prev,
-      savings: [...prev.savings, newSavings]
-    }));
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Failed to save savings goal to database. Saved locally instead."
-      });
-      return true;
+      if (isNetworkError(error)) { queueCreate('savingsGoal', savings as any, 'Savings goal'); return true; }
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save savings goal: ${getErrorMessage(error)}` });
+      return false;
     }
   };
 
   const canManageSavingsGoal = async (goalId: string): Promise<boolean> => {
+    if (!getOnline() || isTempId(goalId)) return true;
     try {
       const limit = await getSavingsGoalLimit();
       if (limit === null) return true;
@@ -942,6 +1263,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (error) throw error;
       return (goals ?? []).slice(0, limit).some(goal => goal.id === goalId);
     } catch (error) {
+      if (isNetworkError(error)) return true;
       console.error('Could not check savings goal access:', error);
       toast({ variant: 'destructive', title: 'Could not check goal access', description: 'Try again before changing this savings goal.' });
       return false;
@@ -955,6 +1277,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   });
 
   const canManageInvestment = async (investmentId: string): Promise<boolean> => {
+    if (!getOnline() || isTempId(investmentId)) return true;
     try {
       const limit = await getInvestmentLimit();
       if (limit === null) return true;
@@ -967,6 +1290,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (error) throw error;
       return (investments ?? []).slice(0, limit).some(investment => investment.id === investmentId);
     } catch (error) {
+      if (isNetworkError(error)) return true;
       console.error('Could not check investment access:', error);
       toast({ variant: 'destructive', title: 'Could not check investment access', description: 'Try again before changing this investment.' });
       return false;
@@ -980,6 +1304,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   });
 
   const addInvestment = async (investment: Omit<InvestmentEntry, 'id'>, showToast: boolean = true) => {
+    if (!getOnline()) return queueCreate('investment', investment as any, 'Investment') as InvestmentEntry;
     try {
       const limit = await getInvestmentLimitReachedForUser();
       if (limit !== null) {
@@ -989,6 +1314,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         return undefined;
       }
     } catch (error) {
+      if (isNetworkError(error)) return queueCreate('investment', investment as any, 'Investment') as InvestmentEntry;
       if (!showToast) throw error;
       console.error('Could not check investment limit:', error);
       toast({ variant: 'destructive', title: 'Could not check investment limit', description: 'Try again before creating this investment.' });
@@ -1018,32 +1344,32 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         toast({ variant: 'destructive', title: 'Investment limit reached', description: message });
         return undefined;
       }
+      if (isNetworkError(error)) return queueCreate('investment', investment as any, 'Investment') as InvestmentEntry;
       if (!showToast) throw error;
-      const newInvestment: InvestmentEntry = {
-      ...investment,
-      id: Date.now().toString()
-    };
-    
-    setData(prev => ({
-      ...prev,
-      investments: [...prev.investments, newInvestment]
-    }));
-      if (showToast) toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Failed to save investment to database. Saved locally instead."
-      });
-      return newInvestment;
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save investment: ${getErrorMessage(error)}` });
+      return undefined;
     }
   };
 
   const addInvestmentAssetDetails = async (details: Omit<InvestmentAssetDetails, 'user_id'>): Promise<boolean> => {
+    if (!getOnline() || isTempId(details.investment_id)) {
+      enqueueOp({ entity: 'investmentAssetDetails', action: 'create', payload: details as any });
+      setData(prev => ({ ...prev, investmentAssetDetails: [...prev.investmentAssetDetails.filter(d => d.investment_id !== details.investment_id), details as InvestmentAssetDetails] }));
+      savedOfflineToast('Investment details');
+      return true;
+    }
     try {
       await investmentAssetDetailsService.create(details);
       const investmentAssetDetails = await investmentAssetDetailsService.getAll();
       setData(prev => ({ ...prev, investmentAssetDetails }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'investmentAssetDetails', action: 'create', payload: details as any });
+        setData(prev => ({ ...prev, investmentAssetDetails: [...prev.investmentAssetDetails.filter(d => d.investment_id !== details.investment_id), details as InvestmentAssetDetails] }));
+        savedOfflineToast('Investment details');
+        return true;
+      }
       console.error('Error enabling detailed investment tracking:', error);
       toast({
         variant: 'destructive',
@@ -1058,12 +1384,24 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     investmentId: string,
     fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>,
   ): Promise<boolean> => {
+    if (!getOnline() || isTempId(investmentId)) {
+      enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields } });
+      setData(prev => ({ ...prev, investmentAssetDetails: prev.investmentAssetDetails.map(d => d.investment_id === investmentId ? { ...d, ...fields } : d) }));
+      savedOfflineToast('Investment details');
+      return true;
+    }
     try {
       await investmentAssetDetailsService.update(investmentId, fields);
       const investmentAssetDetails = await investmentAssetDetailsService.getAll();
       setData(prev => ({ ...prev, investmentAssetDetails }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields } });
+        setData(prev => ({ ...prev, investmentAssetDetails: prev.investmentAssetDetails.map(d => d.investment_id === investmentId ? { ...d, ...fields } : d) }));
+        savedOfflineToast('Investment details');
+        return true;
+      }
       console.error('Error updating investment details:', error);
       toast({ variant: 'destructive', title: 'Could not update investment details', description: getErrorMessage(error) });
       return false;
@@ -1075,7 +1413,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   ): Promise<boolean> => {
     let investment = data.investments.find(item => item.id === event.investment_id);
     let details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
-    if (!investment || !details) {
+    if ((!investment || !details) && getOnline()) {
       try {
         const [investments, assetDetails] = await Promise.all([
           investmentService.getAll(),
@@ -1106,6 +1444,21 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return false;
     }
 
+    if (!getOnline() || isTempId(event.investment_id)) {
+      const provisional = { ...event, id: 'pending', user_id: '', created_at: new Date().toISOString() } as InvestmentAssetEvent;
+      const metrics = calculateInvestmentAssetMetrics(investment, details, [...data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id), provisional]);
+      const clientId = newClientId(); const tempId = tempIdFor(clientId);
+      enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId: clientId, opId: clientId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue } });
+      setData(prev => ({
+        ...prev,
+        investmentAssetEvents: [...prev.investmentAssetEvents, { ...provisional, id: tempId }],
+        investments: prev.investments.map(i => i.id === investment.id ? { ...i, invested: metrics.invested, current: metrics.currentValue } : i),
+      }));
+      savedOfflineToast('Investment transaction');
+      return true;
+    }
+    const operationId = newClientId();
+    let fallbackAttempted = false;
     try {
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
@@ -1119,7 +1472,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       };
       const relatedEvents = currentAssetEvents.filter(item => item.investment_id === event.investment_id);
       const metrics = calculateInvestmentAssetMetrics(investment, details, [...relatedEvents, provisionalEvent]);
-      const savedEvent = await investmentAssetEventService.create(event, metrics.invested, metrics.currentValue);
+      const savedEvent = await investmentAssetEventService.create(event, metrics.invested, metrics.currentValue, operationId, {
+        onFallbackAttempt: () => { fallbackAttempted = true; },
+      });
       setData(prev => ({
         ...prev,
         investmentAssetDetails: prev.investmentAssetDetails.some(item => item.investment_id === details.investment_id)
@@ -1150,6 +1505,19 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        const provisional = { ...event, id: 'pending', user_id: '', created_at: new Date().toISOString() } as InvestmentAssetEvent;
+        const metrics = calculateInvestmentAssetMetrics(investment, details, [...data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id), provisional]);
+        const clientId = operationId; const tempId = tempIdFor(clientId);
+        enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId, opId: operationId, uncertain: true, attemptedAt: Date.now(), payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue, fallbackAttempted } });
+        setData(prev => ({
+          ...prev,
+          investmentAssetEvents: [...prev.investmentAssetEvents, { ...provisional, id: tempId }],
+          investments: prev.investments.map(i => i.id === investment.id ? { ...i, invested: metrics.invested, current: metrics.currentValue } : i),
+        }));
+        savedOfflineToast('Investment transaction');
+        return true;
+      }
       console.error('Error recording detailed investment transaction:', error);
       if (isRestrictedInvestmentError(error)) showRestrictedInvestmentMessage();
       else toast({
@@ -1182,10 +1550,32 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         .filter(item => item.investment_id === event.investment_id)
         .map(item => item.id === eventId ? { ...item, ...event } : item);
       const metrics = calculateInvestmentAssetMetrics(investment, details, relatedEvents);
+      if (!getOnline() || isTempId(eventId) || isTempId(event.investment_id)) {
+        enqueueOp({ entity: 'investmentAssetEvent', action: 'update', targetId: eventId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue } });
+        setData(prev => ({
+          ...prev,
+          investmentAssetEvents: prev.investmentAssetEvents.map(i => i.id === eventId ? { ...i, ...event } : i),
+          investments: prev.investments.map(i => i.id === investment.id ? { ...i, invested: metrics.invested, current: metrics.currentValue } : i),
+        }));
+        savedOfflineToast('Investment transaction');
+        return true;
+      }
       await investmentAssetEventService.update(eventId, event, metrics.invested, metrics.currentValue);
       await refreshInvestmentAssetData();
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        const investment = data.investments.find(item => item.id === event.investment_id);
+        const details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
+        if (investment && details) {
+          const related = data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id).map(i => i.id === eventId ? { ...i, ...event } : i);
+          const metrics = calculateInvestmentAssetMetrics(investment, details, related);
+          enqueueOp({ entity: 'investmentAssetEvent', action: 'update', targetId: eventId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue } });
+          setData(prev => ({ ...prev, investmentAssetEvents: prev.investmentAssetEvents.map(i => i.id === eventId ? { ...i, ...event } : i), investments: prev.investments.map(i => i.id === investment.id ? { ...i, invested: metrics.invested, current: metrics.currentValue } : i) }));
+          savedOfflineToast('Investment transaction');
+          return true;
+        }
+      }
       console.error('Error updating investment transaction:', error);
       toast({ variant: 'destructive', title: 'Could not update transaction', description: getErrorMessage(error) });
       return false;
@@ -1193,11 +1583,25 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteInvestmentAssetEvent = async (eventId: string): Promise<boolean> => {
+    if (!getOnline() || isTempId(eventId)) {
+      const existing = data.investmentAssetEvents.find(i => i.id === eventId);
+      queueDelete('investmentAssetEvent', eventId, 'Investment transaction');
+      if (existing) {
+        const investment = data.investments.find(i => i.id === existing.investment_id);
+        const details = data.investmentAssetDetails.find(d => d.investment_id === existing.investment_id);
+        if (investment && details) {
+          const metrics = calculateInvestmentAssetMetrics(investment, details, data.investmentAssetEvents.filter(i => i.investment_id === existing.investment_id && i.id !== eventId));
+          setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === investment.id ? { ...i, invested: metrics.invested, current: metrics.currentValue } : i) }));
+        }
+      }
+      return true;
+    }
     try {
       await investmentAssetEventService.delete(eventId);
       await refreshInvestmentAssetData();
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('investmentAssetEvent', eventId, 'Investment transaction'); return true; }
       console.error('Error deleting investment transaction:', error);
       toast({ variant: 'destructive', title: 'Could not delete transaction', description: getErrorMessage(error) });
       return false;
@@ -1218,6 +1622,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return;
     }
 
+    if (!getOnline() || isTempId(transaction.investment_id)) {
+      const local = queueCreate('investmentTransaction', transaction as any, 'Investment contribution');
+      setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === transaction.investment_id ? { ...i, invested: Number(i.invested || 0) + Number(transaction.amount || 0), current: Number(i.current || 0) + Number(transaction.amount || 0) } : i) }));
+      return local as any;
+    }
     try {
       const newTransaction = await investmentTransactionService.create(transaction);
       setData(prev => ({
@@ -1246,6 +1655,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         });
       }
     } catch (error) {
+      if (isNetworkError(error)) {
+        const local = queueCreate('investmentTransaction', transaction as any, 'Investment contribution');
+        setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === transaction.investment_id ? { ...i, invested: Number(i.invested || 0) + Number(transaction.amount || 0), current: Number(i.current || 0) + Number(transaction.amount || 0) } : i) }));
+        return local as any;
+      }
       console.error('Error adding investment transaction:', error);
       if (!showToast) throw error;
       if (isRestrictedInvestmentError(error)) {
@@ -1278,6 +1692,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return false;
     }
 
+    if (!getOnline() || isTempId(id)) {
+      queueUpdate('investmentTransaction', id, transaction as any, 'Investment contribution');
+      const delta = Number(transaction.amount ?? existingTransaction.amount) - Number(existingTransaction.amount || 0);
+      setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === existingTransaction.investment_id ? { ...i, invested: Number(i.invested || 0) + delta, current: Number(i.current || 0) + delta } : i) }));
+      return true;
+    }
     try {
       const updatedTransaction = await investmentTransactionService.update(id, transaction);
       setData(prev => ({
@@ -1307,6 +1727,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       });
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('investmentTransaction', id, transaction as any, 'Investment contribution'); return true; }
       console.error('Error updating investment transaction:', error);
       if (!showToast) throw error;
       if (isRestrictedInvestmentError(error)) {
@@ -1337,6 +1758,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return;
     }
 
+    if (!getOnline() || isTempId(id)) {
+      queueDelete('investmentTransaction', id, 'Investment contribution');
+      setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === transaction.investment_id ? { ...i, invested: Number(i.invested || 0) - Number(transaction.amount || 0), current: Number(i.current || 0) - Number(transaction.amount || 0) } : i) }));
+      return;
+    }
     try {
       await investmentTransactionService.delete(id);
       setData(prev => ({
@@ -1363,6 +1789,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         description: "Investment transaction deleted successfully",
       });
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('investmentTransaction', id, 'Investment contribution'); return; }
       console.error('Error deleting investment transaction:', error);
       if (isRestrictedInvestmentError(error)) {
         showRestrictedInvestmentMessage();
@@ -1381,15 +1808,27 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const withdrawFromInvestment = async (investmentId: string, proceeds: number, date: string, accountId?: string | null, investedAmount?: number | null): Promise<number | undefined> => {
+    const operationId = newClientId();
+    const rpcArgs = {
+      target_investment_id: investmentId,
+      proceeds_amount: proceeds,
+      withdrawal_date: date,
+      target_account_id: accountId ?? null,
+      invested_amount: investedAmount ?? null,
+    };
+    const investment = data.investments.find(i => i.id === investmentId);
+    const investedPart = investedAmount ?? Math.min(Number(investment?.invested || 0), proceeds);
+    const applyLocally = () => setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === investmentId ? { ...i, invested: Math.max(0, Number(i.invested || 0) - investedPart), current: Math.max(0, Number(i.current || 0) - proceeds) } : i) }));
+    if (!getOnline() || isTempId(investmentId)) {
+      queueRpc('investment', rpcArgs, 'Investment withdrawal', { investedPart }, operationId);
+      applyLocally();
+      return proceeds - investedPart;
+    }
+    let fallbackAttempted = false;
     try {
-      const { data: realizedProfitLoss, error } = await (supabase.rpc as any)('withdraw_from_investment', {
-        target_investment_id: investmentId,
-        proceeds_amount: proceeds,
-        withdrawal_date: date,
-        target_account_id: accountId ?? null,
-        invested_amount: investedAmount ?? null,
+      const realizedProfitLoss = await callIdempotentRpc<number>('withdraw_from_investment', rpcArgs, operationId, {
+        onFallbackAttempt: () => { fallbackAttempted = true; },
       });
-      if (error) throw error;
 
       try {
         const [investments, investmentTransactions, budgets] = await Promise.all([
@@ -1408,6 +1847,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       return Number(realizedProfitLoss);
     } catch (error) {
+      if (isNetworkError(error)) {
+        // Outcome unknown: queue with the SAME operation id. Replay hits
+        // the idempotent wrapper (or verifies server state first), so a
+        // withdrawal that already committed is never applied twice.
+        queueRpc('investment', rpcArgs, 'Investment withdrawal', { investedPart, fallbackAttempted }, operationId, true);
+        applyLocally();
+        return proceeds - investedPart;
+      }
       console.error('Error withdrawing from investment:', error);
       toast({
         variant: 'destructive',
@@ -1422,6 +1869,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (!await canManageSavingsGoal(transaction.savings_goal_id)) {
       showRestrictedSavingsGoalMessage();
       return false;
+    }
+    if (!getOnline() || isTempId(transaction.savings_goal_id)) {
+      queueCreate('savingsTransaction', transaction as any, 'Savings deposit');
+      setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === transaction.savings_goal_id ? { ...g, current: Number(g.current || 0) + Number(transaction.amount || 0) } : g) }));
+      return true;
     }
     try {
       const newTransaction = await savingsTransactionService.create(transaction);
@@ -1449,6 +1901,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       });
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        queueCreate('savingsTransaction', transaction as any, 'Savings deposit');
+        setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === transaction.savings_goal_id ? { ...g, current: Number(g.current || 0) + Number(transaction.amount || 0) } : g) }));
+        return true;
+      }
       console.error('Error adding savings transaction:', error);
       if (isRestrictedSavingsGoalError(error)) {
         showRestrictedSavingsGoalMessage();
@@ -1481,6 +1938,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     const allocationDelta = amount - currentAllocation;
     if (Math.abs(reconciliation) < 0.01 && Math.abs(allocationDelta) < 0.01) return true;
 
+    if (!getOnline() || isTempId(goalId)) {
+      if (Math.abs(reconciliation) >= 0.01) queueCreate('savingsTransaction', { savings_goal_id: goalId, amount: reconciliation, date, notes: `Existing balance adjustment: reconcile recorded transactions for ${goal.name}` } as any, 'Savings allocation');
+      if (Math.abs(allocationDelta) >= 0.01) queueCreate('savingsTransaction', { savings_goal_id: goalId, amount: allocationDelta, date, notes: `Existing balance allocation: set ${goal.name} to ${amount}` } as any, 'Savings allocation');
+      setData(prev => ({ ...prev, savings: prev.savings.map(item => item.id === goalId ? { ...item, current: Number(item.current || 0) + allocationDelta } : item) }));
+      return true;
+    }
     try {
       const createdTransactions: SavingsTransaction[] = [];
       if (Math.abs(reconciliation) >= 0.01) {
@@ -1516,6 +1979,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({ title: 'Existing balance allocated', description: `${amount.toLocaleString('en-IN')} allocated to ${goal.name}.` });
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        if (Math.abs(reconciliation) >= 0.01) queueCreate('savingsTransaction', { savings_goal_id: goalId, amount: reconciliation, date, notes: `Existing balance adjustment: reconcile recorded transactions for ${goal.name}` } as any, 'Savings allocation');
+        if (Math.abs(allocationDelta) >= 0.01) queueCreate('savingsTransaction', { savings_goal_id: goalId, amount: allocationDelta, date, notes: `Existing balance allocation: set ${goal.name} to ${amount}` } as any, 'Savings allocation');
+        return true;
+      }
       console.error('Error allocating existing balance:', error);
       if (isRestrictedSavingsGoalError(error)) {
         showRestrictedSavingsGoalMessage();
@@ -1537,14 +2005,24 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return false;
     }
 
+    const operationId = newClientId();
+    const rpcArgs = {
+      goal_id: goalId,
+      withdrawal_amount: amount,
+      withdrawal_date: date,
+      withdrawal_notes: notes?.trim() || null,
+    };
+    const applyLocally = () => setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === goalId ? { ...g, current: Math.max(0, Number(g.current || 0) - amount) } : g) }));
+    if (!getOnline() || isTempId(goalId)) {
+      queueRpc('savingsGoal', rpcArgs, 'Savings withdrawal', undefined, operationId);
+      applyLocally();
+      return true;
+    }
+    let fallbackAttempted = false;
     try {
-      const { error } = await (supabase.rpc as any)('withdraw_from_savings_goal', {
-        goal_id: goalId,
-        withdrawal_amount: amount,
-        withdrawal_date: date,
-        withdrawal_notes: notes?.trim() || null,
+      await callIdempotentRpc('withdraw_from_savings_goal', rpcArgs, operationId, {
+        onFallbackAttempt: () => { fallbackAttempted = true; },
       });
-      if (error) throw error;
 
       try {
         const [savings, savingsTransactions, budgets] = await Promise.all([
@@ -1559,6 +2037,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({ title: 'Withdrawal recorded', description: `${amount.toLocaleString('en-IN')} withdrawn from ${goal.name} to your bank balance.` });
       return true;
     } catch (error) {
+      if (isNetworkError(error)) {
+        queueRpc('savingsGoal', rpcArgs, 'Savings withdrawal', { fallbackAttempted }, operationId, true);
+        applyLocally();
+        return true;
+      }
       console.error('Error withdrawing from savings goal:', error);
       toast({ variant: 'destructive', title: 'Could not record withdrawal', description: getErrorMessage(error) });
       return false;
@@ -1571,6 +2054,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (targetGoalId && !await canManageSavingsGoal(targetGoalId)) {
       showRestrictedSavingsGoalMessage();
       return false;
+    }
+    if (!getOnline() || isTempId(id)) {
+      queueUpdate('savingsTransaction', id, transaction as any, 'Savings deposit');
+      if (existingTransaction) {
+        const delta = Number(transaction.amount ?? existingTransaction.amount) - Number(existingTransaction.amount || 0);
+        setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === existingTransaction.savings_goal_id ? { ...g, current: Number(g.current || 0) + delta } : g) }));
+      }
+      return true;
     }
     try {
       const updatedTransaction = await savingsTransactionService.update(id, transaction);
@@ -1600,6 +2091,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       });
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('savingsTransaction', id, transaction as any, 'Savings deposit'); return true; }
       console.error('Error updating savings transaction:', error);
       if (!showToast) throw error;
       toast({
@@ -1612,6 +2104,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteSavingsTransaction = async (id: string) => {
+    if (!getOnline() || isTempId(id)) {
+      const existing = data.savingsTransactions.find(t => t.id === id);
+      queueDelete('savingsTransaction', id, 'Savings deposit');
+      if (existing) setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === existing.savings_goal_id ? { ...g, current: Number(g.current || 0) - Number(existing.amount || 0) } : g) }));
+      return;
+    }
     try {
       await savingsTransactionService.delete(id);
       setData(prev => ({
@@ -1637,6 +2135,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         description: "Savings transaction deleted successfully",
       });
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('savingsTransaction', id, 'Savings deposit'); return; }
       console.error('Error deleting savings transaction:', error);
       toast({
         title: "Error",
@@ -1679,11 +2178,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateIncome = async (id: string, income: Partial<Omit<IncomeEntry, 'id'>>) => {
-    if (id.startsWith('offline-')) {
-      setData(prev => ({ ...prev, income: prev.income.map(item => item.id === id ? { ...item, ...income } : item) }));
-      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.map((i: any) => i.tempId === id ? { ...i, payload: { ...i.payload, ...income } } : i))); } catch { /* ignore */ }
-      return true;
-    }
+    if (!getOnline() || isTempId(id)) { queueUpdate('income', id, income as any, 'Income'); return true; }
     try {
       const updatedIncome = await incomeService.update(id, income);
       setData(prev => ({
@@ -1693,6 +2188,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         )
       }));
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('income', id, income as any, 'Income'); return true; }
       console.error('Error updating income:', error);
       toast({
         variant: "destructive",
@@ -1703,11 +2199,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateExpense = async (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => {
-    if (id.startsWith('offline-')) {
-      setData(prev => ({ ...prev, expenses: prev.expenses.map(item => item.id === id ? { ...item, ...expense } : item) }));
-      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.map((i: any) => i.tempId === id ? { ...i, payload: { ...i.payload, ...expense } } : i))); } catch { /* ignore */ }
-      return true;
-    }
+    if (!getOnline() || isTempId(id)) { queueUpdate('expense', id, expense as any, 'Expense'); return true; }
     try {
       const prevExpense = data.expenses.find(e => e.id === id);
       const updatedExpense = await expenseService.update(id, expense);
@@ -1725,6 +2217,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('expense', id, expense as any, 'Expense'); return true; }
       console.error('Error updating expense:', error);
       toast({
         variant: "destructive",
@@ -1740,6 +2233,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       showRestrictedSavingsGoalMessage();
       return false;
     }
+    if (!getOnline() || isTempId(id)) { queueUpdate('savingsGoal', id, savings as any, 'Savings goal'); return true; }
     try {
       const updatedSavings = await savingsService.update(id, savings);
       setData(prev => ({
@@ -1750,6 +2244,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('savingsGoal', id, savings as any, 'Savings goal'); return true; }
       console.error('Error updating savings goal:', error);
       if (isRestrictedSavingsGoalError(error)) {
         showRestrictedSavingsGoalMessage();
@@ -1771,6 +2266,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return false;
     }
 
+    if (!getOnline() || isTempId(id)) { queueUpdate('investment', id, investment as any, 'Investment'); return true; }
     try {
       const updatedInvestment = await investmentService.update(id, investment);
       setData(prev => ({
@@ -1781,6 +2277,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('investment', id, investment as any, 'Investment'); return true; }
       console.error('Error updating investment:', error);
       if (isRestrictedInvestmentError(error)) {
         showRestrictedInvestmentMessage();
@@ -1798,6 +2295,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateBudget = async (id: string, budget: Partial<Omit<BudgetCategory, 'id'>>) => {
+    if (!getOnline() || isTempId(id)) { queueUpdate('budget', id, budget as any, 'Budget'); return true; }
     try {
       const updatedBudget = await budgetService.update(id, budget);
       setData(prev => ({
@@ -1808,6 +2306,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueUpdate('budget', id, budget as any, 'Budget'); return true; }
       console.error('Error updating budget:', error);
       toast({
         variant: "destructive",
@@ -1819,12 +2318,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteIncome = async (id: string) => {
-    if (id.startsWith('offline-')) {
-      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.filter((i: any) => i.tempId !== id))); } catch { /* ignore */ }
-      setData(prev => ({ ...prev, income: prev.income.filter(item => item.id !== id) }));
-      try { const income = await incomeService.getAll(); setData(prev => ({ ...prev, income })); } catch { /* offline */ }
-      return true;
-    }
+    if (!getOnline() || isTempId(id)) { queueDelete('income', id, 'Income'); return true; }
     try {
       await incomeService.delete(id);
       setData(prev => ({
@@ -1833,6 +2327,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('income', id, 'Income'); return true; }
       console.error('Error deleting income:', error);
       toast({
         variant: "destructive",
@@ -1844,12 +2339,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteExpense = async (id: string) => {
-    if (id.startsWith('offline-')) {
-      try { const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.filter((i: any) => i.tempId !== id))); } catch { /* ignore */ }
-      setData(prev => ({ ...prev, expenses: prev.expenses.filter(item => item.id !== id) }));
-      try { const expenses = await expenseService.getAll(); setData(prev => ({ ...prev, expenses })); } catch { /* offline */ }
-      return true;
-    }
+    if (!getOnline() || isTempId(id)) { queueDelete('expense', id, 'Expense'); return true; }
     try {
       const previousExpense = data.expenses.find(item => item.id === id);
       await expenseService.delete(id);
@@ -1860,6 +2350,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       await refreshGoalAfterLinkedExpense(previousExpense?.goalId);
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('expense', id, 'Expense'); return true; }
       console.error('Error deleting expense:', error);
       toast({
         variant: "destructive",
@@ -1871,6 +2362,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteSavings = async (id: string) => {
+    if (!getOnline() || isTempId(id)) {
+      queueDelete('savingsGoal', id, 'Savings goal');
+      setData(prev => ({ ...prev, savingsTransactions: prev.savingsTransactions.filter(t => t.savings_goal_id !== id), expenses: prev.expenses.map(e => e.goalId === id ? { ...e, goalId: null } : e) }));
+      return true;
+    }
     try {
       await savingsService.delete(id);
       setData(prev => ({
@@ -1881,6 +2377,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('savingsGoal', id, 'Savings goal'); return true; }
       console.error('Error deleting savings goal:', error);
       toast({
         variant: "destructive",
@@ -1892,6 +2389,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteInvestment = async (id: string): Promise<boolean> => {
+    if (!getOnline() || isTempId(id)) {
+      queueDelete('investment', id, 'Investment');
+      setData(prev => ({ ...prev, investmentTransactions: prev.investmentTransactions.filter(t => t.investment_id !== id), investmentAssetDetails: prev.investmentAssetDetails.filter(d => d.investment_id !== id), investmentAssetEvents: prev.investmentAssetEvents.filter(e => e.investment_id !== id) }));
+      return true;
+    }
     try {
       const { error } = await supabase.rpc('delete_investment', { target_investment_id: id });
       if (error) throw error;
@@ -1923,6 +2425,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('investment', id, 'Investment'); return true; }
       console.error('Error deleting investment:', error);
       toast({
         variant: "destructive",
@@ -1934,6 +2437,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const addBudget = async (budget: Omit<BudgetCategory, 'id'>): Promise<BudgetCategory | undefined> => {
+    if (!getOnline()) return queueCreate('budget', budget as any, 'Budget') as BudgetCategory;
     try {
       const newBudget = await budgetService.create(budget);
       setData(prev => ({
@@ -1948,6 +2452,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       return newBudget;
     } catch (error) {
+      if (isNetworkError(error)) return queueCreate('budget', budget as any, 'Budget') as BudgetCategory;
       console.error('Error adding budget:', error);
       toast({
         variant: "destructive",
@@ -1959,6 +2464,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteBudget = async (id: string) => {
+    if (!getOnline() || isTempId(id)) { queueDelete('budget', id, 'Budget'); return true; }
     try {
       await budgetService.delete(id);
       setData(prev => ({
@@ -1967,6 +2473,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }));
       return true;
     } catch (error) {
+      if (isNetworkError(error)) { queueDelete('budget', id, 'Budget'); return true; }
       console.error('Error deleting budget:', error);
       toast({
         variant: "destructive",

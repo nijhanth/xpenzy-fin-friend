@@ -1,7 +1,7 @@
 /* eslint-disable no-undef */
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst, NetworkFirst } from 'workbox-strategies';
+import { CacheFirst, NetworkFirst, NetworkOnly } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 
@@ -9,6 +9,9 @@ import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 // revisioned cache keys (e.g. /index.html?__WB_REVISION__=abc), so a plain
 // caches.match('/index.html') NEVER matches offline — that was the offline
 // white screen. Always resolve the shell through createHandlerBoundToURL.
+// Connectivity probe must always hit the real network, never a cache,
+// so a stuck navigator.onLine=false in an iOS PWA can be corrected.
+registerRoute(({ url }) => url.pathname === '/__xpenzy_ping', new NetworkOnly());
 precacheAndRoute(self.__WB_MANIFEST || []);
 cleanupOutdatedCaches();
 

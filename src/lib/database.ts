@@ -1,5 +1,18 @@
 import { supabase } from '@/integrations/supabase/client';
+import { callIdempotentRpc, type IdempotentRpcOptions } from '@/lib/idempotentRpc';
 import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
+
+// Local session first: auth.getUser() is a network call that hangs/fails
+// offline and stalls every save. The stored session carries the user id;
+// RLS still validates the access token on the actual request.
+export const currentUserId = async (): Promise<string | undefined> => {
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user?.id) return data.session.user.id;
+  } catch { /* fall through */ }
+  const { data } = await supabase.auth.getUser();
+  return data.user?.id;
+};
 
 const isMissingAccountSchemaError = (error: unknown) =>
   typeof error === 'object'
@@ -28,10 +41,11 @@ export const incomeService = {
     })) || [];
   },
 
-  async create(income: Omit<IncomeEntry, 'id'>): Promise<IncomeEntry> {
+  async create(income: Omit<IncomeEntry, 'id'> & { id?: string }): Promise<IncomeEntry> {
     const { data, error } = await supabase
       .from('income_entries')
       .insert([{
+        ...(income.id ? { id: income.id } : {}),
         amount: income.amount,
         date: income.date,
         account_id: income.accountId ?? null,
@@ -39,7 +53,7 @@ export const incomeService = {
         payment_mode: income.paymentMode,
         notes: income.notes,
         custom_category: income.customCategory,
-        user_id: (await supabase.auth.getUser()).data.user?.id
+        user_id: await currentUserId()
       }])
       .select()
       .single();
@@ -120,8 +134,9 @@ export const expenseService = {
     })) || [];
   },
 
-  async create(expense: Omit<ExpenseEntry, 'id'>): Promise<ExpenseEntry> {
+  async create(expense: Omit<ExpenseEntry, 'id'> & { id?: string }): Promise<ExpenseEntry> {
     const expenseRow = {
+      ...(expense.id ? { id: expense.id } : {}),
       amount: expense.amount,
       date: expense.date,
       account_id: expense.accountId ?? null,
@@ -130,7 +145,7 @@ export const expenseService = {
       payment_mode: expense.paymentMode,
       notes: expense.notes,
       custom_category: expense.customCategory,
-      user_id: (await supabase.auth.getUser()).data.user?.id,
+      user_id: await currentUserId(),
       ...(expense.goalId ? { goal_id: expense.goalId } : {}),
       linked_note_id: expense.linkedNoteId ?? null
     };
@@ -229,16 +244,17 @@ export const savingsService = {
     return (data as any[])?.map(d => ({ ...d, status: (d.status as 'active' | 'completed') ?? 'active' })) || [];
   },
 
-  async create(savings: Omit<SavingsGoal, 'id'>): Promise<SavingsGoal> {
+  async create(savings: Omit<SavingsGoal, 'id'> & { id?: string }): Promise<SavingsGoal> {
     const { data, error } = await supabase
       .from('savings_goals')
       .insert([{
+        ...(savings.id ? { id: savings.id } : {}),
         name: savings.name,
         target: savings.target,
         current: savings.current,
         date: savings.date,
         notes: savings.notes,
-        user_id: (await supabase.auth.getUser()).data.user?.id
+        user_id: await currentUserId()
       }])
       .select()
       .single();
@@ -293,10 +309,11 @@ export const investmentService = {
     })) || [];
   },
 
-  async create(investment: Omit<InvestmentEntry, 'id'>): Promise<InvestmentEntry> {
+  async create(investment: Omit<InvestmentEntry, 'id'> & { id?: string }): Promise<InvestmentEntry> {
     const { data, error } = await supabase
       .from('investment_entries')
       .insert([{
+        ...(investment.id ? { id: investment.id } : {}),
         type: investment.type,
         name: investment.name,
         initial_invested: investment.initial_invested,
@@ -306,7 +323,7 @@ export const investmentService = {
         notes: investment.notes,
         custom_type: investment.customType,
         linked_note_id: investment.linked_note_id ?? null,
-        user_id: (await supabase.auth.getUser()).data.user?.id
+        user_id: await currentUserId()
       }])
       .select()
       .single();
@@ -402,13 +419,14 @@ export const budgetService = {
     })) || [];
   },
 
-  async create(budget: Omit<BudgetCategory, 'id'>): Promise<BudgetCategory> {
-    const userId = (await supabase.auth.getUser()).data.user?.id;
+  async create(budget: Omit<BudgetCategory, 'id'> & { id?: string }): Promise<BudgetCategory> {
+    const userId = await currentUserId();
     if (!userId) throw new Error('Not authenticated');
 
     const { data, error } = await supabase
       .from('budget_categories')
       .insert([{
+        ...(budget.id ? { id: budget.id } : {}),
         category: budget.category,
         limit_amount: budget.limit_amount,
         current: budget.current || 0,
@@ -550,7 +568,7 @@ export const investmentTransactionService = {
     return data || [];
   },
 
-  async create(transaction: Omit<InvestmentTransaction, 'id'>): Promise<InvestmentTransaction> {
+  async create(transaction: Omit<InvestmentTransaction, 'id'> & { id?: string }): Promise<InvestmentTransaction> {
     const { data: user } = await supabase.auth.getUser();
     if (!user.user) throw new Error('Not authenticated');
 
@@ -657,8 +675,14 @@ export const investmentAssetEventService = {
     return data || [];
   },
 
-  async create(event: InvestmentAssetEventInput, investedAfter: number, currentAfter: number): Promise<InvestmentAssetEvent> {
-    const { data: id, error } = await supabase.rpc('record_investment_asset_event', {
+  async create(
+    event: InvestmentAssetEventInput,
+    investedAfter: number,
+    currentAfter: number,
+    operationId?: string,
+    options: IdempotentRpcOptions<string> = {},
+  ): Promise<InvestmentAssetEvent> {
+    const args = {
       target_investment_id: event.investment_id,
       target_event_type: event.event_type,
       target_date: event.date,
@@ -674,8 +698,17 @@ export const investmentAssetEventService = {
       target_invested_after: investedAfter,
       target_current_after: currentAfter,
       target_account_id: event.account_id ?? null,
-    } as any);
-    if (error) throw error;
+    };
+    // With an operation id the wrapper returns the original event id on
+    // retry instead of recording the sale/purchase twice. Without one
+    // (legacy callers) the original RPC is used unchanged.
+    const id = operationId
+      ? await callIdempotentRpc<string>('record_investment_asset_event', args, operationId, options)
+      : await (async () => {
+        const { data, error } = await supabase.rpc('record_investment_asset_event', args as any);
+        if (error) throw error;
+        return data as string;
+      })();
     const { data, error: fetchError } = await supabase
       .from('investment_asset_events')
       .select('*')
@@ -735,7 +768,7 @@ export const savingsTransactionService = {
     return data || [];
   },
 
-  async create(transaction: Omit<SavingsTransaction, 'id'>): Promise<SavingsTransaction> {
+  async create(transaction: Omit<SavingsTransaction, 'id'> & { id?: string }): Promise<SavingsTransaction> {
     const { data: user } = await supabase.auth.getUser();
     if (!user.user) throw new Error('Not authenticated');
 
@@ -811,10 +844,11 @@ export const financialAccountService = {
     }));
   },
 
-  async create(account: Omit<FinancialAccount, 'id'>): Promise<FinancialAccount> {
+  async create(account: Omit<FinancialAccount, 'id'> & { id?: string }): Promise<FinancialAccount> {
     const { data: user } = await supabase.auth.getUser();
     if (!user.user) throw new Error('Not authenticated');
     const { data, error } = await supabase.from('financial_accounts').insert({
+      ...(account.id ? { id: account.id } : {}),
       user_id: user.user.id,
       name: account.name.trim(),
       bank_name: account.bankName.trim(),
@@ -889,7 +923,7 @@ export const accountTransferService = {
     return data || [];
   },
 
-  async create(transfer: Omit<AccountTransfer, 'id'>): Promise<AccountTransfer> {
+  async create(transfer: Omit<AccountTransfer, 'id'> & { id?: string }): Promise<AccountTransfer> {
     const { data: user } = await supabase.auth.getUser();
     if (!user.user) throw new Error('Not authenticated');
     const { data, error } = await supabase.from('account_transfers').insert({

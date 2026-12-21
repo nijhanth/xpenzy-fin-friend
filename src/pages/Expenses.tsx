@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
 import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell, ArrowRightLeft, Loader2 } from 'lucide-react';
@@ -119,7 +120,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
   useEffect(() => {
     let cancelled = false;
-    void database.notes.getAll().then((notes) => {
+    void loadNotesOfflineFirst().then((notes) => {
       if (!cancelled) setReminderTitles(Object.fromEntries(notes.map((note) => [note.id, note.title])));
     }).catch((error) => console.error('Could not load linked reminder labels:', error));
     return () => { cancelled = true; };

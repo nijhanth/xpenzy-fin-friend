@@ -1,4 +1,5 @@
 import React from 'react';
+import { getOnline } from '@/lib/connectivity';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -35,7 +36,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (!this.state.hasError) return this.props.children;
 
-    const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const offline = !getOnline();
     return (
       <div
         style={{

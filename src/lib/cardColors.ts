@@ -1,5 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { getOnline } from '@/lib/connectivity';
+import { enqueueOp } from '@/lib/offlineQueue';
 
 export const CARD_COLORS = [
   { id: 'green', label: 'Green', hex: '#18352e', gradient: 'linear-gradient(135deg,#0f2a23,#18352e 45%,#214b40)' },
@@ -136,6 +138,10 @@ const collectStyles = () => {
 export const syncCardStylesToAccount = () => {
   window.clearTimeout(syncTimer);
   syncTimer = window.setTimeout(async () => {
+    if (!getOnline()) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: { card_styles: collectStyles() } });
+      return;
+    }
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     await supabase.from('user_preferences')
@@ -145,6 +151,7 @@ export const syncCardStylesToAccount = () => {
 let loadedFromAccount = false;
 export const loadCardStylesFromAccount = async () => {
   if (loadedFromAccount) return;
+  if (!getOnline()) return;
   loadedFromAccount = true;
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return;

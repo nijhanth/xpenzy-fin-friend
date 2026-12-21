@@ -22,6 +22,8 @@ import {
   Play,
 } from 'lucide-react';
 import { REPLAY_TOUR_EVENT } from '@/lib/newUserTour';
+import { getOnline, isNetworkError } from '@/lib/connectivity';
+import { enqueueOp } from '@/lib/offlineQueue';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { UserMenu } from '@/components/ui/user-menu';
@@ -137,6 +139,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   // Load user preferences
   useEffect(() => {
     const loadPreferences = async () => {
+      if (!getOnline()) { setIsLoading(false); return; }
       try {
         const prefs = await database.userPreferences.get();
         if (prefs) {
@@ -167,9 +170,19 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   }, [setTheme, toast, userId]);
 
   const updatePreference = async (key: string, value: any) => {
+    if (!getOnline()) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: { [key]: value } });
+      toast({ title: 'Saved offline', description: 'Setting saved on this device. It will sync when internet returns.' });
+      return;
+    }
     try {
       await database.userPreferences.upsert({ [key]: value });
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'preference', action: 'rpc', payload: { [key]: value } });
+        toast({ title: 'Saved offline', description: 'Setting saved on this device. It will sync when internet returns.' });
+        return;
+      }
       console.error('Error updating preference:', error);
       toast({
         title: "Error",
@@ -205,6 +218,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const handleAIMemoryChange = async (value: boolean) => {
     setIsUpdatingAIMemory(true);
     try {
+      if (!getOnline()) {
+        enqueueOp({ entity: 'preference', action: 'rpc', payload: { ai_memory_enabled: value } });
+        setAiMemoryEnabled(value);
+        toast({ title: 'Saved offline', description: 'AI memory setting will sync when internet returns.' });
+        return;
+      }
       await database.userPreferences.upsert({ ai_memory_enabled: value });
       setAiMemoryEnabled(value);
       toast({
@@ -229,6 +248,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     if (!user?.id || aiMemories.length === 0) return;
     if (!window.confirm('Delete all saved AI memories? This will not delete your chat history or financial records.')) return;
 
+    if (!getOnline()) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: {}, meta: { kind: 'clearAiMemories' } });
+      setAiMemories([]);
+      toast({ title: 'Saved offline', description: 'AI memories will be deleted when internet returns.' });
+      return;
+    }
     setIsUpdatingAIMemory(true);
     const { error } = await supabase.from('ai_user_memories').delete().eq('user_id', user.id);
     setIsUpdatingAIMemory(false);
@@ -245,6 +270,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const handleEditProfile = async () => {
+    if (!getOnline()) {
+      enqueueOp({ entity: 'profile', action: 'rpc', payload: { displayName } });
+      setShowEditProfile(false);
+      toast({ title: 'Saved offline', description: 'Name saved on this device. It will sync when internet returns.' });
+      return;
+    }
     try {
       await database.profile.update(displayName);
       setShowEditProfile(false);
@@ -265,6 +296,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
   const confirmCropAndUpload = async () => {
     if (!cropSrc || !user?.id) return;
+    if (!getOnline()) { toast({ title: 'Needs internet', description: 'Profile photo upload needs internet. Connect and try again.', variant: 'destructive' }); return; }
     setIsUploadingAvatar(true);
     try {
       const img = new Image();
@@ -497,6 +529,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const handleExportData = async () => {
+    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
     try {
       const data = await database.dataExport.exportAllData();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -522,6 +555,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
 
   const handleDriveBackup = async () => {
+    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
     try {
       const data = await database.dataExport.exportAllData();
       const file = await uploadBackupToDrive(data);
@@ -533,6 +567,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
   const handleDriveRestore = async () => {
+    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
     try {
       const { backup } = await downloadLatestBackupFromDrive();
       if (!backup || (!Array.isArray(backup.expenses) && !Array.isArray(backup.income))) throw new Error('Latest Drive file is not an Xpenzy backup');
@@ -555,6 +590,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
   const confirmRestore = async () => {
+    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
     if (!restorePreview) return;
     setIsRestoring(true);
     try {
@@ -569,6 +605,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const handleResetAllData = async () => {
+    if (!getOnline()) { toast({ title: 'Needs internet', description: 'This cannot be done offline. Connect to the internet and try again. Nothing was changed.', variant: 'destructive' }); return; }
     if (!user?.email) {
       toast({
         title: 'Unable to verify your account',

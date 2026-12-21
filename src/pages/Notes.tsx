@@ -16,6 +16,9 @@ import { formatDisplayDate } from '@/lib/dateFormat';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
 import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
+import { getOnline, isNetworkError } from '@/lib/connectivity';
+import { enqueueOp, newClientId, tempIdFor, isTempId } from '@/lib/offlineQueue';
+import { NOTES_CACHE_KEY, loadCachedNotes, applyNoteQueue } from '@/lib/notesCache';
 
 type Note = {
   id: string;
@@ -84,7 +87,7 @@ const contributionSource = (notes?: string | null) =>
   String(notes || '').startsWith('Statement contribution:') ? 'Statement contribution' : 'Monthly contribution';
 
 export const Notes = () => {
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [notes, setNotes] = useState<Note[]>(() => applyNoteQueue(loadCachedNotes()) as Note[]);
   const cardGradient = useCardGradient('notes');
   const [loading, setLoading] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
@@ -106,51 +109,94 @@ export const Notes = () => {
   const { data: financialData, refreshExpenses, updateExpense, updateSavingsTransaction, updateInvestmentTransaction, updateInvestmentEntry } = useFinancial();
 
   const loadNotes = useCallback(async (showLoading = false) => {
+    if (!getOnline()) {
+      setNotes(applyNoteQueue(loadCachedNotes()) as Note[]);
+      setLoading(false);
+      return;
+    }
     try {
       if (showLoading) setLoading(true);
       const data = await database.notes.getAll();
-      setNotes(data as Note[]);
+      const merged = applyNoteQueue(data as Note[]) as Note[];
+      setNotes(merged);
+      try { localStorage.setItem(NOTES_CACHE_KEY, JSON.stringify(merged)); } catch { /* ignore */ }
     } catch (error: any) {
-      toast.error('Could not load reminders', { description: error.message });
+      const cached = applyNoteQueue(loadCachedNotes()) as Note[];
+      if (cached.length) setNotes(cached);
+      else toast.error('Could not load reminders', { description: error.message });
     } finally {
       if (showLoading) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    try { localStorage.setItem(NOTES_CACHE_KEY, JSON.stringify(notes)); } catch { /* ignore */ }
+  }, [notes]);
+
+  useEffect(() => {
+    const onSynced = () => { void loadNotes(); };
+    window.addEventListener('xpenzy:offline-synced', onSynced);
+    return () => window.removeEventListener('xpenzy:offline-synced', onSynced);
+  }, [loadNotes]);
+
+  useEffect(() => {
     void loadNotes(true);
   }, [loadNotes]);
 
   const handleAddNote = async (noteData: any) => {
+    const queueLocal = () => {
+      const clientId = newClientId(); const tempId = tempIdFor(clientId);
+      enqueueOp({ entity: 'note', action: 'create', tempId, clientId, payload: noteData });
+      setNotes((prev) => [{ ...noteData, id: tempId }, ...prev]);
+      toast.success('Saved offline', { description: 'Reminder saved on this device. It will sync when internet returns.' });
+      setShowAddDialog(false);
+    };
+    if (!getOnline()) { queueLocal(); return; }
     try {
       await database.notes.create(noteData);
       toast.success('Reminder added');
       setShowAddDialog(false);
       await loadNotes();
     } catch (error: any) {
-      toast.error('Could not add reminder', { description: error.message });
+      if (isNetworkError(error)) queueLocal();
+      else toast.error('Could not add reminder', { description: error.message });
     }
   };
 
   const handleUpdateNote = async (noteData: any) => {
     if (!editingNote) return;
+    const queueLocal = () => {
+      enqueueOp({ entity: 'note', action: 'update', targetId: editingNote.id, payload: noteData });
+      setNotes((prev) => prev.map((n) => n.id === editingNote.id ? { ...n, ...noteData } : n));
+      toast.success('Saved offline', { description: 'Reminder change will sync when internet returns.' });
+      setEditingNote(null);
+    };
+    if (!getOnline() || isTempId(editingNote.id)) { queueLocal(); return; }
     try {
       await database.notes.update(editingNote.id, noteData);
       toast.success('Reminder updated');
       setEditingNote(null);
       await loadNotes();
     } catch (error: any) {
-      toast.error('Could not update reminder', { description: error.message });
+      if (isNetworkError(error)) queueLocal();
+      else toast.error('Could not update reminder', { description: error.message });
     }
   };
 
   const handleDeleteNote = async (id: string) => {
+    const queueLocal = () => {
+      enqueueOp({ entity: 'note', action: 'delete', targetId: id });
+      setNotes((prev) => prev.filter((n) => n.id !== id));
+      toast.success('Saved offline', { description: 'Reminder delete will sync when internet returns.' });
+    };
+    if (!getOnline() || isTempId(id)) { queueLocal(); return; }
     try {
       await database.notes.delete(id);
       toast.success('Reminder deleted');
       await loadNotes();
     } catch (error: any) {
-      toast.error('Could not delete reminder', { description: error.message });
+      if (isNetworkError(error)) queueLocal();
+      else toast.error('Could not delete reminder', { description: error.message });
     }
   };
 
@@ -160,12 +206,19 @@ export const Notes = () => {
       return;
     }
 
+    const queueLocal = () => {
+      enqueueOp({ entity: 'note', action: 'update', targetId: note.id, payload: { is_completed: true } });
+      setNotes((prev) => prev.map((n) => n.id === note.id ? { ...n, is_completed: true } : n));
+      toast.success('Saved offline', { description: 'Reminder completion will sync when internet returns.' });
+    };
+    if (!getOnline() || isTempId(note.id)) { queueLocal(); return; }
     try {
       await database.notes.markComplete(note.id, true);
       toast.success('Reminder marked complete');
       await loadNotes();
     } catch (error: any) {
-      toast.error('Could not update reminder', { description: error.message });
+      if (isNetworkError(error)) queueLocal();
+      else toast.error('Could not update reminder', { description: error.message });
     }
   };
 
@@ -295,7 +348,7 @@ export const Notes = () => {
           if (!linked) return;
         }
         description = `${selected.category} - ${currency(selected.amount)} - ${formatDisplayDate(selected.date)}`;
-        await refreshExpenses();
+        if (getOnline()) await refreshExpenses();
       } else if (linkingType === 'savings') {
         const selected = financialData.savingsTransactions.find((entry) => entry.id === selectedExpenseId);
         if (!selected) return;
@@ -327,6 +380,22 @@ export const Notes = () => {
     if (!reopeningNote || reopening) return;
     setReopening(true);
     try {
+      if (!getOnline() || isTempId(reopeningNote.id)) {
+        for (const expense of financialData.expenses.filter((e) => e.linkedNoteId === reopeningNote.id)) {
+          await updateExpense(expense.id, { linkedNoteId: null });
+        }
+        for (const transaction of financialData.savingsTransactions.filter((t) => t.linked_note_id === reopeningNote.id)) {
+          await updateSavingsTransaction(transaction.id, { linked_note_id: null }, false);
+        }
+        for (const investment of financialData.investments.filter((i) => i.linked_note_id === reopeningNote.id)) {
+          await updateInvestmentEntry(investment.id, { linked_note_id: null }, false);
+        }
+        enqueueOp({ entity: 'note', action: 'update', targetId: reopeningNote.id, payload: { is_completed: false } });
+        setNotes((prev) => prev.map((n) => n.id === reopeningNote.id ? { ...n, is_completed: false } : n));
+        toast.success('Saved offline', { description: 'Reminder reopen will sync when internet returns.' });
+        setReopeningNote(null);
+        return;
+      }
       await expenseService.unlinkReminder(reopeningNote.id);
       const unlinkResults = await Promise.all([
         ...financialData.savingsTransactions

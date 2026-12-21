@@ -1,10 +1,28 @@
 import { toast } from 'sonner';
 import { database } from '@/lib/database';
+import { getOnline, isNetworkError } from '@/lib/connectivity';
+import { enqueueOp, isTempId } from '@/lib/offlineQueue';
+import { loadNotesOfflineFirst, loadCachedNotes, saveCachedNotes } from '@/lib/notesCache';
+
+const queueComplete = (reminderId: string) => {
+  enqueueOp({ entity: 'note', action: 'update', targetId: reminderId, payload: { is_completed: true } });
+  saveCachedNotes(loadCachedNotes().map((n) => (n.id === reminderId ? { ...n, is_completed: true } : n)));
+};
+
+const markComplete = async (reminderId: string) => {
+  if (!getOnline() || isTempId(reminderId)) { queueComplete(reminderId); return; }
+  try {
+    await database.notes.markComplete(reminderId, true);
+  } catch (error) {
+    if (isNetworkError(error)) { queueComplete(reminderId); return; }
+    throw error;
+  }
+};
 
 export const offerReminderCompletion = async (reminderId: string) => {
   if (!reminderId) return;
   try {
-    const reminder = (await database.notes.getAll()).find((item) => item.id === reminderId && !item.is_completed);
+    const reminder = (await loadNotesOfflineFirst()).find((item) => item.id === reminderId && !item.is_completed);
     if (!reminder) return;
 
     toast(`Transaction saved for ${reminder.title}`, {
@@ -13,8 +31,8 @@ export const offerReminderCompletion = async (reminderId: string) => {
       action: {
         label: 'Mark complete',
         onClick: () => {
-          void database.notes.markComplete(reminder.id, true).then(() => {
-            toast.success('Reminder marked complete');
+          void markComplete(reminder.id).then(() => {
+            toast.success(getOnline() ? 'Reminder marked complete' : 'Saved offline — reminder will complete when internet returns');
           }).catch((error) => {
             toast.error('Could not complete reminder', { description: error instanceof Error ? error.message : 'Please try again.' });
           });
@@ -29,13 +47,15 @@ export const offerReminderCompletion = async (reminderId: string) => {
 export const completeLinkedReminder = async (reminderId: string) => {
   if (!reminderId) return;
   try {
-    const reminder = (await database.notes.getAll()).find((item) => item.id === reminderId);
+    const reminder = (await loadNotesOfflineFirst()).find((item) => item.id === reminderId);
     if (reminder?.is_completed) {
       toast.success('Expense saved; linked reminder is already complete');
       return;
     }
-    await database.notes.markComplete(reminderId, true);
-    toast.success('Expense saved and reminder marked complete');
+    await markComplete(reminderId);
+    toast.success(getOnline()
+      ? 'Expense saved and reminder marked complete'
+      : 'Saved offline — expense and reminder completion will sync when internet returns');
   } catch (error) {
     toast.error('Expense saved, but the reminder could not be completed', {
       description: error instanceof Error ? error.message : 'Please mark it complete from Reminders.',
