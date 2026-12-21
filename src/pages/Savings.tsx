@@ -314,7 +314,7 @@ export const Savings = () => {
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Savings</h1>
             <p className="mt-0.5 text-[13px] text-white/70">{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'} · {formatCurrency(monthlyContributions)} added this month</p>
           </div>
-          <Button className="h-11 shrink-0 rounded-full bg-sky-500 px-4 font-semibold text-white hover:bg-sky-400" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
+          <Button data-tour="add-goal" className="h-11 shrink-0 rounded-full bg-sky-500 px-4 font-semibold text-white hover:bg-sky-400" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
             <Plus className="mr-1 h-4 w-4" /> New goal
           </Button>
         </div>

@@ -408,7 +408,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Expenses</h1>
                       </div>
-          <Button className="h-11 shrink-0 rounded-full bg-rose-500 px-4 font-semibold text-white hover:bg-rose-400" onClick={() => setIsFormOpen(true)}>
+          <Button data-tour="add-expense" className="h-11 shrink-0 rounded-full bg-rose-500 px-4 font-semibold text-white hover:bg-rose-400" onClick={() => setIsFormOpen(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add expense
           </Button>
         </div>

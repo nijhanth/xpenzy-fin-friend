@@ -36,6 +36,93 @@ const DummyHome = () => (
   </div>
 );
 
+
+const DummyAccount = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <p className="pr-16 font-bold">🏦 ICICI Bank</p>
+    <p className="mt-1 text-3xl font-extrabold tabular-nums">₹25,000</p>
+    <p className="mt-1 text-xs text-muted-foreground">Opening balance · Salary account</p>
+  </div>
+);
+
+const DummyIncome = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <div className="flex items-start justify-between gap-2 pr-16">
+      <div>
+        <p className="font-bold">💼 Salary</p>
+        <p className="text-xs text-muted-foreground">1 Dec · ICICI Bank</p>
+      </div>
+      <p className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">+₹38,250</p>
+    </div>
+    <p className="mt-3 text-xs text-muted-foreground">Money coming in this month: <b className="text-foreground">₹38,250</b></p>
+  </div>
+);
+
+const DummyExpense = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <div className="flex items-start justify-between gap-2 pr-16">
+      <div>
+        <p className="font-bold">🍽️ Dinner</p>
+        <p className="text-xs text-muted-foreground">Food · UPI · ICICI Bank · Today</p>
+      </div>
+      <p className="font-bold tabular-nums text-rose-600 dark:text-rose-400">−₹100</p>
+    </div>
+    <p className="mt-3 text-xs text-muted-foreground">Account balance goes down by ₹100 automatically.</p>
+  </div>
+);
+
+const DummySavings = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <div className="flex items-center justify-between gap-2 pr-16">
+      <p className="font-bold">🛟 Emergency Fund</p>
+      <p className="text-sm tabular-nums"><b>₹7,000</b> <span className="text-muted-foreground">/ ₹50,000</span></p>
+    </div>
+    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-border/70">
+      <div className="h-full w-[14%] rounded-full bg-sky-500" />
+    </div>
+    <p className="mt-2 text-xs text-muted-foreground">14% saved · ₹43,000 more to reach the goal</p>
+  </div>
+);
+
+const DummyInvestments = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <div className="flex items-start justify-between gap-2 pr-16">
+      <div>
+        <p className="font-bold">📈 Mutual Fund SIP</p>
+        <p className="text-xs text-muted-foreground">₹1,000 every month · Auto debit</p>
+      </div>
+      <p className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">+8.2%</p>
+    </div>
+    <div className="my-3 border-t border-border/60" />
+    <div className="flex items-start justify-between gap-2">
+      <div>
+        <p className="font-bold">🪙 Gold</p>
+        <p className="text-xs text-muted-foreground">0.136g · Digital gold</p>
+      </div>
+      <p className="font-bold tabular-nums">₹1,600</p>
+    </div>
+  </div>
+);
+
+const DummySettings = () => (
+  <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
+    <DummyBadge />
+    <p className="pr-16 font-bold">More & Settings</p>
+    <div className="mt-3 grid grid-cols-2 gap-2 text-sm font-semibold">
+      <span className="rounded-xl bg-muted/70 px-3 py-2.5">📰 News</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2.5">🌙 Appearance</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2.5">☁️ Backup</span>
+      <span className="rounded-xl bg-muted/70 px-3 py-2.5">🔒 Security</span>
+    </div>
+    <p className="mt-3 text-xs text-muted-foreground">Replay this tour any time from Settings.</p>
+  </div>
+);
+
 const DummyBudget = () => (
   <div className="relative rounded-2xl border border-border/70 bg-background/70 p-4">
     <DummyBadge />
@@ -122,50 +209,113 @@ interface TourStep {
   page: string;
   target: string;
   title: string;
-  body: string;
+  why: string;
+  what: string;
   Dummy: () => JSX.Element;
+  /** Settings Accounts section is collapsed; tour opens it for step 2. */
+  openAccounts?: boolean;
 }
 
 const STEPS: TourStep[] = [
   {
     screen: 'dashboard',
-    page: 'Home page',
-    target: '[data-tour="add"]',
-    title: 'Tap + to add',
-    body: 'This is the real Add button at the bottom. Add income or expense from here, any time.',
+    page: 'Home',
+    target: '[data-tour="home-summary"]',
+    title: 'Your money at a glance',
+    why: 'Home shows your full money position in one place — income, expenses, savings and investments together. Check this card any time to know how much is left this month.',
+    what: 'Look at the highlighted summary card. The + button at the bottom adds income or expense from any page.',
     Dummy: DummyHome,
   },
   {
+    screen: 'settings',
+    page: 'Accounts',
+    target: '[data-tour="add-account"]',
+    title: 'Add your account first',
+    why: 'Xpenzy needs to know where your money is kept. When you add salary or an expense, you select this account, so the balance updates correctly and you know which bank the money was deducted from.',
+    what: 'Tap the highlighted Add button, then enter your bank or wallet name and its current balance.',
+    Dummy: DummyAccount,
+    openAccounts: true,
+  },
+  {
+    screen: 'income',
+    page: 'Income',
+    target: '[data-tour="add-income"]',
+    title: 'Add money coming in',
+    why: 'Income is salary and any other money you receive. Adding it makes your monthly total correct, so Home and Budget show how much you can really spend.',
+    what: 'Tap the highlighted Add Income button, enter the amount, and choose the account it came into.',
+    Dummy: DummyIncome,
+  },
+  {
+    screen: 'expenses',
+    page: 'Expenses',
+    target: '[data-tour="add-expense"]',
+    title: 'Track where money goes',
+    why: 'Every expense you add shows where your money is going — food, rent, petrol and more. This is what makes your budget and reports useful.',
+    what: 'Tap the highlighted Add expense button, enter amount and category, and pick the account and payment mode.',
+    Dummy: DummyExpense,
+  },
+  {
     screen: 'budget',
-    page: 'Budget page',
+    page: 'Budget',
     target: '[data-tour="add-budget"]',
     title: 'Create your budget',
-    body: 'You are on the real Budget page. Tap Add Budget to set a monthly limit for Food, Rent, Petrol and more.',
+    why: 'A budget sets a monthly limit for each category, so you control spending before the month ends — not after. Xpenzy warns you when a category is near or over its limit.',
+    what: 'Tap the highlighted Add Budget button and set a limit, for example Food ₹5,000 per month.',
     Dummy: DummyBudget,
+  },
+  {
+    screen: 'savings',
+    page: 'Savings',
+    target: '[data-tour="add-goal"]',
+    title: 'Save for a goal',
+    why: 'Savings goals keep goal money separate from daily spending. You can see how much is saved, how much is left, and add money whenever you can.',
+    what: 'Tap the highlighted New goal button, name the goal and target amount, then use Add Money on the goal.',
+    Dummy: DummySavings,
+  },
+  {
+    screen: 'investments',
+    page: 'Investments',
+    target: '[data-tour="add-investment"]',
+    title: 'Grow your money',
+    why: 'Investments tracks mutual funds, gold, stocks and more in one place. You see current value and profit or loss, instead of checking every app separately.',
+    what: 'Tap the highlighted Add button and add your MF SIP, gold or other investment with amount and date.',
+    Dummy: DummyInvestments,
   },
   {
     screen: 'dashboard',
     page: 'AI chat',
     target: '[data-tour="ai"]',
-    title: 'Type naturally to AI',
-    body: 'Tap the glowing AI button and just type. AI shows a confirmation card before saving anything.',
+    title: 'Add fast with AI',
+    why: 'AI is the fastest way to add entries — just type, speak, or send a bill photo. AI fills the details and always shows a confirmation card before saving.',
+    what: 'Tap the highlighted AI button and type naturally, for example “Spent ₹100 on dinner”, then Confirm.',
     Dummy: DummyAi,
   },
   {
     screen: 'notes',
-    page: 'Reminders page',
+    page: 'Reminders',
     target: '[data-tour="add-reminder"]',
     title: 'Never miss a bill',
-    body: 'You are on the real Reminders page. Tap Add for recharge, SIP, insurance or any due date.',
+    why: 'Reminders tell you before a bill, recharge, insurance or SIP is due. You can also link the actual payment, so every month’s history stays connected.',
+    what: 'Tap the highlighted Add button, set the amount and due date, and link the payment when it is paid.',
     Dummy: DummyReminders,
   },
   {
     screen: 'reports',
-    page: 'Reports page',
+    page: 'Reports',
     target: '[data-tour="reports"]',
-    title: 'See where money went',
-    body: 'This is your real Reports page — category, payment mode and account wise, with Excel/PDF download below.',
+    title: 'Understand your month',
+    why: 'Reports breaks your money down category, payment mode and account wise, with charts and Excel/PDF export. Calendar shows the same money date by date.',
+    what: 'Use the highlighted Reports summary and the date filter above it. Open Calendar from More for a date-wise view.',
     Dummy: DummyReports,
+  },
+  {
+    screen: 'settings',
+    page: 'Settings',
+    target: '[data-tour="replay-tour"]',
+    title: 'Control your app',
+    why: 'More and Settings hold News, appearance, backup and security, so your data stays safe and the app looks the way you like. This tour also lives here.',
+    what: 'Tap the highlighted Replay tour row any time to see this guide again. You are ready to start!',
+    Dummy: DummySettings,
   },
 ];
 
@@ -186,7 +336,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   // Real measured card height (scrollHeight = full content even when the
   // card is height-capped and scrolling). Conservative estimate first.
-  const [cardHeight, setCardHeight] = useState(470);
+  const [cardHeight, setCardHeight] = useState(640);
   const returnScreenRef = useRef<string>('dashboard');
   const screenRef = useRef(currentScreen);
   screenRef.current = currentScreen;
@@ -278,6 +428,10 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   useEffect(() => {
     if (!open) return;
     const current = STEPS[step];
+    if (current.openAccounts) {
+      try { sessionStorage.setItem('xpenzy:tour-open-accounts', '1'); } catch { /* ignore */ }
+      window.dispatchEvent(new Event('xpenzy:tour-open-accounts'));
+    }
     navigate(current.screen);
 
     let cancelled = false;
@@ -296,7 +450,8 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
       }
       // Bring off-screen targets into view once; fixed buttons are
       // already in the viewport so they never trigger a scroll.
-      if (!scrolled && (r.bottom < 0 || r.top > window.innerHeight)) {
+      const fixedTarget = current.target.includes('"ai"') || current.target.includes('"add"]');
+      if (!scrolled && !fixedTarget && (r.top < 64 || r.bottom > window.innerHeight - 24)) {
         scrolled = true;
         el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
@@ -405,7 +560,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
         }}
       >
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-bold">{current.page} · Step {step + 1}/{STEPS.length}</p>
+          <p className="text-sm font-bold">Step {step + 1} of {STEPS.length} · {current.page}</p>
           <button
             type="button"
             onClick={close}
@@ -435,9 +590,16 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
         <h2 id="xpenzy-tour-title" className="mt-4 text-lg font-bold tracking-tight">
           {current.title}
         </h2>
-        <p id="xpenzy-tour-body" className="mt-1 text-sm leading-relaxed text-muted-foreground">
-          {current.body}
-        </p>
+        <div id="xpenzy-tour-body" className="mt-2 space-y-2.5 text-sm leading-relaxed text-muted-foreground">
+          <p>
+            <b className="text-foreground">Why this page?</b>
+            <br />
+            {current.why}
+          </p>
+          <p>
+            <b className="text-foreground">What to do:</b> {current.what}
+          </p>
+        </div>
 
         <div className="mt-4 flex gap-2.5">
           <button
@@ -454,7 +616,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
             onClick={() => (isLast ? close() : goTo(step + 1))}
             className="min-h-12 flex-[2] rounded-full bg-primary px-4 font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
           >
-            {isLast ? 'Start using Xpenzy' : `Next: ${STEPS[step + 1].page.replace(' page', '')} →`}
+            {isLast ? 'Start using Xpenzy' : `Next: ${STEPS[step + 1].page} →`}
           </button>
         </div>
 

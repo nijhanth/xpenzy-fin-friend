@@ -203,7 +203,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Income</h1>
             <p className="mt-0.5 text-sm text-white/70">Money coming in, by source</p>
           </div>
-          <Button className="h-11 shrink-0 rounded-full bg-emerald-500 px-4 font-semibold text-white hover:bg-emerald-400" onClick={() => setIsFormOpen(true)}>
+          <Button data-tour="add-income" className="h-11 shrink-0 rounded-full bg-emerald-500 px-4 font-semibold text-white hover:bg-emerald-400" onClick={() => setIsFormOpen(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add Income
           </Button>
         </div>

@@ -507,7 +507,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </header>
 
-      <section aria-label="Money left this month">
+      <section aria-label="Money left this month" data-tour="home-summary">
         <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-5" style={cardGradient}>
           <div className="relative flex items-start justify-between gap-4">
             <div className="min-w-0">

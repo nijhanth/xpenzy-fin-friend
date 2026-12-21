@@ -998,7 +998,7 @@ export const Investments = () => {
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Investments</h1>
             <p className="mt-0.5 text-[13px] text-white/70">Invested {formatCurrency(totalInvested)} · Profit {totalProfitLoss > 0 ? '+' : ''}{formatCurrency(totalProfitLoss)} ({returnPercentage > 0 ? '+' : ''}{returnPercentage.toFixed(1)}%)</p>
           </div>
-          <Button className="h-11 shrink-0 rounded-full bg-violet-500 px-4 font-semibold text-white hover:bg-violet-400" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
+          <Button data-tour="add-investment" className="h-11 shrink-0 rounded-full bg-violet-500 px-4 font-semibold text-white hover:bg-violet-400" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>

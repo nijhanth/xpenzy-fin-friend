@@ -243,7 +243,7 @@ export const AccountManagement = () => {
             <Button variant="outline" size="sm" onClick={() => setTransferOpen(true)} disabled={isLoading || !accountFeaturesAvailable || activeAccounts.length < 2}>
               <ArrowDownUp className="mr-1 h-4 w-4" /> Transfer
             </Button>
-            <Button size="sm" onClick={beginAdd} disabled={isLoading || !accountFeaturesAvailable}>
+            <Button size="sm" data-tour="add-account" onClick={beginAdd} disabled={isLoading || !accountFeaturesAvailable}>
               <Plus className="mr-1 h-4 w-4" /> Add
             </Button>
           </div>

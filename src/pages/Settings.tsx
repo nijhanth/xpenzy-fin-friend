@@ -61,7 +61,21 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { preferences } = usePrivacy();
   const { theme, resolvedTheme, setTheme } = useTheme();
   const { resetFinancialData, data: financialData } = useFinancial();
-  const [accountsOpen, setAccountsOpen] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(() => {
+    // New-user tour step 2 highlights Add Account inside this section.
+    try {
+      if (sessionStorage.getItem('xpenzy:tour-open-accounts') === '1') {
+        sessionStorage.removeItem('xpenzy:tour-open-accounts');
+        return true;
+      }
+    } catch { /* ignore */ }
+    return false;
+  });
+  useEffect(() => {
+    const openAccounts = () => setAccountsOpen(true);
+    window.addEventListener('xpenzy:tour-open-accounts', openAccounts);
+    return () => window.removeEventListener('xpenzy:tour-open-accounts', openAccounts);
+  }, []);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
@@ -710,7 +724,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           ))}
         </div>
       </div>
-      <button type="button" onClick={() => window.dispatchEvent(new Event(REPLAY_TOUR_EVENT))}
+      <button type="button" data-tour="replay-tour" onClick={() => window.dispatchEvent(new Event(REPLAY_TOUR_EVENT))}
         className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Play className="h-5 w-5" /></span>
