@@ -5,6 +5,7 @@ import { getOnline, getConnectivityState, subscribeOnline, isNetworkError, markO
 import { enqueueOp, loadQueue, removeOp, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { describeLoadError, recordLoadDiagnostic, markCacheFresh, cacheAgeMs, shouldToastLoadFailure, isAuthLoadError, type LoadFailure } from '@/lib/loadDiagnostics';
+import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, guardCachePersist } from '@/lib/financialLoadGuard';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -547,11 +548,38 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   dataRef.current = data;
   const syncingRef = React.useRef(false);
   const loadingRef = React.useRef(false);
+  // Set only by an explicit reset-all-data, so the persist guard lets
+  // a genuine total wipe through.
+  const allowEmptyCacheRef = React.useRef(false);
+  const persistPreventedRef = React.useRef('');
 
   // Persist every local change (including optimistic offline saves) so a
-  // reload offline shows exactly what the user saved.
+  // reload offline shows exactly what the user saved. Guarded: a
+  // partial-empty state (several slices wiped at once by a bad load)
+  // is never written over the cache, or the wipe becomes permanent.
   React.useEffect(() => {
-    try { localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(data)); } catch { /* storage full */ }
+    try {
+      const { toPersist, preventedKeys } = guardCachePersist(
+        loadOfflineCache(), data, allowEmptyCacheRef.current,
+      );
+      if (preventedKeys.length) {
+        const signature = preventedKeys.join(',');
+        if (persistPreventedRef.current !== signature) {
+          persistPreventedRef.current = signature;
+          recordLoadDiagnostic(preventedKeys.map((key) => ({
+            collection: key,
+            code: 'EMPTY_OVERWRITE_PREVENTED',
+            message: `Partial-empty state was not saved to the offline cache; cached ${key} rows kept.`,
+          })), 1, getConnectivityState());
+        }
+      } else {
+        persistPreventedRef.current = '';
+      }
+      localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(toPersist));
+      if (Object.values(data).some((list) => list.length > 0)) {
+        allowEmptyCacheRef.current = false;
+      }
+    } catch { /* storage full */ }
   }, [data]);
 
   const savedOfflineToast = (label: string) => toast({
@@ -714,6 +742,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [accountFeaturesAvailable, setAccountFeaturesAvailable] = useState(false);
 
   const resetFinancialData = () => {
+    allowEmptyCacheRef.current = true;
     setData({
       income: [],
       expenses: [],
@@ -729,9 +758,25 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     });
   };
 
+  // An empty refresh result (expired token / RLS returning zero rows)
+  // must never wipe rows already on screen; the next full load runs
+  // the authenticated second verification before accepting a real empty.
+  const acceptRefresh = <T,>(key: keyof FinancialData, rows: T[]): T[] => {
+    const current = dataRef.current[key] as unknown as T[];
+    const accepted = keepRowsIfEmptyRefresh(current, rows);
+    if (accepted !== rows) {
+      recordLoadDiagnostic([{
+        collection: key,
+        code: 'EMPTY_OVERWRITE_PREVENTED',
+        message: `Empty ${key} refresh kept ${current.length} existing rows.`,
+      }], 1, getConnectivityState());
+    }
+    return accepted;
+  };
+
   const refreshBudgets = async () => {
     try {
-      const budgets = await budgetService.getAll();
+      const budgets = acceptRefresh('budgets', await budgetService.getAll());
       setData(prev => applyQueueToData({ ...prev, budgets }));
     } catch (error) {
       console.error('Error refreshing budgets after AI update:', error);
@@ -745,7 +790,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshExpenses = async () => {
     try {
-      const expenses = await expenseService.getAll();
+      const expenses = acceptRefresh('expenses', await expenseService.getAll());
       setData(prev => applyQueueToData({ ...prev, expenses }));
     } catch (error) {
       console.error('Error refreshing expenses after AI update:', error);
@@ -759,7 +804,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshIncome = async () => {
     try {
-      const income = await incomeService.getAll();
+      const income = acceptRefresh('income', await incomeService.getAll());
       setData(prev => applyQueueToData({ ...prev, income }));
     } catch (error) {
       console.error('Error refreshing income after AI update:', error);
@@ -773,7 +818,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshSavings = async () => {
     try {
-      const savings = await savingsService.getAll();
+      const savings = acceptRefresh('savings', await savingsService.getAll());
       setData(prev => applyQueueToData({ ...prev, savings }));
     } catch (error) {
       console.error('Error refreshing savings after AI update:', error);
@@ -787,9 +832,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshSavingsTransactions = async () => {
     try {
-      const savingsTransactions = await savingsTransactionService.getAll();
+      const savingsTransactions = acceptRefresh('savingsTransactions', await savingsTransactionService.getAll());
       setData(prev => ({ ...prev, savingsTransactions }));
-      const savings = await savingsService.getAll();
+      const savings = acceptRefresh('savings', await savingsService.getAll());
       setData(prev => applyQueueToData({ ...prev, savings }));
     } catch (error) {
       console.error('Error refreshing savings transactions after AI update:', error);
@@ -803,9 +848,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshInvestmentTransactions = async () => {
     try {
-      const investmentTransactions = await investmentTransactionService.getAll();
+      const investmentTransactions = acceptRefresh('investmentTransactions', await investmentTransactionService.getAll());
       setData(prev => ({ ...prev, investmentTransactions }));
-      const investments = await investmentService.getAll();
+      const investments = acceptRefresh('investments', await investmentService.getAll());
       setData(prev => ({ ...prev, investments }));
     } catch (error) {
       console.error('Error refreshing investment transactions after AI update:', error);
@@ -818,10 +863,12 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const refreshAccounts = async () => {
-    const [accounts, transfers] = await Promise.all([
+    const [fetchedAccounts, fetchedTransfers] = await Promise.all([
       financialAccountService.getAll(),
       accountTransferService.getAll(),
     ]);
+    const accounts = acceptRefresh('accounts', fetchedAccounts);
+    const transfers = acceptRefresh('transfers', fetchedTransfers);
     setData(prev => applyQueueToData({ ...prev, accounts, transfers }));
     setAccountFeaturesAvailable(true);
   };
@@ -829,6 +876,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // Load all data on component mount, but only if user is authenticated
   React.useEffect(() => {
     let cancelled = false;
+    // Per slice, whichever of current UI state / offline cache still
+    // has rows. A slice already wiped in one of them must not win.
+    const richestBase = (cached: FinancialData | null): FinancialData => {
+      const current = dataRef.current;
+      const base = { ...EMPTY_FINANCIAL_DATA } as FinancialData;
+      (Object.keys(EMPTY_FINANCIAL_DATA) as Array<keyof FinancialData>).forEach((key) => {
+        (base[key] as unknown[]) = (current[key] as unknown[]).length > 0
+          ? current[key]
+          : (cached?.[key] ?? []);
+      });
+      return base;
+    };
     const loadAllData = async () => {
       // Connectivity flaps on iOS fired overlapping loads; one at a time.
       if (loadingRef.current) return;
@@ -839,13 +898,64 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         setIsLoading(false);
       }
       const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
+      const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+        Promise.race([promise, new Promise<T>((_resolve, reject) => {
+          setTimeout(() => reject(Object.assign(new Error(`Load timed out after ${ms}ms`), { code: 'LOAD_TIMEOUT' })), ms);
+        })]);
       try {
         const sessionResult = await Promise.race([
           supabase.auth.getSession(),
           new Promise<null>((resolve) => { setTimeout(() => resolve(null), 5000); }),
         ]);
-        const user = sessionResult?.data?.session?.user ?? null;
-        if (!user && !hasCachedAuthSession()) {
+        let session = sessionResult?.data?.session ?? null;
+        // Refresh before loading when the access token is expired or
+        // near expiry (iOS suspension): querying with a dead token
+        // makes RLS return empty lists instead of an error, which
+        // used to wipe Home totals to ₹0.
+        const expiresAtMs = session?.expires_at ? session.expires_at * 1000 : null;
+        const tokenNearExpiry = !session || expiresAtMs === null
+          || expiresAtMs - Date.now() < 120000;
+        if (tokenNearExpiry && (session || hasCachedAuthSession())) {
+          try {
+            const { data: refreshed, error: refreshError } =
+              await withTimeout(supabase.auth.refreshSession(), 8000);
+            if (!refreshError && refreshed.session) session = refreshed.session;
+            else if (refreshError) {
+              recordLoadDiagnostic(
+                [describeLoadError('auth_refresh', refreshError)], 1, getConnectivityState(),
+              );
+            }
+          } catch (refreshError) {
+            recordLoadDiagnostic(
+              [describeLoadError('auth_refresh', refreshError)], 1, getConnectivityState(),
+            );
+          }
+        }
+        const user = session?.user ?? null;
+        if (!user) {
+          // Never query collections unauthenticated: RLS answers with
+          // empty lists, and merging those over the cache wipes the
+          // user's data from Home and from the offline cache.
+          if (hasCachedAuthSession()) {
+            const cached = loadOfflineCache();
+            setData(applyQueueToData(richestBase(cached)));
+            recordLoadDiagnostic([{
+              collection: 'auth_session',
+              code: 'EMPTY_OVERWRITE_PREVENTED',
+              message: 'No authenticated session; collections were not queried and cached data was kept.',
+            }], 1, getConnectivityState());
+            if (shouldToastLoadFailure({
+              successCount: 0, hasCache: Boolean(cached), cacheAge: cacheAgeMs(),
+              verifiedOffline: getConnectivityState() === 'offline',
+            })) {
+              toast({
+                title: 'Could not load latest data',
+                description: cached
+                  ? 'Showing last saved data. Please try again in a moment.'
+                  : 'Failed to load your financial data.',
+              });
+            }
+          }
           setIsLoading(false);
           return;
         }
@@ -869,10 +979,6 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           ['accounts', () => financialAccountService.getAll()],
           ['transfers', () => accountTransferService.getAll()],
         ];
-        const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
-          Promise.race([promise, new Promise<T>((_resolve, reject) => {
-            setTimeout(() => reject(Object.assign(new Error(`Load timed out after ${ms}ms`), { code: 'LOAD_TIMEOUT' })), ms);
-          })]);
         const loaded: Partial<Record<CollectionKey, any[]>> = {};
         let failures: LoadFailure[] = [];
         let attempts = 0;
@@ -898,17 +1004,79 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           }
           await new Promise((resolve) => setTimeout(resolve, attempts === 1 ? 1200 : 3000));
         }
+        // Empty-result guard: an empty list replacing cached rows is
+        // accepted only after confirmed authenticated success
+        // (getUser for the same account) plus a second fetch that
+        // also returns empty. Otherwise the cached slice is kept —
+        // failed collections likewise keep their cached slice, since
+        // they are simply absent from `loaded`.
+        const base = richestBase(cachedFirst);
+        const suspicious = suspiciousEmptyKeys(base, loaded) as CollectionKey[];
+        const verifiedEmpty = new Set<string>();
+        const prevented: LoadFailure[] = [];
+        if (suspicious.length) {
+          let authConfirmed = false;
+          try {
+            const { data: userData, error: userError } =
+              await withTimeout(supabase.auth.getUser(), 8000);
+            authConfirmed = !userError && userData.user?.id === user.id;
+          } catch { /* not confirmed: keep cached rows */ }
+          if (authConfirmed) {
+            const verifyEntries = collections.filter(([key]) => suspicious.includes(key));
+            const verifyResults = await Promise.allSettled(
+              verifyEntries.map(([, fn]) => withTimeout(fn(), 10000)),
+            );
+            verifyResults.forEach((result, i) => {
+              const [key] = verifyEntries[i];
+              if (result.status === 'fulfilled' && result.value.length > 0) {
+                loaded[key] = result.value;
+              } else if (result.status === 'fulfilled') {
+                verifiedEmpty.add(key); // genuinely empty, confirmed twice
+              } else {
+                delete loaded[key];
+                prevented.push({
+                  collection: key,
+                  code: 'EMPTY_OVERWRITE_PREVENTED',
+                  message: `Empty ${key} result kept ${base[key].length} cached rows; second verification fetch failed.`,
+                });
+              }
+            });
+          } else {
+            suspicious.forEach((key) => {
+              delete loaded[key];
+              prevented.push({
+                collection: key,
+                code: 'EMPTY_OVERWRITE_PREVENTED',
+                message: `Empty ${key} result kept ${base[key].length} cached rows; authenticated verification did not confirm the account is empty.`,
+              });
+            });
+          }
+        }
+        const { merged, preventedEmptyKeys } = mergeLoadedCollections(base, loaded, verifiedEmpty);
+        preventedEmptyKeys.forEach((key) => {
+          if (!prevented.some((failure) => failure.collection === key)) {
+            prevented.push({
+              collection: key,
+              code: 'EMPTY_OVERWRITE_PREVENTED',
+              message: `Empty ${key} result kept cached rows.`,
+            });
+          }
+        });
         const successCount = Object.keys(loaded).length;
-        if (failures.length) recordLoadDiagnostic(failures, attempts, getConnectivityState());
-
-        const base = cachedFirst || EMPTY_FINANCIAL_DATA;
-        const merged: FinancialData = { ...base, ...loaded } as FinancialData;
+        const loadComplete = failures.length === 0 && prevented.length === 0
+          && successCount === collections.length;
+        if (failures.length || prevented.length) {
+          recordLoadDiagnostic([...failures, ...prevented], attempts, getConnectivityState());
+        }
         let currentInvestmentData = merged.investments;
         if (loaded.investments && loaded.investmentAssetDetails && merged.investmentAssetDetails.length > 0) {
           try {
             const { error: refreshError } = await withTimeout(supabase.rpc('refresh_investment_asset_totals'), 10000);
             if (refreshError) throw refreshError;
-            currentInvestmentData = await withTimeout(investmentService.getAll(), 10000);
+            currentInvestmentData = keepRowsIfEmptyRefresh(
+              merged.investments,
+              await withTimeout(investmentService.getAll(), 10000),
+            );
           } catch (refreshError) {
             // Silent: local recalculation is shown; no toast on load.
             recordLoadDiagnostic([describeLoadError('refresh_investment_asset_totals', refreshError)], attempts, getConnectivityState());
@@ -935,7 +1103,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
               await budgetService.resetInvestmentBudgets(orphanedInvestmentIds);
               merged.investmentTransactions = merged.investmentTransactions
                 .filter(transaction => !orphanedInvestmentIds.includes(transaction.investment_id));
-              merged.budgets = await budgetService.getAll();
+              merged.budgets = keepRowsIfEmptyRefresh(merged.budgets, await budgetService.getAll());
             } catch (cleanupError) {
               recordLoadDiagnostic([describeLoadError('orphan_cleanup', cleanupError)], attempts, getConnectivityState());
             }
@@ -943,13 +1111,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
 
         setData(applyQueueToData(merged));
-        setAccountFeaturesAvailable(Boolean(loaded.accounts) || (cachedFirst?.accounts.length ?? 0) > 0);
+        setAccountFeaturesAvailable(Boolean(loaded.accounts) || merged.accounts.length > 0);
         if (successCount > 0) {
           markOnline();
-          markCacheFresh();
-          if (loadQueue().length) void syncOfflineQueue(true);
+          // Only a complete, verified load marks the cache fresh; a
+          // partial/prevented load keeps last-saved slices that may
+          // be stale, so the toast policy must still see the old age.
+          if (loadComplete) markCacheFresh();
+          if (!prevented.length && loadQueue().length) void syncOfflineQueue(true);
         }
-        if (failures.length && shouldToastLoadFailure({
+        if ((failures.length || prevented.length) && shouldToastLoadFailure({
           successCount,
           hasCache: Boolean(cachedFirst),
           cacheAge: cacheAgeMs(),
@@ -966,7 +1137,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         recordLoadDiagnostic([describeLoadError('load', error)], 1, getConnectivityState());
         if (hasCachedAuthSession()) {
           const cached = loadOfflineCache();
-          setData(applyQueueToData(cached || dataRef.current));
+          setData(applyQueueToData(richestBase(cached)));
           if (shouldToastLoadFailure({
             successCount: 0, hasCache: Boolean(cached), cacheAge: cacheAgeMs(),
             verifiedOffline: getConnectivityState() === 'offline',
