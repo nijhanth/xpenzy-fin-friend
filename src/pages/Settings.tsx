@@ -19,7 +19,9 @@ import {
   Loader2,
   ImagePlus,
   Camera,
+  Play,
 } from 'lucide-react';
+import { REPLAY_TOUR_EVENT } from '@/lib/newUserTour';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { UserMenu } from '@/components/ui/user-menu';
@@ -708,6 +710,14 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           ))}
         </div>
       </div>
+      <button type="button" onClick={() => window.dispatchEvent(new Event(REPLAY_TOUR_EVENT))}
+        className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Play className="h-5 w-5" /></span>
+          <div><p className="font-medium">Replay tour</p><p className="text-sm text-muted-foreground">See the new user tour again</p></div>
+        </div>
+        <span className="text-lg text-muted-foreground">›</span>
+      </button>
       <div>
         <button type="button" onClick={() => setColorsOpen(!colorsOpen)} aria-expanded={colorsOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm">
           <div><p className="font-medium">Card colours</p><p className="text-sm text-muted-foreground">Choose top card colour for each page</p></div>

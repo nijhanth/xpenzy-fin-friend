@@ -20,6 +20,7 @@ import { WaitingApprovals } from './WaitingApprovals';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
+import { NewUserTour } from '@/components/onboarding/NewUserTour';
 
 const Index = () => {
   const [currentScreen, setCurrentScreen] = useState('dashboard');
@@ -107,6 +108,7 @@ const Index = () => {
       {renderScreen()}
       <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />
       <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />
+      <NewUserTour />
     </AppLayout>
   );
 };
