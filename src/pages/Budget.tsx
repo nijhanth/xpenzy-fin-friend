@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy, Loader2, X } from 'lucide-react';
+import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy, Loader2, X, Info } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -245,6 +245,7 @@ export const Budget = () => {
   const [selectedYear, setSelectedYear] = useState(getYear(currentDate));
   const [selectedMonth, setSelectedMonth] = useState(getMonth(currentDate));
   const [selectedWeek, setSelectedWeek] = useState(-1); // -1 = all weeks
+  const [showBudgetInfo, setShowBudgetInfo] = useState(false);
 
   // Generate options for date selectors
   const yearOptions = Array.from({ length: 5 }, (_, i) => getYear(currentDate) - 2 + i);
@@ -924,52 +925,44 @@ export const Budget = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-6 sm:p-4 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={cardGradient}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Budgets</h1>
-            <p className="mt-0.5 text-xs text-white/70">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
+      <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold tracking-tight sm:text-xl">Budgets</h1>
+            <p className="truncate text-[11px] text-white/70">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
           </div>
-          <span className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
-            {overBudgetCount > 0 ? `${overBudgetCount} over limit` : `${budgetUsage.toFixed(0)}% used`}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
+              {overBudgetCount > 0 ? `${overBudgetCount} over` : `${budgetUsage.toFixed(0)}% used`}
+            </span>
+            <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/85 active:scale-95">
+              <Info className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
         </div>
-        <p className="mt-4 text-xs font-medium uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'} <span className="normal-case tracking-normal text-white/55">· Plan only, not cash in hand</span></p>
-        <p className="text-3xl font-extrabold tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
-        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/20">
+        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
+        <p className="truncate text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
+        <p className="truncate text-xs tabular-nums text-white/85">Used ₹{Math.round(totalSpent).toLocaleString('en-IN')} of ₹{Math.round(totalBudget).toLocaleString('en-IN')}</p>
+        <p className="truncate text-xs text-white/85">
+          {safePerDay !== null && remainingBudget > 0
+            ? <>Safe <b>₹{Math.round(safePerDay).toLocaleString('en-IN')}/day</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
+            : <b>{shownBudgets.length === 0 ? 'No budgets in this view' : 'Budget plan fully used'}</b>}
+        </p>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
-        <p className="mt-2 text-[13px] text-white/85">
-          {safePerDay !== null && remainingBudget > 0
-            ? <>{guidance.label} <b>₹{Math.round(safePerDay).toLocaleString('en-IN')} / day</b>
-              {guidance.phase === 'current' && guidance.daysLeft !== null
-                ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left including today</>
-                : guidance.daysInPeriod ? <> · {guidance.daysInPeriod}-day period</> : null}</>
-            : <b>{shownBudgets.length === 0 ? 'No budgets in this view' : remainingBudget <= 0 && guidancePeriodLabel ? 'Budget plan fully used' : guidance.label}</b>}
-          {guidancePeriodLabel ? <> · {guidancePeriodLabel}</> : null}
-          {' · '}{overCount} over · {nearCount} near limit · {safeCount} safe
-          {guidance.note ? <span className="block text-xs text-white/65">{guidance.note}</span> : null}
-          {safeFormula && shownBudgets.length > 0
-            ? <span className="block text-xs text-white/70">{safeFormula}</span>
-            : null}
-          {safeFormulaNote && shownBudgets.length > 0
-            ? <span className="block text-xs text-amber-200/90">{safeFormulaNote}</span>
-            : null}
-        </p>
-        <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/10 px-2 py-2.5">
-            <p className="text-[11px] text-white/60">Budget</p>
-            <p className="truncate text-sm font-bold tabular-nums">₹{totalBudget.toLocaleString('en-IN')}</p>
+        {showBudgetInfo && (
+          <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/75">
+            <p>Plan only, not cash in hand · {overCount} over · {nearCount} near · {safeCount} safe</p>
+            {guidancePeriodLabel && <p>{guidancePeriodLabel}</p>}
+            {guidance.note && <p>{guidance.note}</p>}
+            {safeFormula && shownBudgets.length > 0 && <p className="tabular-nums">{safeFormula}</p>}
+            {safeFormulaNote && shownBudgets.length > 0 && <p className="text-amber-200/90">{safeFormulaNote}</p>}
+            <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="font-bold text-amber-300 underline-offset-2 active:scale-[0.98]">
+              Unbudgeted ₹{Math.round(unbudgetedExpenses).toLocaleString('en-IN')} — tap to map
+            </button>
           </div>
-          <div className="rounded-2xl bg-white/10 px-2 py-2.5">
-            <p className="text-[11px] text-white/60">Spent / Saved</p>
-            <p className="truncate text-sm font-bold tabular-nums">₹{totalSpent.toLocaleString('en-IN')}</p>
-          </div>
-          <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="rounded-2xl bg-white/10 px-2 py-2.5 active:scale-[0.98]">
-            <p className="text-[11px] text-white/60">Unbudgeted</p>
-            <p className="truncate text-sm font-bold tabular-nums text-amber-300">₹{unbudgetedExpenses.toLocaleString('en-IN')}</p>
-          </button>
-        </div>
+        )}
       </section>
 
       <div className="grid grid-cols-3 gap-2">

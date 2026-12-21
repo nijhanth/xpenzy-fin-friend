@@ -125,6 +125,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [openInfo, setOpenInfo] = useState<'left' | 'income' | 'expenses' | 'savings' | 'investments' | null>(null);
+  const [showBudgetInfo, setShowBudgetInfo] = useState(false);
   const toggleInfo = (id: NonNullable<typeof openInfo>) => setOpenInfo((open) => (open === id ? null : id));
   // Reminders for the safe-spend cap (bills still due), same loading as
   // the Budgets page. Null = not loaded yet, so bills are labelled
@@ -706,8 +707,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           </div>
           {isLoading ? <div className="mt-4 space-y-3">{[1,2,3].map((i)=><Skeleton key={i} className="h-16 w-full rounded-2xl" />)}</div> : stats.budget > 0 ? (
             <>
-              <div className="mt-4 flex items-center gap-4 rounded-2xl border border-amber-500/30 bg-white/70 p-4 dark:bg-white/[0.04]">
-                <div className="relative h-[132px] w-[132px] shrink-0 drop-shadow-[0_12px_24px_rgba(212,175,55,0.35)]" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
+              <div className="mt-3 flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-white/70 p-3 dark:bg-white/[0.04]">
+                <div className="relative h-[104px] w-[104px] shrink-0 drop-shadow-[0_12px_24px_rgba(212,175,55,0.35)] sm:h-[120px] sm:w-[120px]" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(budgetUsed)}>
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <Pie data={[{ name: 'Used', value: budgetUsed }, { name: 'Left', value: Math.max(0, 100 - budgetUsed) }]} dataKey="value" nameKey="name" innerRadius="68%" outerRadius="96%" startAngle={90} endAngle={-270} paddingAngle={budgetUsed > 0 && budgetUsed < 100 ? 3 : 0} stroke="none" cornerRadius={8} isAnimationActive>
@@ -717,17 +718,27 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className={`text-[26px] font-black leading-none tabular-nums ${budgetUsed >= 100 ? 'text-destructive' : 'text-[#b8860b] dark:text-[#d4af37]'}`}>{Math.round(budgetUsed)}%</span>
+                    <span className={`text-[22px] font-black leading-none tabular-nums ${budgetUsed >= 100 ? 'text-destructive' : 'text-[#b8860b] dark:text-[#d4af37]'}`}>{Math.round(budgetUsed)}%</span>
                     <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Used</span>
                   </div>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'} <span className="font-semibold normal-case tracking-normal">· Plan only, not cash in hand</span></p>
-                  <p className={`truncate text-[28px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
-                  <p className="mt-1 text-xs tabular-nums text-muted-foreground">{inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
-                  <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{safePerDay !== null && stats.remaining > 0 ? <>{budgetGuidance.label} <span className="text-foreground">{inr(safePerDay)} / day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left including today</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod}-day period</> : null} · {budgetPeriodLabel}</> : 'Budget plan fully used for this period'}</p>
-                  {safeFormula && <p className="mt-1 text-[11px] leading-4 tabular-nums text-muted-foreground">{safeFormula}</p>}
-                  {safeFormulaNote && <p className="mt-0.5 text-[11px] leading-4 text-amber-700 dark:text-amber-300">{safeFormulaNote}</p>}
+                  <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <span className="truncate">{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'}</span>
+                    <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted active:scale-95">
+                      <Info className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  </p>
+                  <p className={`truncate text-[26px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
+                  <p className="truncate text-xs tabular-nums text-muted-foreground">Used {inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
+                  <p className="truncate text-xs font-semibold text-muted-foreground">{safePerDay !== null && stats.remaining > 0 ? <>Safe <span className="text-foreground">{inr(safePerDay)}/day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Budget plan fully used'}</p>
+                  {showBudgetInfo && (
+                    <div className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
+                      <p>Plan only, not cash in hand · {budgetPeriodLabel}</p>
+                      {safeFormula && <p className="tabular-nums">{safeFormula}</p>}
+                      {safeFormulaNote && <p className="text-amber-700 dark:text-amber-300">{safeFormulaNote}</p>}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="mt-3 space-y-2">

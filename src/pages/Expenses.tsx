@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
-import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell, ArrowRightLeft, Loader2, Clock } from 'lucide-react';
+import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell, ArrowRightLeft, Loader2, Clock, ArrowUp, ChevronDown } from 'lucide-react';
 
 // Tooltip for spending pattern
 const SpendingTooltip = ({ active, payload, label }: any) => {
@@ -103,12 +103,15 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { toast } = useToast();
 
   // Date filter states
-  const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [selectedYear, setSelectedYear] = useState<string>(String(new Date().getFullYear()));
+  const [selectedMonth, setSelectedMonth] = useState<string>(String(new Date().getMonth() + 1));
   const [selectedWeek, setSelectedWeek] = useState<string>('all');
   const [selectedDate, setSelectedDate] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [accountFilter, setAccountFilter] = useState('all');
+  const [visibleCount, setVisibleCount] = useState(20);
+  const [showBackToTop, setShowBackToTop] = useState(false);
   const [graphPeriod, setGraphPeriod] = useState<'this-week' | 'last-week' | 'this-month' | 'last-month'>('this-week');
   const [reminderTitles, setReminderTitles] = useState<Record<string, string>>({});
   // Move-category: entries being moved (one from a row menu, or all
@@ -126,6 +129,15 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       if (!cancelled) setReminderTitles(Object.fromEntries(notes.map((note) => [note.id, note.title])));
     }).catch((error) => console.error('Could not load linked reminder labels:', error));
     return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => { setVisibleCount(20); }, [searchQuery, categoryFilter, accountFilter, selectedYear, selectedMonth, selectedWeek, selectedDate]);
+
+  useEffect(() => {
+    const onScroll = () => setShowBackToTop(window.scrollY > 700);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   const categories = useMemo(
@@ -188,12 +200,21 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
     return Array.from(dates).sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
   }, [data.expenses]);
 
+  const monthOptions = useMemo(() => {
+    const keys = new Set(data.expenses.map((expense) => expense.date.slice(0, 7)));
+    const now = new Date();
+    keys.add(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+    return [...keys].sort().reverse().map((key) => ({ value: key, label: format(parseISO(`${key}-01`), 'MMM yyyy') }));
+  }, [data.expenses]);
+
   // Filter expenses based on selected filters
   const filteredExpenses = useMemo(() => {
     let filtered = data.expenses;
 
-    // Filter by specific date first
-    if (selectedDate && selectedDate !== 'all') {
+    // Search looks across all months so old matching expenses are found.
+    if (searchQuery.trim()) {
+      // no date restriction while searching
+    } else if (selectedDate && selectedDate !== 'all') {
       filtered = filtered.filter(expense => expense.date === selectedDate);
     } else if (selectedWeek && selectedWeek !== 'all' && selectedYear && selectedYear !== 'all' && selectedMonth && selectedMonth !== 'all') {
       // Filter by week
@@ -225,12 +246,14 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
 
     const query = searchQuery.trim().toLocaleLowerCase();
     return filtered.filter((expense) => {
-      const matchesQuery = !query || [expense.category, expense.notes, expense.subcategory, expense.paymentMode]
+      const accountName = data.accounts.find((account) => account.id === expense.accountId)?.name;
+      const matchesQuery = !query || [expense.category, expense.customCategory, expense.notes, expense.subcategory, expense.paymentMode, accountName]
         .some((value) => value?.toLocaleLowerCase().includes(query));
-      const matchesCategory = categoryFilter === 'all' || expense.category === categoryFilter;
-      return matchesQuery && matchesCategory;
+      const matchesCategory = categoryFilter === 'all' || expense.category === categoryFilter || expense.customCategory === categoryFilter;
+      const matchesAccount = accountFilter === 'all' || (accountFilter === 'none' ? !expense.accountId : expense.accountId === accountFilter);
+      return matchesQuery && matchesCategory && matchesAccount;
     });
-  }, [data.expenses, selectedYear, selectedMonth, selectedWeek, selectedDate, availableWeeks, searchQuery, categoryFilter]);
+  }, [data.expenses, data.accounts, selectedYear, selectedMonth, selectedWeek, selectedDate, availableWeeks, searchQuery, categoryFilter, accountFilter]);
 
   // Future-dated entries are scheduled: shown in the list, excluded from totals.
   const todayKey = (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
@@ -252,11 +275,25 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       parts.push(selectedYear === 'all' ? `${monthName} · all years` : `${monthName} ${selectedYear}`);
     } else if (selectedYear !== 'all') parts.push(selectedYear);
     else parts.push('All-time');
+    if (searchQuery.trim()) parts.splice(0, parts.length, 'All months');
     if (categoryFilter !== 'all') parts.push(categoryFilter);
+    if (accountFilter !== 'all') parts.push(accountFilter === 'none' ? 'No account' : data.accounts.find((a) => a.id === accountFilter)?.name || 'Account');
     if (searchQuery.trim()) parts.push(`“${searchQuery.trim()}”`);
     return parts.filter(Boolean).join(' · ');
   })();
-  const hasActiveFilters = selectedYear !== 'all' || selectedMonth !== 'all' || selectedWeek !== 'all' || selectedDate !== 'all' || categoryFilter !== 'all' || !!searchQuery.trim();
+  const isThisMonth = selectedYear === String(new Date().getFullYear()) && selectedMonth === String(new Date().getMonth() + 1) && selectedWeek === 'all' && selectedDate === 'all';
+  const hasActiveFilters = !isThisMonth || categoryFilter !== 'all' || accountFilter !== 'all' || !!searchQuery.trim();
+  const visibleExpenses = filteredExpenses.slice(0, visibleCount);
+  const visibleGroups = useMemo(() => {
+    const groups: { key: string; label: string; entries: typeof visibleExpenses }[] = [];
+    visibleExpenses.forEach((entry) => {
+      const key = entry.date.slice(0, 7);
+      const last = groups[groups.length - 1];
+      if (last?.key === key) last.entries.push(entry);
+      else groups.push({ key, label: format(parseISO(entry.date), 'MMMM yyyy'), entries: [entry] });
+    });
+    return groups;
+  }, [visibleExpenses]);
 
   // Generate category data from filtered expense entries with percentages
   const categoryExpenses = useMemo(() => {
@@ -447,7 +484,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       </section>
       <RecurringSplit />
       <BulkAccountMap type="expense" />
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+      <div className="grid gap-2">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
@@ -459,15 +496,34 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             className="h-12 rounded-full pl-9 text-base"
           />
         </div>
-        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-          <SelectTrigger aria-label="Filter by category" className="h-12 rounded-full text-base">
-            <SelectValue placeholder="All categories" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All categories</SelectItem>
-            {categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <div className="grid grid-cols-3 gap-2">
+          <Select value={selectedMonth === 'all' || selectedYear === 'all' ? 'all' : `${selectedYear}-${selectedMonth.padStart(2, '0')}`} onValueChange={(value) => {
+            if (value === 'all') { setSelectedYear('all'); setSelectedMonth('all'); }
+            else { const [year, month] = value.split('-'); setSelectedYear(year); setSelectedMonth(String(Number(month))); }
+            setSelectedWeek('all'); setSelectedDate('all');
+          }}>
+            <SelectTrigger aria-label="Filter by month" className="h-11 rounded-full px-3 text-[13px] font-semibold"><SelectValue placeholder="Month" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All months</SelectItem>
+              {monthOptions.map((month) => <SelectItem key={month.value} value={month.value}>{month.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+            <SelectTrigger aria-label="Filter by category" className="h-11 rounded-full px-3 text-[13px] font-semibold"><SelectValue placeholder="Category" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All categories</SelectItem>
+              {categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={accountFilter} onValueChange={setAccountFilter}>
+            <SelectTrigger aria-label="Filter by account" className="h-11 rounded-full px-3 text-[13px] font-semibold"><SelectValue placeholder="Account" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All accounts</SelectItem>
+              {data.accounts.map((account) => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}
+              <SelectItem value="none">No account</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       <div>
@@ -647,10 +703,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             <div className="min-w-0">
               <CardTitle className="flex items-center gap-2 text-[17px] font-black tracking-tight text-foreground">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400"><CreditCard className="h-4 w-4" aria-hidden /></span>
-                {hasActiveFilters ? 'Matching expenses' : 'All expenses'}
+                {searchQuery.trim() ? 'Matching expenses' : isThisMonth && categoryFilter === 'all' && accountFilter === 'all' ? 'This month expenses' : 'Expenses'}
               </CardTitle>
               <p className="mt-1 truncate pl-11 text-xs text-muted-foreground">
-                {currentFilteredExpenses.length} {currentFilteredExpenses.length === 1 ? 'entry' : 'entries'} · Total {formatCurrency(totalExpenses)} ({scopeLabel}){scheduledFilteredExpenses.length ? ` · +${scheduledFilteredExpenses.length} scheduled not in total` : ''}
+                Showing {visibleExpenses.length} of {filteredExpenses.length} · Total {formatCurrency(totalExpenses)} ({scopeLabel}){scheduledFilteredExpenses.length ? ` · +${scheduledFilteredExpenses.length} scheduled not in total` : ''}
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -669,8 +725,12 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </CardHeader>
         <CardContent className="p-0">
           {filteredExpenses.length > 0 ? (
-            <ul className="divide-y divide-border/60" aria-label="All expenses">
-              {filteredExpenses.map((entry) => {
+            <div aria-label="All expenses">
+              {visibleGroups.map((group) => (
+                <section key={group.key} aria-label={group.label}>
+                  <h3 className="sticky top-0 z-10 border-b border-border/50 bg-muted/70 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-muted-foreground backdrop-blur sm:px-5">{group.label}</h3>
+                  <ul className="divide-y divide-border/60">
+                  {group.entries.map((entry) => {
                 const title = entry.notes?.trim() || entry.category;
                 const accountName = entry.accountId
                   ? data.accounts.find((a) => a.id === entry.accountId)?.name
@@ -737,8 +797,19 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                     />
                   </li>
                 );
-              })}
-            </ul>
+                  })}
+                  </ul>
+                </section>
+              ))}
+              <div className="flex flex-col items-center gap-1 border-t border-border/60 px-4 py-3">
+                <p className="text-xs text-muted-foreground">Showing {visibleExpenses.length} of {filteredExpenses.length} expenses</p>
+                {visibleCount < filteredExpenses.length && (
+                  <Button variant="outline" className="h-11 rounded-full px-5 font-bold" onClick={() => setVisibleCount((count) => count + 20)}>
+                    <ChevronDown className="mr-1.5 h-4 w-4" aria-hidden /> Show more 20
+                  </Button>
+                )}
+              </div>
+            </div>
           ) : data.expenses.length ? (
             <div className="px-4 py-12 text-center text-muted-foreground">
               <Search className="mx-auto mb-4 h-8 w-8" aria-hidden />
@@ -747,10 +818,11 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
               <Button variant="ghost" className="mt-2" onClick={() => {
                 setSearchQuery('');
                 setCategoryFilter('all');
+                setAccountFilter('all');
                 setSelectedDate('all');
                 setSelectedWeek('all');
-                setSelectedMonth('all');
-                setSelectedYear('all');
+                setSelectedMonth(String(new Date().getMonth() + 1));
+                setSelectedYear(String(new Date().getFullYear()));
               }}>Clear filters</Button>
             </div>
           ) : (
@@ -767,6 +839,12 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         </CardContent>
       </Card>
 
+
+      {showBackToTop && (
+        <Button type="button" aria-label="Back to top" className="fixed bottom-24 left-4 z-40 h-11 rounded-full px-4 shadow-lg" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
+          <ArrowUp className="mr-1.5 h-4 w-4" aria-hidden /> Top
+        </Button>
+      )}
 
       <EntryDetailsDialog
         title={viewingEntry ? (viewingEntry.notes?.trim() || viewingEntry.category) : null}

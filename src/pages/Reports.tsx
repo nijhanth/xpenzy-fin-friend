@@ -2,7 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useCardGradient } from '@/lib/cardColors';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, type LucideIcon } from 'lucide-react';
+import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, Info, type LucideIcon } from 'lucide-react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth, startOfDay, endOfDay, subMonths, startOfYear, endOfYear, subDays, addDays, addMonths, differenceInCalendarDays } from 'date-fns';
@@ -238,6 +238,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const [dateRange, setDateRangeState] = useState<DateRange>('thisMonth');
   const [customStartDate, setCustomStartDate] = useState<Date | undefined>(undefined);
   const [customEndDate, setCustomEndDate] = useState<Date | undefined>(undefined);
+  const [showReportInfo, setShowReportInfo] = useState(false);
   const customInvalid = dateRange === 'custom' && (!customStartDate || !customEndDate || customStartDate > customEndDate);
 
   // Calculate date range. Presets apply instantly; 7/30/90 include today.
@@ -811,53 +812,62 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         detail: `${filteredData.income.length} entries · ${incomeByCategory.length} sources · Actual cash left ${currency(totals.cashLeft)}`,
       };
       case 'savings': return {
-        label: 'Current saved in goals · snapshot today', value: totals.savings,
-        detail: `Added in period ${currency(totals.savingsAdded)} · ${filteredData.savings.length} goals · after goal spending`,
+        label: 'Saved in goals · today', value: totals.savings,
+        detail: `Added ${currency(totals.savingsAdded)} · ${filteredData.savings.length} goals`,
       };
       case 'investments': return {
-        label: 'Current investments value · snapshot today', value: totals.investments,
-        detail: `${investmentNetChange >= 0 ? 'Profit +' : 'Loss −'}${currency(Math.abs(investmentNetChange))} · Added in period ${currency(totals.investmentsAdded)} · Invested ${currency(totals.investmentsInvested)}`,
+        label: 'Investments value · today', value: totals.investments,
+        detail: `${investmentNetChange >= 0 ? 'Profit +' : 'Loss −'}${currency(Math.abs(investmentNetChange))} · Added ${currency(totals.investmentsAdded)}`,
       };
       case 'payments': return {
         label: 'Money moved · period', value: totals.income + totals.expenses,
-        detail: `Income ${currency(totals.income)} + Expenses ${currency(totals.expenses)} · Actual cash left ${currency(totals.cashLeft)}`,
+        detail: `Income ${currency(totals.income)} · Expenses ${currency(totals.expenses)}`,
       };
       default: return {
         label: 'Actual cash left · period', value: totals.cashLeft,
-        detail: `${ACTUAL_CASH_LEFT_FORMULA} · ${currency(totals.income)} − ${currency(totals.expenses)} − ${currency(totals.savingsAdded)} − ${currency(totals.investmentsAdded)}`,
+        detail: `Income ${currency(totals.income)} · Expenses ${currency(totals.expenses)}`,
       };
     }
   })();
 
   return (
     <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-28 pt-3 sm:px-6 md:pb-8 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reports</h1>
-            <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">{hero.label}</p>
-            <p className="text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(hero.value)}</p>
-            <p className="mt-0.5 text-[11px] leading-4 text-white/65">{hero.detail}</p>
+      <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg font-bold tracking-tight sm:text-xl">Reports</h1>
+            <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-white/60">
+              <span className="truncate">{hero.label}</span>
+              <button type="button" onClick={() => setShowReportInfo(v => !v)} aria-expanded={showReportInfo} aria-label="Report details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/85 active:scale-95">
+                <Info className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </p>
+            <p className="truncate text-[28px] font-extrabold leading-tight tabular-nums text-amber-300">{currency(hero.value)}</p>
+            <p className="truncate text-xs tabular-nums text-white/80">{hero.detail}</p>
+            {reportType === 'overview' && (
+              <>
+                <p className="truncate text-xs tabular-nums text-white/80">Net worth <b className="text-amber-300">{currency(totals.netWorth)}</b> · Accounts {currency(totals.accountsBalance)} + Investments {currency(totals.investments)}</p>
+                <p className="truncate text-[11px] tabular-nums text-white/60">Goals {currency(totals.savings)} inside accounts · Free {currency(totals.freeBalance)}</p>
+              </>
+            )}
           </div>
-          <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/85 backdrop-blur-sm">
-            Period: {formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}
+          <span className="max-w-[46%] shrink-0 truncate rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white/85 backdrop-blur-sm">
+            {formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}
           </span>
         </div>
-        <div aria-label={`${reportType} key metrics`} className="mt-3 flex gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {kpis.map(kpi => <ReportKpi key={kpi.title} {...kpi} />)}
-        </div>
-        {reportType === 'overview' && (
-          <div className="mt-3 rounded-2xl border border-white/15 bg-white/[0.07] p-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-white/65">Net worth · current snapshot today</p>
-              <p className="text-lg font-extrabold tabular-nums text-amber-300">{currency(totals.netWorth)}</p>
-            </div>
-            <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
-              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">Accounts balance</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.accountsBalance)}</p><p className="truncate text-[10px] text-white/50">Bank / cash / wallet</p></div>
-              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">Allocated to goals</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.savings)}</p><p className="truncate text-[10px] text-white/50">Inside accounts · Free {currency(totals.freeBalance)}</p></div>
-              <div className="min-w-0"><p className="truncate text-[11px] text-white/60">+ Investments value</p><p className="truncate text-sm font-bold tabular-nums">{currency(totals.investments)}</p><p className="truncate text-[10px] text-white/50">Current value</p></div>
-            </div>
-            <p className="mt-2 text-[11px] leading-4 text-white/60">{NET_WORTH_FORMULA}. Free balance = accounts − goals allocated.{totals.goalsExceedAccounts ? ' Goals exceed accounts — assign goals to where kept or add missing account balance.' : ''}{totals.unmappedGoalMoney > 0 ? ` ${currency(totals.unmappedGoalMoney)} goal money not assigned to an account yet.` : ''} Snapshot today, not the period above.</p>
+        {showReportInfo && (
+          <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/75">
+            <p className="tabular-nums">{ACTUAL_CASH_LEFT_FORMULA}: {currency(totals.income)} − {currency(totals.expenses)} − {currency(totals.savingsAdded)} − {currency(totals.investmentsAdded)} = {currency(totals.cashLeft)}</p>
+            <p className="tabular-nums">Savings added {currency(totals.savingsAdded)} · Investments added {currency(totals.investmentsAdded)} · Savings rate {formatSavingsRate(savingsRate)}</p>
+            <p>{NET_WORTH_FORMULA}. Goals are inside accounts, not added again. Free = accounts − goals.</p>
+            {totals.goalsExceedAccounts && <p className="text-amber-200/90">Goals exceed accounts — assign goals to where kept or add missing account balance.</p>}
+            {totals.unmappedGoalMoney > 0 && <p className="text-amber-200/90">{currency(totals.unmappedGoalMoney)} goal money not assigned to an account yet.</p>}
+            <p>Net worth is today, not the selected period.</p>
+          </div>
+        )}
+        {reportType !== 'overview' && (
+          <div aria-label={`${reportType} key metrics`} className="mt-2.5 flex gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {kpis.map(kpi => <ReportKpi key={kpi.title} {...kpi} />)}
           </div>
         )}
       </section>
