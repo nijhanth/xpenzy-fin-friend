@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ExternalLink, Loader2, Newspaper, RefreshCw } from 'lucide-react';
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { cn } from '@/lib/utils';
+import { extractFuelPrice } from '@/lib/fuelPrices';
 
 type Tab = 'top' | 'india' | 'state' | 'gold' | 'stock' | 'petrol';
 type Story = {
@@ -48,6 +49,8 @@ const PETROL_BRANDS = [
   { name: 'Nayara', short: 'N', domain: 'nayaraenergy.com', className: 'bg-violet-600 text-white', premium: true },
 ];
 
+// Indicative normal (govt brand) prices, 21 Dec 2026. Shown unless a
+// headline clearly reports a price for the selected state/city.
 const STATE_FUEL_PRICES: Record<string, { petrol: number; diesel: number; city: string }> = {
   'Tamil Nadu': { petrol: 107.76, diesel: 99.55, city: 'Chennai' },
   Delhi: { petrol: 102.12, diesel: 95.20, city: 'Delhi' },
@@ -227,8 +230,10 @@ export const News = () => {
         if (!list.length && wanted !== 'en') { try { list = await fetchFeed('en'); } catch { list = []; } }
         if (!list.length && tab !== 'top') { try { list = await fetchFeed('en', 'top'); } catch { list = []; } }
         if (tab === 'petrol') {
-          // Always get English petrol headlines for price extraction
-          try { const en = await fetchFeed('en', 'petrol'); if (en.length) setPetrolStories(en); } catch { /* keep */ }
+          // Always get English petrol headlines for price extraction.
+          // Clear first so a previous state's headlines can never be reused.
+          if (!cancelled) setPetrolStories([]);
+          try { const en = await fetchFeed('en', 'petrol'); if (en.length && !cancelled) setPetrolStories(en); } catch { /* fallback table */ }
         }
         const cacheKey = `xpenzy-news-cache-${tab}-${lang}-${state}`;
         if (list.length) {
@@ -278,20 +283,13 @@ export const News = () => {
     const clean = cleanHeadline(story.headline);
     return translated[clean] || clean;
   };
-  const extractPrice = (kind: 'petrol' | 'diesel') => {
-    const all = [...petrolStories, ...visible];
-    for (const story of all) {
-      const text = `${story.headline} ${story.summary || ''}`;
-      const amounts = [...text.matchAll(/(?:₹|Rs\.?|INR)\s?(\d{2,3}(?:\.\d{1,2})?)/gi)].map((m) => Number(m[1])).filter((v) => v >= 80 && v <= 130);
-      if (!amounts.length) continue;
-      if (kind === 'petrol' && /petrol/i.test(text)) return amounts[0];
-      if (kind === 'diesel' && /diesel/i.test(text)) return amounts[amounts.length > 1 ? 1 : 0];
-    }
-    return null;
-  };
+  // Only a price clearly tied to the selected state/city in the headline is
+  // used; other-city amounts (e.g. Mumbai ₹111.21 in a Tamil Nadu feed) are
+  // rejected and the indicative state table below is shown instead.
   const fallbackFuel = STATE_FUEL_PRICES[state] || STATE_FUEL_PRICES['Tamil Nadu'];
-  const reportedPetrol = extractPrice('petrol') ?? fallbackFuel.petrol;
-  const reportedDiesel = extractPrice('diesel') ?? fallbackFuel.diesel;
+  const fuelStories = [...petrolStories, ...visible];
+  const reportedPetrol = extractFuelPrice(fuelStories, 'petrol', state, fallbackFuel.petrol) ?? fallbackFuel.petrol;
+  const reportedDiesel = extractFuelPrice(fuelStories, 'diesel', state, fallbackFuel.diesel) ?? fallbackFuel.diesel;
 
   const changeState = (value: string) => {
     setState(value);
@@ -451,7 +449,7 @@ export const News = () => {
                     <span className="text-2xl font-black">⛽ ₹{inr(reportedPetrol, 2)}<span className="text-sm font-bold text-muted-foreground">/L</span></span>
                     <span className="text-2xl font-black">🛢️ ₹{inr(reportedDiesel, 2)}<span className="text-sm font-bold text-muted-foreground">/L diesel</span></span>
                   </div>
-                  <small className="text-muted-foreground">{fallbackFuel.city} · Indicative · 20 Dec 2026</small>
+                  <small className="text-muted-foreground">{fallbackFuel.city}{STATE_FUEL_PRICES[state] ? '' : ' reference'} · Indicative · 21 Dec 2026</small>
                   <div className="mt-3 space-y-2">
                     {PETROL_BRANDS.map((brand) => (
                       <div key={brand.name} className="flex items-center gap-3 rounded-xl bg-white/70 px-3 py-2 text-sm dark:bg-white/5">
