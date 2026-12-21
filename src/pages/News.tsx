@@ -218,31 +218,57 @@ export const News = () => {
       setError('');
       try {
         const fetchFeed = async (language: string, topic: Tab = tab) => {
-          const { data, error: invokeError } = await supabase.functions.invoke('ai-assistant', {
-            body: { action: 'india_economy_news_rss', input: { state: topic === 'state' || topic === 'petrol' ? state : undefined, topic, language } },
-          });
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 15000);
+          let data: { stories?: Story[] } | null;
+          let invokeError: unknown;
+          try {
+            ({ data, error: invokeError } = await supabase.functions.invoke('ai-assistant', {
+              body: { action: 'india_economy_news_rss', input: { state: topic === 'state' || topic === 'petrol' ? state : undefined, topic, language } },
+              signal: controller.signal,
+            }));
+          } finally { clearTimeout(timer); }
           if (invokeError) throw invokeError;
           return Array.isArray(data?.stories) ? data.stories.filter((s: Story) => s && typeof s.headline === 'string' && s.headline) : [];
         };
         const wanted = lang === 'tanglish' ? 'ta' : lang === 'hinglish' ? 'hi' : lang;
+        const cacheKey = `xpenzy-news-cache-${tab}-${lang}-${state}`;
+        const readCache = (key: string): Story[] => {
+          try {
+            const cached = JSON.parse(localStorage.getItem(key) || '[]');
+            return Array.isArray(cached) ? cached.filter((x: Story) => x && typeof x.headline === 'string' && x.headline) : [];
+          } catch { return []; }
+        };
+        // Show last-good stories immediately; a failed refresh keeps them
+        // instead of replacing the page with an error.
+        const seeded = readCache(cacheKey);
+        if (seeded.length && !cancelled) setStories(seeded);
+        if (tab === 'petrol') {
+          const seededPetrol = readCache(`xpenzy-news-petrol-en-${state}`);
+          if (!cancelled) setPetrolStories(seededPetrol);
+        }
         let list: Story[] = [];
         try { list = await fetchFeed(wanted); } catch { list = []; }
         if (!list.length && wanted !== 'en') { try { list = await fetchFeed('en'); } catch { list = []; } }
         if (!list.length && tab !== 'top') { try { list = await fetchFeed('en', 'top'); } catch { list = []; } }
         if (tab === 'petrol') {
-          // Always get English petrol headlines for price extraction.
-          // Clear first so a previous state's headlines can never be reused.
-          if (!cancelled) setPetrolStories([]);
-          try { const en = await fetchFeed('en', 'petrol'); if (en.length && !cancelled) setPetrolStories(en); } catch { /* fallback table */ }
+          // English petrol headlines for price extraction. Reuse the list
+          // already fetched when the language is English (no duplicate
+          // request); never clear last-good headlines on a failed refresh,
+          // and the indicative price table shows regardless.
+          let en: Story[] = wanted === 'en' ? list : [];
+          if (!en.length && wanted !== 'en') {
+            try { en = await fetchFeed('en', 'petrol'); } catch { en = []; }
+          }
+          if (en.length) {
+            try { localStorage.setItem(`xpenzy-news-petrol-en-${state}`, JSON.stringify(en)); } catch { /* optional */ }
+            if (!cancelled) setPetrolStories(en);
+          }
         }
-        const cacheKey = `xpenzy-news-cache-${tab}-${lang}-${state}`;
         if (list.length) {
           try { localStorage.setItem(cacheKey, JSON.stringify(list)); } catch { /* optional */ }
-        } else {
-          try {
-            const cached = JSON.parse(localStorage.getItem(cacheKey) || '[]');
-            if (Array.isArray(cached) && cached.length) list = cached;
-          } catch { /* optional */ }
+        } else if (seeded.length) {
+          list = seeded;
         }
         if (!cancelled) {
           setStories(list);
@@ -379,6 +405,44 @@ export const News = () => {
             </label>
           )}
 
+          {/* Petrol prices always show on this tab (indicative table),
+              even while headlines load or if the news feed fails. */}
+            {tab === 'petrol' && (
+              <div className="mt-3 rounded-[18px] border border-border bg-muted/40 p-4 dark:bg-white/5">
+                <div className="flex items-center justify-between gap-3">
+                  <strong>⛽ {t.petrol} · {state}</strong>
+                  <small className="text-muted-foreground">{t.common}</small>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+                  <span className="text-2xl font-black">⛽ ₹{inr(reportedPetrol, 2)}<span className="text-sm font-bold text-muted-foreground">/L</span></span>
+                  <span className="text-2xl font-black">🛢️ ₹{inr(reportedDiesel, 2)}<span className="text-sm font-bold text-muted-foreground">/L diesel</span></span>
+                </div>
+                <small className="text-muted-foreground">{fallbackFuel.city}{STATE_FUEL_PRICES[state] ? '' : ' reference'} · Indicative · 21 Dec 2026</small>
+                <div className="mt-3 space-y-2">
+                  {PETROL_BRANDS.map((brand) => (
+                    <div key={brand.name} className="flex items-center gap-3 rounded-xl bg-white/70 px-3 py-2 text-sm dark:bg-white/5">
+                      <span className={cn('relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-black', brand.className)} aria-hidden>
+                        {brand.short}
+                        <img
+                          src={`https://www.google.com/s2/favicons?domain=${brand.domain}&sz=64`}
+                          alt=""
+                          loading="lazy"
+                          className="absolute inset-0 h-full w-full bg-white object-contain p-1"
+                          onError={(event) => { event.currentTarget.style.display = 'none'; }}
+                        />
+                      </span>
+                      <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}{brand.premium && <small className="block font-normal text-muted-foreground">Premium approx</small>}</span>
+                      <span className="text-right">
+                        <span className="block font-black">⛽ ₹{inr(reportedPetrol + (brand.premium ? 8 : 0), 2)}/L</span>
+                        <small className="block font-bold text-muted-foreground">🛢️ Diesel ₹{inr(reportedDiesel + (brand.premium ? 5 : 0), 2)}/L</small>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2.5 text-[11px] text-muted-foreground">* Shell / Nayara premium approx (petrol +₹8, diesel +₹5 vs common). Govt brands common price. {t.vary}</p>
+              </div>
+            )}
+
           {loading && (
             <div className="flex items-center justify-center gap-2 py-14 text-sm text-muted-foreground" role="status">
               <Loader2 className="h-5 w-5 animate-spin" /> {t.loading}
@@ -436,42 +500,6 @@ export const News = () => {
                     <div className="text-xl font-black">{inr(rates.sensex.value)}</div>
                     <small className="text-white/75">Nifty {inr(rates.nifty.value)} · {t.delayed}</small>
                   </div>
-                </div>
-              )}
-
-              {tab === 'petrol' && (
-                <div className="mt-3 rounded-[18px] border border-border bg-muted/40 p-4 dark:bg-white/5">
-                  <div className="flex items-center justify-between gap-3">
-                    <strong>⛽ {t.petrol} · {state}</strong>
-                    <small className="text-muted-foreground">{t.common}</small>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
-                    <span className="text-2xl font-black">⛽ ₹{inr(reportedPetrol, 2)}<span className="text-sm font-bold text-muted-foreground">/L</span></span>
-                    <span className="text-2xl font-black">🛢️ ₹{inr(reportedDiesel, 2)}<span className="text-sm font-bold text-muted-foreground">/L diesel</span></span>
-                  </div>
-                  <small className="text-muted-foreground">{fallbackFuel.city}{STATE_FUEL_PRICES[state] ? '' : ' reference'} · Indicative · 21 Dec 2026</small>
-                  <div className="mt-3 space-y-2">
-                    {PETROL_BRANDS.map((brand) => (
-                      <div key={brand.name} className="flex items-center gap-3 rounded-xl bg-white/70 px-3 py-2 text-sm dark:bg-white/5">
-                        <span className={cn('relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-black', brand.className)} aria-hidden>
-                          {brand.short}
-                          <img
-                            src={`https://www.google.com/s2/favicons?domain=${brand.domain}&sz=64`}
-                            alt=""
-                            loading="lazy"
-                            className="absolute inset-0 h-full w-full bg-white object-contain p-1"
-                            onError={(event) => { event.currentTarget.style.display = 'none'; }}
-                          />
-                        </span>
-                        <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}{brand.premium && <small className="block font-normal text-muted-foreground">Premium approx</small>}</span>
-                        <span className="text-right">
-                          <span className="block font-black">⛽ ₹{inr(reportedPetrol + (brand.premium ? 8 : 0), 2)}/L</span>
-                          <small className="block font-bold text-muted-foreground">🛢️ Diesel ₹{inr(reportedDiesel + (brand.premium ? 5 : 0), 2)}/L</small>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="mt-2.5 text-[11px] text-muted-foreground">* Shell / Nayara premium approx (petrol +₹8, diesel +₹5 vs common). Govt brands common price. {t.vary}</p>
                 </div>
               )}
 

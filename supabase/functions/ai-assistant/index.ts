@@ -8,6 +8,13 @@ const corsHeaders = {
   "Access-Control-Max-Age": "86400",
 };
 
+// Last-good Google News RSS responses, per query+language. Google can
+// rate-limit datacenter IPs (HTTP 429); serving a recent cached feed is
+// far better than an error page. Stale entries are used only on failure.
+const newsRssCache = new Map<string, { at: number; stories: unknown[] }>();
+const NEWS_RSS_FRESH_MS = 15 * 60 * 1000;
+const NEWS_RSS_STALE_MS = 6 * 60 * 60 * 1000;
+
 const MAX_CHAT_MESSAGES = 8;
 const MAX_CHAT_TOKENS = 400;
 const CHARACTERS_PER_ESTIMATED_TOKEN = 3;
@@ -819,19 +826,60 @@ Summary for ${finData.month}:
         ur: { top: "بھارت معیشت RBI مہنگائی GDP روپیہ", india: "بھارت معیشت RBI مہنگائی GDP روپیہ", state: state ? `${stateName} معیشت قیمتیں نوکری اسکیم` : "بھارت ریاست معیشت قیمتیں نوکری", gold: "بھارت سونا چاندی قیمت آج", stock: "سینسیکس نفٹی اسٹاک مارکیٹ بھارت آج", petrol: state ? `پیٹرول ڈیزل قیمت ${stateName} آج` : "پیٹرول ڈیزل قیمت بھارت آج" },
       };
       const topicQueries = nativeQueries[langCode] || nativeQueries.en;
-      const query = `${topicQueries[topic] || topicQueries.top} when:7d`;
-      const feedUrl = new URL("https://news.google.com/rss/search");
-      feedUrl.searchParams.set("q", query);
-      feedUrl.searchParams.set("hl", lang.hl);
-      feedUrl.searchParams.set("gl", "IN");
-      feedUrl.searchParams.set("ceid", lang.ceid);
-      const feedResponse = await fetch(feedUrl, { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
-      if (!feedResponse.ok) {
-        return new Response(JSON.stringify({ error: `India news RSS returned HTTP ${feedResponse.status}.` }), {
+      const baseQuery = topicQueries[topic] || topicQueries.top;
+      const cacheKey = `${langCode}|${topic}|${state}`;
+      const cachedFeed = newsRssCache.get(cacheKey);
+      if (cachedFeed && Date.now() - cachedFeed.at < NEWS_RSS_FRESH_MS) {
+        return new Response(JSON.stringify({ stories: cachedFeed.stories, updatedAt: new Date(cachedFeed.at).toISOString(), feed: "Google News RSS (cached)" }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=900" },
+        });
+      }
+      const fetchFeedXml = async (query: string): Promise<string> => {
+        const feedUrl = new URL("https://news.google.com/rss/search");
+        feedUrl.searchParams.set("q", query);
+        feedUrl.searchParams.set("hl", lang.hl);
+        feedUrl.searchParams.set("gl", "IN");
+        feedUrl.searchParams.set("ceid", lang.ceid);
+        const response = await fetch(feedUrl, {
+          headers: {
+            Accept: "application/rss+xml, application/xml, text/xml",
+            "Accept-Language": `${lang.hl},en;q=0.8`,
+            "User-Agent": "Mozilla/5.0 (compatible; XpenzyNews/1.0; +https://xpenzy.in)",
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) throw new Error(`India news RSS returned HTTP ${response.status}.`);
+        return await response.text();
+      };
+      // Primary query, one retry (429/5xx/network are often transient),
+      // then a simpler query without the date filter.
+      const queryAttempts = [`${baseQuery} when:7d`, `${baseQuery} when:7d`, baseQuery];
+      let xml = "";
+      let lastFeedError: unknown = null;
+      for (let attempt = 0; attempt < queryAttempts.length; attempt++) {
+        try {
+          xml = await fetchFeedXml(queryAttempts[attempt]);
+          if (xml.includes("<item>")) break;
+          lastFeedError = new Error("India news RSS returned no stories.");
+          xml = "";
+        } catch (feedError) {
+          lastFeedError = feedError;
+          xml = "";
+        }
+        if (attempt < queryAttempts.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+        }
+      }
+      if (!xml) {
+        if (cachedFeed && Date.now() - cachedFeed.at < NEWS_RSS_STALE_MS) {
+          return new Response(JSON.stringify({ stories: cachedFeed.stories, updatedAt: new Date(cachedFeed.at).toISOString(), feed: "Google News RSS (last good)" }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+          });
+        }
+        return new Response(JSON.stringify({ error: lastFeedError instanceof Error ? lastFeedError.message : "India news RSS failed." }), {
           status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      const xml = await feedResponse.text();
       const decodeXml = (value: string) => value
         .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
         .replace(/<[^>]*>/g, " ")
@@ -861,6 +909,7 @@ Summary for ${finData.month}:
           publishedAt: Number.isFinite(published) ? new Date(published).toISOString() : null,
         }];
       });
+      if (stories.length) newsRssCache.set(cacheKey, { at: Date.now(), stories });
       return new Response(JSON.stringify({ stories, updatedAt: new Date().toISOString(), feed: "Google News RSS" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=900" },
       });
