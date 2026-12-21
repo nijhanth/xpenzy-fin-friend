@@ -920,72 +920,60 @@ export const Budget = () => {
           Copy
         </Button>
         <Dialog open={isCopyOpen} onOpenChange={setIsCopyOpen}>
-          <DialogContent className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-3 overflow-hidden rounded-none border-0 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6">
-            <DialogHeader className="shrink-0 pr-12 text-left">
-              <DialogTitle>Copy budgets</DialogTitle>
-              <div className="text-sm text-muted-foreground">
-                Copy monthly budgets into <b>{format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}</b>. Untick any you don't want.
+          <DialogContent className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-2 overflow-hidden rounded-none border-0 p-3 data-[state=open]:animate-none data-[state=closed]:animate-none pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6">
+            <DialogHeader className="shrink-0 space-y-0 pr-12 text-left">
+              <DialogTitle className="text-base">Copy budgets</DialogTitle>
+              <div className="text-xs text-muted-foreground">
+                {format(new Date(copySourceYear, copySourceMonth), 'MMM yyyy')} → <b>{format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')}</b> · untick any you don't want
               </div>
             </DialogHeader>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>From month</Label>
-                <Select value={copySourceMonth.toString()} onValueChange={(v) => changeCopySource(copySourceYear, parseInt(v))}>
-                  <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-background border-border z-50">
-                    {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>From year</Label>
-                <Select value={copySourceYear.toString()} onValueChange={(v) => changeCopySource(parseInt(v), copySourceMonth)}>
-                  <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-background border-border z-50">
-                    {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>To month</Label>
-                <Select value={copyTargetMonth.toString()} onValueChange={(v) => changeCopyTarget(copyTargetYear, parseInt(v))}>
-                  <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-background border-border z-50">
-                    {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>To year</Label>
-                <Select value={copyTargetYear.toString()} onValueChange={(v) => changeCopyTarget(parseInt(v), copyTargetMonth)}>
-                  <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
-                  <SelectContent className="bg-background border-border z-50">
-                    {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
+            <div className="grid shrink-0 grid-cols-[2.2rem_1fr_5.5rem] items-center gap-2">
+              <Label className="text-xs">From</Label>
+              <Select value={copySourceMonth.toString()} onValueChange={(v) => changeCopySource(copySourceYear, parseInt(v))}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={copySourceYear.toString()} onValueChange={(v) => changeCopySource(parseInt(v), copySourceMonth)}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Label className="text-xs">To</Label>
+              <Select value={copyTargetMonth.toString()} onValueChange={(v) => changeCopyTarget(copyTargetYear, parseInt(v))}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={copyTargetYear.toString()} onValueChange={(v) => changeCopyTarget(parseInt(v), copyTargetMonth)}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
             {copyRows.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
             ) : (
               <>
-                <div className="flex items-center justify-between text-sm">
+                <div className="flex shrink-0 items-center justify-between text-xs">
                   <span className="text-muted-foreground">{copySelectedRows.length} selected · {inr(copyNewTotal)}</span>
                   <span className="flex gap-3">
                     <button type="button" className="font-medium text-primary" onClick={() => resetCopySelection(copySourceYear, copySourceMonth)}>Select all</button>
                     <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>
                   </span>
                 </div>
-                <ScrollArea className="min-h-0 flex-1 pr-2">
-                  <div className="space-y-2">
+                <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain pr-1 [-webkit-overflow-scrolling:touch]">
+                  <div className="space-y-1.5 pb-1">
                     {copyRows.map((row) => {
                       const budget = row.budget;
                       const selectable = copySelectableIds.has(budget.id);
                       const selected = selectable && copySelected.has(budget.id);
                       return (
-                        <div key={budget.id} className={`rounded-xl border p-3 ${selectable ? '' : 'opacity-50'}`}>
+                        <div key={budget.id} className={`rounded-lg border px-2.5 py-2 ${selectable ? '' : 'opacity-50'}`}>
                           <label className={`flex items-center gap-3 ${selectable ? 'cursor-pointer' : ''}`}>
                             <Checkbox
                               checked={selected}
@@ -996,9 +984,9 @@ export const Budget = () => {
                                 return next;
                               })}
                             />
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-xl shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-base shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate font-medium">{budget.category}</span>
+                              <span className="block truncate text-sm font-medium leading-tight">{budget.category}</span>
                               <span className="block text-xs text-muted-foreground">
                                 {inr(Number(budget.limit_amount || 0))} / month
                                 {row.isLegacy ? ' · applies every month' : ''}
@@ -1014,12 +1002,12 @@ export const Budget = () => {
                       );
                     })}
                   </div>
-                </ScrollArea>
+                </div>
               </>
             )}
             <div className="sticky bottom-0 flex shrink-0 gap-2 border-t border-border bg-background pt-3">
-              <Button variant="outline" className="h-12 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
-              <Button className="h-12 flex-1 text-base" onClick={handleCopyBudgets} disabled={copyBusy || copySelectedRows.length === 0}>
+              <Button variant="outline" className="h-11 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
+              <Button className="h-11 flex-[1.4] text-sm" onClick={handleCopyBudgets} disabled={copyBusy || copySelectedRows.length === 0}>
                 {copyBusy ? 'Copying…' : `Copy ${copySelectedRows.length} budget${copySelectedRows.length === 1 ? '' : 's'} · ${inr(copyNewTotal)}`}
               </Button>
             </div>
@@ -1033,7 +1021,7 @@ export const Budget = () => {
             <Plus className="w-4 h-4 mr-1.5 shrink-0" />
             Add Budget
           </Button>
-          <DialogContent className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-3 overflow-hidden rounded-none border-0 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6">
+          <DialogContent className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-2 overflow-hidden rounded-none border-0 p-3 data-[state=open]:animate-none data-[state=closed]:animate-none pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6">
             <DialogHeader className="shrink-0 pr-12 text-left">
               <DialogTitle>{editingBudget ? 'Edit Budget' : 'Add New Budget'}</DialogTitle>
               <div className="text-sm text-muted-foreground">
@@ -1043,7 +1031,7 @@ export const Budget = () => {
                 {' '}— change month below, no need to change the page filter.
               </div>
             </DialogHeader>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-2 pr-1">
+            <div className="min-h-0 flex-1 touch-pan-y space-y-3 overflow-y-auto overscroll-contain pb-2 pr-1 [-webkit-overflow-scrolling:touch]">
               <div className={`grid gap-3 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {newBudget.period !== 'yearly' && (
                 <div>
