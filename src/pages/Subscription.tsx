@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
+import { PlanUsage } from '@/components/subscriptions/PlanUsage';
 import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
@@ -102,13 +103,16 @@ export const Subscription = () => {
         const now = new Date();
         const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
         const planName = subscription.plan === 'free' ? 'Free' : subscription.plan === 'standard' ? 'Standard' : 'Premium';
-        const usage = [
-          ['Expenses this month', data.expenses.filter((e) => e.date?.startsWith(monthKey)).length],
-          ['Income entries this month', data.income.filter((e) => e.date?.startsWith(monthKey)).length],
-          ['Budgets', data.budgets.length],
-          ['Savings goals', data.savings.length],
-          ['Investments', data.investments.length],
-        ] as const;
+        // Local counts for features counted from loaded data (includes
+        // offline entries). Monthly expense/income/AI counts are read
+        // server-side in PlanUsage, mirroring limit enforcement.
+        const localCounts = {
+          Expense: data.expenses.filter((e) => e.date?.startsWith(monthKey)).length,
+          Income: data.income.filter((e) => e.date?.startsWith(monthKey)).length,
+          Budgets: data.budgets.length,
+          Savings: data.savings.filter((goal) => (goal.status ?? 'active') === 'active').length,
+          Investments: data.investments.length,
+        };
         return (
           <Card>
             <CardContent className="space-y-4 p-6">
@@ -130,15 +134,8 @@ export const Subscription = () => {
 
               <div>
                 <p className="text-sm font-medium text-foreground">Your usage</p>
-                <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {usage.map(([label, value]) => (
-                    <li key={label} className="rounded-xl border border-border/70 p-3">
-                      <p className="text-lg font-semibold tabular-nums text-foreground">{value}</p>
-                      <p className="text-xs text-muted-foreground">{label}</p>
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-2 text-xs text-muted-foreground">Plan limits for each feature are shown in the comparison below.</p>
+                <p className="mb-2 text-xs text-muted-foreground">Used / limit for each feature on your {planName} plan.</p>
+                {user && <PlanUsage plan={subscription.plan} userId={user.id} localCounts={localCounts} />}
               </div>
 
               {subscription.plan === 'free' && (

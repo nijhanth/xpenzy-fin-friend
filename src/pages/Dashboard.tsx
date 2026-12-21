@@ -28,6 +28,8 @@ import { useToast } from '@/hooks/use-toast';
 import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
+import { formatBudgetPeriod, normalizeBudgetName, normalizeLinkedType, periodSafeGuidance, uniqueMatchedTotal } from '@/lib/budgetTotals';
+import { matchedEntriesForBudget } from '@/lib/budgetCarryForward';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Cell,
@@ -124,6 +126,29 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const totalAccountBalance = activeAccounts.reduce((total, item) => total + (accountBalances.get(item.id) || 0), 0);
   const [categoryType, setCategoryType] = useState<'expenses' | 'savings' | 'investment'>('expenses');
   const budgetDateFilter = useDateRangeFilter();
+  // Monthly budget period is the whole month (1st to month end), never
+  // 1st-to-today: safe/day divides the plan left by the days left in
+  // the period including today (21 Dec -> 11 days), exactly like the
+  // Budgets page. Other presets use their full calendar period too.
+  const budgetPeriodRange = useMemo(() => {
+    const today = new Date();
+    const { start, end } = budgetDateFilter.range;
+    if (budgetDateFilter.preset === 'this_month' || budgetDateFilter.preset === 'last_3_months') {
+      return { start, end: toDateKey(new Date(today.getFullYear(), today.getMonth() + 1, 0)) };
+    }
+    if (budgetDateFilter.preset === 'this_year') return { start, end: `${today.getFullYear()}-12-31` };
+    if (budgetDateFilter.preset === 'this_week') {
+      const weekStart = new Date(`${start}T12:00:00`);
+      weekStart.setDate(weekStart.getDate() + 6);
+      return { start, end: toDateKey(weekStart) };
+    }
+    return { start, end };
+  }, [budgetDateFilter.preset, budgetDateFilter.range]);
+  const budgetPeriodInterval = useMemo(() => ({
+    start: new Date(`${budgetPeriodRange.start}T00:00:00`),
+    end: new Date(`${budgetPeriodRange.end}T23:59:59.999`),
+  }), [budgetPeriodRange]);
+  const budgetPeriodLabel = formatBudgetPeriod(budgetPeriodInterval);
   const categoryDateFilter = useDateRangeFilter();
   const [flowPeriod, setFlowPeriod] = useState<'last4' | 'this_year' | 'last_year'>('last4');
   const [selectedFlowMonth, setSelectedFlowMonth] = useState<string | null>(null);
@@ -151,7 +176,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       : flowPeriod === 'last_year'
         ? { start: `${year - 1}-01-01`, end: `${year - 1}-12-31` }
         : { start: toDateKey(new Date(year, month - 4, 1)), end: toDateKey(new Date(year, month, 0)) };
-    const budgetExpenses = data.expenses.filter((entry) => inRange(entry.date, budgetDateFilter.range));
     const categoryExpenses = data.expenses.filter((entry) => inRange(entry.date, categoryDateFilter.range));
     const cashFlowExpenses = data.expenses.filter((entry) => inRange(entry.date, cashFlowRange));
     const cashFlowIncome = data.income.filter((entry) => inRange(entry.date, cashFlowRange));
@@ -170,8 +194,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       .reduce((total, entry) => total + Number(entry.amount || 0), 0);
     const detailedAdded = (data.investmentAssetEvents || [])
       .filter((event) => event.date?.startsWith(monthKey)
-        && (event.event_type === 'purchase' || event.event_type === 'opening'
-          || (event.event_type === 'purchase' && Number(event.quantity || 0) === 0)))
+        && (event.event_type === 'purchase' || event.event_type === 'opening'))
       .reduce((total, event) => total + Math.max(0,
         Number(event.quantity || 0) * Number(event.unit_price || 0)
         + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
@@ -180,8 +203,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     const monthSavingsContributions = data.savingsTransactions
       .filter((entry) => entry.date?.startsWith(monthKey) && Number(entry.amount || 0) > 0 && !entry.notes?.startsWith('Existing balance adjustment:') && !entry.notes?.startsWith('Existing balance allocation:'))
       .reduce((total, entry) => total + Number(entry.amount || 0), 0);
-    const rangeStartMonth = new Date(`${budgetDateFilter.range.start.slice(0, 7)}-01T00:00:00`);
-    const rangeEndMonth = new Date(`${budgetDateFilter.range.end.slice(0, 7)}-01T00:00:00`);
+    const rangeStartMonth = new Date(`${budgetPeriodRange.start.slice(0, 7)}-01T00:00:00`);
+    const rangeEndMonth = new Date(`${budgetPeriodRange.end.slice(0, 7)}-01T00:00:00`);
     const monthlyBudgets = data.budgets.filter((budget) => {
       if (budget.period !== 'monthly') return false;
       if (budget.year == null && budget.month == null) return true;
@@ -191,15 +214,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       }
       return false;
     });
-    const monthsInBudgetRange = Math.max(1,
-      (rangeEndMonth.getFullYear() - rangeStartMonth.getFullYear()) * 12
-      + (rangeEndMonth.getMonth() - rangeStartMonth.getMonth()) + 1);
-    // A monthly budget with no specific month applies to every month in the
-    // selected range, so its limit counts once per month. A budget tied to a
-    // specific month counts only for that month.
-    const budgetLimitForRange = (entry: typeof monthlyBudgets[number]) =>
-      Number(entry.limit_amount || 0) * (entry.year == null && entry.month == null ? monthsInBudgetRange : 1);
-    const budget = monthlyBudgets.reduce((total, entry) => total + budgetLimitForRange(entry), 0);
     const expenseCategories = categoryExpenses.reduce<Record<string, number>>((totals, entry) => {
       totals[entry.category] = (totals[entry.category] || 0) + Number(entry.amount || 0);
       return totals;
@@ -255,40 +269,46 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       if (otherCategoryTotal > 0) chart.push({ name: 'Other', value: otherCategoryTotal });
       return [type, { categories, chart }];
     })) as Record<'expenses' | 'savings' | 'investment', { categories: Array<{ name: string; value: number }>; chart: Array<{ name: string; value: number }> }>;
-    const budgetGroups = new Map<string, { category: string; type: 'expenses' | 'savings' | 'investment'; linkedId?: string; limit: number; icon?: string }>();
-    monthlyBudgets.forEach((entry) => {
-      const type = entry.linked_type || 'expenses';
-      const key = `${type}:${entry.linked_id || entry.category}`;
-      const existing = budgetGroups.get(key);
-      if (existing) existing.limit += budgetLimitForRange(entry);
-      else budgetGroups.set(key, { category: entry.category, type, linkedId: entry.linked_id, limit: budgetLimitForRange(entry), icon: (entry as any).icon });
+    // Budget plan left must reconcile with the Budgets page: same
+    // budgets, same matched spend counted once (unbudgeted expenses do
+    // not reduce the plan), same period. A legacy undated budget
+    // applies to every month in the period, so it expands to one
+    // instance per month; a dated budget counts only in its month.
+    const periodMonths: { year: number; month: number }[] = [];
+    for (const cursor = new Date(rangeStartMonth); cursor <= rangeEndMonth; cursor.setMonth(cursor.getMonth() + 1)) {
+      periodMonths.push({ year: cursor.getFullYear(), month: cursor.getMonth() });
+    }
+    const budgetInstances = monthlyBudgets.flatMap((entry) => {
+      const months = entry.year == null && entry.month == null
+        ? periodMonths
+        : [{ year: entry.year ?? rangeStartMonth.getFullYear(), month: entry.month ?? rangeStartMonth.getMonth() }];
+      return months.map((instanceMonth) => {
+        const instance = { ...entry, year: instanceMonth.year, month: instanceMonth.month };
+        const matchedEntries = matchedEntriesForBudget(instance, data, instanceMonth)
+          .filter((matched) => !matched.date || inRange(matched.date, budgetPeriodRange));
+        return { budget: instance, matchedEntries };
+      });
     });
-    const budgetCategories = Array.from(budgetGroups.values()).map((entry) => {
-      let actual = 0;
-      if (entry.type === 'savings' && entry.linkedId) {
-        actual = data.savingsTransactions
-          .filter((transaction) => transaction.savings_goal_id === entry.linkedId && inRange(transaction.date, budgetDateFilter.range) && Number(transaction.amount || 0) > 0 && !transaction.notes?.startsWith('Existing balance adjustment:') && !transaction.notes?.startsWith('Existing balance allocation:'))
-          .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-      } else if (entry.type === 'investment' && entry.linkedId) {
-        const mfAdded = data.investmentTransactions
-          .filter((transaction) => transaction.investment_id === entry.linkedId && inRange(transaction.date, budgetDateFilter.range) && Number(transaction.amount || 0) > 0)
-          .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-        const detailedAdded = (data.investmentAssetEvents || [])
-          .filter((event) => event.investment_id === entry.linkedId && inRange(event.date, budgetDateFilter.range)
-            && (event.event_type === 'purchase' || event.event_type === 'opening'))
-          .reduce((total, event) => total + Math.max(0,
-            Number(event.quantity || 0) * Number(event.unit_price || 0)
-            + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
-        actual = mfAdded + detailedAdded;
-      } else if (entry.type === 'expenses') {
-        const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
-        actual = budgetExpenses
-          .filter((expense) => norm(expense.category) === norm(entry.category) || norm((expense as any).customCategory) === norm(entry.category))
-          .reduce((total, expense) => total + Number(expense.amount || 0), 0);
-      }
-      return { ...entry, spent: actual };
-    })
-      .sort((a, b) => (b.limit > 0 ? b.spent / b.limit : 0) - (a.limit > 0 ? a.spent / a.limit : 0))
+    const budget = budgetInstances.reduce((total, row) => total + Number(row.budget.limit_amount || 0), 0);
+    const rangeSpent = uniqueMatchedTotal(budgetInstances);
+    const budgetGroups = new Map<string, {
+      category: string; type: 'expenses' | 'savings' | 'investment'; linkedId?: string;
+      limit: number; icon?: string; rows: typeof budgetInstances;
+    }>();
+    budgetInstances.forEach((row) => {
+      const entry = row.budget;
+      const type = normalizeLinkedType(entry.linked_type) as 'expenses' | 'savings' | 'investment';
+      const key = `${type}:${type === 'expenses' ? normalizeBudgetName(entry.category) : (entry.linked_id || normalizeBudgetName(entry.category))}`;
+      const existing = budgetGroups.get(key);
+      if (existing) { existing.limit += Number(entry.limit_amount || 0); existing.rows.push(row); }
+      else budgetGroups.set(key, {
+        category: entry.category, type, linkedId: entry.linked_id,
+        limit: Number(entry.limit_amount || 0), icon: (entry as any).icon, rows: [row],
+      });
+    });
+    const budgetCategories = Array.from(budgetGroups.values())
+      .map(({ rows, ...entry }) => ({ ...entry, spent: uniqueMatchedTotal(rows) }))
+      .sort((a, b) => (b.limit > 0 ? b.spent / b.limit : 0) - (a.limit > 0 ? a.spent / a.limit : 0));
 
     const periodBudgetRows = (period: 'weekly' | 'yearly') => {
       const today = new Date();
@@ -315,8 +335,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     };
     const weeklyBudgets = periodBudgetRows('weekly');
     const yearlyBudgets = periodBudgetRows('yearly');
-    const rangeSpent = budgetExpenses.reduce((total, entry) => total + Number(entry.amount || 0), 0)
-      + budgetCategories.filter((entry) => entry.type !== 'expenses').reduce((total, entry) => total + entry.spent, 0);
     const rangeStartDate = new Date(`${cashFlowRange.start}T00:00:00`);
     const rangeEndDate = new Date(`${cashFlowRange.end}T00:00:00`);
     const monthlyMoneyBreakdown: Array<{ month: string; monthKey: string; income: number; expenses: number; setAside: number; withdrawals: number }> = [];
@@ -405,13 +423,15 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       investments,
       dailyAverage: (spent + monthInvestmentContributions) / Math.max(dayOfMonth, 1),
     };
-  }, [data, monthKey, month, year, dayOfMonth, budgetDateFilter.range, categoryDateFilter.range, flowPeriod, topExpensesDateFilter.range]);
+  }, [data, monthKey, month, year, dayOfMonth, budgetPeriodRange, categoryDateFilter.range, flowPeriod, topExpensesDateFilter.range]);
 
   const firstName = (user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/)[0];
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const budgetUsed = stats.budget > 0 ? Math.min(100, (stats.rangeSpent / stats.budget) * 100) : 0;
-  const budgetDaysLeft = Math.max(1, Math.ceil((new Date(`${budgetDateFilter.range.end}T23:59:59`).getTime() - Date.now()) / 86400000));
-  const budgetSafePerDay = stats.remaining > 0 ? stats.remaining / budgetDaysLeft : 0;
+  // Same helper as the Budgets page: plan left / days left in the
+  // period including today (21 Dec in 1-31 Dec = 11 days).
+  const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
+  const currentMonthShort = now.toLocaleDateString('en-IN', { month: 'short' });
   const activeCategoryDetails = stats.categoryDetails[categoryType];
   const activeCategoryTotal = activeCategoryDetails.chart.reduce((total, entry) => total + entry.value, 0);
   const topCategory = activeCategoryDetails.chart[0];
@@ -507,20 +527,20 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </header>
 
-      <section aria-label="Money left this month" data-tour="home-summary">
+      <section aria-label="Actual cash left" data-tour="home-summary">
         <div className="relative overflow-hidden rounded-2xl p-4 text-white shadow-[0_20px_60px_-30px_hsl(var(--primary)/0.7)] sm:p-5" style={cardGradient}>
           <div className="relative flex items-start justify-between gap-4">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-[13px] font-medium text-white/70">
-                Left this month
-                <button type="button" onClick={() => toggleInfo('left')} aria-expanded={openInfo === 'left'} aria-controls="left-this-month-info" aria-label="How left this month is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                Actual cash left
+                <button type="button" onClick={() => toggleInfo('left')} aria-expanded={openInfo === 'left'} aria-controls="left-this-month-info" aria-label="How actual cash left is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
                   <Info className="h-4 w-4" aria-hidden />
                 </button>
               </p>
+              <p className="mt-0.5 text-[11px] leading-4 text-white/60">{currentMonthShort} · Income − Expenses − Saved/Invested</p>
               {openInfo === 'left' && (
                 <p id="left-this-month-info" className="mt-1 max-w-[17rem] text-[11px] leading-4 text-white/65">
-                  Income − expenses − savings added − investments added.
-                  <span className="block">Savings added {isLoading ? '—' : inr(stats.monthSavingsContributions)} · Investments added {isLoading ? '—' : inr(stats.monthInvestmentContributions)} · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'}</span>
+                  <span className="block">Saved in {currentMonthShort} {isLoading ? '—' : inr(stats.monthSavingsContributions)} · Invested in {currentMonthShort} {isLoading ? '—' : inr(stats.monthInvestmentContributions)} · {data.savings.length} {data.savings.length === 1 ? 'goal' : 'goals'}</span>
                 </p>
               )}
               {isLoading ? <Skeleton className="mt-2 h-10 w-40 bg-white/15" /> : (
@@ -538,22 +558,24 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <div className="relative mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/15 pt-3 sm:gap-x-8">
             {([
               {
-                id: 'income' as const, label: 'Income', value: stats.received, icon: TrendingUp,
+                id: 'income' as const, label: 'Income', value: stats.received, icon: TrendingUp, sub: undefined as string | undefined,
                 info: `This month ${isLoading ? '—' : inr(stats.received)} · ${stats.monthIncome.length} ${stats.monthIncome.length === 1 ? 'entry' : 'entries'}`,
               },
               {
-                id: 'expenses' as const, label: 'Expenses', value: stats.spent, icon: TrendingDown,
+                id: 'expenses' as const, label: 'Expenses', value: stats.spent, icon: TrendingDown, sub: undefined as string | undefined,
                 info: `This month ${isLoading ? '—' : inr(stats.spent)} · ${stats.monthExpenses.length} ${stats.monthExpenses.length === 1 ? 'entry' : 'entries'}`,
               },
               {
                 id: 'savings' as const, label: 'Savings', value: stats.savings, icon: PiggyBank,
-                info: `Added this month ${isLoading ? '—' : inr(stats.monthSavingsContributions)} · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · Total saved ${isLoading ? '—' : inr(stats.savings)}`,
+                sub: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthSavingsContributions)}`,
+                info: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthSavingsContributions)} · ${data.savings.length} ${data.savings.length === 1 ? 'goal' : 'goals'} · Total saved ${isLoading ? '—' : inr(stats.savings)}`,
               },
               {
                 id: 'investments' as const, label: 'Investments', value: stats.investments, icon: CircleDollarSign,
-                info: `Added this month ${isLoading ? '—' : inr(stats.monthInvestmentContributions)} · ${data.investments.length} ${data.investments.length === 1 ? 'holding' : 'holdings'} · Total value ${isLoading ? '—' : inr(stats.investments)}`,
+                sub: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)}`,
+                info: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)} · ${data.investments.length} ${data.investments.length === 1 ? 'holding' : 'holdings'} · Total value ${isLoading ? '—' : inr(stats.investments)}`,
               },
-            ]).map(({ id, label, value, icon: Icon, info }) => (
+            ]).map(({ id, label, value, icon: Icon, sub, info }) => (
               <div key={id} className="min-w-0">
                 <p className="flex items-center gap-1.5 text-xs text-white/70">
                   <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -563,6 +585,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   </button>
                 </p>
                 <p className="mt-0.5 truncate text-base font-semibold tabular-nums sm:text-lg">{isLoading ? '\u2014' : inr(value)}</p>
+                {sub && <p className="truncate text-[11px] leading-4 text-white/60">{sub}</p>}
                 {openInfo === id && (
                   <p id={`home-${id}-info`} className="mt-1 text-[11px] leading-4 text-white/65">{info}</p>
                 )}
@@ -575,7 +598,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">
         <div className="min-w-0 overflow-hidden rounded-[24px] border border-amber-500/40 bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.22),transparent_45%),linear-gradient(145deg,#ffffff,#fbf7ea)] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.12)] dark:border-amber-500/50 dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.25),transparent_45%),linear-gradient(145deg,#1a1710,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)] sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div><p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Budget</p><h2 className="mt-0.5 text-[20px] font-black text-foreground">Monthly budget</h2><p className="mt-0.5 text-xs text-muted-foreground">{budgetDateFilter.label}</p></div>
+            <div><p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Budget</p><h2 className="mt-0.5 text-[20px] font-black text-foreground">Monthly budget</h2><p className="mt-0.5 text-xs text-muted-foreground">{budgetPeriodLabel}</p></div>
             <div className="flex flex-wrap items-center gap-1">
               <DateRangeFilterControl filter={budgetDateFilter} widget="Monthly budget" />
               <Button variant="ghost" className="h-10 shrink-0 px-2 text-sm text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
@@ -599,10 +622,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   </div>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Remaining' : 'Over budget'}</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'} <span className="font-semibold normal-case tracking-normal">· Plan only, not cash in hand</span></p>
                   <p className={`truncate text-[28px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
                   <p className="mt-1 text-xs tabular-nums text-muted-foreground">{inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
-                  <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{stats.remaining > 0 ? <>Safe to spend <span className="text-foreground">{inr(budgetSafePerDay)} / day</span> · {budgetDaysLeft} days left</> : 'Budget fully used for this period'}</p>
+                  <p className="mt-2.5 text-xs font-semibold text-muted-foreground">{stats.remaining > 0 && budgetGuidance.amount !== null ? <>{budgetGuidance.label} <span className="text-foreground">{inr(budgetGuidance.amount)} / day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left including today</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod}-day period</> : null} · {budgetPeriodLabel}</> : 'Budget plan fully used for this period'}</p>
                 </div>
               </div>
               <div className="mt-3 space-y-2">
@@ -862,18 +885,25 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
-            <DialogDescription className="text-[13px] leading-5">Tracked balance in each account.</DialogDescription>
+            <DialogDescription className="text-[13px] leading-5">Account balance and calculated cash left are separate — don't add them together.</DialogDescription>
           </DialogHeader>
-          {activeAccounts.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">No accounts yet. Add your bank, wallet or cash account in Settings.</p>
-          ) : (
-            <div className="space-y-3">
+          <div className="space-y-3">
               <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
                 <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-300/80 to-transparent" aria-hidden />
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Total balance</p>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Account balance</p>
                 <p className="mt-1.5 font-display text-[32px] font-extrabold leading-none tracking-tight tabular-nums">{inr(totalAccountBalance)}</p>
-                <p className="mt-2 text-xs font-medium text-white/65">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</p>
+                <p className="mt-2 text-xs font-medium text-white/65">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'} · opening balance + mapped entries</p>
               </div>
+              <div className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[13px] font-semibold">Calculated cash left in {currentMonthShort}</p>
+                  <p className="shrink-0 text-base font-bold tabular-nums">{isLoading ? '—' : inr(stats.net)}</p>
+                </div>
+                <p className="mt-1 text-[11px] leading-4 text-muted-foreground">Income − Expenses − Saved/Invested in {currentMonthShort}. Account balance may differ if some entries are not mapped to an account.</p>
+              </div>
+              {activeAccounts.length === 0 ? (
+                <p className="py-2 text-center text-sm text-muted-foreground">No accounts yet. Add your bank, wallet or cash account in Settings.</p>
+              ) : (
               <div className="divide-y divide-border rounded-lg border border-border">
                 {activeAccounts.map((item) => (
                   <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
@@ -885,8 +915,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+              )}
+          </div>
           <DialogFooter>
             <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>{activeAccounts.length === 0 ? 'Add account' : 'Manage accounts'}</Button>
           </DialogFooter>

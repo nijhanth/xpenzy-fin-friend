@@ -36,7 +36,7 @@ const isAssignmentIncluded = (assignment: PlanFeature | undefined) =>
 // Keep the public plan cards aligned with the features admins can configure.
 // Some legacy catalogs contain multiple keys for one feature (for example,
 // expenses and transaction-tracking), so resolve one catalog entry per group.
-const configurableFeatureGroups: Array<{ label: string; keys: string[] }> = [
+export const configurableFeatureGroups: Array<{ label: string; keys: string[] }> = [
   { label: 'Expense', keys: ['expenses', 'transaction-tracking'] },
   { label: 'Income', keys: ['income'] },
   { label: 'Budgets', keys: ['budgets'] },

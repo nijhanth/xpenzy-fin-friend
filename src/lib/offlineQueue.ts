@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
 // Generic offline write queue. Every finance create/update/delete that
 // cannot reach the server is stored here (localStorage, survives reload),
@@ -232,8 +232,18 @@ export const markOpUncertain = (opId: string) => {
   updateOp(opId, { uncertain: true, attemptedAt: Date.now() });
 };
 
+// When the queue last drained to empty through a successful sync
+// (removeOp is only called after the server accepts an op). The banner
+// uses this to show a brief "Synced ✓" instead of silently vanishing,
+// and a delete-cancelled queue (saveQueue) never triggers it.
+let lastDrainedAt = 0;
+export const useLastQueueDrainedAt = (): number =>
+  useSyncExternalStore(subscribeQueue, () => lastDrainedAt, () => 0);
+
 export const removeOp = (opId: string) => {
-  saveQueue(loadQueue().filter((item) => item.opId !== opId));
+  const next = loadQueue().filter((item) => item.opId !== opId);
+  if (!next.length) lastDrainedAt = Date.now();
+  saveQueue(next);
 };
 
 export const replaceQueue = (queue: OfflineOp[]) => saveQueue(queue);
@@ -259,3 +269,30 @@ const queueSyncState = (): QueueSyncState => {
 };
 export const useQueueSyncState = (): QueueSyncState =>
   useSyncExternalStore(subscribeQueue, queueSyncState, () => 'none' as QueueSyncState);
+
+/**
+ * Ids of rows of one entity that still have a queued change: the temp id
+ * of a queued create, the target id of a queued update/delete, and the
+ * client id a create will land as. List rows use this for the small
+ * "saved in phone, will sync" clock; it clears by itself when the op is
+ * removed after a successful sync. Snapshot is a joined string so
+ * useSyncExternalStore sees a stable value between queue changes.
+ */
+const pendingEntryIdsKey = (entity: OfflineEntity): string => {
+  const ids = new Set<string>();
+  for (const op of loadQueue()) {
+    if (op.entity !== entity) continue;
+    if (op.tempId) ids.add(op.tempId);
+    if (op.targetId) ids.add(op.targetId);
+    if (op.clientId) ids.add(op.clientId);
+  }
+  return [...ids].sort().join('\n');
+};
+export const usePendingEntryIds = (entity: OfflineEntity): ReadonlySet<string> => {
+  const key = useSyncExternalStore(
+    subscribeQueue,
+    () => pendingEntryIdsKey(entity),
+    () => '',
+  );
+  return useMemo(() => new Set(key ? key.split('\n') : []), [key]);
+};

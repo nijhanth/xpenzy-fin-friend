@@ -9,6 +9,7 @@ import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, gu
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
+import { PlanLimitDialogHost, planLimitHeadline, showPlanLimitReached } from '@/components/subscriptions/PlanLimitDialog';
 
 interface FinancialContextType {
   data: FinancialData;
@@ -104,15 +105,8 @@ const getInvestmentLimitReached = (error: unknown) => {
 const isRestrictedInvestmentError = (error: unknown) =>
   /investment is read-only on your current plan|transaction history for a restricted investment is read-only/i.test(getErrorMessage(error));
 
-const showMonthlyLimitReached = (feature: string, limit: number, toast: ReturnType<typeof useToast>['toast']) => {
-  const quantity = feature === 'income entry'
-    ? `${limit} ${limit === 1 ? 'income entry' : 'income entries'}`
-    : `${limit} ${limit === 1 ? 'expense' : 'expenses'}`;
-  toast({
-    variant: 'destructive',
-    title: 'Monthly limit reached',
-    description: `You’ve reached your monthly limit of ${quantity}. You can add more next month.`,
-  });
+const showMonthlyLimitReached = (feature: string, limit: number) => {
+  showPlanLimitReached({ feature: feature === 'income entry' ? 'income' : 'expenses', limit });
 };
 
 // Limit checks are several Supabase round trips with no built-in timeout.
@@ -1270,7 +1264,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     } catch (error) {
       const limitReached = getMonthlyLimitReached(error);
       if (limitReached) {
-        showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
+        showMonthlyLimitReached(limitReached.feature, limitReached.limit);
         return false;
       }
       if (isNetworkError(error)) { queueCreate('income', income as any, 'Income'); return true; }
@@ -1384,7 +1378,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       const monthlyLimit = await getMonthlyExpenseLimitReached();
       if (monthlyLimit !== null) {
-        showMonthlyLimitReached('transaction', monthlyLimit, toast);
+        showMonthlyLimitReached('transaction', monthlyLimit);
         return undefined;
       }
       const newExpense = await expenseService.create(expense);
@@ -1394,7 +1388,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     } catch (error) {
       const limitReached = getMonthlyLimitReached(error);
       if (limitReached) {
-        showMonthlyLimitReached(limitReached.feature, limitReached.limit, toast);
+        showMonthlyLimitReached(limitReached.feature, limitReached.limit);
         return undefined;
       }
       if (isNetworkError(error)) return queueCreate('expense', expense as any, 'Expense') as ExpenseEntry;
@@ -1409,7 +1403,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       const limit = await getActiveSavingsGoalLimitReached();
       if (limit !== null) {
-        toast({ variant: 'destructive', title: 'Savings goal limit reached', description: `Your plan allows ${limit} active savings ${limit === 1 ? 'goal' : 'goals'}. Upgrade to Premium to create more goals.` });
+        showPlanLimitReached({ feature: 'savings-goals', limit });
         return false;
       }
     } catch (error) {
@@ -1441,7 +1435,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       console.error('Error adding savings goal:', error);
       const limitReached = getSavingsGoalLimitReached(error);
       if (limitReached !== null) {
-        toast({ variant: 'destructive', title: 'Savings goal limit reached', description: `Your plan allows ${limitReached} active savings ${limitReached === 1 ? 'goal' : 'goals'}. Upgrade to Premium to create more goals.` });
+        showPlanLimitReached({ feature: 'savings-goals', limit: limitReached });
         return false;
       }
       if (isNetworkError(error)) { queueCreate('savingsGoal', savings as any, 'Savings goal'); return true; }
@@ -1509,9 +1503,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       const limit = await getInvestmentLimitReachedForUser();
       if (limit !== null) {
-        const message = `Your plan allows ${limit} investments. Upgrade to Premium to create more investments.`;
-        if (!showToast) throw new Error(`Investment limit reached (${limit} records). ${message}`);
-        toast({ variant: 'destructive', title: 'Investment limit reached', description: message });
+        if (!showToast) throw new Error(`Investment limit reached (${limit} records). ${planLimitHeadline({ feature: 'investments', limit })}. Existing data is safe.`);
+        showPlanLimitReached({ feature: 'investments', limit });
         return undefined;
       }
     } catch (error) {
@@ -1540,9 +1533,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       console.error('Error adding investment:', error);
       const limitReached = getInvestmentLimitReached(error);
       if (limitReached !== null) {
-        const message = `Your plan allows ${limitReached} investments. Upgrade to Premium to create more investments.`;
         if (!showToast) throw error;
-        toast({ variant: 'destructive', title: 'Investment limit reached', description: message });
+        showPlanLimitReached({ feature: 'investments', limit: limitReached });
         return undefined;
       }
       if (isNetworkError(error)) return queueCreate('investment', investment as any, 'Investment') as InvestmentEntry;
@@ -2746,6 +2738,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       restoreGoal
     }}>
       {children}
+      <PlanLimitDialogHost />
     </FinancialContext.Provider>
   );
 };

@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, AreaChart, Area, ReferenceLine } from 'recharts';
-import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell, ArrowRightLeft, Loader2 } from 'lucide-react';
+import { Plus, CreditCard, Calendar, TrendingDown, ShoppingBag, BarChart3, Filter, Search, ReceiptText, Calculator, Bell, ArrowRightLeft, Loader2, Clock } from 'lucide-react';
 
 // Tooltip for spending pattern
 const SpendingTooltip = ({ active, payload, label }: any) => {
@@ -45,6 +45,7 @@ import { useToast } from '@/hooks/use-toast';
 import { format, startOfWeek, endOfWeek, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
+import { isTempId, usePendingEntryIds } from '@/lib/offlineQueue';
 
 const categoryEmoji = (name: string) => {
   const n = name.toLowerCase();
@@ -93,6 +94,7 @@ const shortPaymentMode = (mode?: string) => {
 
 export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
+  const pendingExpenseIds = usePendingEntryIds('expense');
   const cardGradient = useCardGradient('expenses');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<(typeof data.expenses)[number] | null>(null);
@@ -652,6 +654,9 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                   shortPaymentMode(entry.paymentMode),
                   accountName || '',
                 ].filter(Boolean).join(' · ');
+                // Queued offline create/update (temp id or queued target):
+                // clock until sync removes the op / replaces the temp id.
+                const isPendingSync = isTempId(entry.id) || pendingExpenseIds.has(entry.id);
                 return (
                   <li
                     key={entry.id}
@@ -667,9 +672,17 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                       type="button"
                       className="min-w-0 text-left"
                       onClick={() => setViewingEntry(entry)}
-                      aria-label={`View details for ${title}`}
+                      aria-label={`View details for ${title}${isPendingSync ? ' (saved in phone, will sync when online)' : ''}`}
                     >
-                      <p className="truncate text-[15px] font-bold text-foreground">{title}</p>
+                      <p className="flex min-w-0 items-center gap-1.5 text-[15px] font-bold text-foreground">
+                        <span className="truncate">{title}</span>
+                        {isPendingSync && (
+                          <span title="Saved in phone · will sync when online" className="shrink-0">
+                            <Clock className="h-3.5 w-3.5 text-amber-500" aria-hidden />
+                            <span className="sr-only">Saved in phone, will sync when online</span>
+                          </span>
+                        )}
+                      </p>
                       {metadata && <p className="mt-0.5 truncate text-xs text-muted-foreground">{metadata}</p>}
                       {entry.linkedNoteId && (
                         <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground">

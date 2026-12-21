@@ -4,9 +4,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useConnectivityState } from "@/lib/connectivity";
-import { usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
+import { useLastQueueDrainedAt, usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
 import NotFound from "./pages/NotFound";
@@ -64,6 +64,21 @@ const AppRoutes = () => {
   const online = connectivity !== 'offline';
   const pendingSync = usePendingSyncCount();
   const queueState = useQueueSyncState();
+  const lastDrainedAt = useLastQueueDrainedAt();
+  // Brief "Synced ✓" after the queue drains through a real sync, so the
+  // banner does not just vanish and leave "did it save?" unanswered.
+  const [showSynced, setShowSynced] = useState(false);
+  useEffect(() => {
+    if (!lastDrainedAt || pendingSync > 0 || connectivity === 'offline') {
+      setShowSynced(false);
+      return;
+    }
+    const remaining = 3500 - (Date.now() - lastDrainedAt);
+    if (remaining <= 0) { setShowSynced(false); return; }
+    setShowSynced(true);
+    const timer = window.setTimeout(() => setShowSynced(false), remaining);
+    return () => window.clearTimeout(timer);
+  }, [lastDrainedAt, pendingSync, connectivity]);
 
   if (loading) {
     return (
@@ -95,15 +110,17 @@ const AppRoutes = () => {
       {/* Offline banner only on *verified* offline (two failed probes).
           Launch starts 'unknown': no banner flash while checking, and a
           pending queue online/unknown reads "Syncing", never offline. */}
-      {(connectivity === 'offline' || pendingSync > 0) && (
-        <div className={`fixed inset-x-0 top-0 z-[100] px-4 py-1.5 text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`}>
+      {(connectivity === 'offline' || pendingSync > 0 || showSynced) && (
+        <div role="status" aria-live="polite" className={`fixed inset-x-0 top-0 z-[100] px-4 py-1.5 text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`}>
           {connectivity === 'offline'
             ? pendingSync > 0
-              ? `Offline — ${pendingSync} change${pendingSync === 1 ? '' : 's'} saved on this device, will sync when internet returns`
+              ? `Saved in phone · will sync when online · ${pendingSync} change${pendingSync === 1 ? '' : 's'} waiting`
               : 'You are offline — showing last saved data. Anything you save will sync later.'
-            : queueState === 'error'
-              ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved on this device, will retry automatically`
-              : `Syncing ${pendingSync} offline change${pendingSync === 1 ? '' : 's'}…`}
+            : pendingSync > 0
+              ? queueState === 'error'
+                ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved in phone, will retry automatically`
+                : `Syncing ${pendingSync} change${pendingSync === 1 ? '' : 's'}…`
+              : 'Synced ✓'}
         </div>
       )}
     <Routes>

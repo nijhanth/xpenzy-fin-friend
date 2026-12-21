@@ -124,7 +124,7 @@ export function expandLegacyMonthlyBudgets<T extends BudgetPeriodFields & { id: 
   });
 }
 
-export interface MatchedEntry { id: string; amount: number }
+export interface MatchedEntry { id: string; amount: number; date?: string }
 
 /** Header spend: every matched transaction counted once, even if two
  * duplicate (or monthly + yearly) budget cards both match it. */
@@ -136,15 +136,66 @@ export function uniqueMatchedTotal(rows: { matchedEntries: MatchedEntry[] }[]): 
   return [...seen.values()].reduce((sum, amount) => sum + amount, 0);
 }
 
-export interface SafeGuidance { label: string; amount: number | null; note?: string }
+export interface SafeGuidance {
+  label: string;
+  amount: number | null;
+  note?: string;
+  /** Days left including today, only while the period is running. */
+  daysLeft: number | null;
+  daysInPeriod: number | null;
+  periodStart: Date | null;
+  periodEnd: Date | null;
+  phase: 'current' | 'past' | 'future' | null;
+}
 
 const wholeDaysBetween = (from: Date, to: Date) =>
   Math.max(1, Math.round((dayStart(to.getFullYear(), to.getMonth(), to.getDate()).getTime()
     - dayStart(from.getFullYear(), from.getMonth(), from.getDate()).getTime()) / 86400000) + 1);
 
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Compact period dates, e.g. "1–31 Dec 2026" or "1 Dec 2026 – 31 Jan 2027". */
+export function formatBudgetPeriod(interval: DateInterval): string {
+  const { start, end } = interval;
+  if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+    return `${start.getDate()}–${end.getDate()} ${MONTH_SHORT[start.getMonth()]} ${start.getFullYear()}`;
+  }
+  if (start.getFullYear() === end.getFullYear()) {
+    return `${start.getDate()} ${MONTH_SHORT[start.getMonth()]} – ${end.getDate()} ${MONTH_SHORT[end.getMonth()]} ${end.getFullYear()}`;
+  }
+  return `${start.getDate()} ${MONTH_SHORT[start.getMonth()]} ${start.getFullYear()} – ${end.getDate()} ${MONTH_SHORT[end.getMonth()]} ${end.getFullYear()}`;
+}
+
+/**
+ * Safe/day for one exact period. A monthly period is the 1st to month
+ * end; while it is running the divisor is the days left INCLUDING today
+ * (21 Dec in a 1–31 Dec period = 11 days, remaining / 11). Home and the
+ * Budgets page both use this so the figure always reconciles.
+ */
+export function periodSafeGuidance(
+  remaining: number,
+  interval: DateInterval,
+  now: Date = new Date(),
+): SafeGuidance {
+  const daysInPeriod = wholeDaysBetween(interval.start, interval.end);
+  const base = { daysInPeriod, periodStart: interval.start, periodEnd: interval.end };
+  const phase = now < interval.start ? 'future' as const : now > interval.end ? 'past' as const : 'current' as const;
+  const daysLeft = phase === 'current' ? wholeDaysBetween(now, interval.end) : null;
+  if (remaining <= 0) {
+    return { ...base, label: 'Budget plan fully used', amount: 0, daysLeft, phase };
+  }
+  if (phase === 'future') {
+    return { ...base, label: 'Safe to spend / day', amount: remaining / daysInPeriod, daysLeft: null, phase };
+  }
+  if (phase === 'past') {
+    return { ...base, label: 'Avg safe / day in that period', amount: remaining / daysInPeriod, daysLeft: null, phase };
+  }
+  return { ...base, label: 'Safe to spend / day', amount: remaining / (daysLeft ?? 1), daysLeft, phase };
+}
+
 /**
  * Safe/day only when it means something:
- * - current month/week/yearly period: remaining / days left in that period
+ * - current month/week/yearly period: remaining / days left incl. today
  * - past period: remaining / days in that period, labelled as an average
  * - mixed monthly+yearly, All months, All years: no daily figure
  */
@@ -157,22 +208,17 @@ export function safeGuidance(input: {
   intervals: DateInterval[];
   now?: Date;
 }): SafeGuidance {
-  const now = input.now ?? new Date();
-  const remaining = Math.max(0, input.remaining);
-  if (input.intervals.length === 0) return { label: 'No budgets in this view', amount: null };
+  const none = { daysLeft: null, daysInPeriod: null, periodStart: null, periodEnd: null, phase: null };
+  if (input.intervals.length === 0) return { ...none, label: 'No budgets in this view', amount: null };
   if (input.periodFilter === 'all') {
-    return { label: 'Monthly + yearly combined', amount: null, note: 'Safe/day is shown in Monthly, Weekly or Yearly view.' };
+    return { ...none, label: 'Monthly + yearly combined', amount: null, note: 'Safe/day is shown in Monthly, Weekly or Yearly view.' };
   }
   if (input.selectedYear === -1 || (input.periodFilter !== 'yearly' && input.selectedMonth === -1)) {
-    return { label: 'Across the selected periods', amount: null, note: 'Pick one month to see safe/day.' };
+    return { ...none, label: 'Across the selected periods', amount: null, note: 'Pick one month to see safe/day.' };
   }
-  const start = new Date(Math.min(...input.intervals.map((i) => i.start.getTime())));
-  const end = new Date(Math.max(...input.intervals.map((i) => i.end.getTime())));
-  if (now < start) {
-    return { label: 'Safe to spend / day', amount: remaining / wholeDaysBetween(start, end) };
-  }
-  if (now > end) {
-    return { label: 'Avg safe / day in that period', amount: remaining / wholeDaysBetween(start, end) };
-  }
-  return { label: 'Safe to spend / day', amount: remaining / wholeDaysBetween(now, end) };
+  const interval = {
+    start: new Date(Math.min(...input.intervals.map((i) => i.start.getTime()))),
+    end: new Date(Math.max(...input.intervals.map((i) => i.end.getTime()))),
+  };
+  return periodSafeGuidance(input.remaining, interval, input.now ?? new Date());
 }

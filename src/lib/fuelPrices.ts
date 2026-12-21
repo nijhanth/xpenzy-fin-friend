@@ -18,7 +18,8 @@
 // Otherwise the caller falls back to the indicative state table.
 
 export type FuelKind = 'petrol' | 'diesel';
-export type FuelStory = { headline: string; summary?: string };
+export type FuelStory = { headline: string; summary?: string; publishedAt?: string | null };
+export type FuelPriceDetail = { price: number; publishedAt: string | null };
 
 const STATE_ALIASES: Record<string, string[]> = {
   'Tamil Nadu': ['tamil nadu', 'chennai', 'coimbatore', 'madurai', 'tiruchirappalli', 'trichy', 'salem', 'tirunelveli', 'vellore', 'erode', 'thoothukudi', 'tuticorin', 'thanjavur', 'dindigul', 'kanchipuram'],
@@ -85,12 +86,12 @@ const findMentions = (text: string, phrases: string[], target: boolean): Mention
   return mentions;
 };
 
-export const extractFuelPrice = (
+export const extractFuelPriceDetail = (
   stories: FuelStory[],
   kind: FuelKind,
   state: string,
   fallbackPrice: number,
-): number | null => {
+): FuelPriceDetail | null => {
   const targetAliases = STATE_ALIASES[state] || [state.toLowerCase()];
   // States without a table entry fall back to the Chennai reference price,
   // so only an explicit Chennai amount may replace it there too.
@@ -170,8 +171,15 @@ export const extractFuelPrice = (
       }
       if (!associated || !referenceAliases.includes(associated.phrase)) continue;
 
-      return value;
+      return { price: value, publishedAt: story.publishedAt ?? null };
     }
   }
   return null;
 };
+
+export const extractFuelPrice = (
+  stories: FuelStory[],
+  kind: FuelKind,
+  state: string,
+  fallbackPrice: number,
+): number | null => extractFuelPriceDetail(stories, kind, state, fallbackPrice)?.price ?? null;

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ExternalLink, Loader2, Newspaper, RefreshCw } from 'lucide-react';
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { cn } from '@/lib/utils';
-import { extractFuelPrice } from '@/lib/fuelPrices';
+import { extractFuelPriceDetail } from '@/lib/fuelPrices';
 
 type Tab = 'top' | 'india' | 'state' | 'gold' | 'stock' | 'petrol';
 type Story = {
@@ -66,7 +66,7 @@ const NEWS_LANGS: Array<{ id: NewsLang; label: string }> = [
   { id: 'te', label: 'తెలుగు' }, { id: 'ml', label: 'മലയാളം' }, { id: 'kn', label: 'ಕನ್ನಡ' }, { id: 'bn', label: 'বাংলা' }, { id: 'mr', label: 'मराठी' }, { id: 'gu', label: 'ગુજરાતી' }, { id: 'pa', label: 'ਪੰਜਾਬੀ' }, { id: 'or', label: 'ଓଡ଼ିଆ' }, { id: 'as', label: 'অসমীয়া' }, { id: 'ur', label: 'اردو' }, { id: 'tanglish', label: 'Tanglish' }, { id: 'hinglish', label: 'Hinglish' },
 ];
 const STR: Record<NewsLang, Record<string, string>> = {
-  en: { title:'Economy News', sub:'Simple meaning, no confusion · Rates delayed/indicative', top:'Top', india:'India', gold:'Gold', stock:'Stock', petrol:'Petrol', myState:'My state', loading:'Loading latest news…', error:'News could not be loaded. Check internet and try again.', none:'No recent news found in this section.', breaking:'🔴 Breaking · Crisis watch', topStory:'⭐ Top story', crisis:'🔴 Crisis watch', market:'Market', economy:'India Economy', common:'Common price for all brands', vary:'⚠️ Price may vary by dealer and area. Shell / Nayara premium petrol may cost more (example ~₹115 vs common ~₹107). Confirm at the pump.', footer:'Headlines from news sources (Google/Bing/publisher RSS). Tap a story to read the full report at the source. This is information only, not financial advice.', delayed:'delayed' },
+  en: { title:'Economy News', sub:'Simple meaning, no confusion · Rates delayed/indicative', top:'Top', india:'India', gold:'Gold', stock:'Stock', petrol:'Petrol', myState:'My state', loading:'Loading latest news…', error:'News could not be loaded. Check internet and try again.', none:'No recent news found in this section.', breaking:'🔴 Breaking · Crisis watch', topStory:'⭐ Top story', crisis:'🔴 Crisis watch', market:'Market', economy:'India Economy', common:'Common price for all brands', vary:'Price may vary by pump. Check pump price.', footer:'Headlines from news sources (Google/Bing/publisher RSS). Tap a story to read the full report at the source. This is information only, not financial advice.', delayed:'delayed' },
   hi: { title:'अर्थव्यवस्था समाचार', sub:'आसान मतलब, कोई उलझन नहीं · दरें विलंबित/संकेतात्मक', top:'मुख्य', india:'भारत', gold:'सोना', stock:'शेयर', petrol:'पेट्रोल', myState:'मेरा राज्य', loading:'ताज़ा समाचार लोड हो रहे हैं…', error:'समाचार लोड नहीं हुए। इंटरनेट जाँचकर फिर कोशिश करें।', none:'इस भाग में हाल के समाचार नहीं मिले।', breaking:'🔴 ब्रेकिंग · संकट निगरानी', topStory:'⭐ मुख्य समाचार', crisis:'🔴 संकट निगरानी', market:'बाज़ार', economy:'भारत अर्थव्यवस्था', common:'सभी ब्रांड के लिए समान कीमत', vary:'⚠️ कीमत डीलर और क्षेत्र के अनुसार बदल सकती है। Shell प्रीमियम पेट्रोल महँगा हो सकता है। पंप पर पुष्टि करें।', footer:'शीर्षक Google News RSS से। पूरी रिपोर्ट के लिए समाचार पर टैप करें। यह जानकारी है, वित्तीय सलाह नहीं।', delayed:'विलंबित' },
   ta: { title:'பொருளாதார செய்திகள்', sub:'எளிய விளக்கம், குழப்பம் இல்லை · விலைகள் தாமதமானவை', top:'முக்கியம்', india:'இந்தியா', gold:'தங்கம்', stock:'பங்கு', petrol:'பெட்ரோல்', myState:'என் மாநிலம்', loading:'சமீபத்திய செய்திகள் ஏற்றப்படுகின்றன…', error:'செய்திகளை ஏற்ற முடியவில்லை. இணையத்தைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.', none:'இந்தப் பிரிவில் சமீபத்திய செய்திகள் இல்லை.', breaking:'🔴 அவசரம் · நெருக்கடி கண்காணிப்பு', topStory:'⭐ முக்கிய செய்தி', crisis:'🔴 நெருக்கடி கண்காணிப்பு', market:'சந்தை', economy:'இந்திய பொருளாதாரம்', common:'எல்லா பிராண்டுகளுக்கும் பொது விலை', vary:'⚠️ விலை டீலர் மற்றும் பகுதியைப் பொறுத்து மாறலாம். Shell பிரீமியம் பெட்ரோல் அதிகமாக இருக்கலாம். பம்பில் உறுதிப்படுத்தவும்.', footer:'தலைப்புகள் Google News RSS இலிருந்து. முழு அறிக்கைக்கு செய்தியைத் தட்டவும். இது தகவல் மட்டுமே, நிதி ஆலோசனை அல்ல.', delayed:'தாமதம்' },
   te: { title:'ఆర్థిక వార్తలు', sub:'సులభమైన అర్థం, గందరగోళం లేదు · ధరలు ఆలస్యం/సూచనాత్మకం', top:'ప్రధానం', india:'భారతదేశం', gold:'బంగారం', stock:'షేర్లు', petrol:'పెట్రోల్', myState:'నా రాష్ట్రం', loading:'తాజా వార్తలు లోడ్ అవుతున్నాయి…', error:'వార్తలు లోడ్ కాలేదు. ఇంటర్నెట్ చూసి మళ్లీ ప్రయత్నించండి.', none:'ఈ విభాగంలో తాజా వార్తలు లేవు.', breaking:'🔴 బ్రేకింగ్ · సంక్షోభ పర్యవేక్షణ', topStory:'⭐ ప్రధాన వార్త', crisis:'🔴 సంక్షోభ పర్యవేక్షణ', market:'మార్కెట్', economy:'భారత ఆర్థిక వ్యవస్థ', common:'అన్ని బ్రాండ్‌లకు ఉమ్మడి ధర', vary:'⚠️ ధర డీలర్ మరియు ప్రాంతం బట్టి మారవచ్చు. Shell ప్రీమియం పెట్రోల్ ఎక్కువ ఉండవచ్చు. పంప్ వద్ద నిర్ధారించండి.', footer:'శీర్షికలు Google News RSS నుండి. పూర్తి నివేదిక కోసం వార్తను నొక్కండి. ఇది సమాచారం మాత్రమే, ఆర్థిక సలహా కాదు.', delayed:'ఆలస్యం' },
@@ -315,8 +315,19 @@ export const News = () => {
   // and the indicative state table below is shown instead.
   const fallbackFuel = STATE_FUEL_PRICES[state] || STATE_FUEL_PRICES['Tamil Nadu'];
   const fuelStories = [...petrolStories, ...visible];
-  const reportedPetrol = extractFuelPrice(fuelStories, 'petrol', state, fallbackFuel.petrol) ?? fallbackFuel.petrol;
-  const reportedDiesel = extractFuelPrice(fuelStories, 'diesel', state, fallbackFuel.diesel) ?? fallbackFuel.diesel;
+  const petrolDetail = extractFuelPriceDetail(fuelStories, 'petrol', state, fallbackFuel.petrol);
+  const dieselDetail = extractFuelPriceDetail(fuelStories, 'diesel', state, fallbackFuel.diesel);
+  const reportedPetrol = petrolDetail?.price ?? fallbackFuel.petrol;
+  const reportedDiesel = dieselDetail?.price ?? fallbackFuel.diesel;
+  // Date shown with the price: the headline date when a headline price is
+  // used, otherwise the indicative table date (21 Dec 2026).
+  const fuelPriceDate = (() => {
+    const published = petrolDetail?.publishedAt ? new Date(petrolDetail.publishedAt) : null;
+    return published && !Number.isNaN(published.getTime())
+      ? published.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
+      : '21 Dec 2026';
+  })();
+  const isReferenceCityOnly = !STATE_FUEL_PRICES[state];
 
   const changeState = (value: string) => {
     setState(value);
@@ -410,15 +421,18 @@ export const News = () => {
               even while headlines load or if the news feed fails. */}
             {tab === 'petrol' && (
               <div className="mt-3 rounded-[18px] border border-border bg-muted/40 p-4 dark:bg-white/5">
-                <div className="flex items-center justify-between gap-3">
-                  <strong>⛽ {t.petrol} · {state}</strong>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <strong>⛽ {t.petrol} ₹{inr(reportedPetrol, 2)}/L · {fallbackFuel.city}{isReferenceCityOnly ? ' reference' : ''} indicative</strong>
                   <small className="text-muted-foreground">{t.common}</small>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
                   <span className="text-2xl font-black">⛽ ₹{inr(reportedPetrol, 2)}<span className="text-sm font-bold text-muted-foreground">/L</span></span>
                   <span className="text-2xl font-black">🛢️ ₹{inr(reportedDiesel, 2)}<span className="text-sm font-bold text-muted-foreground">/L diesel</span></span>
                 </div>
-                <small className="text-muted-foreground">{fallbackFuel.city}{STATE_FUEL_PRICES[state] ? '' : ' reference'} · Indicative · 21 Dec 2026</small>
+                <small className="text-muted-foreground">
+                  {state} · As of {fuelPriceDate}
+                  {isReferenceCityOnly ? ` · ${state} price not listed, showing ${fallbackFuel.city} reference` : ''}
+                </small>
                 <div className="mt-3 space-y-2">
                   {PETROL_BRANDS.map((brand) => (
                     <div key={brand.name} className="flex items-center gap-3 rounded-xl bg-white/70 px-3 py-2 text-sm dark:bg-white/5">
@@ -432,7 +446,7 @@ export const News = () => {
                           onError={(event) => { event.currentTarget.style.display = 'none'; }}
                         />
                       </span>
-                      <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}{brand.premium && <small className="block font-normal text-muted-foreground">Premium approx</small>}</span>
+                      <span className="flex-1 font-semibold">{brand.name}{brand.premium ? ' *' : ''}{brand.premium && <small className="block font-normal text-muted-foreground">Premium approx.</small>}</span>
                       <span className="text-right">
                         <span className="block font-black">⛽ ₹{inr(reportedPetrol + (brand.premium ? 8 : 0), 2)}/L</span>
                         <small className="block font-bold text-muted-foreground">🛢️ Diesel ₹{inr(reportedDiesel + (brand.premium ? 5 : 0), 2)}/L</small>
@@ -440,7 +454,7 @@ export const News = () => {
                     </div>
                   ))}
                 </div>
-                <p className="mt-2.5 text-[11px] text-muted-foreground">* Shell / Nayara premium approx (petrol +₹8, diesel +₹5 vs common). Govt brands common price. {t.vary}</p>
+                <p className="mt-2.5 text-[11px] text-muted-foreground">* Shell / Nayara: Premium approx. (petrol +₹8, diesel +₹5 vs common). Govt brands common price. {t.vary}</p>
               </div>
             )}
 

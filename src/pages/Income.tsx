@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, AreaChart, Area, CartesianGrid, Tooltip, Cell, ReferenceLine } from 'recharts';
-import { Plus, TrendingUp, Calendar, DollarSign, Tag, BarChart3, WalletCards, Sparkles, Calculator, ArrowUpRight } from 'lucide-react';
+import { Plus, TrendingUp, Calendar, DollarSign, Tag, BarChart3, WalletCards, Sparkles, Calculator, ArrowUpRight, Clock } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +15,7 @@ import { EntryDetailsDialog } from '@/components/ui/entry-details-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { formatCompactDisplayDate, formatDisplayDate } from '@/lib/dateFormat';
 import { stripPropertyMarkers } from '@/lib/realEstateDetails';
+import { isTempId, usePendingEntryIds } from '@/lib/offlineQueue';
 
 // Trade-style tooltip for bar chart
 const BarChartTooltip = ({ active, payload, label }: any) => {
@@ -63,6 +64,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
 
 export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
+  const pendingIncomeIds = usePendingEntryIds('income');
   const cardGradient = useCardGradient('income');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<(typeof data.income)[number] | null>(null);
@@ -307,13 +309,23 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         <CardContent>
           {data.income.length > 0 ? (
             <div className="max-h-[1000px] space-y-3 overflow-y-auto overscroll-contain pr-2" aria-label="Income history; scroll to view more">
-              {sortedIncome.map((entry) => (
+              {sortedIncome.map((entry) => {
+                const isPendingSync = isTempId(entry.id) || pendingIncomeIds.has(entry.id);
+                return (
                 <div 
                   key={entry.id} 
                   className="flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-all duration-200 hover:shadow-card sm:p-4"
                 >
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${stripPropertyMarkers(entry.notes) || entry.category}`}>
-                    <p className="break-words font-medium text-foreground">{stripPropertyMarkers(entry.notes) || entry.category}</p>
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${stripPropertyMarkers(entry.notes) || entry.category}${isPendingSync ? ' (saved in phone, will sync when online)' : ''}`}>
+                    <p className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                      <span className="break-words">{stripPropertyMarkers(entry.notes) || entry.category}</span>
+                      {isPendingSync && (
+                        <span title="Saved in phone · will sync when online" className="shrink-0">
+                          <Clock className="h-3.5 w-3.5 text-amber-500" aria-hidden />
+                          <span className="sr-only">Saved in phone, will sync when online</span>
+                        </span>
+                      )}
+                    </p>
                     <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
                       {entry.category} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
                     </p>
@@ -330,7 +342,8 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                     />
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="py-12 text-center text-muted-foreground">

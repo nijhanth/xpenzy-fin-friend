@@ -19,7 +19,8 @@ import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
-import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, normalizeBudgetName, safeGuidance, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { getAccountBalances } from '@/lib/financialAccounts';
 import { addMonths, carryForwardSummary, copyCarryRows, matchedEntriesForBudget, monthIndex, monthCashFlow, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary } from '@/lib/budgetCarryForward';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
@@ -84,18 +85,20 @@ const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')
 
 /**
  * Simple planning summary inside Copy/Add dialogs.
- * Money in hand now (current month left, when planning next month) +
- * actual income received in the target month. No expected income:
- * before income is added there is no red "Over by" — only how much
- * income is still needed to cover the budget.
+ * Calculated in hand (actual cash left) + actual income received in
+ * the target month. No expected income. Account balance is shown
+ * separately and is never added in: it may differ from calculated
+ * in hand if some entries are not mapped to an account.
  */
-const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, currentLeft }: {
+const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, currentLeft, accountBalance }: {
   summary: CarryForwardSummary;
   targetLabel: string;
   targetYear: number;
   targetMonth: number;
-  /** Actual left in the current month (Home "Left this month"). */
+  /** Actual cash left in the current month (Home "Actual cash left"). */
   currentLeft: number;
+  /** Sum of active account balances (opening + mapped entries). */
+  accountBalance: number;
 }) => {
   const row = "flex items-center justify-between gap-3 py-0.5 text-[13px]";
   const now = new Date();
@@ -104,8 +107,8 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, curre
   const isCurrentMonth = targetIndex === nowIndex;
   const inHandIsNow = summary.previousYear === now.getFullYear() && summary.previousMonth === now.getMonth();
   const inHandLabel = isCurrentMonth || inHandIsNow
-    ? 'Money in hand now'
-    : `Money in hand from ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')}`;
+    ? 'Calculated in hand now'
+    : `Calculated in hand from ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')}`;
   const inHandAmount = isCurrentMonth ? currentLeft : summary.openingBalance;
   return (
     <div className="rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
@@ -116,6 +119,10 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, curre
           <b className="tabular-nums">{inr(inHandAmount)}</b>
         </div>
         <div className={row}>
+          <span className="text-muted-foreground">Account balance (all accounts)</span>
+          <b className="tabular-nums">{inr(accountBalance)}</b>
+        </div>
+        <div className={row}>
           <span className="text-muted-foreground">{targetLabel.split(' ')[0]} income received</span>
           {summary.hasActualIncome
             ? <b className="tabular-nums">{inr(summary.actualIncome)}</b>
@@ -123,10 +130,11 @@ const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, curre
         </div>
         {!isCurrentMonth && (
           <div className={`${row} border-t border-emerald-600/20 font-semibold`}>
-            <span>Total</span>
+            <span>Total to plan with</span>
             <b className="tabular-nums">{inr(summary.totalAvailable)}</b>
           </div>
         )}
+        <p className="pt-0.5 text-[11px] leading-4 text-muted-foreground">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</p>
       </div>
     </div>
   );
@@ -600,6 +608,13 @@ export const Budget = () => {
     Number(row.budget.limit_amount || 0);
   const copySelectedRows = copyRows.filter((row) => copySelectableIds.has(row.budget.id) && copySelected.has(row.budget.id));
   const copyNewTotal = copySelectedRows.reduce((sum, row) => sum + copyRowAmount(row), 0);
+  // Distinct categories already in the target month (duplicate source
+  // rows for one category count once) — these will not copy again.
+  const copyAlreadyCount = new Set(
+    copyRows.filter((row) => row.isTargetDuplicate)
+      .map((row) => duplicateBudgetKey({ ...row.budget, year: copyTargetYear, month: copyTargetMonth })),
+  ).size;
+  const copyTargetMonthName = format(new Date(copyTargetYear, copyTargetMonth), 'MMMM');
 
   const resetCopySelection = (sourceYear: number, sourceMonth: number, targetYear = copyTargetYear, targetMonth = copyTargetMonth) => {
     const rows = copyCarryRows(data, sourceYear, sourceMonth, { year: targetYear, month: targetMonth });
@@ -647,12 +662,13 @@ export const Budget = () => {
     copyBusyRef.current = true;
     setCopyBusy(true);
     let copied = 0;
-    let skipped = 0;
+    let failed = 0;
+    const skippedAlready = copyAlreadyCount;
     const copiedKeys = new Set<string>();
     for (const row of chosen) {
       const budget = row.budget;
       const key = duplicateBudgetKey({ ...budget, year: copyTargetYear, month: copyTargetMonth });
-      if (row.isTargetDuplicate || copiedKeys.has(key)) { skipped++; continue; }
+      if (row.isTargetDuplicate || copiedKeys.has(key)) { continue; }
       copiedKeys.add(key);
       // Exact copy. Offline-safe: addBudget queues when offline.
       const saved = await addBudget({
@@ -665,7 +681,7 @@ export const Budget = () => {
         linked_type: budget.linked_type,
         linked_id: budget.linked_id,
       });
-      if (saved) copied++; else skipped++;
+      if (saved) copied++; else failed++;
     }
     copyBusyRef.current = false;
     setCopyBusy(false);
@@ -679,13 +695,17 @@ export const Budget = () => {
     }
     toast({
       title: copied > 0 ? 'Budgets copied' : 'Nothing copied',
-      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skipped > 0 ? ` · ${skipped} skipped (already exists)` : ''}.`,
+      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skippedAlready > 0 ? ` · ${skippedAlready} skipped, already exists` : ''}${failed > 0 ? ` · ${failed} could not be saved` : ''}.`,
     });
   };
 
   // --- Planning summary for the Add/Edit dialog month ---
   const addSummary = carryForwardSummary(data, dialogYear, dialogMonth);
   const currentLeft = monthCashFlow(data, getYear(currentDate), getMonth(currentDate)).left;
+  const accountBalances = getAccountBalances(data);
+  const totalAccountBalance = data.accounts
+    .filter((account) => account.isActive)
+    .reduce((total, account) => total + (accountBalances.get(account.id) || 0), 0);
   const copySummary = carryForwardSummary(data, copyTargetYear, copyTargetMonth);
   const yearlyStartMonth = newBudget.startMonth ?? 0;
   const yearlySummary = yearlyCarrySummary(data, dialogYear, yearlyStartMonth);
@@ -719,14 +739,27 @@ export const Budget = () => {
     return `About ${formatCurrency((amount * 52) / 12)} per month (${formatCurrency(amount * 52)} per year).`;
   };
   const selectedPeriodLabel = `${selectedMonth === -1 ? 'All months' : format(new Date(2024, selectedMonth), 'MMMM')} ${selectedYear === -1 ? '· All years' : selectedYear}${periodFilter === 'weekly' ? (selectedWeek === -1 ? ' · All weeks' : ` · Week ${selectedWeek}`) : ''}`;
+  // Monthly period is the whole month (1st to month end) even before
+  // any budget exists, so period dates and days left including today
+  // (21 Dec -> 11 days) match Home exactly.
+  const guidanceIntervals = periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1
+    ? [budgetInterval({ period: 'monthly', year: selectedYear, month: selectedMonth }, { year: selectedYear, month: selectedMonth })]
+    : periodFilter === 'weekly' && selectedYear !== -1 && selectedMonth !== -1
+      ? [selectedWeek === -1
+        ? budgetInterval({ period: 'monthly', year: selectedYear, month: selectedMonth }, { year: selectedYear, month: selectedMonth })
+        : budgetInterval({ period: 'weekly', year: selectedYear, month: selectedMonth, week: selectedWeek }, { year: selectedYear, month: selectedMonth })]
+      : shownBudgets.map((budget) => budget.interval);
   const guidance = safeGuidance({
     remaining: remainingBudget,
     periodFilter,
     selectedYear,
     selectedMonth,
     selectedWeek,
-    intervals: shownBudgets.map((budget) => budget.interval),
+    intervals: guidanceIntervals,
   });
+  const guidancePeriodLabel = guidance.periodStart && guidance.periodEnd
+    ? formatBudgetPeriod({ start: guidance.periodStart, end: guidance.periodEnd })
+    : null;
   const overCount = shownBudgets.filter((b) => b.spent > b.limit_amount).length;
   const nearCount = shownBudgets.filter((b) => b.spent <= b.limit_amount && b.spent >= b.limit_amount * 0.8).length;
   const safeCount = shownBudgets.filter((b) => b.spent < b.limit_amount * 0.8).length;
@@ -752,15 +785,19 @@ export const Budget = () => {
             {overBudgetCount > 0 ? `${overBudgetCount} over limit` : `${budgetUsage.toFixed(0)}% used`}
           </span>
         </div>
-        <p className="mt-4 text-xs font-medium uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Remaining' : 'Over budget'}</p>
+        <p className="mt-4 text-xs font-medium uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'} <span className="normal-case tracking-normal text-white/55">· Plan only, not cash in hand</span></p>
         <p className="text-3xl font-extrabold tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
         <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
         <p className="mt-2 text-[13px] text-white/85">
-          {guidance.amount !== null
-            ? <>{guidance.label} <b>₹{Math.round(guidance.amount).toLocaleString('en-IN')} / day</b></>
-            : <b>{guidance.label}</b>}
+          {guidance.amount !== null && remainingBudget > 0
+            ? <>{guidance.label} <b>₹{Math.round(guidance.amount).toLocaleString('en-IN')} / day</b>
+              {guidance.phase === 'current' && guidance.daysLeft !== null
+                ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left including today</>
+                : guidance.daysInPeriod ? <> · {guidance.daysInPeriod}-day period</> : null}</>
+            : <b>{shownBudgets.length === 0 ? 'No budgets in this view' : remainingBudget <= 0 && guidancePeriodLabel ? 'Budget plan fully used' : guidance.label}</b>}
+          {guidancePeriodLabel ? <> · {guidancePeriodLabel}</> : null}
           {' · '}{overCount} over · {nearCount} near limit · {safeCount} safe
           {guidance.note ? <span className="block text-xs text-white/65">{guidance.note}</span> : null}
         </p>
@@ -983,18 +1020,20 @@ export const Budget = () => {
               </Select>
             </div>
             <p className="shrink-0 px-4 pt-2 text-[13px] text-muted-foreground">
-              In hand now <b className="text-foreground tabular-nums">{inr(currentLeft)}</b>
+              Calculated in hand now <b className="text-foreground tabular-nums">{inr(currentLeft)}</b>
+              {' · '}Account balance <b className="text-foreground tabular-nums">{inr(totalAccountBalance)}</b>
               {' · '}{format(new Date(copyTargetYear, copyTargetMonth), 'MMM')} income{' '}
               {copySummary.hasActualIncome
                 ? <b className="text-foreground tabular-nums">{inr(copySummary.actualIncome)}</b>
                 : 'not added yet'}
+              <span className="block text-[11px] leading-4">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</span>
             </p>
             {copyRows.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
             ) : (
               <>
                 <div className="flex shrink-0 items-center justify-between px-4 pt-2 text-xs">
-                  <span className="text-muted-foreground">{copySelectedRows.length} selected · {inr(copyNewTotal)}</span>
+                  <span className="text-muted-foreground">{copySelectedRows.length} to copy · {copyAlreadyCount} already in {copyTargetMonthName} · {inr(copyNewTotal)}</span>
                   <span className="flex gap-3">
                     <button type="button" className="font-medium text-primary" onClick={() => resetCopySelection(copySourceYear, copySourceMonth)}>Select all</button>
                     <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>
@@ -1025,12 +1064,13 @@ export const Budget = () => {
                                 {inr(Number(budget.limit_amount || 0))} / month
                                 {row.isLegacy ? ' · applies every month' : ''}
                               </span>
+                              {row.isTargetDuplicate && (
+                                <span className="block text-xs font-medium text-amber-600 dark:text-amber-400">Already in {copyTargetMonthName} — will not copy again</span>
+                              )}
                             </span>
-                            {row.isTargetDuplicate
-                              ? <Badge variant="secondary" className="shrink-0">Already exists</Badge>
-                              : !selectable
-                                ? <Badge variant="secondary" className="shrink-0">Duplicate</Badge>
-                                : null}
+                            {!row.isTargetDuplicate && !selectable
+                              ? <Badge variant="secondary" className="shrink-0">Duplicate</Badge>
+                              : null}
                           </label>
                         </div>
                       );
@@ -1110,6 +1150,7 @@ export const Budget = () => {
                 targetYear={dialogYear}
                 targetMonth={dialogMonth}
                 currentLeft={currentLeft}
+                accountBalance={totalAccountBalance}
               />
               )}
               <div>
@@ -1256,9 +1297,14 @@ export const Budget = () => {
                     <p className="text-[13px] font-semibold">Planning {yearlyPeriodLabel}</p>
                     <div className="mt-0.5 text-[13px]">
                       <div className="flex items-center justify-between gap-3 py-0.5">
-                        <span className="text-muted-foreground">Money in hand at start ({format(new Date(yearlySummary.previousYear, yearlySummary.previousMonth), 'MMM yyyy')} left)</span>
+                        <span className="text-muted-foreground">Calculated in hand at start ({format(new Date(yearlySummary.previousYear, yearlySummary.previousMonth), 'MMM yyyy')} actual cash left)</span>
                         <b className="tabular-nums">{inr(yearlySummary.openingBalance)}</b>
                       </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <span className="text-muted-foreground">Account balance (all accounts)</span>
+                        <b className="tabular-nums">{inr(totalAccountBalance)}</b>
+                      </div>
+                      <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</p>
                       <div className="flex items-center justify-between gap-3 py-0.5">
                         <span className="text-muted-foreground">Income received in this period</span>
                         {yearlySummary.hasActualIncome
@@ -1424,8 +1470,8 @@ export const Budget = () => {
           totalLimit: totalBudget,
           totalUsed: totalSpent,
           remaining: remainingBudget,
-          safePerDay: guidance.amount,
-          safeLabel: guidance.label,
+          safePerDay: shownBudgets.length > 0 ? guidance.amount : null,
+          safeLabel: shownBudgets.length > 0 ? guidance.label : 'No budgets in this view',
           periodLabel: `${periodFilter === 'all' ? 'All periods' : periodFilter[0].toUpperCase() + periodFilter.slice(1)} · ${selectedPeriodLabel}`,
           unbudgeted: unbudgetedCategoryGroups[0]
             ? { name: unbudgetedCategoryGroups[0].category, total: unbudgetedCategoryGroups[0].total }

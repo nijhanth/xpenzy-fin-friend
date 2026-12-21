@@ -437,6 +437,32 @@ export const FloatingAIAssistant = () => {
     return parts.join(' · ');
   };
   const ACCOUNT_MODES: PendingRecordChange['mode'][] = ['create_expense', 'create_income', 'edit_expense', 'edit_income', 'create_savings_contribution', 'create_investment_contribution'];
+  // Review-card wording: an unselected account must read as an action
+  // ("tap to select", tapping focuses the picker above), not a dead end.
+  const reviewAccountLabelFor = (accountId?: string | null) =>
+    accountNameFor(accountId)
+      ? accountLabelFor(accountId)
+      : financialData.accounts.length > 0
+        ? 'Not specified — tap to select'
+        : 'Not specified — no account added yet';
+  // A learned/mentioned account id can go stale (account deleted since).
+  // The picker would show "Not specified" while Confirm silently saved the
+  // orphan id and the success message disagreed — fall back to the default
+  // account instead, visibly, before confirming. Guarded on accounts being
+  // loaded so a still-loading empty list never clears a valid selection.
+  useEffect(() => {
+    if (!financialData.accounts.length) return;
+    const known = (id?: string | null) => !id || financialData.accounts.some((a) => a.id === id);
+    if (pendingRecordChange && ACCOUNT_MODES.includes(pendingRecordChange.mode) && !known(pendingRecordChange.accountId)) {
+      const next = { ...pendingRecordChange, accountId: getDefaultAccountId(financialData.accounts) };
+      pendingRecordChangeRef.current = next;
+      setPendingRecordChange(next);
+    }
+    if (draftAccountId && !known(draftAccountId)) {
+      setDraftAccountId(getDefaultAccountId(financialData.accounts));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingRecordChange, draftAccountId, financialData.accounts]);
 
   const stopSpeaking = () => {
     speakSessionRef.current += 1;
@@ -998,7 +1024,7 @@ export const FloatingAIAssistant = () => {
             `- **Payment method:** ${recognizedMode}`,
           ]
           : []),
-        `- **Account:** ${accountLabelFor(effectiveDraftAccountId)}`,
+        `- **Account:** ${reviewAccountLabelFor(effectiveDraftAccountId)}`,
       ].join('\n');
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
@@ -1989,7 +2015,8 @@ export const FloatingAIAssistant = () => {
         void speakReply(spokenByLanguage[chatLanguageRef.current]);
       }
       await persistWithNotice(confirmation, user.id);
-      toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`);
+      toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`,
+        ACCOUNT_MODES.includes(change.mode) ? { description: `Account: ${accountLabelFor(change.accountId)}` } : undefined);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the change.');
     } finally {
@@ -2123,7 +2150,7 @@ export const FloatingAIAssistant = () => {
         void speakReply(spokenByLanguage[chatLanguageRef.current]);
       }
       await persistWithNotice(assistantMessage, user.id);
-      toast.success(`${transactionType[0].toUpperCase()}${transactionType.slice(1)} transaction saved.`);
+      toast.success(`${transactionType[0].toUpperCase()}${transactionType.slice(1)} transaction saved.`, { description: `Account: ${accountLabelFor(draftAccountId)}` });
       setTransactionDraft(null);
       setSelectedTargetId('');
     } catch (error) {
@@ -2361,7 +2388,11 @@ export const FloatingAIAssistant = () => {
                           id="ai-entry-account"
                           accounts={financialData.accounts}
                           value={pendingRecordChange.accountId}
-                          onChange={(accountId) => setPendingRecordChange((current) => current ? { ...current, accountId } : current)}
+                          onChange={(accountId) => {
+                            const next = pendingRecordChangeRef.current ? { ...pendingRecordChangeRef.current, accountId } : null;
+                            pendingRecordChangeRef.current = next;
+                            setPendingRecordChange(next);
+                          }}
                           compact
                         />
                       )}
@@ -2442,10 +2473,16 @@ export const FloatingAIAssistant = () => {
                       )}
                     </div>
                     {ACCOUNT_MODES.includes(pendingRecordChange.mode) && (
-                      <p className="rounded-md bg-muted/60 p-2 text-xs">
+                      <button
+                        type="button"
+                        disabled={financialData.accounts.length === 0}
+                        onClick={() => document.getElementById('ai-entry-account')?.focus()}
+                        className="w-full rounded-md bg-muted/60 p-2 text-left text-xs disabled:cursor-default"
+                        aria-label={financialData.accounts.length ? 'Account — tap to select or change' : undefined}
+                      >
                         <span className="font-semibold">{{ en: 'Account:', ta: 'கணக்கு:', hi: 'खाता:', te: 'ఖాతా:' }[chatLanguage]}</span>{' '}
-                        {accountLabelFor(pendingRecordChange.accountId)}
-                      </p>
+                        {reviewAccountLabelFor(pendingRecordChange.accountId)}
+                      </button>
                     )}
                     <div className="flex gap-2">
                       <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isConfirmSaving}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
@@ -2574,9 +2611,15 @@ export const FloatingAIAssistant = () => {
                           className="h-9"
                         />
                       </label>
-                      <p className="rounded-md bg-muted/60 p-2 text-xs">
-                        <span className="font-semibold">Account:</span> {accountLabelFor(draftAccountId)}
-                      </p>
+                      <button
+                        type="button"
+                        disabled={financialData.accounts.length === 0}
+                        onClick={() => document.getElementById('ai-draft-account')?.focus()}
+                        className="w-full rounded-md bg-muted/60 p-2 text-left text-xs disabled:cursor-default"
+                        aria-label={financialData.accounts.length ? 'Account — tap to select or change' : undefined}
+                      >
+                        <span className="font-semibold">Account:</span> {reviewAccountLabelFor(draftAccountId)}
+                      </button>
                       <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isConfirmSaving || transactionDraft.transactionType === 'unknown'} aria-busy={isConfirmSaving}>
                         {isConfirmSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : 'Confirm and save'}
                       </Button>
