@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, BellRing, Smartphone } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { loadNotificationPrefs, saveNotificationPrefs, type NotificationPrefs } from '@/lib/notificationCenter';
-import { syncPushSubscription } from '@/lib/pushNotifications';
+import {
+  loadNotificationPrefs, saveNotificationPrefs,
+  NOTIFICATION_PREFS_CHANGED_EVENT, type NotificationPrefs,
+} from '@/lib/notificationCenter';
+import {
+  fetchNotificationPreferences, getPushConnectionStatus,
+  syncNotificationPreferences, syncPushSubscription,
+} from '@/lib/pushNotifications';
+import type { PushConnectionState } from '@/lib/notificationRules';
 import { useOnline } from '@/lib/connectivity';
 
 const rows: {key:keyof NotificationPrefs;icon:string;title:string;desc:string}[]=[
@@ -20,18 +27,89 @@ const rows: {key:keyof NotificationPrefs;icon:string;title:string;desc:string}[]
 export const NotificationSettings=()=>{
  const {toast}=useToast(); const online=useOnline();
  const [prefs,setPrefs]=useState<NotificationPrefs>(()=>loadNotificationPrefs());
- const [permission,setPermission]=useState<string>(typeof Notification!=='undefined'?Notification.permission:'unsupported');
+ // Real connection state (permission + subscription on this phone +
+ // server registration), not permission alone. null = still checking.
+ const [connection,setConnection]=useState<PushConnectionState|null>(null);
+ const [connecting,setConnecting]=useState(false);
  const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone===true);
  const isIOS=typeof navigator!=='undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
- useEffect(()=>{saveNotificationPrefs(prefs); if(online&&typeof Notification!=='undefined'&&Notification.permission==='granted'){syncPushSubscription(prefs).catch(()=>{});}},[prefs,online]);
- const set=(key:keyof NotificationPrefs,value:boolean|string)=>setPrefs(p=>({...p,[key]:value}));
+ const refreshConnection=useCallback(async()=>{
+   try{ setConnection(await getPushConnectionStatus()); }
+   catch{ setConnection(null); }
+ },[]);
+ useEffect(()=>{ void refreshConnection(); },[refreshConnection,online]);
+ useEffect(()=>{
+   const onFocus=()=>{ void refreshConnection(); };
+   window.addEventListener('focus',onFocus);
+   document.addEventListener('visibilitychange',onFocus);
+   return ()=>{ window.removeEventListener('focus',onFocus); document.removeEventListener('visibilitychange',onFocus); };
+ },[refreshConnection]);
+ // Keep in step with the Security hide-amounts toggle (both can be
+ // mounted inside Settings together). The ref stops our own save
+ // event from looping back into setPrefs.
+ const savingRef=useRef(false);
+ useEffect(()=>{
+   const onChanged=()=>{ if(!savingRef.current) setPrefs(loadNotificationPrefs()); };
+   window.addEventListener(NOTIFICATION_PREFS_CHANGED_EVENT,onChanged);
+   return ()=>window.removeEventListener(NOTIFICATION_PREFS_CHANGED_EVENT,onChanged);
+ },[]);
+ // Hydrate from the server copy once (when online) before the sync
+ // effect below can push this phone's local values up: a new phone's
+ // defaults must not overwrite e.g. hide-amounts set on another phone.
+ const [hydrated,setHydrated]=useState(false);
+ const dirtyRef=useRef(false);
+ useEffect(()=>{
+   if(!online||hydrated) return;
+   let cancelled=false;
+   fetchNotificationPreferences().then(serverPrefs=>{
+     if(cancelled) return;
+     // Adopt the server copy unless the user already changed
+     // something here — their tap wins over hydration.
+     if(serverPrefs&&!dirtyRef.current){
+       setPrefs(current=>JSON.stringify(current)===JSON.stringify(serverPrefs)?current:serverPrefs);
+     }
+     setHydrated(true);
+   }).catch(()=>{ if(!cancelled) setHydrated(true); });
+   return ()=>{cancelled=true;};
+ },[online,hydrated]);
+ useEffect(()=>{
+   savingRef.current=true;
+   saveNotificationPrefs(prefs);
+   savingRef.current=false;
+   // Wait for the one-time server hydration before pushing local
+   // values up (see above); local save already happened.
+   if(!online||!hydrated) return;
+   // Preferences (incl. hide-amounts) always sync to the server row
+   // the push function reads — even before permission is granted or
+   // when this phone is not the subscribed one. If permission IS
+   // granted, also (re)register this phone's subscription.
+   if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
+     syncPushSubscription(prefs).then(()=>refreshConnection()).catch(()=>{});
+   }else{
+     syncNotificationPreferences(prefs).catch(()=>{});
+   }
+ },[prefs,online,hydrated,refreshConnection]);
+ const set=(key:keyof NotificationPrefs,value:boolean|string)=>{dirtyRef.current=true;setPrefs(p=>({...p,[key]:value}));};
  const enable=async()=>{
    if(typeof Notification==='undefined'){toast({title:'Install Xpenzy first',description:isIOS?'On iPhone, Add to Home Screen, open installed Xpenzy, then enable notifications.':'This browser does not support notifications.',variant:'destructive'});return;}
-   const result=await Notification.requestPermission(); setPermission(result);
-   if(result==='granted'){const synced=await syncPushSubscription(prefs); toast(synced.ok?{title:'Mobile push connected',description:'This phone will receive Xpenzy alerts even when app is closed.'}:{title:'Allowed, but push not connected',description:synced.reason||'Please try again.',variant:'destructive'}); return;} toast({title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'}); if(false) toast(result==='granted'?{title:'Notifications allowed',description:'Tap Send test notification to check this phone.'}:{title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'});
+   setConnecting(true);
+   try{
+     const result=await Notification.requestPermission();
+     if(result!=='granted'){
+       toast({title:'Notifications blocked',description:'Allow Xpenzy notifications in phone/browser settings.',variant:'destructive'});
+       return;
+     }
+     const synced=await syncPushSubscription(prefs);
+     toast(synced.ok
+       ?{title:'This phone: Connected',description:'This phone will receive Xpenzy alerts even when app is closed.'}
+       :{title:'Allowed, but not connected',description:synced.reason||'Please try again.',variant:'destructive'});
+   }finally{
+     setConnecting(false);
+     void refreshConnection();
+   }
  };
  const test=async()=>{
-   if(permission!=='granted'){await enable();return;}
+   if(!connection?.connected){await enable();return;}
    try{
      const reg='serviceWorker' in navigator?await navigator.serviceWorker.ready.catch(()=>null):null;
      if(reg) await reg.showNotification('Xpenzy test notification',{body:'Notifications are working on this device.',icon:'/icon-192x192.png',badge:'/icon-192x192.png'});
@@ -45,11 +123,13 @@ export const NotificationSettings=()=>{
    {!online&&<p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">Offline — toggles save on this phone and sync when internet returns.</p>}
    <div className="rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-4 text-white">
     <div className="flex items-center justify-between gap-3"><div><p className="font-bold">{standalone?'Installed app':isIOS?'iPhone browser':'Browser / desktop'}</p><p className="text-xs text-white/80">{standalone?'Lock-screen notifications supported':isIOS?'Install to Home Screen for lock-screen notifications':'Notifications supported after permission'}</p></div>
-    <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold">{permission==='granted'?'● Allowed':permission==='denied'?'Blocked':'Not allowed'}</span></div>
-    {permission==='granted'
+    <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold">{connection===null?'Checking…':connection.connected?'● Connected':'Not connected'}</span></div>
+    <p className="mt-2 text-sm font-semibold">This phone: {connection===null?'Checking…':connection.label}</p>
+    {connection&&<p className="mt-0.5 text-xs leading-relaxed text-white/85">{connection.reason}</p>}
+    {connection?.connected
       ?<Button type="button" onClick={test} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><BellRing className="mr-2 h-4 w-4"/>Send test notification</Button>
-      :<Button type="button" onClick={enable} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><Smartphone className="mr-2 h-4 w-4"/>Enable notifications</Button>}
-    {isIOS&&!standalone&&<p className="mt-2 text-xs leading-relaxed text-white/85">Safari Share → Add to Home Screen → open Xpenzy icon → Settings → Enable notifications.</p>}
+      :<Button type="button" onClick={enable} disabled={connecting||connection===null} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><Smartphone className="mr-2 h-4 w-4"/>{connecting?'Connecting…':'Connect this phone'}</Button>}
+    {isIOS&&!standalone&&<p className="mt-2 text-xs leading-relaxed text-white/85">Safari Share → Add to Home Screen → open Xpenzy icon → Settings → Connect this phone.</p>}
    </div>
    <div className="divide-y divide-border rounded-2xl border border-border">
     {rows.map(row=><div key={row.key} className="flex items-center gap-3 p-3">
@@ -58,7 +138,7 @@ export const NotificationSettings=()=>{
       <Switch checked={Boolean(prefs[row.key])} onCheckedChange={v=>set(row.key,v)} aria-label={row.title}/>
     </div>)}
    </div>
-   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Daily reminder time</p><p className="text-xs text-muted-foreground">Choose any AM / PM time. Default 9:00 PM</p></div>
+   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Daily reminder time</p><p className="text-xs text-muted-foreground">Choose any AM / PM time. Default 9:00 PM. Sent within 30 minutes of this time.</p></div>
     <Input type="time" value={prefs.dailyTime} onChange={e=>{if(e.target.value) set('dailyTime',e.target.value);}} className="h-11 w-36 shrink-0 rounded-xl text-base" aria-label="Daily reminder time"/></div>
    <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Quiet hours</p><p className="text-xs text-muted-foreground">No summary 10 PM – 7 AM</p></div><Switch checked={prefs.quietHours} onCheckedChange={v=>set('quietHours',v)} aria-label="Quiet hours"/></div>
    <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Hide amounts on lock screen</p><p className="text-xs text-muted-foreground">Show reminder without ₹ amount</p></div><Switch checked={prefs.hideAmounts} onCheckedChange={v=>set('hideAmounts',v)} aria-label="Hide amounts"/></div>

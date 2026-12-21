@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, Loader2, Newspaper, RefreshCw } from 'luci
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { cn } from '@/lib/utils';
 import { extractFuelPriceDetail } from '@/lib/fuelPrices';
+import { newsCacheKey, newsFallbackAttempts, resolveNewsServed, romanizeHeadline } from '@/lib/newsDisplay';
 
 type Tab = 'top' | 'india' | 'state' | 'gold' | 'stock' | 'petrol';
 type Story = {
@@ -187,6 +188,7 @@ export const News = () => {
   const [rates, setRates] = useState<Rates | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [lang, setLang] = useState<NewsLang>(() => {
     try {
@@ -216,6 +218,7 @@ export const News = () => {
     const load = async () => {
       setLoading(true);
       setError('');
+      setFallbackNotice(null);
       try {
         const fetchFeed = async (language: string, topic: Tab = tab) => {
           const controller = new AbortController();
@@ -232,7 +235,6 @@ export const News = () => {
           return Array.isArray(data?.stories) ? data.stories.filter((s: Story) => s && typeof s.headline === 'string' && s.headline) : [];
         };
         const wanted = lang === 'tanglish' ? 'ta' : lang === 'hinglish' ? 'hi' : lang;
-        const cacheKey = `xpenzy-news-cache-${tab}-${lang}-${state}`;
         const readCache = (key: string): Story[] => {
           try {
             const cached = JSON.parse(localStorage.getItem(key) || '[]');
@@ -240,24 +242,37 @@ export const News = () => {
           } catch { return []; }
         };
         // Show last-good stories immediately; a failed refresh keeps them
-        // instead of replacing the page with an error.
-        const seeded = readCache(cacheKey);
+        // instead of replacing the page with an error. Only a true
+        // language/topic match is ever cached under this key (see below).
+        const seeded = readCache(newsCacheKey(tab, lang, state));
         if (seeded.length && !cancelled) setStories(seeded);
         if (tab === 'petrol') {
           const seededPetrol = readCache(`xpenzy-news-petrol-en-${state}`);
           if (!cancelled) setPetrolStories(seededPetrol);
         }
+        // Requested language/topic first, then English same topic, then
+        // English Top. Track what was actually served so a fallback is
+        // banner-labelled and never cached under the requested key.
         let list: Story[] = [];
-        try { list = await fetchFeed(wanted); } catch { list = []; }
-        if (!list.length && wanted !== 'en') { try { list = await fetchFeed('en'); } catch { list = []; } }
-        if (!list.length && tab !== 'top') { try { list = await fetchFeed('en', 'top'); } catch { list = []; } }
+        let fetchedLang = wanted;
+        let fetchedTopic: Tab = tab;
+        for (const attempt of newsFallbackAttempts(wanted, tab)) {
+          try { list = await fetchFeed(attempt.lang, attempt.topic); } catch { list = []; }
+          if (list.length) { fetchedLang = attempt.lang; fetchedTopic = attempt.topic; break; }
+        }
+        const served = list.length
+          ? resolveNewsServed({
+              requestedLang: lang, requestedTopic: tab, fetchedLang, fetchedTopic,
+              headlines: list.map((story) => story.headline), state,
+            })
+          : null;
         if (tab === 'petrol') {
           // English petrol headlines for price extraction. Reuse the list
-          // already fetched when the language is English (no duplicate
+          // already fetched when it is English petrol (no duplicate
           // request); never clear last-good headlines on a failed refresh,
           // and the indicative price table shows regardless.
-          let en: Story[] = wanted === 'en' ? list : [];
-          if (!en.length && wanted !== 'en') {
+          let en: Story[] = fetchedLang === 'en' && fetchedTopic === 'petrol' ? list : [];
+          if (!en.length) {
             try { en = await fetchFeed('en', 'petrol'); } catch { en = []; }
           }
           if (en.length) {
@@ -265,13 +280,16 @@ export const News = () => {
             if (!cancelled) setPetrolStories(en);
           }
         }
-        if (list.length) {
-          try { localStorage.setItem(cacheKey, JSON.stringify(list)); } catch { /* optional */ }
-        } else if (seeded.length) {
+        if (list.length && served?.cacheKey) {
+          // Actual served language/topic key only — a fallback must not
+          // poison the requested language/topic cache.
+          try { localStorage.setItem(served.cacheKey, JSON.stringify(list)); } catch { /* optional */ }
+        } else if (!list.length && seeded.length) {
           list = seeded;
         }
         if (!cancelled) {
           setStories(list);
+          setFallbackNotice(list.length && served ? served.notice : null);
           if (!list.length) setError(STR[lang].error);
         }
       } catch {
@@ -307,7 +325,14 @@ export const News = () => {
   }, [visible, lang]);
   const displayHeadline = (story: Story) => {
     const clean = cleanHeadline(story.headline);
+    // Tanglish/Hinglish must be Roman script: transliterate the native
+    // Tamil/Hindi headline instead of showing native script.
+    if (lang === 'tanglish' || lang === 'hinglish') return romanizeHeadline(clean, lang);
     return translated[clean] || clean;
+  };
+  const displaySource = (story: Story) => {
+    const source = story.sourceTitle || 'News source';
+    return lang === 'tanglish' || lang === 'hinglish' ? romanizeHeadline(source, lang) : source;
   };
   // Only a price explicitly tied to the reference city (e.g. Chennai for
   // Tamil Nadu) and within ₹0.30 of the indicative price is used; other-city
@@ -346,7 +371,9 @@ export const News = () => {
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 pb-6">
       <section className="overflow-hidden rounded-[22px] bg-white text-foreground shadow-[0_16px_38px_rgba(0,0,0,0.12)] dark:border dark:border-[#2a2a2a] dark:bg-[#050505] dark:shadow-none">
-        <div className="scrollbar-hide flex gap-5 overflow-x-auto bg-[#052e16] px-4 py-2.5 text-xs text-white" aria-label="Market ticker, delayed indicative rates">
+        <div className="scrollbar-hide flex gap-5 overflow-x-auto bg-[#052e16] px-4 py-2.5 text-xs text-white" aria-label="Market ticker, delayed indicative rates, percent change vs previous close">
+          {/* % is vs previous close (yesterday / last trading day), from market-rates chartPreviousClose. */}
+          <span className="shrink-0 font-semibold text-white/60">% vs prev close</span>
           {tickerItem('SENSEX', rates ? inr(rates.sensex.value) : undefined, rates?.sensex.changePercent)}
           {tickerItem('NIFTY', rates ? inr(rates.nifty.value) : undefined, rates?.nifty.changePercent)}
           {tickerItem('GOLD 22K', rates ? `₹${inr(rates.gold.perGram22k)}/g` : undefined, rates?.gold.changePercent)}
@@ -458,6 +485,13 @@ export const News = () => {
               </div>
             )}
 
+          {!loading && fallbackNotice && !error && (
+            <div className="mt-4 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-sm font-semibold" role="status">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>{fallbackNotice}</span>
+            </div>
+          )}
+
           {loading && (
             <div className="flex items-center justify-center gap-2 py-14 text-sm text-muted-foreground" role="status">
               <Loader2 className="h-5 w-5 animate-spin" /> {t.loading}
@@ -498,7 +532,7 @@ export const News = () => {
                 <span className="mt-1.5 block text-[21px] font-black leading-snug">{displayHeadline(breaking)}</span>
                 <span className="mt-1.5 block text-[13px] text-white/85">{meaningFor(breaking, tab, state, lang)}</span>
                 <small className="mt-2 flex items-center gap-1 text-white/70">
-                  {breaking.sourceTitle || 'News source'}{breaking.publishedAt ? ` · ${timeAgo(breaking.publishedAt)}` : ''}
+                  {displaySource(breaking)}{breaking.publishedAt ? ` · ${timeAgo(breaking.publishedAt)}` : ''}
                   <ExternalLink className="h-3 w-3" />
                 </small>
               </a>
@@ -534,7 +568,7 @@ export const News = () => {
                       <span className="block font-bold leading-snug">{displayHeadline(story)}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">{meaningFor(story, tab, state, lang)}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">
-                        {story.sourceTitle || 'News source'}{story.publishedAt ? ` · ${timeAgo(story.publishedAt)}` : ''}
+                        {displaySource(story)}{story.publishedAt ? ` · ${timeAgo(story.publishedAt)}` : ''}
                       </span>
                     </span>
                     <span className="flex h-[74px] w-[74px] shrink-0 items-center justify-center rounded-[14px] bg-gradient-to-br from-[#052e16] to-[#16a34a] text-3xl" aria-hidden>

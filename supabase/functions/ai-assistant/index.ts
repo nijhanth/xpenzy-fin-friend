@@ -143,7 +143,15 @@ serve(async (req) => {
     const voiceMode = voice === true;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const usageClient = serviceKey ? createClient(Deno.env.get("SUPABASE_URL")!, serviceKey) : null;
-    const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+    // Monthly AI token limit counts the IST calendar month (India-only
+    // app): 1st 00:00 IST = previous day 18:30 UTC. Limit VALUES are
+    // read from plan config and are unchanged here.
+    const istParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit" }).formatToParts(new Date());
+    const istYear = Number(istParts.find((part) => part.type === "year")?.value);
+    const istMonth = Number(istParts.find((part) => part.type === "month")?.value);
+    const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
+    const monthStart = new Date(Date.UTC(istYear, istMonth - 1, 1) - IST_OFFSET_MS).toISOString();
+    const monthEnd = new Date(Date.UTC(istYear, istMonth, 1) - IST_OFFSET_MS).toISOString();
     const getTokenUsage = async () => {
       if (!usageClient) return { used: 0, limit: null as number | null };
       const [{ data: subscription }, { data: override }, usageRows] = await Promise.all([
@@ -151,7 +159,7 @@ serve(async (req) => {
         usageClient.from("user_feature_overrides")
           .select("is_enabled,monthly_limit,is_unlimited").eq("user_id", userId).eq("feature_key", "ai-insights").maybeSingle(),
         usageClient.from("ai_token_usage").select("total_tokens")
-          .eq("user_id", userId).gte("created_at", monthStart),
+          .eq("user_id", userId).gte("created_at", monthStart).lt("created_at", monthEnd),
       ]);
       const plan = subscription?.plan || "free";
       const { data: configured } = await usageClient.from("subscription_plan_features")
@@ -172,13 +180,13 @@ serve(async (req) => {
     const enforceTokenLimit = async (estimatedRequestTokens = 0) => {
       const usage = await getTokenUsage();
       if (usage.limit !== null && usage.used >= usage.limit) {
-        return new Response(JSON.stringify({ error: `Monthly AI token limit reached: ${usage.used.toLocaleString()} of ${usage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.` }), {
+        return new Response(JSON.stringify({ error: `Monthly AI token limit reached: ${usage.used.toLocaleString()} of ${usage.limit.toLocaleString()} tokens used. Paid plans aren’t open yet — AI replies start again on the 1st of next month (IST).` }), {
           status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
       const remaining = usage.limit === null ? null : usage.limit - usage.used;
       if (remaining !== null && estimatedRequestTokens > remaining) {
-        return new Response(JSON.stringify({ error: `This request is estimated to use about ${estimatedRequestTokens.toLocaleString()} AI tokens, but only ${remaining.toLocaleString()} remain in your monthly limit of ${usage.limit.toLocaleString()}. AI did not send this request. Try again next month or change your plan.` }), {
+        return new Response(JSON.stringify({ error: `This request is estimated to use about ${estimatedRequestTokens.toLocaleString()} AI tokens, but only ${remaining.toLocaleString()} remain in your monthly limit of ${usage.limit.toLocaleString()}. AI did not send this request. Paid plans aren’t open yet — try again from the 1st of next month (IST).` }), {
           status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
@@ -1033,7 +1041,20 @@ Summary for ${finData.month}:
           status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      newsRssCache.set(cacheKey, { at: Date.now(), stories });
+      // Never cache a fallback under the requested language/topic key:
+      // the Bing English-query and English publisher fallbacks can return
+      // English (or general) stories for a native/topic request, and
+      // caching them here would keep serving them as if they matched.
+      // Such responses are returned once and not cached at all.
+      const indicScript = /[\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0A00-\u0A7F\u0A80-\u0AFF\u0B00-\u0B7F\u0B80-\u0BFF\u0C00-\u0C7F\u0C80-\u0CFF\u0D00-\u0D7F]/;
+      const nativeShare = stories.filter((story) => indicScript.test(story.headline)).length / stories.length;
+      const languageMatches = langCode === "en" || nativeShare >= 0.5;
+      const latinStories = stories.filter((story) => !indicScript.test(story.headline));
+      const topicMatches = !topicPattern[topic] || !latinStories.length
+        || latinStories.some((story) => topicPattern[topic].test(story.headline));
+      if (languageMatches && topicMatches) {
+        newsRssCache.set(cacheKey, { at: Date.now(), stories });
+      }
       return new Response(JSON.stringify({ stories, updatedAt: new Date().toISOString(), feed: feedLabel }), {
         headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=900" },
       });

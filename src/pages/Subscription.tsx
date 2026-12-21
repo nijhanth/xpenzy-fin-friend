@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
-import { BellRing, CreditCard, FileText, Loader2, RefreshCw } from 'lucide-react';
+import { CreditCard, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import { PlanUsage } from '@/components/subscriptions/PlanUsage';
 import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey } from '@/lib/planLimits';
 import { supabase } from '@/integrations/supabase/client';
 import type { Tables } from '@/integrations/supabase/types';
 
@@ -100,12 +102,12 @@ export const Subscription = () => {
 
 
       {subscription && !loading && !error && (() => {
-        const now = new Date();
-        const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const monthKey = istMonthKey();
         const planName = subscription.plan === 'free' ? 'Free' : subscription.plan === 'standard' ? 'Standard' : 'Premium';
         // Local counts for features counted from loaded data (includes
         // offline entries). Monthly expense/income/AI counts are read
-        // server-side in PlanUsage, mirroring limit enforcement.
+        // in PlanUsage for the IST calendar month, including pending
+        // offline entries, mirroring limit enforcement.
         const localCounts = {
           Expense: data.expenses.filter((e) => e.date?.startsWith(monthKey)).length,
           Income: data.income.filter((e) => e.date?.startsWith(monthKey)).length,
@@ -122,7 +124,7 @@ export const Subscription = () => {
                   <p className="mt-1 text-2xl font-bold text-foreground">{planName}</p>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {subscription.plan === 'free'
-                      ? 'Free forever. No card needed, nothing to cancel.'
+                      ? 'No card needed, nothing to cancel.'
                       : `Active${subscription.billing_interval ? ` · billed ${subscription.billing_interval}` : ''}. Paid access stays available until its expiry date, even if you cancel.`}
                   </p>
                   {subscription.created_at && (
@@ -138,15 +140,17 @@ export const Subscription = () => {
                 {user && <PlanUsage plan={subscription.plan} userId={user.id} localCounts={localCounts} />}
               </div>
 
+              <div className="rounded-xl border border-border/70 p-4 text-sm text-muted-foreground">
+                <p className="font-medium text-foreground">If a plan limit ever locks an item</p>
+                <p className="mt-1">{READ_ONLY_SAVINGS_COPY}</p>
+                <p className="mt-1">{READ_ONLY_INVESTMENTS_COPY}</p>
+                <p className="mt-1">Nothing is deleted when a limit is reached — adding more only pauses until the 1st (monthly limits) or until you close/delete an item (goal and investment limits).</p>
+              </div>
+
               {subscription.plan === 'free' && (
                 <div className="flex flex-col gap-3 rounded-xl border border-border/70 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-sm text-muted-foreground">Standard and Premium are coming soon. Want us to tell you when they open?</p>
-                  <Button type="button" variant="outline" asChild>
-                    <a href={`mailto:support@xpenzy.in?subject=${encodeURIComponent('Notify me when Xpenzy paid plans open')}`}>
-                      <BellRing className="mr-2 h-4 w-4" aria-hidden />
-                      Notify me
-                    </a>
-                  </Button>
+                  <p className="text-sm text-muted-foreground">{PAID_PLANS_NOT_OPEN} Standard and Premium below are a preview only. Want us to tell you when they open?</p>
+                  <NotifyPaidPlansButton userId={user?.id} className="h-11 shrink-0 bg-emerald-700 text-white hover:bg-emerald-800" />
                 </div>
               )}
 

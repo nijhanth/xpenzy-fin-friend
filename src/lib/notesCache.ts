@@ -11,6 +11,8 @@ export interface CachedNote {
   category?: string;
   due_date: string;
   is_completed: boolean;
+  repeat_monthly?: boolean | null;
+  repeat_anchor_day?: number | null;
   [key: string]: unknown;
 }
 

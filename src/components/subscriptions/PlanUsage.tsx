@@ -5,13 +5,16 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { configurableFeatureGroups } from '@/components/subscriptions/PlanComparison';
 import { supabase } from '@/integrations/supabase/client';
+import { loadQueueForUser } from '@/lib/offlineQueue';
+import { PAID_PLANS_NOT_OPEN, istMonthRange, pendingCreateCount } from '@/lib/planLimits';
 
 // "Your usage" on the Subscription page: used / limit for every plan
 // feature, using the effective limit (per-user override first, then the
 // plan's configured limit — values are read, never changed here).
-// Monthly expense/income/AI counts mirror enforcement (created_at in the
-// current UTC month); other counts come from the caller's loaded data so
-// offline entries are included.
+// Monthly expense/income/AI counts mirror enforcement (creation time in
+// the current IST calendar month) and include pending offline entries
+// the server has not seen yet; other counts come from the caller's
+// loaded data, which already includes offline entries.
 
 type Plan = 'free' | 'standard' | 'premium';
 
@@ -25,6 +28,7 @@ interface PlanUsageProps {
 interface UsageRow {
   label: string;
   used: number | null;
+  pending: number;
   limit: number | null; // null = unlimited / included
   limitLabel: string;
   periodLabel: string;
@@ -49,8 +53,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
 
     const load = async () => {
       try {
-        const now = new Date();
-        const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+        const { startIso: monthStart, endIso: monthEnd } = istMonthRange();
         const [featuresResult, assignmentsResult, overridesResult, expenseCount, incomeCount, aiUsage, notesCount] = await Promise.all([
           supabase.from('subscription_features').select('feature_key, name, availability').eq('is_active', true).order('sort_order').order('name'),
           supabase.from('subscription_plan_features')
@@ -59,9 +62,9 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
           supabase.from('user_feature_overrides')
             .select('feature_key, is_enabled, is_unlimited, monthly_limit, record_limit')
             .eq('user_id', userId),
-          supabase.from('expense_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', monthStart),
-          supabase.from('income_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', monthStart),
-          supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart),
+          supabase.from('expense_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
+          supabase.from('income_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
+          supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
           supabase.from('notes').select('id', { count: 'exact', head: true }).eq('user_id', userId),
         ]);
         if (!active) return;
@@ -71,11 +74,42 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
         const features = featuresResult.data ?? [];
         const assignments = assignmentsResult.data ?? [];
         const overrides = overridesResult.error ? [] : overridesResult.data ?? [];
+        // Pending offline creates count toward usage too. A queued
+        // create whose client id is already on the server (an uncertain
+        // sync that did land) is already in the server count, so it is
+        // excluded here to avoid counting it twice.
+        const ops = loadQueueForUser(userId);
+        const pendingFor = async (
+          entity: string,
+          table: 'expense_entries' | 'income_entries' | 'notes',
+          monthly: boolean,
+        ): Promise<number> => {
+          const ids = ops
+            .filter((op) => op.entity === entity && op.action === 'create' && op.clientId)
+            .map((op) => op.clientId as string);
+          let existingIds = new Set<string>();
+          if (ids.length) {
+            const { data: existing } = await supabase.from(table).select('id').in('id', ids);
+            existingIds = new Set((existing ?? []).map((row) => row.id));
+          }
+          return pendingCreateCount(ops, entity, { monthly, existingIds });
+        };
+        const [pendingExpenses, pendingIncome, pendingNotes] = await Promise.all([
+          pendingFor('expense', 'expense_entries', true),
+          pendingFor('income', 'income_entries', true),
+          pendingFor('note', 'notes', false),
+        ]);
+        if (!active) return;
+        const pendingCounts: Record<string, number> = {
+          Expense: pendingExpenses,
+          Income: pendingIncome,
+          Reminders: pendingNotes,
+        };
         const serverCounts: Record<string, number | null> = {
-          Expense: expenseCount.error ? null : expenseCount.count,
-          Income: incomeCount.error ? null : incomeCount.count,
+          Expense: expenseCount.error ? null : (expenseCount.count ?? 0) + pendingExpenses,
+          Income: incomeCount.error ? null : (incomeCount.count ?? 0) + pendingIncome,
           'AI Tokens': aiUsage.error ? null : (aiUsage.data ?? []).reduce((sum, row) => sum + Math.max(0, row.total_tokens || 0), 0),
-          Reminders: notesCount.error ? null : notesCount.count,
+          Reminders: notesCount.error ? null : (notesCount.count ?? 0) + pendingNotes,
         };
 
         const nextRows = configurableFeatureGroups.flatMap(({ label, keys }) => {
@@ -108,6 +142,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
           return [{
             label,
             used: included && counting !== 'none' ? used : null,
+            pending: pendingCounts[label] ?? 0,
             limit,
             limitLabel,
             periodLabel: PERIOD_LABELS[counting] ?? '',
@@ -161,7 +196,8 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
               <div className="flex items-center justify-between gap-3">
                 <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
                   {row.label}
-                  {row.periodLabel && <span className="text-xs font-normal text-muted-foreground">{row.periodLabel}</span>}
+                  {row.periodLabel && <span className="text-xs font-normal text-muted-foreground">{row.periodLabel}{row.periodLabel === 'this month' ? ' (IST)' : ''}</span>}
+                  {row.pending > 0 && <span className="text-xs font-normal text-muted-foreground">incl. {row.pending} offline</span>}
                   {reached && <Badge variant="destructive" className="shrink-0">Limit reached</Badge>}
                   {near && <Badge className="shrink-0 bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300">Near limit</Badge>}
                 </span>
@@ -191,7 +227,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
       </ul>
       <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
         <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-        Existing data is safe. Reaching a limit only pauses adding more — upgrade, or wait till next month for monthly limits.
+        Monthly usage counts the IST calendar month and includes entries saved offline waiting to sync. Existing data is safe — reaching a limit only pauses adding more. {PAID_PLANS_NOT_OPEN} Wait till the 1st for monthly limits, or close/delete an item to free a slot.
       </p>
     </div>
   );

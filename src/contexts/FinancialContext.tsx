@@ -12,6 +12,7 @@ import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { PlanLimitDialogHost, planLimitHeadline, showPlanLimitReached } from '@/components/subscriptions/PlanLimitDialog';
+import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey, istMonthRange, nextIstMonthStartLabel, pendingCreateCount } from '@/lib/planLimits';
 
 interface FinancialContextType {
   data: FinancialData;
@@ -138,6 +139,29 @@ const readCachedPlanLimits = (): CachedPlanLimits => {
   } catch { return {}; }
 };
 
+// Server count + pending offline creates the server has not seen yet,
+// so a queued entry already uses its plan slot. A queued create whose
+// client id is already on the server (uncertain sync that landed) is
+// in the server count and must not be counted twice.
+const countWithPending = async (
+  table: 'expense_entries' | 'savings_goals' | 'investment_entries',
+  entity: OfflineEntity,
+  userId: string,
+  serverCount: number,
+  options: { monthly?: boolean; activeOnly?: boolean } = {},
+): Promise<number> => {
+  const ops = loadQueueForUser(userId);
+  const ids = ops
+    .filter((op) => op.entity === entity && op.action === 'create' && op.clientId)
+    .map((op) => op.clientId as string);
+  let existingIds = new Set<string>();
+  if (ids.length) {
+    const { data: existing } = await supabase.from(table).select('id').in('id', ids);
+    existingIds = new Set((existing ?? []).map((row) => row.id));
+  }
+  return serverCount + pendingCreateCount(ops, entity, { ...options, existingIds });
+};
+
 // Limit checks are several Supabase round trips with no built-in timeout.
 // If one hangs (network/auth lock), every caller awaiting it stalls forever
 // — e.g. the AI chat never showed its confirmation card and isLoading stuck.
@@ -195,16 +219,17 @@ const getMonthlyExpenseLimitReachedUnchecked = async (): Promise<number | null> 
   }
   cachePlanLimit('expenses', limit);
 
-  const now = new Date();
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const { startIso: monthStart, endIso: monthEnd } = istMonthRange();
   const { count, error: countError } = await supabase
     .from('expense_entries')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', authData.user.id)
-    .gte('created_at', monthStart);
+    .gte('created_at', monthStart)
+    .lt('created_at', monthEnd);
 
   if (countError) throw countError;
-  return (count ?? 0) >= limit ? limit : null;
+  const used = await countWithPending('expense_entries', 'expense', authData.user.id, count ?? 0, { monthly: true });
+  return used >= limit ? limit : null;
 };
 
 const getActiveSavingsGoalLimitReached = (): Promise<number | null> =>
@@ -243,7 +268,8 @@ const getActiveSavingsGoalLimitReachedUnchecked = async (): Promise<number | nul
     .eq('user_id', authData.user.id)
     .eq('status', 'active');
   if (countError) throw countError;
-  return (count ?? 0) >= limit ? limit : null;
+  const used = await countWithPending('savings_goals', 'savingsGoal', authData.user.id, count ?? 0, { activeOnly: true });
+  return used >= limit ? limit : null;
 };
 
 const getSavingsGoalLimit = async (): Promise<number | null> => {
@@ -311,7 +337,8 @@ const getInvestmentLimitReachedForUser = async (): Promise<number | null> => {
     .select('id', { count: 'exact', head: true })
     .eq('user_id', authData.user.id);
   if (countError) throw countError;
-  return (count ?? 0) >= limit ? limit : null;
+  const used = await countWithPending('investment_entries', 'investment', authData.user.id, count ?? 0);
+  return used >= limit ? limit : null;
 };
 
 export const useFinancial = () => {
@@ -696,21 +723,27 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // nearly full, using local rows (which already include earlier queued
   // saves). The save still happens — data is never lost — but the user
   // hears now that it may not sync, and the warning rides on the queued
-  // op so the Pending sync list shows it too. Local counts approximate
-  // the server's (monthly limits count by created date there), hence
-  // "looks full"; the server decides at sync time.
+  // op so the Pending sync list shows it too. Monthly limits count by
+  // creation time in the IST calendar month on the server; locally an
+  // entry counts when its date is in the current IST month or it is a
+  // pending offline create made this IST month, hence "looks full";
+  // the server decides at sync time.
   const planLimitWarningFor = (entity: OfflineEntity): string | undefined => {
     const limits = readCachedPlanLimits();
     const local = dataRef.current;
-    const thisMonth = (date: unknown) => {
-      const now = new Date();
-      const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      return typeof date === 'string' && date.slice(0, 7) === prefix;
-    };
+    const monthKey = istMonthKey();
+    const pendingTempIds = new Set(
+      loadQueueForUser(currentStoredUserId())
+        .filter((op) => op.action === 'create' && op.tempId && istMonthKey(new Date(op.createdAt)) === monthKey)
+        .map((op) => op.tempId as string),
+    );
+    const thisMonth = (entry: { id: string; date?: unknown }) =>
+      (typeof entry.date === 'string' && entry.date.slice(0, 7) === monthKey)
+      || pendingTempIds.has(entry.id);
     const check = (limit: number | undefined, used: number, what: string, period: string) => {
       if (limit === undefined) return undefined;
       if (used + 1 > limit) {
-        return `Your plan limit of ${limit} ${what}${period} looks full, so this may not sync until you upgrade${period ? ' or next month' : ''}. It is saved in your phone and will stay in the Pending sync list — tap the top banner to see it.`;
+        return `Your plan limit of ${limit} ${what}${period} looks full, so this may not sync ${period ? `until ${nextIstMonthStartLabel()}` : 'until you close or delete an item to free a slot'}. ${PAID_PLANS_NOT_OPEN} It is saved in your phone and will stay in the Pending sync list — tap the top banner to see it.`;
       }
       if (limit - used <= 2) {
         return `You are close to your plan limit of ${limit} ${what}${period}. This is saved in your phone; if the limit fills first, it will wait in the Pending sync list — tap the top banner to see it.`;
@@ -718,8 +751,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return undefined;
     };
     switch (entity) {
-      case 'expense': return check(limits.expenses, local.expenses.filter((e) => thisMonth(e.date)).length, 'expenses', ' a month');
-      case 'income': return check(limits.income, local.income.filter((e) => thisMonth(e.date)).length, 'income entries', ' a month');
+      case 'expense': return check(limits.expenses, local.expenses.filter((e) => thisMonth(e)).length, 'expenses', ' a month');
+      case 'income': return check(limits.income, local.income.filter((e) => thisMonth(e)).length, 'income entries', ' a month');
       case 'savingsGoal': return check(limits.savingsGoals, local.savings.filter((g) => (g.status ?? 'active') === 'active').length, 'active savings goals', '');
       case 'investment': return check(limits.investments, local.investments.length, 'investments', '');
       default: return undefined;
@@ -1896,7 +1929,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const showRestrictedSavingsGoalMessage = () => toast({
     variant: 'destructive',
     title: 'Savings goal is read-only',
-    description: 'Upgrade to Premium to manage this goal. You can still view its history, withdraw money, or delete it.',
+    description: `${READ_ONLY_SAVINGS_COPY} ${PAID_PLANS_NOT_OPEN}`,
   });
 
   const canManageInvestment = async (investmentId: string): Promise<boolean> => {
@@ -1923,7 +1956,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const showRestrictedInvestmentMessage = () => toast({
     variant: 'destructive',
     title: 'Investment is read-only',
-    description: 'Upgrade to Premium to manage this investment. You can still view its history, withdraw it, or delete it.',
+    description: `${READ_ONLY_INVESTMENTS_COPY} ${PAID_PLANS_NOT_OPEN}`,
   });
 
   const addInvestment = async (investment: Omit<InvestmentEntry, 'id'>, showToast: boolean = true) => {

@@ -39,6 +39,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
     category: initialData?.category || 'Other',
     priority: initialData?.priority || 'medium',
     reminder: initialData?.reminder || '3 days before',
+    repeat: initialData?.repeat_monthly === true ? 'monthly' : 'once',
     notes: initialData?.notes || '',
   });
 
@@ -53,10 +54,29 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
     setError(null);
     setSaving(true);
     try {
+      const { repeat, ...rest } = formData;
+      const dueDate = format(formData.due_date, 'yyyy-MM-dd');
+      // Only send repeat fields when monthly, or when turning an existing
+      // monthly reminder off. One-time reminders omit them entirely, so
+      // they save even before the repeat-monthly DB migration runs.
+      const wasMonthly = initialData?.repeat_monthly === true;
+      const repeatFields = repeat === 'monthly'
+        ? {
+            repeat_monthly: true,
+            // Keep the original anchor day when the due date was not
+            // changed (a clamped 28 Feb must still return to 31 Mar).
+            repeat_anchor_day: wasMonthly && initialData?.due_date?.slice(0, 10) === dueDate
+              ? (initialData.repeat_anchor_day ?? formData.due_date.getDate())
+              : formData.due_date.getDate(),
+          }
+        : wasMonthly
+          ? { repeat_monthly: false, repeat_anchor_day: null }
+          : {};
       await onSubmit({
-      ...formData,
-      amount,
-      due_date: format(formData.due_date, 'yyyy-MM-dd'),
+        ...rest,
+        amount,
+        due_date: dueDate,
+        ...repeatFields,
       });
     } finally {
       setSaving(false);
@@ -185,6 +205,31 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
             ))}
           </SelectContent>
         </Select>
+      </div>
+
+      <div className="space-y-2">
+        <Label>Repeat</Label>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Repeat">
+          {[
+            { id: 'once', label: 'One time' },
+            { id: 'monthly', label: 'Every month' },
+          ].map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={formData.repeat === option.id}
+              onClick={() => setFormData({ ...formData, repeat: option.id })}
+              className={`min-h-11 rounded-xl border px-2 text-sm font-semibold transition-colors ${formData.repeat === option.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted/60'}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {formData.repeat === 'monthly'
+            ? 'For SIP, EMI or rent. When you mark it paid, the due date moves to next month.'
+            : 'After you mark it paid, this reminder is done.'}
+        </p>
       </div>
 
       <div className="space-y-2">

@@ -16,6 +16,7 @@ import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
 import { getOnline } from '@/lib/connectivity';
+import { istMonthRange, nextIstMonthStartLabel } from '@/lib/planLimits';
 import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
@@ -798,11 +799,9 @@ export const FloatingAIAssistant = () => {
 
     let cancelled = false;
     const refreshTokenUsage = async () => {
-      const now = new Date();
-      const monthStartDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-      const monthStart = monthStartDate.toISOString();
+      const { startIso: monthStart, endIso: monthEnd } = istMonthRange();
       const [{ data: rows }, { data: subscription }] = await Promise.all([
-        supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart),
+        supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
         supabase.from('user_subscriptions').select('plan').eq('user_id', userId).maybeSingle(),
       ]);
       const plan = subscription?.plan || 'free';
@@ -881,7 +880,7 @@ export const FloatingAIAssistant = () => {
     const message: Message = {
       id: crypto.randomUUID(),
       role: 'assistant',
-      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. I can’t add another expense until it resets next month.`,
+      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. Paid plans aren’t open yet, so I can’t add another expense until it resets on ${nextIstMonthStartLabel()} (IST). Your existing data is safe.`,
     };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
     void persistWithNotice(message, userId);
@@ -1618,7 +1617,7 @@ export const FloatingAIAssistant = () => {
         return;
       }
       if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
-        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
+        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used this month (IST). Paid plans aren’t open yet — AI replies start again on ${nextIstMonthStartLabel()}.`);
       }
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;

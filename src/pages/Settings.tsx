@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { formatDisplayDate } from '@/lib/dateFormat';
-import { useNotifications } from '@/hooks/useNotifications';
 import { 
   User, 
   Moon, 
@@ -46,6 +45,7 @@ import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Security } from './Security';
 import { CARD_COLORS, CARD_PAGE_LABELS, cardStyleFromConfig, getCardConfig, resetCardConfig, setCardConfig, type CardPage } from '@/lib/cardColors';
 import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
+import { driveBackupReminderState, normalizeDrivePeriod } from '@/lib/driveBackupReminder';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { DeleteAccountDialog } from '@/components/settings/DeleteAccountDialog';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
@@ -106,7 +106,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [colorsOpen, setColorsOpen] = useState(false);
   const [, setColorTick] = useState(0);
   const [cardDrafts, setCardDrafts] = useState<Record<string, ReturnType<typeof getCardConfig>>>({});
-  const [drivePeriod, setDrivePeriod] = useState(() => localStorage.getItem('xpenzy-drive-backup-period') || 'weekly');
+  const [drivePeriod, setDrivePeriod] = useState(() => normalizeDrivePeriod(localStorage.getItem('xpenzy-drive-backup-period')));
   const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
   const [driveAccount, setDriveAccount] = useState(() => localStorage.getItem('xpenzy-drive-account'));
   const [restorePreview, setRestorePreview] = useState<any>(null);
@@ -120,9 +120,11 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const userId = user?.id;
   const { toast } = useToast();
-  const { requestPermission } = useNotifications();
   
-  const [pushNotifications, setPushNotifications] = useState(() => loadCachedSettings(user?.id).pushNotifications ?? true);
+  // Notification settings live in ONE surface: the Notifications
+  // card below (NotificationSettings). A second push_notifications
+  // state/handler used to sit here, loaded and cached but never
+  // shown or honoured by the push sender — removed in Batch 4.
   const [aiMemoryEnabled, setAiMemoryEnabled] = useState(() => loadCachedSettings(user?.id).aiMemoryEnabled ?? true);
   const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>(() => loadCachedSettings(user?.id).aiMemories ?? []);
   const [cachedDisplayName, setCachedDisplayName] = useState(() => loadCachedSettings(user?.id).displayName || '');
@@ -178,7 +180,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     if (!userId) return;
     let cancelled = false;
     const cached = loadCachedSettings(userId);
-    if (cached.pushNotifications !== undefined) setPushNotifications(cached.pushNotifications);
     if (cached.aiMemoryEnabled !== undefined) setAiMemoryEnabled(cached.aiMemoryEnabled);
     if (cached.aiMemories) setAiMemories(cached.aiMemories);
     if (cached.displayName) setCachedDisplayName(cached.displayName);
@@ -203,10 +204,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       if (prefsResult.status === 'fulfilled' && prefsResult.value) {
         const prefs = prefsResult.value;
         if (!localStorage.getItem('vite-ui-theme')) setTheme(prefs.theme === 'dark' ? 'dark' : 'light');
-        setPushNotifications(prefs.push_notifications);
         setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
         saveCachedSettings(userId, {
-          pushNotifications: prefs.push_notifications,
           aiMemoryEnabled: prefs.ai_memory_enabled ?? true,
         });
       } else if (prefsResult.status === 'rejected' && !isNetworkError(prefsResult.reason)) {
@@ -232,7 +231,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
 
   const updatePreference = async (key: string, value: any) => {
-    if (key === 'push_notifications') saveCachedSettings(userId, { pushNotifications: value });
     if (key === 'ai_memory_enabled') saveCachedSettings(userId, { aiMemoryEnabled: value });
     if (!getOnline()) {
       enqueueOp({ entity: 'preference', action: 'rpc', payload: { [key]: value } });
@@ -260,23 +258,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     const newTheme = checked ? 'dark' : 'light';
     setTheme(newTheme);
     await updatePreference('theme', newTheme);
-  };
-
-  const handlePushNotificationsChange = async (value: boolean) => {
-    if (value) {
-      // Request browser notification permission
-      const granted = await requestPermission();
-      if (!granted) {
-        toast({
-          title: "Permission Required",
-          description: "Please allow notifications in your browser settings",
-          variant: "destructive",
-        });
-        return;
-      }
-    }
-    setPushNotifications(value);
-    await updatePreference('push_notifications', value);
   };
 
   const handleAIMemoryChange = async (value: boolean) => {
@@ -654,7 +635,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       } else {
         const file = await uploadBackupToDrive(data);
         const now = new Date().toISOString();
-        localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(localStorage.getItem('xpenzy-drive-account'));
+        localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(file.driveAccount || localStorage.getItem('xpenzy-drive-account'));
         toast({ title: 'Saved to Google Drive', description: `${file.name || 'Xpenzy backup uploaded.'} ${countsText}.${pendingNote}` });
       }
     } catch (error) {
@@ -1070,13 +1051,39 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </button>
         {dataOpen && (<CardContent className="space-y-3 pt-0">
           <div className="rounded-2xl bg-muted/50 p-3 text-sm">
-            <p className="font-medium">Google Drive backup</p>
+            <p className="font-medium">Google Drive backup (manual)</p>
+            <p className="mt-0.5 text-muted-foreground">Backup happens only when you tap Backup to Google Drive — Xpenzy cannot upload silently. Choose a reminder below and the app will remind you here and on the home screen when a backup is due.</p>
             <p className="mt-0.5 text-muted-foreground">{driveAccount ? `Connected account: ${driveAccount}` : 'No Google account connected yet.'}</p>
             <p className="mt-0.5 text-muted-foreground">{lastDriveBackup ? `Last backup: ${new Date(lastDriveBackup).toLocaleString('en-IN')}` : 'Not backed up to Drive yet. Tap Backup to Google Drive to start.'}</p>
+            {(() => {
+              const reminder = driveBackupReminderState({
+                period: drivePeriod, lastBackupAt: lastDriveBackup,
+                driveConnected: Boolean(driveAccount), now: new Date(),
+              });
+              if (reminder.due) {
+                return (
+                  <div className="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                    <p className="font-medium">Drive backup is due</p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      {reminder.daysSinceLastBackup === null
+                        ? 'No Drive backup is recorded for this account yet.'
+                        : `Last Drive backup was ${reminder.daysSinceLastBackup} day${reminder.daysSinceLastBackup === 1 ? '' : 's'} ago.`}
+                    </p>
+                    <Button variant="outline" className="mt-2 h-11 w-full justify-start" disabled={!isGoogleDriveConfigured() || isExporting} onClick={() => void handleDriveBackup()}>
+                      <Upload className="w-4 h-4 mr-3" /> Backup to Google Drive now
+                    </Button>
+                  </div>
+                );
+              }
+              if (drivePeriod !== 'off' && reminder.nextDueAt) {
+                return <p className="mt-0.5 text-muted-foreground">Next backup reminder: {reminder.nextDueAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>;
+              }
+              return null;
+            })()}
             <div className="mt-2 flex items-center gap-2">
               <span className="text-muted-foreground">Remind me:</span>
-              <select value={drivePeriod} aria-label="Drive backup period" className="h-10 rounded-xl border border-border bg-background px-2"
-                onChange={(e) => { setDrivePeriod(e.target.value); localStorage.setItem('xpenzy-drive-backup-period', e.target.value); }}>
+              <select value={drivePeriod} aria-label="Drive backup reminder period" className="h-10 rounded-xl border border-border bg-background px-2"
+                onChange={(e) => { const period = normalizeDrivePeriod(e.target.value); setDrivePeriod(period); localStorage.setItem('xpenzy-drive-backup-period', period); }}>
                 <option value="off">Off</option><option value="daily">Daily</option>
                 <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
               </select>
@@ -1310,13 +1317,31 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               <>
                 <div className="space-y-3 text-sm">
                   <div className="space-y-1 rounded-xl bg-muted/50 p-3">
-                    {restoreSource && <p>Source: <strong>{restoreSource.kind}</strong>{restoreSource.fileName ? <> · {restoreSource.fileName}</> : null}</p>}
-                    {restoreSource?.driveAccount && <p>Google account: <strong>{restoreSource.driveAccount}</strong></p>}
-                    {restorePreview.user?.email && <p>Backup belongs to: <strong>{restorePreview.user.email}</strong></p>}
-                    <p>Will restore into: <strong>{user?.email || 'your signed-in account'}</strong></p>
-                    {restorePreview.exportedAt && <p>Backup date: {new Date(restorePreview.exportedAt).toLocaleString('en-IN')}</p>}
+                    {restoreSource && <p>Source: <strong>{restoreSource.kind}</strong></p>}
+                    {restoreSource?.fileName && <p>File: <strong className="break-all">{restoreSource.fileName}</strong></p>}
                     {restoreSource?.fileDate && <p>File date: {new Date(restoreSource.fileDate).toLocaleString('en-IN')}</p>}
+                    {restorePreview.exportedAt && <p>Backup made: {new Date(restorePreview.exportedAt).toLocaleString('en-IN')}</p>}
+                    {restoreSource?.kind === 'Google Drive' && (
+                      <p>Google Drive account: <strong>{restoreSource.driveAccount || 'could not be read'}</strong></p>
+                    )}
+                    <p>Backup belongs to: <strong>{restorePreview.user?.email || 'not recorded in this backup'}</strong></p>
+                    <p>Will restore into: <strong>{user?.email || 'your signed-in account'}</strong></p>
                   </div>
+                  {restorePreview.user?.email && user?.email
+                    && restorePreview.user.email.toLowerCase() !== user.email.toLowerCase() && (
+                    <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      ⚠ Different account: this backup belongs to <strong>{restorePreview.user.email}</strong>,
+                      but you are signed in as <strong>{user.email}</strong>. Restoring adds that
+                      account&apos;s entries into your account — profile name and app settings will
+                      also be replaced. Continue only if that is what you want.
+                    </p>
+                  )}
+                  {!restorePreview.user?.email && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      This backup does not record which account it belongs to. Check the file
+                      name and date above before restoring into {user?.email || 'your account'}.
+                    </p>
+                  )}
                   <p><strong>{totalBackupCount(counts)} items</strong> in this backup:</p>
                   <p className="text-muted-foreground">{formatBackupCounts(counts)}</p>
                   <p className="text-muted-foreground">

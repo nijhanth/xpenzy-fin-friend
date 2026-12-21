@@ -31,21 +31,33 @@ export const getDriveToken = async (): Promise<string> => {
   });
 };
 
-const rememberDriveAccount = async (token: string) => {
+/**
+ * Which Google account this token belongs to. Returns the account
+ * actually used for THIS backup/restore (null if it could not be
+ * read) — callers must show this, not a stale label from an earlier
+ * connection, so the restore preview never names the wrong Drive
+ * account. The stored label is only the Settings "connected
+ * account" hint and is owner-reconciled on sign-in/out.
+ */
+const rememberDriveAccount = async (token: string): Promise<string | null> => {
   try {
     const response = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)', {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (response.ok) {
       const data = await response.json();
-      if (data.user?.emailAddress) localStorage.setItem('xpenzy-drive-account', data.user.emailAddress);
+      if (data.user?.emailAddress) {
+        localStorage.setItem('xpenzy-drive-account', data.user.emailAddress);
+        return data.user.emailAddress as string;
+      }
     }
   } catch { /* account label is optional */ }
+  return null;
 };
 
 export const uploadBackupToDrive = async (backup: unknown) => {
   const token = await getDriveToken();
-  await rememberDriveAccount(token);
+  const driveAccount = await rememberDriveAccount(token);
   const name = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
   const metadata = { name, mimeType: 'application/json' };
   const form = new FormData();
@@ -57,12 +69,13 @@ export const uploadBackupToDrive = async (backup: unknown) => {
     body: form,
   });
   if (!response.ok) throw new Error(`Drive upload failed (${response.status})`);
-  return response.json();
+  const file = await response.json();
+  return { ...file, driveAccount };
 };
 
 export const downloadLatestBackupFromDrive = async () => {
   const token = await getDriveToken();
-  await rememberDriveAccount(token);
+  const driveAccount = await rememberDriveAccount(token);
   const query = encodeURIComponent("name contains 'xpenzy-backup-' and trashed=false");
   const listResponse = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=createdTime desc&pageSize=1&fields=files(id,name,createdTime)`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -79,6 +92,6 @@ export const downloadLatestBackupFromDrive = async () => {
     backup: await fileResponse.json(),
     name: file.name as string,
     createdTime: (file.createdTime as string | undefined) || null,
-    driveAccount: localStorage.getItem('xpenzy-drive-account'),
+    driveAccount,
   };
 };

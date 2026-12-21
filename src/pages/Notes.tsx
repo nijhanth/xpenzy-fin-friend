@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
-import { AlertCircle, Bell, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Search, TrendingUp, Wallet } from 'lucide-react';
+import { AlertCircle, Bell, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Repeat, Search, TrendingUp, Wallet } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +19,8 @@ import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { getOnline, isNetworkError } from '@/lib/connectivity';
 import { enqueueOp, newClientId, tempIdFor, isTempId } from '@/lib/offlineQueue';
 import { loadCachedNotes, saveCachedNotes, applyNoteQueue } from '@/lib/notesCache';
+import { daysOverdue, isMonthlyRepeat, summarizeStillToPay } from '@/lib/reminderRepeat';
+import { applyReminderCompletion, toastReminderCompletion, REMINDERS_CHANGED_EVENT } from '@/lib/reminderCompletion';
 
 type Note = {
   id: string;
@@ -30,6 +32,8 @@ type Note = {
   is_completed: boolean;
   reminder?: string | null;
   notes?: string | null;
+  repeat_monthly?: boolean | null;
+  repeat_anchor_day?: number | null;
   updated_at?: string;
 };
 
@@ -62,11 +66,11 @@ const filterOptions: Array<{ id: NotesFilter; label: string }> = [
 
 type LinkType = 'expense' | 'savings' | 'investment' | 'investment-holding';
 
-const linkTypeOptions: Array<{ id: LinkType; label: string }> = [
-  { id: 'expense', label: 'Expense' },
-  { id: 'savings', label: 'Savings' },
-  { id: 'investment', label: 'Investment contribution' },
-  { id: 'investment-holding', label: 'Investment holding' },
+const linkTypeOptions: Array<{ id: LinkType; label: string; hint: string }> = [
+  { id: 'expense', label: 'Expense', hint: 'Linking this expense marks the reminder paid.' },
+  { id: 'savings', label: 'Savings deposit', hint: 'Linking this deposit marks the reminder paid.' },
+  { id: 'investment', label: 'SIP payment (monthly)', hint: "One month's payment into a fund. Linking it marks the reminder paid, and every linked month stays in history." },
+  { id: 'investment-holding', label: 'Fund itself', hint: 'The whole fund. This only connects the fund — it does not mark the reminder paid.' },
 ];
 
 // MF / SIP reminders should open on Investment contribution, not Expense.
@@ -84,7 +88,7 @@ const isRealContribution = (item: { amount: number | string; notes?: string | nu
 };
 
 const contributionSource = (notes?: string | null) =>
-  String(notes || '').startsWith('Statement contribution:') ? 'Statement contribution' : 'Monthly contribution';
+  String(notes || '').startsWith('Statement contribution:') ? 'From statement' : 'Monthly payment';
 
 export const Notes = () => {
   const [notes, setNotes] = useState<Note[]>(() => applyNoteQueue(loadCachedNotes()) as Note[]);
@@ -117,7 +121,7 @@ export const Notes = () => {
     try {
       if (showLoading) setLoading(true);
       const data = await database.notes.getAll();
-      const merged = applyNoteQueue(data as Note[]) as Note[];
+      const merged = applyNoteQueue(data as any) as Note[];
       setNotes(merged);
       saveCachedNotes(merged as any);
     } catch (error: any) {
@@ -139,9 +143,13 @@ export const Notes = () => {
     // Pending sync list edit/discard of a reminder: reload so the list
     // matches what is still queued.
     window.addEventListener('xpenzy:pending-sync-changed', onSynced);
+    // A payment saved elsewhere (e.g. quick-add expense) marked a
+    // reminder paid, or its Undo was tapped.
+    window.addEventListener(REMINDERS_CHANGED_EVENT, onSynced);
     return () => {
       window.removeEventListener('xpenzy:offline-synced', onSynced);
       window.removeEventListener('xpenzy:pending-sync-changed', onSynced);
+      window.removeEventListener(REMINDERS_CHANGED_EVENT, onSynced);
     };
   }, [loadNotes]);
 
@@ -206,25 +214,29 @@ export const Notes = () => {
     }
   };
 
+  const [completingIds, setCompletingIds] = useState<Set<string>>(new Set());
+
+  // Same rule as saving a linked payment: one-time reminders complete,
+  // monthly reminders roll to next month, toast offers Undo.
   const handleMarkComplete = async (note: Note) => {
     if (note.is_completed) {
       setReopeningNote(note);
       return;
     }
-
-    const queueLocal = () => {
-      enqueueOp({ entity: 'note', action: 'update', targetId: note.id, payload: { is_completed: true }, before: { ...note } as any });
-      setNotes((prev) => prev.map((n) => n.id === note.id ? { ...n, is_completed: true } : n));
-      toast.success('Saved offline', { description: 'Reminder completion will sync when internet returns.' });
-    };
-    if (!getOnline() || isTempId(note.id)) { queueLocal(); return; }
+    if (completingIds.has(note.id)) return;
+    setCompletingIds((prev) => new Set(prev).add(note.id));
     try {
-      await database.notes.markComplete(note.id, true);
-      toast.success('Reminder marked complete');
+      const result = await applyReminderCompletion(note.id);
+      if (result.status === 'completed') toastReminderCompletion(result);
       await loadNotes();
     } catch (error: any) {
-      if (isNetworkError(error)) queueLocal();
-      else toast.error('Could not update reminder', { description: error.message });
+      toast.error('Could not update reminder', { description: error.message });
+    } finally {
+      setCompletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(note.id);
+        return next;
+      });
     }
   };
 
@@ -332,9 +344,17 @@ export const Notes = () => {
       return;
     }
     if (linkingType === 'investment' && financialData.investmentTransactions.some((item) => item.id === selectedExpenseId && item.linked_note_id && item.linked_note_id !== linkingNote.id)) {
-      toast.error('Already linked', { description: 'That contribution is linked to another reminder. Pick a different month.' });
+      toast.error('Already linked', { description: 'That monthly payment is linked to another reminder. Pick a different month.' });
       return;
     }
+    // Was this exact entry already linked to this reminder? Re-linking it
+    // must not mark the reminder paid again (a monthly reminder would
+    // roll a second month for the same payment).
+    const wasAlreadyLinked =
+      (linkingType === 'expense' && financialData.expenses.some((item) => item.id === selectedExpenseId && item.linkedNoteId === linkingNote.id))
+      || (linkingType === 'savings' && financialData.savingsTransactions.some((item) => item.id === selectedExpenseId && item.linked_note_id === linkingNote.id))
+      || (linkingType === 'investment' && financialData.investmentTransactions.some((item) => item.id === selectedExpenseId && item.linked_note_id === linkingNote.id))
+      || (linkingType === 'investment-holding' && financialData.investments.some((item) => item.id === selectedExpenseId && item.linked_note_id === linkingNote.id));
     setLinkingExpense(true);
     try {
       for (const item of financialData.expenses.filter((entry) => entry.linkedNoteId === linkingNote.id)) {
@@ -372,18 +392,43 @@ export const Notes = () => {
         const selected = financialData.investmentTransactions.find((entry) => entry.id === selectedExpenseId);
         if (!selected || (selected.linked_note_id && selected.linked_note_id !== linkingNote.id)) return;
         if (await updateInvestmentTransaction(selected.id, { linked_note_id: linkingNote.id }, false) === false) return;
-        description = `Investment contribution - ${currency(selected.amount)} - ${formatDisplayDate(selected.date)}`;
+        description = `SIP payment - ${currency(selected.amount)} - ${formatDisplayDate(selected.date)}`;
       } else {
         const selected = financialData.investments.find((entry) => entry.id === selectedExpenseId);
         if (!selected) return;
         await updateInvestmentEntry(selected.id, { linked_note_id: linkingNote.id }, false);
-        description = `${selected.name} holding - ${selected.type} - ${formatDisplayDate(selected.date)}`;
+        description = `${selected.name} - ${selected.type} - ${formatDisplayDate(selected.date)}`;
       }
 
-      toast.success('Transaction linked', {
-        description: linkingType === 'investment' ? `${description}. Previous months stay linked as history.` : `${description}. You can mark the reminder complete from its card.`,
-      });
       setLinkingNote(null);
+      // One completion rule: newly linking a payment marks the reminder
+      // paid (monthly rolls to next month) with Undo. Linking the fund
+      // itself only connects the fund; it is not a payment.
+      if (linkingType === 'investment-holding') {
+        toast.success('Fund linked', {
+          description: `${description}. This does not mark the reminder paid — link the SIP payment (monthly) when you pay.`,
+        });
+      } else if (wasAlreadyLinked) {
+        toast.success('Already linked', {
+          description: `${description}. This payment was already linked, so the reminder was not changed.`,
+        });
+      } else {
+        try {
+          const result = await applyReminderCompletion(linkingNote.id);
+          if (result.status === 'completed') {
+            toastReminderCompletion(result, `Linked — ${linkingNote.title} marked paid`);
+          } else {
+            toast.success('Transaction linked', {
+              description: `${description}. The reminder was already complete.`,
+            });
+          }
+          await loadNotes();
+        } catch (error: any) {
+          toast.error('Linked, but the reminder could not be marked paid', {
+            description: error.message || 'Please mark it paid from its card.',
+          });
+        }
+      }
     } catch (error: any) {
       toast.error('Could not link transaction', { description: error.message });
     } finally {
@@ -426,7 +471,7 @@ export const Notes = () => {
       await Promise.all([refreshExpenses(), loadNotes()]);
       toast.success('Reminder reopened', {
         description: linkedExpenses.length || linkedSavingsTransactions.length || linkedInvestmentTransactions.length || linkedInvestmentEntries.length
-          ? `Expense/savings links cleared. Investment contribution history is kept.`
+          ? 'Expense and savings links cleared. Monthly SIP payment history is kept.'
           : 'You can link this reminder to a future expense.',
       });
       setReopeningNote(null);
@@ -451,9 +496,8 @@ export const Notes = () => {
   const next7DaysEnd = new Date(today);
   next7DaysEnd.setDate(next7DaysEnd.getDate() + 7);
   const next7DaysEndKey = [next7DaysEnd.getFullYear(), String(next7DaysEnd.getMonth() + 1).padStart(2, '0'), String(next7DaysEnd.getDate()).padStart(2, '0')].join('-');
-  const totalUpcomingAmount = activeNotes
-    .filter((note) => localDate(note.due_date) >= today)
-    .reduce((sum, note) => sum + (Number(note.amount) || 0), 0);
+  // Still to pay = overdue + upcoming (due today counts as upcoming).
+  const stillToPay = summarizeStillToPay(notes, todayKey);
   const categories = useMemo(() => [...new Set(notes.map((note) => note.category).filter(Boolean))].sort(), [notes]);
 
   const filteredNotes = notesByDueDate.filter((note) => {
@@ -493,7 +537,14 @@ export const Notes = () => {
   const getDueLabel = (note: Note) => {
     const dueDate = localDate(note.due_date);
     if (note.is_completed) return { label: 'Completed', className: 'text-muted-foreground', icon: CircleCheck };
-    if (dueDate < today) return { label: 'Overdue', className: 'text-rose-600 dark:text-rose-400', icon: AlertCircle };
+    if (dueDate < today) {
+      const late = daysOverdue(note.due_date, todayKey);
+      return {
+        label: `Overdue · due ${formatDisplayDate(note.due_date)} · ${late} ${late === 1 ? 'day' : 'days'} late`,
+        className: 'text-rose-600 dark:text-rose-400',
+        icon: AlertCircle,
+      };
+    }
     if (dueDate.getTime() === today.getTime()) return { label: 'Due today', className: 'text-amber-600 dark:text-amber-400', icon: Clock3 };
     return { label: `Due ${formatDisplayDate(note.due_date)}`, className: 'text-muted-foreground', icon: CalendarClock };
   };
@@ -514,8 +565,11 @@ export const Notes = () => {
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Upcoming amount</p>
-        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(totalUpcomingAmount)}</p>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Still to pay</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(stillToPay.total)}</p>
+        <p className="mt-1 text-[13px] tabular-nums text-white/75">
+          Overdue {currency(stillToPay.overdueAmount)} ({stillToPay.overdueCount}) · Upcoming {currency(stillToPay.upcomingAmount)} ({stillToPay.upcomingCount})
+        </p>
       </section>
 
       <section className="space-y-4" aria-label="Your reminders">
@@ -597,6 +651,9 @@ export const Notes = () => {
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               <Badge variant="outline" className="text-[10px]">{note.category}</Badge>
                               <Badge className={`border text-[10px] capitalize ${priorityStyles[note.priority] || priorityStyles.medium}`}>{note.priority || 'medium'} priority</Badge>
+                              {isMonthlyRepeat(note) && (
+                                <Badge variant="outline" className="gap-1 text-[10px]"><Repeat className="h-3 w-3" />Repeats monthly</Badge>
+                              )}
                             </div>
                           </div>
                           <div className="flex shrink-0 items-start gap-1">
@@ -628,7 +685,7 @@ export const Notes = () => {
                             {noteLinkedInvestments.length > 0 && (
                               <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                                 <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-                                Investment history ({noteLinkedInvestments.length} {noteLinkedInvestments.length === 1 ? 'month' : 'months'})
+                                Monthly payments linked ({noteLinkedInvestments.length} {noteLinkedInvestments.length === 1 ? 'month' : 'months'})
                               </p>
                             )}
                             {(expandedHistoryIds.has(note.id) ? noteLinkedInvestments : noteLinkedInvestments.slice(0, 3)).map((transaction) => (
@@ -650,7 +707,7 @@ export const Notes = () => {
                             {noteLinkedInvestmentEntries.map((investment) => (
                               <p key={investment.id} className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                                 <Wallet className="h-3.5 w-3.5 shrink-0" />
-                                <span>Linked investment:</span>
+                                <span>Linked fund:</span>
                                 <span className="font-medium text-foreground">{investment.name}</span>
                                 <span>- {investment.type} - {formatDisplayDate(investment.date)}</span>
                               </p>
@@ -666,8 +723,8 @@ export const Notes = () => {
                             <Button variant="outline" onClick={() => openExpenseLinker(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
                               {noteLinkedInvestments.length ? 'Link another month' : hasLinkedTransactions ? 'Change link' : 'Link transaction'}
                             </Button>
-                            <Button variant={note.is_completed ? 'outline' : 'secondary'} onClick={() => handleMarkComplete(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
-                              {note.is_completed ? 'Reopen' : 'Mark complete'}
+                            <Button variant={note.is_completed ? 'outline' : 'secondary'} onClick={() => handleMarkComplete(note)} disabled={completingIds.has(note.id)} aria-busy={completingIds.has(note.id)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
+                              {note.is_completed ? 'Reopen' : isMonthlyRepeat(note) ? 'Mark paid' : 'Mark complete'}
                             </Button>
                           </div>
                         </div>
@@ -702,8 +759,8 @@ export const Notes = () => {
       <Dialog open={!!linkingNote} onOpenChange={(open) => !open && !linkingExpense && setLinkingNote(null)}>
         <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4">
-            <DialogTitle>Link a transaction to {linkingNote?.title}</DialogTitle>
-            <DialogDescription>Choose the type, then pick the entry. Investment contributions keep every month as history.</DialogDescription>
+            <DialogTitle>Link a payment to {linkingNote?.title}</DialogTitle>
+            <DialogDescription>Choose what you paid, then pick the entry.</DialogDescription>
           </DialogHeader>
           <div className="shrink-0 px-5 pt-4">
             <p className="mb-2 text-xs font-semibold text-muted-foreground">Link type</p>
@@ -720,6 +777,9 @@ export const Notes = () => {
                 </button>
               ))}
             </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {linkTypeOptions.find((option) => option.id === linkingType)?.hint}
+            </p>
           </div>
           <div className="relative shrink-0 px-5 pt-4">
             <Search className="pointer-events-none absolute left-8 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -767,7 +827,7 @@ export const Notes = () => {
                   </div><p className="shrink-0 font-semibold tabular-nums text-foreground">{currency(transaction.amount)}</p></div>
                 </button>
                 );
-              }) : <p className="py-8 text-center text-sm text-muted-foreground">No investment contributions match. Add the month in Investments first.</p>
+              }) : <p className="py-8 text-center text-sm text-muted-foreground">No SIP / monthly payments match. Add the month in Investments first.</p>
             ) : (
               filteredInvestmentHoldingCandidates.length ? filteredInvestmentHoldingCandidates.map((investment) => (
                 <button key={investment.id} type="button" aria-pressed={selectedExpenseId === investment.id} onClick={() => setSelectedExpenseId(investment.id)} className={`min-h-16 w-full rounded-xl border p-3 text-left transition-colors ${selectedExpenseId === investment.id ? 'border-primary bg-primary/5' : 'border-border/70 hover:bg-muted/60'}`}>
@@ -777,13 +837,13 @@ export const Notes = () => {
                     <p className="mt-1 text-xs text-muted-foreground">{investment.type} - {formatDisplayDate(investment.date)}</p>
                   </div><p className="shrink-0 font-semibold tabular-nums text-foreground">{currency(investment.current || investment.invested)}</p></div>
                 </button>
-              )) : <p className="py-8 text-center text-sm text-muted-foreground">No unlinked investment holdings match this search.</p>
+              )) : <p className="py-8 text-center text-sm text-muted-foreground">No funds match this search.</p>
             )}
           </div>
           <DialogFooter className="shrink-0 border-t border-border/70 px-4 py-3 sm:px-5">
             <Button variant="outline" className="min-h-11 flex-1" onClick={() => setLinkingNote(null)} disabled={linkingExpense}>Cancel</Button>
             <Button className="min-h-11 flex-1" onClick={handleLinkSelectedExpense} disabled={linkingExpense} aria-busy={linkingExpense}>
-              {linkingExpense ? 'Linking...' : `Link ${linkingType === 'expense' ? 'expense' : linkingType === 'savings' ? 'savings' : linkingType === 'investment-holding' ? 'holding' : 'investment'}`}
+              {linkingExpense ? 'Linking...' : `Link ${linkingType === 'expense' ? 'expense' : linkingType === 'savings' ? 'savings deposit' : linkingType === 'investment-holding' ? 'fund' : 'SIP payment'}`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -810,7 +870,7 @@ export const Notes = () => {
             <DialogDescription>
               {reopeningNote ? <>“{reopeningNote.title}” · {currency(reopeningNote.amount)} · due {formatDisplayDate(reopeningNote.due_date)}. </> : null}
               {linkedExpenses.length || linkedSavingsTransactions.length || linkedInvestmentTransactions.length || linkedInvestmentEntries.length
-                ? 'Reopening clears expense/savings/holding links. Linked investment contributions stay as monthly history.'
+                ? 'Reopening clears expense, savings and fund links. Linked SIP payments stay as monthly history.'
                 : 'This reminder has no linked transactions. Reopening it will make it available to link again.'}
             </DialogDescription>
           </DialogHeader>

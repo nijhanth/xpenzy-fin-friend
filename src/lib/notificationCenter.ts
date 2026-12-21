@@ -26,9 +26,18 @@ export const loadNotificationPrefs = (): NotificationPrefs => {
   try { return { ...defaultNotificationPrefs, ...JSON.parse(localStorage.getItem(key) || '{}') }; }
   catch { return defaultNotificationPrefs; }
 };
+/**
+ * Fired whenever notification prefs are saved, so every surface
+ * showing them (Notifications settings, Security hide-amounts, the
+ * bell) stays in step — Security and Notifications can both be
+ * mounted inside Settings at the same time.
+ */
+export const NOTIFICATION_PREFS_CHANGED_EVENT = 'xpenzy:notification-prefs-changed';
+
 export const saveNotificationPrefs = (prefs: NotificationPrefs) => {
   const key = scopedKey(notificationPrefsKey, 'xpenzy-notification-prefs');
   if (key) try { localStorage.setItem(key, JSON.stringify(prefs)); } catch { /* ignore */ }
+  try { window.dispatchEvent(new Event(NOTIFICATION_PREFS_CHANGED_EVENT)); } catch { /* ignore */ }
 };
 export const loadReadIds = (): string[] => {
   const key = scopedKey(notificationReadKey, 'xpenzy-notification-read');

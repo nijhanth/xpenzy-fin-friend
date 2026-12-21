@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -7,7 +7,10 @@ import { useSecuritySettings } from '@/hooks/useSecuritySettings';
 import { useAppLock } from '@/hooks/useAppLock';
 import { useAuth } from '@/contexts/AuthContext';
 import { PinSetupDialog } from '@/components/ui/pin-setup-dialog';
-import { loadNotificationPrefs, saveNotificationPrefs } from '@/lib/notificationCenter';
+import {
+  loadNotificationPrefs, saveNotificationPrefs, NOTIFICATION_PREFS_CHANGED_EVENT,
+} from '@/lib/notificationCenter';
+import { syncNotificationPreferences } from '@/lib/pushNotifications';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { SignedInDevices } from '@/components/settings/SignedInDevices';
@@ -24,6 +27,38 @@ export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigat
   const [pinMode, setPinMode] = useState<'setup' | 'change' | 'remove'>('setup');
   const [hideAmounts, setHideAmounts] = useState(() => loadNotificationPrefs().hideAmounts);
   const [signingOut, setSigningOut] = useState(false);
+
+  // Same preference as Settings → Notifications → Hide amounts: stay
+  // in step if it is changed there while both are mounted.
+  useEffect(() => {
+    const onChanged = () => setHideAmounts(loadNotificationPrefs().hideAmounts);
+    window.addEventListener(NOTIFICATION_PREFS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(NOTIFICATION_PREFS_CHANGED_EVENT, onChanged);
+  }, []);
+
+  const changeHideAmounts = (checked: boolean) => {
+    setHideAmounts(checked);
+    const prefs = { ...loadNotificationPrefs(), hideAmounts: checked };
+    saveNotificationPrefs(prefs);
+    // Sync to the server row the push function reads, so lock-screen
+    // alerts honour this even if Notifications settings is never
+    // opened. Offline failure is not silent: the toggle stays saved
+    // on this phone and syncs next time Notifications settings opens
+    // online — say so plainly.
+    void syncNotificationPreferences(prefs, true).then((result) => {
+      if (!result.ok) {
+        toast({
+          title: 'Saved on this phone',
+          description: 'Hide amounts will apply to lock-screen alerts once internet returns and settings sync.',
+        });
+      }
+    }).catch(() => {
+      toast({
+        title: 'Saved on this phone',
+        description: 'Hide amounts will apply to lock-screen alerts once internet returns and settings sync.',
+      });
+    });
+  };
 
   if (loading || appLockLoading) return <div className="flex min-h-[50vh] items-center justify-center"><div className="h-10 w-10 animate-spin rounded-full border-b-2 border-primary" /></div>;
 
@@ -126,7 +161,7 @@ export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigat
           <div><p className="font-medium">Hide amounts in notifications</p><p className="text-sm text-muted-foreground">No money values on lock screen</p></div>
         </div>
         <Switch checked={hideAmounts} aria-label="Hide amounts in notifications"
-          onCheckedChange={(c) => { setHideAmounts(c); saveNotificationPrefs({ ...loadNotificationPrefs(), hideAmounts: c }); }} />
+          onCheckedChange={changeHideAmounts} />
       </div>
 
       <button type="button" onClick={() => onChangePassword ? onChangePassword() : onNavigate?.('settings')} className={`${row} w-full text-left active:scale-[0.99]`}>

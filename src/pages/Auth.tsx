@@ -104,7 +104,7 @@ const AuthShell = ({
             <FinanceLogo className="w-[72px] h-[72px] mb-3 drop-shadow-lg" />
             <span className="text-[32px] leading-none font-bold text-foreground tracking-[-0.02em]">Xpenzy</span>
           </button>
-          <p className="text-[15px] text-muted-foreground mt-2.5">Your money, made clearer. <span className="text-primary font-semibold">Free, always.</span></p>
+          <p className="text-[15px] text-muted-foreground mt-2.5">Your money, made clearer. <span className="text-primary font-semibold">Start on the Free plan.</span></p>
         </div>
         <div className="auth-card rounded-[28px] p-7 sm:p-9 bg-card/95 backdrop-blur border border-border/70 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.35)] ring-1 ring-primary/10">{children}</div>
         <p className="text-center mt-5 text-xs text-muted-foreground">Secure account access · No payment details needed</p>
@@ -654,7 +654,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
         <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Create your free account</h2>
         <p className="text-sm text-muted-foreground mb-6">Start organizing your finances in just a minute.</p>
         <p className="mb-5 rounded-xl border border-emerald-600/25 bg-emerald-500/[0.06] p-3 text-sm text-foreground">
-          You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Paid plans are coming soon.
+          You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Paid plans aren’t open yet.
         </p>
         <form onSubmit={handleSignUp} className="space-y-4" noValidate>
           <div className="space-y-2">

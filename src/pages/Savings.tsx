@@ -31,6 +31,7 @@ import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
 import { getNearestSavingsGoals } from '@/lib/nearestSavingsGoal';
+import { PAID_PLANS_NOT_OPEN, READ_ONLY_SAVINGS_COPY } from '@/lib/planLimits';
 import { savedInGoalsTotal, savingsAddedInRange } from '@/lib/addedMoney';
 
 // India-only app: "today" is the IST calendar day, never the UTC day
@@ -423,11 +424,11 @@ export const Savings = () => {
         <CardContent className="px-3 pb-4 sm:px-6">
           {hasRestrictedActiveGoals && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
             <p className="font-semibold">Some savings goals are read-only on your current plan.</p>
-            <p className="mt-1 text-muted-foreground">Upgrade to Premium to manage restricted goals. You can still view their history, withdraw money, or delete them.</p>
+            <p className="mt-1 text-muted-foreground">{READ_ONLY_SAVINGS_COPY} {PAID_PLANS_NOT_OPEN}</p>
           </div>}
           {hasReachedSavingsGoalLimit && !hasRestrictedActiveGoals && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
             <p className="font-semibold">You’ve reached your active savings goal limit of {savingsGoalLimit}.</p>
-            <p className="mt-1 text-muted-foreground">Upgrade to Premium to create more goals.</p>
+            <p className="mt-1 text-muted-foreground">{PAID_PLANS_NOT_OPEN} Close or delete an active goal to free a slot for a new one. Your existing goals stay fully editable.</p>
           </div>}
           {activeGoals.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -616,7 +617,7 @@ export const Savings = () => {
                         <Button variant="outline" className="h-11 w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
                           Withdraw to account
                         </Button>
-                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Upgrade to Premium or free an active goal slot before restoring this goal.' : undefined}>Restore goal</Button>
+                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Close or delete an active goal to free a slot before restoring this goal. Paid plans aren’t open yet.' : undefined}>Restore goal</Button>
                         <EditDeleteMenu
                           onEdit={() => undefined}
                           onDelete={() => handleDelete(goal.id)}

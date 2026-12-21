@@ -962,9 +962,17 @@ const notesService = {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
+    // One-time reminders omit the repeat columns entirely, so creating
+    // them also works on a database where the repeat-monthly migration
+    // has not run yet (the columns default to one-time).
+    const payload = { ...note };
+    if (payload.repeat_monthly !== true) {
+      delete payload.repeat_monthly;
+      delete payload.repeat_anchor_day;
+    }
     const { data, error } = await supabase
       .from('notes')
-      .insert([{ ...note, user_id: user.id }])
+      .insert([{ ...payload, user_id: user.id }])
       .select()
       .single();
 

@@ -319,7 +319,7 @@ const Landing = () => {
           <h2 className="mb-8 text-center text-3xl font-bold font-poppins">Questions</h2>
           <div className="space-y-3">
             {[
-              ['Is Xpenzy free?', 'Yes. Start with the Free plan, no payment details required. Premium plans are coming soon.'],
+              ['Is Xpenzy free?', 'You start on the Free plan, no payment details required. Paid plans aren’t open yet — Standard and Premium shown below are a preview only.'],
               ['Do I need to link my bank account?', 'No. You add entries yourself or by AI voice/chat. No bank password, PIN or OTP is ever asked.'],
               ['Does it work offline?', 'Yes. Installed app opens offline, shows saved data, and queues new expenses/income to sync later.'],
               ['Which languages does AI voice support?', 'English, Hindi, Tamil and Telugu, including Tanglish and Hinglish speech.'],

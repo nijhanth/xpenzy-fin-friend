@@ -3,7 +3,9 @@ import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { supabase } from '@/integrations/supabase/client';
+import { PAID_PLANS_NOT_OPEN } from '@/lib/planLimits';
 import type { Tables } from '@/integrations/supabase/types';
 
 type Plan = 'free' | 'standard' | 'premium';
@@ -241,12 +243,12 @@ export const PlanComparison = ({
   const premiumPriceLabel = pricingError
     ? 'Price unavailable'
     : premiumMonthlyPrice === null
-      ? 'Coming soon'
+      ? 'Not open yet'
       : formatInr(discountedMonthlyPrice ?? premiumMonthlyPrice);
   const standardPriceLabel = pricingError
     ? 'Price unavailable'
     : standardPrice === null
-      ? 'Coming soon'
+      ? 'Not open yet'
       : formatInr(standardPrice);
   const premiumPriceDescription =
     pricingError ??
@@ -277,9 +279,16 @@ export const PlanComparison = ({
             Plans
           </Badge>
           <h2 id="plan-comparison-title" className={compact ? 'text-2xl font-bold tracking-tight sm:text-3xl' : 'text-3xl font-bold tracking-tight sm:text-4xl'}>
-            Start free. Upgrade when you’re ready.
+            Start on the Free plan. Paid plans aren’t open yet.
           </h2>
-          {!compact && <p className="text-muted-foreground">Choose the plan that fits how you manage your money.</p>}
+          <p className="text-muted-foreground">
+            {PAID_PLANS_NOT_OPEN} Standard and Premium below are a preview only — you cannot buy them yet.
+          </p>
+          {!signupMode && (
+            <div className="flex flex-col items-center gap-1 pt-1">
+              <NotifyPaidPlansButton />
+            </div>
+          )}
       </header>
 
       <div className={`grid gap-4 sm:gap-5 ${signupMode ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3' : 'md:grid-cols-2 xl:grid-cols-3'}`}>
@@ -312,7 +321,7 @@ export const PlanComparison = ({
             >
               ₹0 <span className="text-sm font-normal text-muted-foreground">/ month</span>
             </p>
-            <p className="min-h-4 text-xs text-muted-foreground">Free forever.</p>
+            <p className="min-h-4 text-xs text-muted-foreground">No card needed.</p>
             {renderPlanFeatures('free')}
             {signupMode ? (
               <Button
@@ -356,7 +365,7 @@ export const PlanComparison = ({
             </p>
             {renderPlanFeatures('standard')}
             <Button type="button" className="w-full border border-amber-600/20 bg-amber-500/10 text-amber-950 hover:bg-amber-500/10 dark:text-amber-100" disabled>
-              {currentPlan === 'standard' ? 'Active' : 'Coming soon'}
+              {currentPlan === 'standard' ? 'Active' : 'Not open yet'}
             </Button>
           </CardContent>
         </Card>
@@ -401,7 +410,7 @@ export const PlanComparison = ({
               className="w-full border border-amber-200/30 bg-amber-300/15 text-amber-50 hover:bg-amber-300/15"
               disabled
             >
-              {currentPlan === 'premium' ? 'Active' : 'Coming soon'}
+              {currentPlan === 'premium' ? 'Active' : 'Not open yet'}
             </Button>
           </CardContent>
         </Card>

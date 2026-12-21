@@ -1,5 +1,6 @@
 import { BottomNavigation, type AddKind } from './BottomNavigation';
 import { FloatingAIAssistant } from '@/components/ui/floating-ai-assistant';
+import { DriveBackupReminderBanner } from '@/components/settings/DriveBackupReminderBanner';
 import { cn } from '@/lib/utils';
 import { useEffect, useState } from 'react';
 
@@ -28,7 +29,13 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     {glow === 'gradient' && <div aria-hidden className="pointer-events-none fixed inset-0 bg-[linear-gradient(160deg,#ecfdf5,#fff7ed_45%,#fdf2f8)] dark:bg-[linear-gradient(160deg,#052e22,#1c1917_50%,#2b0f1c)]" />}
     {glow === 'dots' && <div aria-hidden className="pointer-events-none fixed inset-0 opacity-60 [background-image:radial-gradient(circle,hsl(var(--primary)/0.18)_1.5px,transparent_1.5px)] [background-size:22px_22px]" />}
     {glow === 'waves' && <div aria-hidden className="pointer-events-none fixed inset-0 bg-[radial-gradient(60%_40%_at_20%_0%,rgba(16,185,129,.28),transparent_70%),radial-gradient(55%_38%_at_90%_18%,rgba(59,130,246,.24),transparent_70%),radial-gradient(50%_35%_at_50%_100%,rgba(245,158,11,.22),transparent_70%)]" />}
-    <main className={cn('relative min-h-screen min-w-0 pb-[calc(11.5rem+env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)]', className)}>{children}</main>
+    <main className={cn('relative min-h-screen min-w-0 pb-[calc(11.5rem+env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)]', className)}>
+      {/* Drive backup due reminder; Settings shows its own due card. */}
+      {activeTab !== 'settings' && activeTab !== 'security' && (
+        <DriveBackupReminderBanner onOpenSettings={() => onTabChange('settings')} />
+      )}
+      {children}
+    </main>
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAdd={onAdd} />
     <FloatingAIAssistant />
   </div>

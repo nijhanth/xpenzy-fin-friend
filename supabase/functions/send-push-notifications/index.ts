@@ -11,6 +11,24 @@ function localParts(timezone: string) {
   return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}`, hour: Number(get('hour')), day: Number(get('day')), weekday: get('weekday') };
 }
 const addDays = (date: string, days: number) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+// Send window (Batch 4): a scheduled alert may go out within ±30
+// minutes of its target time instead of only in the exact target
+// minute, so one delayed/skipped cron tick no longer silently drops
+// that day's alert. push_send_log dedupe keys still guarantee a
+// single send per alert per period. The window does not wrap across
+// midnight (23:50 target never fires at 00:10 next day — wrong day's
+// data, and it would consume the next day's dedupe key). Keep in
+// step with isWithinSendWindow in src/lib/notificationRules.ts.
+const minutesOfDay = (time: string) => {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(time || '').trim());
+  if (!match) return null;
+  const hours = Number(match[1]); const minutes = Number(match[2]);
+  return hours > 23 || minutes > 59 ? null : hours * 60 + minutes;
+};
+const inSendWindow = (localTime: string, targetTime: string, windowMinutes = 30) => {
+  const now = minutesOfDay(localTime); const target = minutesOfDay(targetTime);
+  return now !== null && target !== null && Math.abs(now - target) <= windowMinutes;
+};
 const money = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`;
 const sum = (rows: any[]) => (rows || []).reduce((s: number, e: any) => s + Number(e.amount || 0), 0);
 const topCategory = (rows: any[]) => {
@@ -40,10 +58,10 @@ Deno.serve(async (req) => {
     const messages: { key: string; title: string; body: string; url: string }[] = [];
 
     // Expenses are fetched once, only at the times a message can be built.
-    const needExpenses = (prefs.daily && local.time === dailyTime)
-      || (prefs.budgets && (local.time === '09:00' || local.time === dailyTime))
-      || (!quiet && prefs.weekly && local.weekday === 'Sun' && local.time === '19:00')
-      || (!quiet && prefs.monthly && local.day === 1 && local.time === '09:00');
+    const needExpenses = (prefs.daily && inSendWindow(local.time, dailyTime))
+      || (prefs.budgets && (inSendWindow(local.time, '09:00') || inSendWindow(local.time, dailyTime)))
+      || (!quiet && prefs.weekly && local.weekday === 'Sun' && inSendWindow(local.time, '19:00'))
+      || (!quiet && prefs.monthly && local.day === 1 && inSendWindow(local.time, '09:00'));
     let expenses: any[] = [];
     if (needExpenses) {
       // NOTE: the table is expense_entries (not "expenses") — reading the wrong
@@ -57,7 +75,7 @@ Deno.serve(async (req) => {
     const on = (d: string) => expenses.filter((e: any) => String(e.date).slice(0, 10) === d);
 
     // Chosen daily time always wins over quiet hours.
-    if (prefs.daily && local.time === dailyTime) {
+    if (prefs.daily && inSendWindow(local.time, dailyTime)) {
       const todayRows = on(local.date);
       const total = sum(todayRows);
       if (total > 0) {
@@ -81,7 +99,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (prefs.reminders && local.time === '09:00') {
+    if (prefs.reminders && inSendWindow(local.time, '09:00')) {
       const { data: notes } = await supabase.from('notes').select('id,title,amount,due_date,is_completed')
         .eq('user_id', prefs.user_id).eq('is_completed', false)
         .gte('due_date', addDays(local.date, -30)).lte('due_date', addDays(local.date, 1));
@@ -100,7 +118,7 @@ Deno.serve(async (req) => {
 
     // Budget alerts: category + spent/limit + over/left amount. Checked at
     // 09:00 and the chosen daily time; dedupe key stops repeats per period.
-    if (prefs.budgets && (local.time === '09:00' || local.time === dailyTime)) {
+    if (prefs.budgets && (inSendWindow(local.time, '09:00') || inSendWindow(local.time, dailyTime))) {
       const { data: budgets, error: budgetError } = await supabase.from('budget_categories')
         .select('id,category,limit_amount,period,year,month,linked_type').eq('user_id', prefs.user_id);
       if (budgetError) failures.push(`budget_categories: ${budgetError.message}`);
@@ -128,7 +146,7 @@ Deno.serve(async (req) => {
     }
 
     // Savings goals near / at target, named with the amount still left.
-    if (prefs.savings_investment && local.time === '09:00') {
+    if (prefs.savings_investment && inSendWindow(local.time, '09:00')) {
       const { data: goals } = await supabase.from('savings_goals')
         .select('id,name,target,current,status').eq('user_id', prefs.user_id);
       for (const g of goals || []) {
@@ -140,7 +158,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (!quiet && prefs.weekly && local.weekday === 'Sun' && local.time === '19:00') {
+    if (!quiet && prefs.weekly && local.weekday === 'Sun' && inSendWindow(local.time, '19:00')) {
       const start = addDays(local.date, -6);
       const rows = expenses.filter((e: any) => String(e.date).slice(0, 10) >= start);
       const prev = sum(expenses.filter((e: any) => { const date = String(e.date).slice(0, 10); return date >= addDays(local.date, -13) && date < start; }));
@@ -155,7 +173,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (!quiet && prefs.monthly && local.day === 1 && local.time === '09:00') {
+    if (!quiet && prefs.monthly && local.day === 1 && inSendWindow(local.time, '09:00')) {
       const last = new Date(`${local.date}T12:00:00Z`); last.setUTCDate(0);
       const lm = last.toISOString().slice(0, 7);
       const monthName = last.toLocaleString('en-IN', { month: 'long', timeZone: 'UTC' });
