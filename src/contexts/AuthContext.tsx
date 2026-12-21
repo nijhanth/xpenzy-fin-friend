@@ -3,6 +3,7 @@ import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { readCachedSession, resolveAuthSession } from '@/lib/authSession';
+import { markDeviceSignedInNow, registerCurrentDevice } from '@/lib/userDevices';
 
 interface AuthContextType {
   user: User | null;
@@ -68,7 +69,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, nextSession) => applyResolved(nextSession, event),
+      (event, nextSession) => {
+        if (event === 'SIGNED_IN' && nextSession) markDeviceSignedInNow();
+        applyResolved(nextSession, event);
+      },
     );
 
     // Detect return from the email confirmation link
@@ -118,6 +122,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  // Signed-in devices registry: register this device on sign-in/app open
+  // and sign this device out if it was revoked from another device.
+  // Checks on open, focus, back-online and every minute; never while offline.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const check = async () => {
+      const result = await registerCurrentDevice(user.id);
+      if (!cancelled && result === 'revoked') {
+        toast.error('Signed out', { description: 'This device was signed out from another device.' });
+        explicitSignOutRef.current = true;
+        await supabase.auth.signOut({ scope: 'local' });
+        if (!cancelled) { setSession(null); setUser(null); setLoading(false); }
+      }
+    };
+    void check();
+    const interval = window.setInterval(() => { void check(); }, 60_000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void check(); };
+    window.addEventListener('focus', onVisible);
+    window.addEventListener('online', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onVisible);
+      window.removeEventListener('online', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const signUp = async (email: string, password: string, displayName?: string) => {
     const redirectUrl = `${window.location.origin}/?confirmed=1`;
     
@@ -140,7 +174,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email,
       password
     });
-    
+    if (!error) markDeviceSignedInNow();
     return { error };
   };
 

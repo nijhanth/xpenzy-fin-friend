@@ -10,6 +10,8 @@ import { PinSetupDialog } from '@/components/ui/pin-setup-dialog';
 import { loadNotificationPrefs, saveNotificationPrefs } from '@/lib/notificationCenter';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { SignedInDevices } from '@/components/settings/SignedInDevices';
+import { revokeAllDevices } from '@/lib/userDevices';
 
 export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigate?: (screen: string) => void; embedded?: boolean; onChangePassword?: () => void }) => {
   const { settings, loading, updateSetting } = useSecuritySettings();
@@ -29,6 +31,9 @@ export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigat
   const signOutAll = async () => {
     if (!window.confirm('Sign out from all devices? You will need to log in again everywhere.')) return;
     setSigningOut(true);
+    // Mark every registered device revoked first so other devices sign
+    // themselves out on next open even if their token refresh is delayed.
+    if (user) { try { await revokeAllDevices(user.id); } catch { /* global sign-out still applies */ } }
     const { error } = await supabase.auth.signOut({ scope: 'global' });
     setSigningOut(false);
     if (error) toast({ title: 'Could not sign out', description: error.message, variant: 'destructive' });
@@ -100,6 +105,8 @@ export const Security = ({ onNavigate, embedded, onChangePassword }: { onNavigat
         </div>
         <span className="text-muted-foreground">›</span>
       </button>
+
+      <SignedInDevices />
 
       <Button variant="outline" className="h-12 w-full rounded-2xl text-destructive" disabled={signingOut} onClick={() => void signOutAll()}>
         <LogOut className="mr-2 h-4 w-4" /> {signingOut ? 'Signing out…' : 'Sign out all devices'}
