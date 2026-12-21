@@ -45,6 +45,16 @@ export interface CarryData {
   budgets: CarryBudget[];
 }
 
+/** Absolute month number, for comparing / shifting year+month pairs. */
+export const monthIndex = (year: number, month: number) => year * 12 + month;
+
+/** Shift a year+month pair by whole months, rolling the year correctly
+ *  (Dec 2026 + 1 = Jan 2027, never Jan 2026). */
+export function addMonths(year: number, month: number, delta: number): { year: number; month: number } {
+  const index = monthIndex(year, month) + delta;
+  return { year: Math.floor(index / 12), month: ((index % 12) + 12) % 12 };
+}
+
 const monthKey = (year: number, month: number) => `${year}-${String(month + 1).padStart(2, '0')}`;
 const inMonth = (date: string | undefined, key: string) => Boolean(date?.startsWith(key));
 
@@ -289,5 +299,61 @@ export function copyCarryRows<T extends CarryBudget>(
 /** Existing monthly budget total already planned for the target month. */
 export function plannedMonthlyTotal(data: CarryData, year: number, month: number): number {
   return monthlyBudgetsForMonth(data.budgets, year, month)
+    .reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
+}
+
+export interface YearlyCarrySummary {
+  startYear: number;
+  startMonth: number;
+  endYear: number;
+  endMonth: number;
+  /** Month before the yearly period starts — its actual left is the
+   *  money in hand at the start, counted once, not every month. */
+  previousYear: number;
+  previousMonth: number;
+  openingBalance: number;
+  /** Actual income received during the 12-month period so far
+   *  (months up to the current month only). */
+  actualIncome: number;
+  hasActualIncome: boolean;
+  totalAvailable: number;
+}
+
+export function yearlyCarrySummary(
+  data: CarryData,
+  startYear: number,
+  startMonth: number,
+  now: Date = new Date(),
+): YearlyCarrySummary {
+  const prev = addMonths(startYear, startMonth, -1);
+  const previous = monthCashFlow(data, prev.year, prev.month);
+  const openingBalance = previous.income > 0 ? previous.left : Math.max(0, previous.left);
+  const end = addMonths(startYear, startMonth, 11);
+  const nowIndex = monthIndex(now.getFullYear(), now.getMonth());
+  let actualIncome = 0;
+  for (let i = 0; i < 12; i++) {
+    const m = addMonths(startYear, startMonth, i);
+    if (monthIndex(m.year, m.month) > nowIndex) break;
+    actualIncome += monthCashFlow(data, m.year, m.month).income;
+  }
+  return {
+    startYear,
+    startMonth,
+    endYear: end.year,
+    endMonth: end.month,
+    previousYear: prev.year,
+    previousMonth: prev.month,
+    openingBalance,
+    actualIncome,
+    hasActualIncome: actualIncome > 0,
+    totalAvailable: openingBalance + actualIncome,
+  };
+}
+
+/** Existing yearly budget total for one yearly period (same start). */
+export function plannedYearlyTotal(data: CarryData, startYear: number, startMonth: number): number {
+  return data.budgets
+    .filter((budget) => budget.period === 'yearly'
+      && budget.year === startYear && (budget.month ?? 0) === startMonth)
     .reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
 }
