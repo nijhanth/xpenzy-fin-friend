@@ -14,8 +14,9 @@ import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
-import { parseExpenseTextStatement, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
+import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
 import { getOnline } from '@/lib/connectivity';
+import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -259,6 +260,13 @@ const isExplicitExpenseCreationRequest = (message: string) =>
 const parseLocalExpenseStatement = (text: string): PendingRecordChange | null =>
   parseExpenseTextStatement(text);
 
+// Income gets the same instant local Review card as expense, online and
+// offline alike — never a silent direct save (the old offline branch
+// saved income/expense immediately with the first number in the text,
+// a UTC date, and a silently chosen default account).
+const parseLocalIncomeStatement = (text: string): PendingRecordChange | null =>
+  parseIncomeTextStatement(text);
+
 const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null =>
   parseAiPlainTextConfirmation(content, userText);
 
@@ -294,9 +302,9 @@ export const FloatingAIAssistant = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
   const [isClearingMemories, setIsClearingMemories] = useState(false);
-  const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(() => {
-    try { return window.localStorage.getItem('xpenzy-ai-data-use-accepted') === 'yes'; } catch { return false; }
-  });
+  // AI data-use consent is per account: another user signing in on
+  // this phone must consent for themselves, never inherit it.
+  const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(() => hasAiDataUseConsent(userId));
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [voiceReply, setVoiceReply] = useState(() => {
@@ -325,15 +333,19 @@ export const FloatingAIAssistant = () => {
   // learnedRef.current.category was undefined and applyLearnedDefaults
   // threw on every text expense — Send looked completely dead with the
   // text stuck in the box and no toast. Invoke it and validate the shape.
-  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>((() => {
+  // Learned defaults are per account too (they hold account ids).
+  const loadLearnedFor = (id: string | undefined) => {
     const empty = { payment: {}, account: {}, category: {} };
+    try { window.localStorage.removeItem('xpenzy-ai-learned'); } catch { /* ignore */ }
+    if (!id) return empty;
     try {
-      const parsed = JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{}');
+      const parsed = JSON.parse(window.localStorage.getItem(aiLearnedKey(id)) || '{}');
       const record = (value: unknown): Record<string, string> =>
         value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : {};
       return { payment: record(parsed?.payment), account: record(parsed?.account), category: record(parsed?.category) };
     } catch { return empty; }
-  })());
+  };
+  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(loadLearnedFor(userId));
   // Self-heal if the cache shape is ever wrong again: never let a bad
   // learned-preferences object break sending.
   const getLearned = () => {
@@ -346,6 +358,13 @@ export const FloatingAIAssistant = () => {
     }
     return learnedRef.current;
   };
+  // Account switch on this phone: consent + learned defaults follow
+  // the signed-in account, not whoever used the phone before.
+  useEffect(() => {
+    setHasAcceptedDataUse(hasAiDataUseConsent(userId));
+    learnedRef.current = loadLearnedFor(userId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -559,7 +578,10 @@ export const FloatingAIAssistant = () => {
     };
 
     // Server voice first: speaks Tamil/Hindi/Telugu correctly on any device.
+    // Offline it can never answer, so skip straight to the device voice
+    // below — the Review card must still be spoken with no internet.
     try {
+      if (!getOnline()) throw new Error('offline: device voice');
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
       if (accessToken && isCurrent()) {
@@ -594,7 +616,7 @@ export const FloatingAIAssistant = () => {
         }
       }
     } catch { /* Fall back to device voice below. */ }
-    if (options?.test) {
+    if (options?.test && getOnline()) {
       toast.error('Server voice failed, so the test did not use your device voice. Check the note in voice settings.');
       setShowVoiceSettings(true);
       return;
@@ -713,7 +735,7 @@ export const FloatingAIAssistant = () => {
           // instead of sitting unanswered forever.
           const lastMessage = history[history.length - 1];
           if (lastMessage?.role === 'user' && !pendingRecordChangeRef.current) {
-            const recovered = parseLocalExpenseStatement(lastMessage.content);
+            const recovered = parseLocalExpenseStatement(lastMessage.content) ?? parseLocalIncomeStatement(lastMessage.content);
             if (recovered) {
               const change = applyLearnedDefaults(recovered, lastMessage.content);
               const pendingChange: PendingRecordChange = {
@@ -1114,6 +1136,10 @@ export const FloatingAIAssistant = () => {
 
   const toggleRecording = async () => {
     if (isRecording) { await stopRecording(true); return; }
+    if (!getOnline()) {
+      toast.error('Voice needs internet to convert speech to text. Type the entry instead — it will be shown for review before saving.');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       toast.error('Voice recording is not supported in this browser.');
       return;
@@ -1167,6 +1193,7 @@ export const FloatingAIAssistant = () => {
 
   stopRecordingRef.current = stopRecording;
   startListeningRef.current = async () => {
+    if (!getOnline()) return;
     if (!conversationModeRef.current || isRecording || isTranscribing || isLoading) return;
     await toggleRecording();
   };
@@ -1190,7 +1217,8 @@ export const FloatingAIAssistant = () => {
 
 
   const saveLearnedCache = () => {
-    try { window.localStorage.setItem('xpenzy-ai-learned', JSON.stringify(getLearned())); } catch { /* Session only. */ }
+    if (!userId) return;
+    try { window.localStorage.setItem(aiLearnedKey(userId), JSON.stringify(getLearned())); } catch { /* Session only. */ }
   };
 
   const learnFromConfirmed = (change: PendingRecordChange) => {
@@ -1214,6 +1242,7 @@ export const FloatingAIAssistant = () => {
       entries.push(`LEARNED category: ${original.category.trim()} -> ${category}`);
     }
     saveLearnedCache();
+    if (!getOnline()) return; // local cache kept; account sync needs internet
     // Sync to the account so learning follows the user across devices.
     void (async () => {
       for (const entry of entries) {
@@ -1389,7 +1418,7 @@ export const FloatingAIAssistant = () => {
     }
     // A clear text expense must never be blocked by a stuck loading/history
     // state from an earlier AI call; it is handled locally below.
-    const localChange = parseLocalExpenseStatement(outgoingText);
+    const localChange = parseLocalExpenseStatement(outgoingText) ?? parseLocalIncomeStatement(outgoingText);
     if ((isLoading || isHistoryLoading) && !localChange && !pendingRecordChangeRef.current) {
       // Never fail silently with the text stuck in the box.
       toast.error(isHistoryLoading
@@ -1460,8 +1489,9 @@ export const FloatingAIAssistant = () => {
     const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
       .slice(-MAX_HISTORY_MESSAGES);
 
-    // Instant local confirmation card for clear text expenses ("Zepto 254",
-    // "Curd 10 rs"): shown synchronously, BEFORE any await/network — no
+    // Instant local confirmation card for clear text expenses/income
+    // ("Zepto 254", "Curd 10 rs", "Received 5000 salary"): shown
+    // synchronously, BEFORE any await/network — no
     // monthly-limit check, history persist, session, or AI call may delay
     // or block it. The limit is re-checked at confirm/save time, and chat
     // history is persisted fire-and-forget.
@@ -1475,7 +1505,7 @@ export const FloatingAIAssistant = () => {
       const assistantMsg: Message = {
         id: crypto.randomUUID(),
         role: 'assistant',
-        content: 'Review this expense entry below. Nothing has been saved yet; confirm to add it.',
+        content: `Review this ${pendingChange.mode === 'create_income' ? 'income' : 'expense'} entry below. Nothing has been saved yet; confirm to add it.`,
       };
       setMessages([...currentMessages, assistantMsg].slice(-MAX_HISTORY_MESSAGES));
       setInputValue('');
@@ -1495,33 +1525,29 @@ export const FloatingAIAssistant = () => {
 
 
     // Basic offline AI: local rules + saved data, no internet needed.
+    // Clear expense/income text never reaches here — it already showed
+    // the same Review card as online above, and only Confirm saves it
+    // (via the offline queue). This branch must NEVER save directly:
+    // the old code saved here with the first number in the text, a UTC
+    // date, and a silently chosen account, breaking the consent promise
+    // that every AI record is confirmed before saving.
     if (!getOnline()) {
       const text = outgoingText.toLowerCase();
       const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
-      const today = new Date(); const iso = (d: Date) => d.toISOString().slice(0, 10);
-      const month = iso(today).slice(0, 7);
-      const amount = Number((text.replace(/,/g, '').match(/(?:₹|rs\.?|rupees?)?\s*(\d+(?:\.\d+)?)/) || [])[1] || 0);
-      const date = /yesterday/.test(text) ? iso(new Date(Date.now() - 86400000)) : iso(today);
-      const paymentMode = /cash/.test(text) ? 'Cash' : /card/.test(text) ? 'Card' : 'UPI';
-      const offlineAccountId = getDefaultAccountId(financialData.accounts);
-      const offlineAccount = accountLabelFor(offlineAccountId);
-      const catMap: [RegExp, string][] = [[/grocer|vegetable|milk|rice/, 'Groceries'], [/food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee/, 'Food'], [/petrol|diesel|fuel/, 'Petrol'], [/rent/, 'Rent'], [/recharge|mobile|jio|airtel/, 'Recharge'], [/electric|current bill/, 'Electricity'], [/travel|bus|train|auto|taxi|cab/, 'Transport'], [/medicine|medical|hospital/, 'Healthcare'], [/shop|cloth|dress/, 'Shopping'], [/salary/, 'Salary']];
-      const category = (catMap.find(([re]) => re.test(text)) || [null, 'Other'])[1] as string;
+      // Local calendar date (IST on the user's phone), never UTC.
+      const todayIso = localIsoDate();
+      const month = todayIso.slice(0, 7);
       let reply = '';
       const monthExpenses = financialData.expenses.filter((e) => e.date.startsWith(month));
       const monthIncome = financialData.income.filter((e) => e.date.startsWith(month));
-      if (amount > 0 && /(received|salary|income|got|credited)/.test(text)) {
-        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: offlineAccountId });
-        reply = ok ? `Saved offline: ${category} income ${inr(amount)}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline income.';
-      } else if (amount > 0 && /(spent|spend|paid|pay|bought|buy|expense)/.test(text)) {
-        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: offlineAccountId });
-        reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline expense.';
-      } else if (amount > 0 && parseExpenseTextStatement(outgoingText)) {
-        const parsed = parseExpenseTextStatement(outgoingText)!;
-        const ok = await addExpense({ amount: parsed.amount, date: parsed.date || date, category: parsed.category, subcategory: 'General', paymentMode: (parsed.paymentMode || paymentMode) as never, notes: parsed.notes || outgoingText, accountId: offlineAccountId });
-        reply = ok ? `Saved offline: ${parsed.category} expense ${inr(parsed.amount)}. Account: ${offlineAccount}. It will sync when internet returns.` : 'Could not save offline expense.';
+      const looksLikeEntry = /\d/.test(text)
+        && /(spent|spend|paid|pay|bought|buy|expense|received|salary|income|credited|earned)/.test(text);
+      if (looksLikeEntry) {
+        // The proper parser could not read this confidently, so ask for
+        // a clearer line instead of guessing an amount and saving it.
+        reply = 'I could not read that entry clearly, so nothing was saved. Try a short line like “Zepto 254”, “Spent 250 groceries”, or “Received 5000 salary” — you will review it before saving.';
       } else if (/(spent|spend|expense)/.test(text)) {
-        const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === iso(today)) : monthExpenses;
+        const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === todayIso) : monthExpenses;
         reply = `You spent ${inr(list.reduce((a, e) => a + e.amount, 0))} ${/today/.test(text) ? 'today' : 'this month'} (${list.length} entries, from saved offline data).`;
       } else if (/income|salary|earned/.test(text)) {
         reply = `Income this month: ${inr(monthIncome.reduce((a, e) => a + e.amount, 0))} (saved offline data).`;
@@ -1538,7 +1564,7 @@ export const FloatingAIAssistant = () => {
       } else if (/investment/.test(text)) {
         reply = `Investments current value: ${inr(financialData.investments.reduce((a, i) => a + (i.currentValue || 0), 0))} (offline).`;
       } else {
-        reply = 'You are offline. Basic AI can help: “Spent 250 groceries”, “Received 5000 salary”, “How much spent this month?”, “Budget remaining?”, “Account balance?”';
+        reply = 'You are offline. Basic AI can help: “Spent 250 groceries”, “Received 5000 salary”, “How much spent this month?”, “Budget remaining?”, “Account balance?” Entries are always shown for review before saving.';
       }
       setMessages([...currentMessages, { id: crypto.randomUUID(), role: 'assistant', content: reply }]);
       setIsLoading(false);
@@ -1863,6 +1889,9 @@ export const FloatingAIAssistant = () => {
     // voice/typed confirms during the save are ignored.
     if (!beginConfirmSave()) return;
     setIsLoading(true);
+    // Confirming offline saves through the offline queue in
+    // FinancialContext; the success wording must say so plainly.
+    const savedOffline = !getOnline();
     try {
       if (change.mode === 'create_expense' && getOnline()) {
         const expenseLimit = await getMonthlyExpenseLimitReached();
@@ -1913,11 +1942,15 @@ export const FloatingAIAssistant = () => {
           accountId: change.accountId ?? null,
         });
         if (!saved) {
-          const expenseLimit = await getMonthlyExpenseLimitReached();
-          if (expenseLimit !== null) {
-            setPendingRecordChange(null);
-            await appendExpenseLimitMessage(expenseLimit, user.id);
+          if (getOnline()) {
+            const expenseLimit = await getMonthlyExpenseLimitReached();
+            if (expenseLimit !== null) {
+              setPendingRecordChange(null);
+              await appendExpenseLimitMessage(expenseLimit, user.id);
+              return;
+            }
           }
+          toast.error('Could not save that expense. Nothing was saved — please confirm again.');
           return;
         }
       } else if (change.mode === 'create_savings_goal') {
@@ -1994,7 +2027,8 @@ export const FloatingAIAssistant = () => {
           ? `Created the ${change.name} savings goal with a target of INR ${Number(change.target).toLocaleString('en-IN')}.`
           : change.mode === 'create_investment_holding'
             ? `Created the ${change.investmentType === 'Custom' ? change.customType : change.investmentType} investment holding ${change.name}.`
-            : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`) + savedAccountSuffix;
+            : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`) + savedAccountSuffix
+        + (savedOffline && transactionModes.includes(change.mode) ? ' Saved in phone · will sync when internet returns.' : '');
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       learnFromConfirmed(change);
       setPendingRecordChange(null);
@@ -2012,11 +2046,16 @@ export const FloatingAIAssistant = () => {
           hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।${spokenAccount.hi}`,
           te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.${spokenAccount.te}`,
         };
-        void speakReply(spokenByLanguage[chatLanguageRef.current]);
+        const offlineSpoken: Record<ChatLanguage, string> = savedOffline && transactionModes.includes(change.mode)
+          ? { en: ' Saved in phone. It will sync when internet returns.', ta: ' போனில் சேமிக்கப்பட்டது. இணையம் வந்ததும் sync ஆகும்.', hi: ' फोन में सेव हो गया। इंटरनेट आने पर sync होगा।', te: ' ఫోన్‌లో సేవ్ అయింది. ఇంటర్నెట్ వచ్చినప్పుడు sync అవుతుంది.' }
+          : { en: '', ta: '', hi: '', te: '' };
+        void speakReply(spokenByLanguage[chatLanguageRef.current] + offlineSpoken[chatLanguageRef.current]);
       }
       await persistWithNotice(confirmation, user.id);
       toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`,
-        ACCOUNT_MODES.includes(change.mode) ? { description: `Account: ${accountLabelFor(change.accountId)}` } : undefined);
+        ACCOUNT_MODES.includes(change.mode)
+          ? { description: `Account: ${accountLabelFor(change.accountId)}${savedOffline && transactionModes.includes(change.mode) ? ' · Saved in phone · will sync' : ''}` }
+          : undefined);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the change.');
     } finally {
@@ -2309,7 +2348,7 @@ export const FloatingAIAssistant = () => {
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   When you ask a question, Xpenzy sends your question, up to 20 recent chat messages (capped at an estimated 6,000 tokens), current-month financial summaries, and up to 40 recent income and expense records to the configured Gemini API. If you attach a payment screenshot or record a voice message, it is sent to Gemini to read/transcribe and is not stored by Xpenzy; extracted transaction details are only saved after you review and confirm them. Your chat history is saved to your Xpenzy account in Supabase. Xpenzy may also remember stable, non-sensitive preferences and facts you mention to personalize future answers; it does not train Gemini on your chats. Use the trash icon to clear these memories. Every AI-created income, expense, savings, investment, and budget record, plus edits to income or expense records, requires your confirmation before it is saved.
                 </p>
-                <Button type="button" size="sm" onClick={() => { setHasAcceptedDataUse(true); try { window.localStorage.setItem('xpenzy-ai-data-use-accepted', 'yes'); } catch { /* Session only. */ } }}>Continue to AI</Button>
+                <Button type="button" size="sm" onClick={() => { setHasAcceptedDataUse(true); grantAiDataUseConsent(userId); }}>Continue to AI</Button>
               </div>
             )}
               {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
@@ -2334,7 +2373,7 @@ export const FloatingAIAssistant = () => {
                     <div>
                       <h3 className="text-sm font-semibold leading-5">{{ en: 'Review before saving', ta: 'சேமிப்பதற்கு முன் சரிபார்க்கவும்', hi: 'सेव करने से पहले देखें', te: 'సేవ్ చేయడానికి ముందు చూడండి' }[chatLanguage]}</h3>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
-                        {pendingRecordChange.mode === 'create_expense'
+                        {pendingRecordChange.mode === 'create_expense' || pendingRecordChange.mode === 'create_income'
                           ? { en: 'Nothing is saved until you confirm.', ta: 'நீங்கள் உறுதி செய்யும் வரை எதுவும் சேமிக்கப்படாது.', hi: 'आपके कन्फर्म करने तक कुछ भी सेव नहीं होगा।', te: 'మీరు కన్ఫర్మ్ చేసే వరకు ఏదీ సేవ్ కాదు.' }[chatLanguage]
                           : pendingRecordChange.mode === 'edit_budget'
                           ? 'Proposed budget update. Nothing will change until you confirm.'

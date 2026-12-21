@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import { callIdempotentRpc, type IdempotentRpcOptions } from '@/lib/idempotentRpc';
+import { assertExportComplete, getBackupCounts, linksThatWouldBeStripped } from '@/lib/backupIntegrity';
 import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
 
 // Local session first: auth.getUser() is a network call that hangs/fails
@@ -1071,7 +1072,15 @@ const profileService = {
 
 // Data Export Service
 const dataExportService = {
-  async exportAllData(): Promise<any> {
+  /**
+   * Read EVERY part of the user's data for a backup file.
+   * Integrity rule: if any table read fails, this throws and NO backup
+   * file is produced — a partial file must never be reported as success.
+   * `pendingOfflineCount` = changes still only on this phone (not yet
+   * synced); they cannot be in the file, so the count is stamped into it
+   * and the caller must warn the user before calling this.
+   */
+  async exportAllData(pendingOfflineCount = 0): Promise<any> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
@@ -1093,20 +1102,34 @@ const dataExportService = {
       supabase.from('financial_accounts').select('*').eq('user_id', user.id),
       supabase.from('account_transfers').select('*').eq('user_id', user.id),
     ]);
-    if (aiChatHistory.error) throw aiChatHistory.error;
-    if (aiMemories.error) throw aiMemories.error;
-    if (investmentAssetDetails.error) throw investmentAssetDetails.error;
-    if (investmentAssetEvents.error) throw investmentAssetEvents.error;
-    if (accounts.error && !isMissingAccountSchemaError(accounts.error)) throw accounts.error;
-    if (transfers.error && !isMissingAccountSchemaError(transfers.error)) throw transfers.error;
-    if (accounts.error || transfers.error) {
-      console.warn('Account data was omitted from export because the account migration is not applied.');
-    }
+    // Any failed read fails the whole backup. The only exception is a
+    // single-record section (profile/settings) that simply does not
+    // exist yet for this user (PGRST116 = no row), which is genuinely
+    // empty, not missing data.
+    assertExportComplete([
+      { label: 'Expenses', error: expenses.error, data: expenses.data, isList: true },
+      { label: 'Income', error: income.error, data: income.data, isList: true },
+      { label: 'Investments', error: investments.error, data: investments.data, isList: true },
+      { label: 'Investment entries', error: investmentTransactions.error, data: investmentTransactions.data, isList: true },
+      { label: 'Investment details', error: investmentAssetDetails.error, data: investmentAssetDetails.data, isList: true },
+      { label: 'Investment history', error: investmentAssetEvents.error, data: investmentAssetEvents.data, isList: true },
+      { label: 'Savings goals', error: savings.error, data: savings.data, isList: true },
+      { label: 'Savings entries', error: savingsTransactions.error, data: savingsTransactions.data, isList: true },
+      { label: 'Budgets', error: budgets.error, data: budgets.data, isList: true },
+      { label: 'Reminders', error: notes.error, data: notes.data, isList: true },
+      { label: 'App settings', error: preferences.error, data: preferences.data, allowNoRow: true },
+      { label: 'Profile', error: profile.error, data: profile.data, allowNoRow: true },
+      { label: 'AI chat history', error: aiChatHistory.error, data: aiChatHistory.data, isList: true },
+      { label: 'AI memories', error: aiMemories.error, data: aiMemories.data, isList: true },
+      { label: 'Accounts', error: accounts.error, data: accounts.data, isList: true },
+      { label: 'Account transfers', error: transfers.error, data: transfers.data, isList: true },
+    ]);
 
-    return {
+    const backup: any = {
+      backupVersion: 2,
       user: { id: user.id, email: user.email },
-      profile: profile.data,
-      preferences: preferences.data,
+      profile: profile.data || null,
+      preferences: preferences.data || null,
       aiChatHistory: aiChatHistory.data,
       aiMemories: aiMemories.data,
       expenses: expenses.data,
@@ -1119,18 +1142,39 @@ const dataExportService = {
       savingsTransactions: savingsTransactions.data,
       budgets: budgets.data,
       notes: notes.data,
-      accounts: accounts.data || [],
-      transfers: transfers.data || [],
+      accounts: accounts.data,
+      transfers: transfers.data,
+      // Changes that were still only on the phone when this file was
+      // made. Restore preview warns about them; they are NOT in here.
+      excludedPendingOfflineCount: Math.max(0, pendingOfflineCount || 0),
       exportedAt: new Date().toISOString(),
     };
+    backup.counts = getBackupCounts(backup);
+    return backup;
   },
 
+  /**
+   * Restore a backup into the signed-in account. Returns per-table
+   * counts plus honesty counters the UI must surface:
+   *  - `<table>_failed`: rows that could not be saved at all
+   *  - `<table>_unlinked`: rows saved only after dropping a link
+   *    (account/goal/investment/…) that pointed at a record not in
+   *    this backup — saved, but NOT linked. Never silent success.
+   *  - `_unlinkedRows` / `_unlinkedLinks`: totals across tables
+   *  - `_firstError`: first failure message, for support
+   * Profile name and app settings replace the current ones; login,
+   * password and subscription are never touched by a restore.
+   */
   async restoreBackup(backup: any): Promise<Record<string, number>> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
     if (!backup || typeof backup !== 'object') throw new Error('Invalid backup file');
     const idMap = new Map<string, string>();
-    const counts: Record<string, number> = {};
+    const counts: Record<string, number> = { _unlinkedRows: 0, _unlinkedLinks: 0 };
+    const noteFailure = (table: string, message: string) => {
+      counts[`${table}_failed`] = (counts[`${table}_failed`] || 0) + 1;
+      if (!counts._firstError) (counts as any)._firstError = `${table}: ${message}`;
+    };
     const clean = (row: any) => {
       const { id, user_id, created_at, updated_at, ...rest } = row || {};
       for (const key of Object.keys(rest)) {
@@ -1144,7 +1188,13 @@ const dataExportService = {
       for (const row of list) {
         const payload = clean(row);
         let result = await (supabase.from(table as any) as any).insert(payload).select('id').single();
+        let strippedLinks: string[] = [];
         if (result.error) {
+          // Retry without link columns that point at records this
+          // backup did not restore (e.g. an account deleted before the
+          // backup, or an older backup without accounts). The row is
+          // still saved, but it loses that link — count it openly.
+          strippedLinks = linksThatWouldBeStripped(row, idMap);
           const retry = { ...payload };
           for (const key of Object.keys(retry)) {
             if (key.endsWith('_id') && key !== 'user_id' && !(typeof row?.[key] === 'string' && idMap.has(row[key]))) delete retry[key];
@@ -1153,9 +1203,13 @@ const dataExportService = {
         }
         if (result.error) {
           console.error(`Restore skipped ${table} row:`, result.error.message);
-          counts[`${table}_failed`] = (counts[`${table}_failed`] || 0) + 1;
-          if (!counts._firstError) (counts as any)._firstError = `${table}: ${result.error.message}`;
+          noteFailure(table, result.error.message);
           continue;
+        }
+        if (strippedLinks.length) {
+          counts[`${table}_unlinked`] = (counts[`${table}_unlinked`] || 0) + 1;
+          counts._unlinkedRows += 1;
+          counts._unlinkedLinks += strippedLinks.length;
         }
         if (mapIds && row?.id && result.data?.id) idMap.set(row.id, result.data.id);
         done += 1;
@@ -1174,6 +1228,81 @@ const dataExportService = {
     await insertRows('investment_asset_details', backup.investmentAssetDetails);
     await insertRows('investment_asset_events', backup.investmentAssetEvents);
     await insertRows('account_transfers', backup.transfers);
+
+    // Profile name: replace the signed-in account's display name only.
+    // The login email is never overwritten from a backup file.
+    counts.profiles = 0;
+    const displayName = typeof backup.profile?.display_name === 'string' ? backup.profile.display_name.trim() : '';
+    if (displayName) {
+      const updated = await supabase.from('profiles')
+        .update({ display_name: displayName }).eq('user_id', user.id).select('id');
+      if (updated.error) {
+        noteFailure('profiles', updated.error.message);
+      } else if (updated.data?.length) {
+        counts.profiles = 1;
+      } else {
+        const inserted = await supabase.from('profiles')
+          .insert({ user_id: user.id, display_name: displayName }).select('id');
+        if (inserted.error) noteFailure('profiles', inserted.error.message);
+        else counts.profiles = 1;
+      }
+    }
+
+    // App settings: upsert the backed-up preferences onto this account.
+    // If the file carries a column this app version does not know, retry
+    // with only the known settings fields instead of losing them all.
+    counts.user_preferences = 0;
+    if (backup.preferences && typeof backup.preferences === 'object') {
+      const { id, user_id, created_at, updated_at, ...settings } = backup.preferences;
+      let result = await supabase.from('user_preferences')
+        .upsert({ ...settings, user_id: user.id } as any, { onConflict: 'user_id' }).select('id');
+      if (result.error) {
+        const known: Record<string, unknown> = {};
+        for (const key of ['ai_memory_enabled', 'budget_alerts', 'language', 'push_notifications', 'theme', 'weekly_reports', 'card_styles']) {
+          if (key in settings) known[key] = settings[key];
+        }
+        result = await supabase.from('user_preferences')
+          .upsert({ ...known, user_id: user.id } as any, { onConflict: 'user_id' }).select('id');
+      }
+      if (result.error) noteFailure('user_preferences', result.error.message);
+      else counts.user_preferences = 1;
+    }
+
+    // AI chat history and memories: added back as new rows (same
+    // duplicate warning as entries — restoring twice doubles them).
+    counts.ai_chat_messages = 0;
+    if (Array.isArray(backup.aiChatHistory)) {
+      for (const row of backup.aiChatHistory) {
+        if (!row || typeof row.content !== 'string' || typeof row.role !== 'string') {
+          noteFailure('ai_chat_messages', 'Row missing role/content');
+          continue;
+        }
+        const { error } = await supabase.from('ai_chat_messages').insert({
+          user_id: user.id,
+          role: row.role,
+          content: row.content,
+          ...(typeof row.created_at === 'string' ? { created_at: row.created_at } : {}),
+        });
+        if (error) noteFailure('ai_chat_messages', error.message);
+        else counts.ai_chat_messages += 1;
+      }
+    }
+    counts.ai_user_memories = 0;
+    if (Array.isArray(backup.aiMemories)) {
+      for (const row of backup.aiMemories) {
+        if (!row || typeof row.memory !== 'string' || !row.memory.trim()) {
+          noteFailure('ai_user_memories', 'Row missing memory text');
+          continue;
+        }
+        const { error } = await supabase.from('ai_user_memories').insert({
+          user_id: user.id,
+          memory: row.memory,
+          ...(typeof row.created_at === 'string' ? { created_at: row.created_at } : {}),
+        });
+        if (error) noteFailure('ai_user_memories', error.message);
+        else counts.ai_user_memories += 1;
+      }
+    }
     return counts;
   },
 

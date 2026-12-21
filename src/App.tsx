@@ -19,6 +19,7 @@ import { FinancialProvider } from "@/contexts/FinancialContext";
 import { useNoteReminders } from "./hooks/useNoteReminders";
 import { useAppLock } from "./hooks/useAppLock";
 import { AppLockScreen } from "./components/ui/app-lock-screen";
+import { PendingSyncDialog } from "@/components/PendingSyncDialog";
 
 const queryClient = new QueryClient();
 
@@ -29,11 +30,20 @@ const NotificationProvider = ({ children }: { children: React.ReactNode }) => {
 
 const AppLockWrapper = ({ children }: { children: React.ReactNode }) => {
   const { isLocked, hasPin, loading } = useAppLock();
-  const [unlocked, setUnlocked] = useState(false);
 
-  // If the app is locked and user hasn't unlocked it yet
-  if (!loading && hasPin && isLocked && !unlocked) {
-    return <AppLockScreen onUnlock={() => setUnlocked(true)} />;
+  // Never flash the app's data while the lock state is still being
+  // read, and let the shared lock state alone decide: a one-time
+  // "unlocked" flag here would block every later auto/manual lock in
+  // the same session. Locking is a PIN gate only, not a sign-out.
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+  if (hasPin && isLocked) {
+    return <AppLockScreen />;
   }
 
   return <>{children}</>;
@@ -68,6 +78,7 @@ const AppRoutes = () => {
   // Brief "Synced ✓" after the queue drains through a real sync, so the
   // banner does not just vanish and leave "did it save?" unanswered.
   const [showSynced, setShowSynced] = useState(false);
+  const [pendingSyncOpen, setPendingSyncOpen] = useState(false);
   useEffect(() => {
     if (!lastDrainedAt || pendingSync > 0 || connectivity === 'offline') {
       setShowSynced(false);
@@ -110,19 +121,34 @@ const AppRoutes = () => {
       {/* Offline banner only on *verified* offline (two failed probes).
           Launch starts 'unknown': no banner flash while checking, and a
           pending queue online/unknown reads "Syncing", never offline. */}
-      {(connectivity === 'offline' || pendingSync > 0 || showSynced) && (
-        <div role="status" aria-live="polite" className={`fixed inset-x-0 top-0 z-[100] px-4 py-1.5 text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`}>
-          {connectivity === 'offline'
-            ? pendingSync > 0
-              ? `Saved in phone · will sync when online · ${pendingSync} change${pendingSync === 1 ? '' : 's'} waiting`
-              : 'You are offline — showing last saved data. Anything you save will sync later.'
-            : pendingSync > 0
-              ? queueState === 'error'
-                ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved in phone, will retry automatically`
-                : `Syncing ${pendingSync} change${pendingSync === 1 ? '' : 's'}…`
-              : 'Synced ✓'}
-        </div>
-      )}
+      {(connectivity === 'offline' || pendingSync > 0 || showSynced) && (() => {
+        const bannerText = connectivity === 'offline'
+          ? pendingSync > 0
+            ? `Saved in phone · will sync when online · ${pendingSync} change${pendingSync === 1 ? '' : 's'} waiting`
+            : 'You are offline — showing last saved data. Anything you save will sync later.'
+          : pendingSync > 0
+            ? queueState === 'error'
+              ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved in phone`
+              : `Syncing ${pendingSync} change${pendingSync === 1 ? '' : 's'}…`
+            : 'Synced ✓';
+        const bannerClass = `fixed inset-x-0 top-0 z-[100] w-full px-4 py-1.5 text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`;
+        // Tap opens the Pending sync list (retry / edit / discard each
+        // waiting change). The brief "Synced ✓" stays a plain status.
+        return pendingSync > 0 || connectivity === 'offline' ? (
+          <button
+            type="button"
+            aria-live="polite"
+            aria-label={`${bannerText}. Tap to see pending sync changes.`}
+            onClick={() => setPendingSyncOpen(true)}
+            className={`${bannerClass} min-h-8 cursor-pointer`}
+          >
+            {bannerText} · Tap to view
+          </button>
+        ) : (
+          <div role="status" aria-live="polite" className={bannerClass}>{bannerText}</div>
+        );
+      })()}
+      <PendingSyncDialog open={pendingSyncOpen} onOpenChange={setPendingSyncOpen} />
     <Routes>
       <Route path="/" element={typeof window !== "undefined" && window.location.hostname.startsWith("admin.") ? <Navigate to="/admin" replace /> : <Landing />} />
       <Route path="/app" element={

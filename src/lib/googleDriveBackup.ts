@@ -75,5 +75,10 @@ export const downloadLatestBackupFromDrive = async () => {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!fileResponse.ok) throw new Error(`Drive download failed (${fileResponse.status})`);
-  return { backup: await fileResponse.json(), name: file.name as string };
+  return {
+    backup: await fileResponse.json(),
+    name: file.name as string,
+    createdTime: (file.createdTime as string | undefined) || null,
+    driveAccount: localStorage.getItem('xpenzy-drive-account'),
+  };
 };

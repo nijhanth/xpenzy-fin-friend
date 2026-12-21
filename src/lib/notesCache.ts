@@ -1,6 +1,7 @@
 import { database } from '@/lib/database';
 import { getOnline } from '@/lib/connectivity';
 import { loadQueue, loadIdMap, rewriteRefs } from '@/lib/offlineQueue';
+import { currentStoredUserId, isOwnedByUser, notesCacheKey } from '@/lib/userIsolation';
 
 export interface CachedNote {
   id: string;
@@ -13,11 +14,16 @@ export interface CachedNote {
   [key: string]: unknown;
 }
 
-export const NOTES_CACHE_KEY = 'xpenzy-offline-notes';
-
+// Per-account cache: only the signed-in user's own reminders are ever
+// read back. The legacy unscoped key is deleted unread — its owner is
+// unknown, and showing it to whoever signs in next is the leak being
+// fixed. Signed out, nothing is read or persisted.
 export const loadCachedNotes = (): CachedNote[] => {
+  try { localStorage.removeItem('xpenzy-offline-notes'); } catch { /* ignore */ }
+  const userId = currentStoredUserId();
+  if (!userId) return [];
   try {
-    const parsed = JSON.parse(localStorage.getItem(NOTES_CACHE_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(notesCacheKey(userId)) || '[]');
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -25,13 +31,16 @@ export const loadCachedNotes = (): CachedNote[] => {
 };
 
 export const saveCachedNotes = (notes: CachedNote[]) => {
-  try { localStorage.setItem(NOTES_CACHE_KEY, JSON.stringify(notes)); } catch { /* ignore */ }
+  const userId = currentStoredUserId();
+  if (!userId) return;
+  try { localStorage.setItem(notesCacheKey(userId), JSON.stringify(notes)); } catch { /* ignore */ }
 };
 
 export const applyNoteQueue = (server: CachedNote[]): CachedNote[] => {
   let next = [...server];
   const map = loadIdMap();
-  for (const op of loadQueue().filter((item) => item.entity === 'note')) {
+  const userId = currentStoredUserId();
+  for (const op of loadQueue().filter((item) => item.entity === 'note' && isOwnedByUser(item, userId))) {
     if (op.action === 'create' && op.tempId && !next.some((n) => n.id === op.tempId || n.id === op.clientId)) {
       next = [{ ...(rewriteRefs(op.payload || {}, map) as object), id: op.tempId } as CachedNote, ...next];
     } else if (op.action === 'update' && op.targetId) {

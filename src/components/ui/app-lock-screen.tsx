@@ -4,11 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useAppLock } from '@/hooks/useAppLock';
 import { cn } from '@/lib/utils';
 
-interface AppLockScreenProps {
-  onUnlock: () => void;
-}
-
-export const AppLockScreen = ({ onUnlock }: AppLockScreenProps) => {
+export const AppLockScreen = () => {
   const { verifyPin } = useAppLock();
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
@@ -38,7 +34,8 @@ export const AppLockScreen = ({ onUnlock }: AppLockScreenProps) => {
         const isValid = await verifyPin(pin);
         if (cancelled) return;
         if (isValid) {
-          onUnlock();
+          // verifyPin clears the shared lock state; the app wrapper
+          // then swaps this screen for the app. No sign-out involved.
         } else {
           setError(true);
           setAttempts(prev => prev + 1);
@@ -49,7 +46,7 @@ export const AppLockScreen = ({ onUnlock }: AppLockScreenProps) => {
         cancelled = true;
       };
     }
-  }, [pin, verifyPin, onUnlock]);
+  }, [pin, verifyPin]);
 
   const numbers = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 

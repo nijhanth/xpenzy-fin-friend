@@ -5,7 +5,7 @@ import { enqueueOp, isTempId } from '@/lib/offlineQueue';
 import { loadNotesOfflineFirst, loadCachedNotes, saveCachedNotes } from '@/lib/notesCache';
 
 const queueComplete = (reminderId: string) => {
-  enqueueOp({ entity: 'note', action: 'update', targetId: reminderId, payload: { is_completed: true } });
+  enqueueOp({ entity: 'note', action: 'update', targetId: reminderId, payload: { is_completed: true }, before: loadCachedNotes().find((n) => n.id === reminderId) as any });
   saveCachedNotes(loadCachedNotes().map((n) => (n.id === reminderId ? { ...n, is_completed: true } : n)));
 };
 

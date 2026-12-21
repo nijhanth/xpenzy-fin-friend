@@ -1,4 +1,7 @@
 import { database } from '@/lib/database';
+import {
+  currentStoredUserId, notificationPrefsKey, notificationReadKey, noSpendDatesKey,
+} from '@/lib/userIsolation';
 
 export interface NotificationPrefs {
   reminders: boolean; budgets: boolean; daily: boolean; weekly: boolean; monthly: boolean;
@@ -8,20 +11,44 @@ export const defaultNotificationPrefs: NotificationPrefs = {
   reminders: true, budgets: true, daily: true, weekly: true, monthly: false,
   savingsInvestment: false, dailyTime: '21:00', quietHours: true, hideAmounts: false,
 };
-const PREFS_KEY = 'xpenzy-notification-prefs';
-const READ_KEY = 'xpenzy-notification-read';
-const NOSPEND_KEY = 'xpenzy-no-spend-dates';
+// Prefs/read/no-spend state is per account: a different user signing
+// in on this phone starts from defaults, never the previous user's
+// settings (including hide-amounts). Legacy unscoped keys are deleted
+// unread. Signed out, nothing is read or persisted.
+const scopedKey = (build: (userId: string) => string, legacy: string): string | null => {
+  try { localStorage.removeItem(legacy); } catch { /* ignore */ }
+  const userId = currentStoredUserId();
+  return userId ? build(userId) : null;
+};
 export const loadNotificationPrefs = (): NotificationPrefs => {
-  try { return { ...defaultNotificationPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; }
+  const key = scopedKey(notificationPrefsKey, 'xpenzy-notification-prefs');
+  if (!key) return defaultNotificationPrefs;
+  try { return { ...defaultNotificationPrefs, ...JSON.parse(localStorage.getItem(key) || '{}') }; }
   catch { return defaultNotificationPrefs; }
 };
-export const saveNotificationPrefs = (prefs: NotificationPrefs) => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-export const loadReadIds = (): string[] => { try { return JSON.parse(localStorage.getItem(READ_KEY) || '[]'); } catch { return []; } };
-export const saveReadIds = (ids: string[]) => localStorage.setItem(READ_KEY, JSON.stringify(ids.slice(-200)));
-export const loadNoSpendDates = (): string[] => { try { return JSON.parse(localStorage.getItem(NOSPEND_KEY) || '[]'); } catch { return []; } };
+export const saveNotificationPrefs = (prefs: NotificationPrefs) => {
+  const key = scopedKey(notificationPrefsKey, 'xpenzy-notification-prefs');
+  if (key) try { localStorage.setItem(key, JSON.stringify(prefs)); } catch { /* ignore */ }
+};
+export const loadReadIds = (): string[] => {
+  const key = scopedKey(notificationReadKey, 'xpenzy-notification-read');
+  if (!key) return [];
+  try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
+};
+export const saveReadIds = (ids: string[]) => {
+  const key = scopedKey(notificationReadKey, 'xpenzy-notification-read');
+  if (key) try { localStorage.setItem(key, JSON.stringify(ids.slice(-200))); } catch { /* ignore */ }
+};
+export const loadNoSpendDates = (): string[] => {
+  const key = scopedKey(noSpendDatesKey, 'xpenzy-no-spend-dates');
+  if (!key) return [];
+  try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; }
+};
 export const markNoSpend = (date: string) => {
+  const key = scopedKey(noSpendDatesKey, 'xpenzy-no-spend-dates');
+  if (!key) return;
   const dates = Array.from(new Set([...loadNoSpendDates(), date]));
-  localStorage.setItem(NOSPEND_KEY, JSON.stringify(dates));
+  try { localStorage.setItem(key, JSON.stringify(dates)); } catch { /* ignore */ }
 };
 export interface AppNotification {
   id: string; icon: string; title: string; body: string; target: string;

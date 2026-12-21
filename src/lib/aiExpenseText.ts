@@ -27,6 +27,10 @@ const localIso = (base: Date, offsetDays = 0) => {
   return isoDate(date.getFullYear(), date.getMonth(), date.getDate()) || '';
 };
 
+// Local calendar date (device timezone, e.g. IST), never UTC: before
+// 5:30am IST the UTC date is still yesterday, which mis-dated entries.
+export const localIsoDate = (now = new Date(), offsetDays = 0) => localIso(now, offsetDays);
+
 interface DateMatch { date: string; start: number; end: number }
 
 export const findTextDate = (text: string, now = new Date()): DateMatch | null => {
@@ -174,7 +178,7 @@ const cleanItem = (text: string, amount: AmountMatch, dateMatch: DateMatch | nul
   return titleCase(item);
 };
 
-const EXCLUDED = /\b(?:budget|savings?|investment|goal|target|balance|income|salary|received|credited|refund|edit|delete|change|update|remove|correct|reminder|due date|price|rate|limit|how much|total spent|spending total)\b/i;
+const EXCLUDED = /\b(?:budget|savings?|investment|goal|target|balance|income|salary|received|credited|refund|got\s+paid|was\s+paid|edit|delete|change|update|remove|correct|reminder|due date|price|rate|limit|how much|total spent|spending total)\b/i;
 const QUESTION = /^(?:how|what|why|when|which|where|who|show|list|tell|give|check)\b/i;
 const SPEND_VERB = /\b(?:spent|spend|paid|pay|bought|buy|purchased|purchase|sent|send|transferred|transfer)\b/i;
 const ACTION = /\b(?:add|record|log|save|enter|create)\b/i;
@@ -210,6 +214,56 @@ export const parseExpenseTextStatement = (text: string, now = new Date()): AiExp
 };
 
 export const isExpenseTextStatement = (text: string) => parseExpenseTextStatement(text) !== null;
+
+const INCOME_SIGNAL = /\b(?:received|credited|salary|income|earned|earnings|got\s+paid|was\s+paid|refund(?:ed)?|cashback|dividend|bonus)\b/i;
+const INCOME_EXCLUDED = /\b(?:budget|savings?\s+goal|investment\s+goal|target|balance|edit|delete|change|update|remove|correct|reminder|how much|total)\b/i;
+
+const inferIncomeCategory = (text: string): string => {
+  if (/\bsalary\b/i.test(text)) return 'Salary';
+  if (/\b(?:freelance|freelancing|client payment)\b/i.test(text)) return 'Freelance';
+  if (/\bgift\b/i.test(text)) return 'Gift';
+  if (/\b(?:dividend|interest|investment|mutual fund|stocks?|shares?)\b/i.test(text)) return 'Investment';
+  if (/\b(?:business|sales|shop)\b/i.test(text)) return 'Business';
+  return 'Custom';
+};
+
+// Income twin of parseExpenseTextStatement, sharing the same amount
+// scoring (quantity numbers like "2 kg" never win), local date, and
+// payment-mode detection, so offline income gets the same Review card
+// as online instead of a silent first-number direct save.
+export const parseIncomeTextStatement = (text: string, now = new Date()): AiExpenseTextDraft | null => {
+  const trimmed = text.trim().replace(/\s+/g, ' ');
+  if (!trimmed || trimmed.length > 240) return null;
+  if (QUESTION.test(trimmed) || INCOME_EXCLUDED.test(trimmed)) return null;
+  if (!INCOME_SIGNAL.test(trimmed)) return null;
+  // A spend verb means it is an expense (or ambiguous); "got paid" /
+  // "was paid" are the income exceptions.
+  if (SPEND_VERB.test(trimmed) && !/\b(?:got|was)\s+paid\b/i.test(trimmed)) return null;
+
+  const dateMatch = findTextDate(trimmed, now);
+  const amountMatch = findAmount(trimmed, dateMatch);
+  if (!amountMatch) return null;
+
+  const category = inferIncomeCategory(trimmed);
+  const item = cleanItem(trimmed, amountMatch, dateMatch)
+    .replace(/\b(?:Received|Credited|Earned|Earnings|Income|Got|Was|From)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const paymentMentioned = /\b(?:cash|upi|gpay|google pay|phonepe|bhim|paytm|card|bank transfer|net banking|neft|imps|rtgs)\b/i.test(trimmed);
+  return {
+    mode: 'create_income',
+    amount: amountMatch.amount,
+    category,
+    date: dateMatch?.date || localIso(now),
+    // Salary / credited money lands in a bank unless the user said how.
+    paymentMode: !paymentMentioned && /\b(?:salary|credited)\b/i.test(trimmed)
+      ? 'Bank Transfer'
+      : detectPaymentMode(trimmed),
+    notes: (item || (category === 'Custom' ? 'Income' : category)).slice(0, 500),
+  };
+};
+
+export const isIncomeTextStatement = (text: string) => parseIncomeTextStatement(text) !== null;
 
 const plainField = (content: string, labels: string[]) => {
   for (const label of labels) {

@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
-import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, database } from '@/lib/database';
+import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, database, currentUserId } from '@/lib/database';
 import { getOnline, getConnectivityState, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
-import { enqueueOp, loadQueue, removeOp, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
+import { enqueueOp, loadQueue, loadQueueForUser, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, discardOp, editOpPayload, clearOpError, runOfflineSyncPass, describeOfflineOp, plainSyncError, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
+import { loadCachedNotes, saveCachedNotes } from '@/lib/notesCache';
+import { currentStoredUserId, financeCacheKey } from '@/lib/userIsolation';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { describeLoadError, recordLoadDiagnostic, markCacheFresh, cacheAgeMs, shouldToastLoadFailure, isAuthLoadError, type LoadFailure } from '@/lib/loadDiagnostics';
 import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, guardCachePersist } from '@/lib/financialLoadGuard';
@@ -68,6 +70,13 @@ interface FinancialContextType {
   deleteBudget: (id: string) => Promise<boolean>;
   markGoalCompleted: (id: string) => Promise<void>;
   restoreGoal: (id: string) => Promise<void>;
+  /** Pending sync list actions (banner tap). Retry one op or all. */
+  retryPendingSync: (opId?: string) => void;
+  /** Edit a queued op's fields; optimistic row follows. */
+  editPendingSync: (opId: string, patch: Record<string, unknown>) => boolean;
+  /** Discard a queued op (+ linked dependents), reverting local rows.
+   *  Returns how many queued changes were removed (0 = sync running). */
+  discardPendingSync: (opId: string) => Promise<number>;
 }
 
 const FinancialContext = createContext<FinancialContextType | undefined>(undefined);
@@ -107,6 +116,26 @@ const isRestrictedInvestmentError = (error: unknown) =>
 
 const showMonthlyLimitReached = (feature: string, limit: number) => {
   showPlanLimitReached({ feature: feature === 'income entry' ? 'income' : 'expenses', limit });
+};
+
+// Last plan limits learned while online, cached so an OFFLINE save can
+// warn "this may not sync, your plan looks full" at save time instead of
+// silently queueing a change the server will reject later. The server
+// trigger stays authoritative; this cache only drives the warning.
+const planLimitCacheKey = () => `xpenzy-plan-limits-cache:${currentStoredUserId() ?? 'signed-out'}`;
+type CachedPlanLimits = Partial<Record<'expenses' | 'income' | 'savingsGoals' | 'investments', number>>;
+const cachePlanLimit = (key: keyof CachedPlanLimits, limit: number | null) => {
+  try {
+    const current = JSON.parse(localStorage.getItem(planLimitCacheKey()) || '{}') as CachedPlanLimits;
+    if (limit === null) delete current[key]; else current[key] = limit;
+    localStorage.setItem(planLimitCacheKey(), JSON.stringify(current));
+  } catch { /* ignore */ }
+};
+const readCachedPlanLimits = (): CachedPlanLimits => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(planLimitCacheKey()) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
 };
 
 // Limit checks are several Supabase round trips with no built-in timeout.
@@ -161,8 +190,10 @@ const getMonthlyExpenseLimitReachedUnchecked = async (): Promise<number | null> 
   const isEnabled = assignment?.is_enabled ?? assignment?.is_included ?? false;
   const limit = assignment?.monthly_limit;
   if (!isEnabled || assignment?.counting_method !== 'monthly' || assignment.is_unlimited || limit === null || limit === undefined) {
+    cachePlanLimit('expenses', null);
     return null;
   }
+  cachePlanLimit('expenses', limit);
 
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
@@ -198,10 +229,14 @@ const getActiveSavingsGoalLimitReachedUnchecked = async (): Promise<number | nul
   if (assignmentError) throw assignmentError;
 
   const enabled = override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included ?? false;
-  if (!enabled) return 0;
+  if (!enabled) { cachePlanLimit('savingsGoals', 0); return 0; }
   const unlimited = override?.is_unlimited ?? assignment?.is_unlimited ?? false;
   const limit = override?.record_limit ?? assignment?.record_limit ?? null;
-  if (assignment?.counting_method !== 'active' || unlimited || limit === null) return null;
+  if (assignment?.counting_method !== 'active' || unlimited || limit === null) {
+    cachePlanLimit('savingsGoals', null);
+    return null;
+  }
+  cachePlanLimit('savingsGoals', limit);
 
   const { count, error: countError } = await supabase.from('savings_goals')
     .select('id', { count: 'exact', head: true })
@@ -229,10 +264,12 @@ const getSavingsGoalLimit = async (): Promise<number | null> => {
   if (assignmentError) throw assignmentError;
 
   const enabled = override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included ?? false;
-  if (!enabled) return 0;
+  if (!enabled) { cachePlanLimit('savingsGoals', 0); return 0; }
   const unlimited = override?.is_unlimited ?? assignment?.is_unlimited ?? false;
   const limit = override?.record_limit ?? assignment?.record_limit ?? null;
-  return assignment?.counting_method !== 'active' || unlimited || limit === null ? null : limit;
+  const effective = assignment?.counting_method !== 'active' || unlimited || limit === null ? null : limit;
+  cachePlanLimit('savingsGoals', effective);
+  return effective;
 };
 
 const getInvestmentLimit = async (): Promise<number | null> => {
@@ -253,12 +290,14 @@ const getInvestmentLimit = async (): Promise<number | null> => {
   if (assignmentError) throw assignmentError;
 
   const enabled = override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included ?? false;
-  if (!enabled) return 0;
+  if (!enabled) { cachePlanLimit('investments', 0); return 0; }
   const unlimited = override?.is_unlimited ?? assignment?.is_unlimited ?? false;
   const limit = override?.record_limit ?? assignment?.record_limit ?? null;
-  return !['active', 'total'].includes(assignment?.counting_method ?? '') || unlimited || limit === null
+  const effective = !['active', 'total'].includes(assignment?.counting_method ?? '') || unlimited || limit === null
     ? null
     : limit;
+  cachePlanLimit('investments', effective);
+  return effective;
 };
 
 const getInvestmentLimitReachedForUser = async (): Promise<number | null> => {
@@ -283,7 +322,10 @@ export const useFinancial = () => {
   return context;
 };
 
-const OFFLINE_CACHE_KEY = 'xpenzy-offline-financial-data';
+// The offline finance cache is per account: only the signed-in user's
+// own cache may be shown. The old single unscoped key let the next
+// user on a shared phone see the previous user's balances, so it is
+// deleted unread (its owner is unknown) rather than migrated.
 const EMPTY_FINANCIAL_DATA: FinancialData = {
   income: [], expenses: [], savings: [], investments: [],
   investmentTransactions: [], investmentAssetDetails: [], investmentAssetEvents: [],
@@ -291,9 +333,13 @@ const EMPTY_FINANCIAL_DATA: FinancialData = {
 };
 // Shape-checked: a corrupt/old cache (non-array fields) must fall back to
 // empty lists, never crash a page render into a white screen.
-const loadOfflineCache = (): FinancialData | null => {
+const loadOfflineCache = (
+  userId: string | null | undefined = currentStoredUserId(),
+): FinancialData | null => {
+  try { localStorage.removeItem('xpenzy-offline-financial-data'); } catch { /* ignore */ }
+  if (!userId) return null;
   try {
-    const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+    const raw = localStorage.getItem(financeCacheKey(userId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<Record<keyof FinancialData, unknown>> | null;
     if (!parsed || typeof parsed !== 'object') return null;
@@ -330,10 +376,15 @@ const ENTITY_COLLECTION: Partial<Record<OfflineEntity, keyof FinancialData>> = {
 
 // Re-apply still-queued ops on top of freshly loaded server data, so an
 // online reload racing the sync never wipes offline saves from the UI.
-const applyQueueToData = (server: FinancialData): FinancialData => {
+const applyQueueToData = (
+  server: FinancialData,
+  userId: string | null | undefined = currentStoredUserId(),
+): FinancialData => {
   let next = server;
   const map = loadIdMap();
-  for (const op of loadQueue()) {
+  // Owner only: another account's queued rows never appear in this
+  // account's lists or totals.
+  for (const op of loadQueueForUser(userId)) {
     const key = ENTITY_COLLECTION[op.entity];
     if (!key) continue;
     const list = [...(next[key] as any[])];
@@ -535,16 +586,43 @@ const executeOfflineOp = async (
 };
 
 export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [data, setData] = useState<FinancialData>(() => applyQueueToData(loadOfflineCache() || EMPTY_FINANCIAL_DATA));
+  // Which account the in-memory data belongs to. This provider never
+  // unmounts across sign-out/sign-in, so without an owner the previous
+  // user's rows would stay on screen (and be persisted) for the next
+  // user. Seeded from the stored session so an already-signed-in
+  // offline reopen still shows that user's own cache immediately.
+  const [initialOwnerId] = useState<string | null>(() => currentStoredUserId());
+  const [ownerId, setOwnerId] = useState<string | null>(initialOwnerId);
+  const dataOwnerRef = React.useRef<string | null>(initialOwnerId);
+  // Set only by an explicit reset-all-data, so the persist guard lets
+  // a genuine total wipe through.
+  const allowEmptyCacheRef = React.useRef(false);
+  const [data, setData] = useState<FinancialData>(() =>
+    applyQueueToData(loadOfflineCache(initialOwnerId) || EMPTY_FINANCIAL_DATA, initialOwnerId));
   const [isLoading, setIsLoading] = useState(true);
+
+  // Follow sign-in/sign-out (including another tab, revoked device and
+  // sign-out-all): swap to the new owner's own cache/queue, or to
+  // empty when signed out. A null session on a slow check is NOT a
+  // sign-out while a stored session still exists — keep the owner.
+  React.useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const nextOwnerId = session?.user?.id
+        ?? (event === 'SIGNED_OUT' ? null : currentStoredUserId());
+      if (nextOwnerId === dataOwnerRef.current) return;
+      dataOwnerRef.current = nextOwnerId;
+      setOwnerId(nextOwnerId);
+      allowEmptyCacheRef.current = false;
+      setData(applyQueueToData(loadOfflineCache(nextOwnerId) || EMPTY_FINANCIAL_DATA, nextOwnerId));
+      setIsLoading(Boolean(nextOwnerId));
+    });
+    return () => subscription.unsubscribe();
+  }, []);
   const { toast } = useToast();
   const dataRef = React.useRef(data);
   dataRef.current = data;
   const syncingRef = React.useRef(false);
   const loadingRef = React.useRef(false);
-  // Set only by an explicit reset-all-data, so the persist guard lets
-  // a genuine total wipe through.
-  const allowEmptyCacheRef = React.useRef(false);
   const persistPreventedRef = React.useRef('');
 
   // Persist every local change (including optimistic offline saves) so a
@@ -552,9 +630,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // partial-empty state (several slices wiped at once by a bad load)
   // is never written over the cache, or the wipe becomes permanent.
   React.useEffect(() => {
+    // Only ever persist the signed-in owner's own data, under their
+    // own key. Stale rows from a previous account (sign-out/switch
+    // racing a state change) are dropped, never written anywhere.
+    const owner = dataOwnerRef.current;
+    if (!owner || currentStoredUserId() !== owner) return;
     try {
       const { toPersist, preventedKeys } = guardCachePersist(
-        loadOfflineCache(), data, allowEmptyCacheRef.current,
+        loadOfflineCache(owner), data, allowEmptyCacheRef.current,
       );
       if (preventedKeys.length) {
         const signature = preventedKeys.join(',');
@@ -569,31 +652,80 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       } else {
         persistPreventedRef.current = '';
       }
-      localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(toPersist));
+      localStorage.setItem(financeCacheKey(owner), JSON.stringify(toPersist));
       if (Object.values(data).some((list) => list.length > 0)) {
         allowEmptyCacheRef.current = false;
       }
     } catch { /* storage full */ }
   }, [data]);
 
-  const savedOfflineToast = (label: string) => toast({
-    title: 'Saved offline',
-    description: `${label} saved on this device. It will sync automatically when internet returns.`,
-  });
+  const savedOfflineToast = (label: string, warning?: string) => toast(warning
+    ? {
+      title: 'Saved in phone — may not sync',
+      description: warning,
+    }
+    : {
+      title: 'Saved offline',
+      description: `${label} saved on this device. It will sync automatically when internet returns.`,
+    });
+
+  // Warn at offline-save time when the cached plan limit looks full or
+  // nearly full, using local rows (which already include earlier queued
+  // saves). The save still happens — data is never lost — but the user
+  // hears now that it may not sync, and the warning rides on the queued
+  // op so the Pending sync list shows it too. Local counts approximate
+  // the server's (monthly limits count by created date there), hence
+  // "looks full"; the server decides at sync time.
+  const planLimitWarningFor = (entity: OfflineEntity): string | undefined => {
+    const limits = readCachedPlanLimits();
+    const local = dataRef.current;
+    const thisMonth = (date: unknown) => {
+      const now = new Date();
+      const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      return typeof date === 'string' && date.slice(0, 7) === prefix;
+    };
+    const check = (limit: number | undefined, used: number, what: string, period: string) => {
+      if (limit === undefined) return undefined;
+      if (used + 1 > limit) {
+        return `Your plan limit of ${limit} ${what}${period} looks full, so this may not sync until you upgrade${period ? ' or next month' : ''}. It is saved in your phone and will stay in the Pending sync list — tap the top banner to see it.`;
+      }
+      if (limit - used <= 2) {
+        return `You are close to your plan limit of ${limit} ${what}${period}. This is saved in your phone; if the limit fills first, it will wait in the Pending sync list — tap the top banner to see it.`;
+      }
+      return undefined;
+    };
+    switch (entity) {
+      case 'expense': return check(limits.expenses, local.expenses.filter((e) => thisMonth(e.date)).length, 'expenses', ' a month');
+      case 'income': return check(limits.income, local.income.filter((e) => thisMonth(e.date)).length, 'income entries', ' a month');
+      case 'savingsGoal': return check(limits.savingsGoals, local.savings.filter((g) => (g.status ?? 'active') === 'active').length, 'active savings goals', '');
+      case 'investment': return check(limits.investments, local.investments.length, 'investments', '');
+      default: return undefined;
+    }
+  };
 
   const queueCreate = <T extends Record<string, any>>(entity: OfflineEntity, payload: T, label: string): T & { id: string } => {
     const clientId = newClientId();
     const tempId = tempIdFor(clientId);
-    enqueueOp({ entity, action: 'create', tempId, clientId, payload: payload as Record<string, unknown> });
+    const saveWarning = planLimitWarningFor(entity);
+    enqueueOp({ entity, action: 'create', tempId, clientId, payload: payload as Record<string, unknown>, saveWarning });
     const local = { ...payload, id: tempId } as T & { id: string };
     const key = ENTITY_COLLECTION[entity];
     if (key) setData(prev => ({ ...prev, [key]: [local, ...(prev[key] as any[]).filter((item: any) => item.id !== tempId)] }));
-    savedOfflineToast(label);
+    savedOfflineToast(label, saveWarning);
     return local;
   };
 
+  // Row as it is before a queued update/delete: names the change in the
+  // Pending sync list and lets Discard put the row back exactly.
+  const snapshotRow = (entity: OfflineEntity, targetId: string): Record<string, unknown> | undefined => {
+    const key = ENTITY_COLLECTION[entity];
+    if (!key) return undefined;
+    const row = (dataRef.current[key] as any[]).find((item: any) => item.id === targetId);
+    return row ? { ...row } : undefined;
+  };
+
   const queueUpdate = (entity: OfflineEntity, targetId: string, payload: Record<string, unknown>, label: string) => {
-    enqueueOp({ entity, action: 'update', targetId, payload });
+    enqueueOp({ entity, action: 'update', targetId, payload, before: snapshotRow(entity, targetId) });
     const key = ENTITY_COLLECTION[entity];
     if (key) {
       setData(prev => ({
@@ -605,7 +737,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const queueDelete = (entity: OfflineEntity, targetId: string, label: string) => {
-    enqueueOp({ entity, action: 'delete', targetId });
+    enqueueOp({ entity, action: 'delete', targetId, before: snapshotRow(entity, targetId) });
     const key = ENTITY_COLLECTION[entity];
     if (key) setData(prev => ({ ...prev, [key]: (prev[key] as any[]).filter((item: any) => item.id !== targetId) }));
     savedOfflineToast(label);
@@ -624,42 +756,50 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       operationId, opId: operationId,
       uncertain: uncertain || undefined,
       attemptedAt: uncertain ? Date.now() : undefined,
+      before: entity === 'account'
+        ? { defaultAccountId: dataRef.current.accounts.find((a) => a.isDefault)?.id ?? null }
+        : undefined,
     });
     savedOfflineToast(label);
   };
 
-  // Replay queued writes in order. Temp ids are rewritten to server ids
-  // as creates land, so linked records (expense->account, deposit->goal,
+  // Replay queued writes. Temp ids are rewritten to server ids as
+  // creates land, so linked records (expense->account, deposit->goal,
   // contribution->investment, budget->goal/investment, reminder links)
   // sync against the real rows. Creates use the client UUID as row id:
   // a retry after an ambiguous failure hits the PK and is treated as
   // already-synced, never a duplicate.
-  const syncOfflineQueue = React.useCallback(async (force = false) => {
+  //
+  // A change the server rejects (plan limit, read-only, bad value) does
+  // NOT block the queue: runOfflineSyncPass marks it, keeps it visible
+  // in the Pending sync list with a plain-words reason, and continues
+  // with independent later changes. Only changes that depend on the
+  // rejected one wait with it. The user can retry, edit, or discard it
+  // from the banner — it is never dropped silently.
+  const syncOfflineQueue = React.useCallback(async (force = false, onlyOpId?: string) => {
     if (syncingRef.current) return;
-    if (!loadQueue().length) return;
+    if (!loadQueueForUser(currentStoredUserId()).length) return;
     // No probe gate: the probe itself can fail/hang on iOS while real
     // Supabase traffic works, which left the banner offline and the
     // queue unsynced after data returned. Attempting the sync is the
     // proof; a network error below keeps the queue intact.
-    const head = loadQueue()[0];
-    if (!force && head?.rejectedAt && Date.now() - head.rejectedAt < 5 * 60 * 1000) return;
     const uid = await currentUserId().catch(() => null);
-    if (uid && loadQueue().some((op) => op.userId && op.userId !== uid)) {
-      toast({ variant: 'destructive', title: 'Offline changes belong to another account', description: 'Sign back in with the account that saved them so they can sync. Nothing was sent.' });
-      return;
-    }
+    // Owner only: another account's queued changes are neither sent
+    // nor allowed to block this account's sync — they stay queued,
+    // hidden, until their owner signs back in on this phone.
+    if (!uid || !loadQueueForUser(uid).length) return;
     syncingRef.current = true;
-    let synced = 0;
     try {
-      for (;;) {
-        const queue = loadQueue();
-        if (!queue.length) break;
-        const op = queue[0];
-        const map = loadIdMap();
-        const payload = rewriteRefs(op.payload || {}, map) as Record<string, any>;
-        const meta = rewriteRefs(op.meta || {}, map) as Record<string, any>;
-        const targetId = op.targetId ? (map[op.targetId] ?? op.targetId) : undefined;
-        try {
+      const result = await runOfflineSyncPass({
+        force,
+        onlyOpId,
+        userId: uid,
+        // Same network-vs-rejection split as before: a network failure
+        // stops the pass (nothing can reach the server); anything else
+        // is the server answering no, and later changes still sync.
+        isNetworkFailure: (error) => (isNetworkError(error) && getOnline())
+          || (!getOnline() && /failed to fetch|load failed|network timeout/i.test(getErrorMessage(error))),
+        execute: async (op, payload, meta, targetId) => {
           if (op.action === 'rpc' || (op.entity === 'investmentAssetEvent' && op.action === 'create')) {
             markOpUncertain(op.opId);
           }
@@ -668,53 +808,63 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error('network timeout')), 20000)),
           ]);
           markOnline(); // real traffic succeeded: banner must clear
-          if (op.action === 'create' && op.tempId) {
-            const serverId = created?.id ?? op.clientId;
-            if (serverId) {
-              rememberIdMapping(op.tempId, serverId);
-              const key = ENTITY_COLLECTION[op.entity];
-              if (key && created) {
-                setData(prev => {
-                  const list = prev[key] as any[];
-                  // A racing server reload may have wiped the temp row;
-                  // insert the synced row instead of losing it from UI.
-                  const next = list.some((item: any) => item.id === op.tempId)
-                    ? list.map((item: any) => item.id === op.tempId ? created : item)
-                    : list.some((item: any) => item.id === serverId) ? list : [created, ...list];
-                  return { ...prev, [key]: next };
-                });
-              }
-              // Rewrite temp references still sitting in local state.
-              setData(prev => rewriteRefs(prev, { [op.tempId as string]: serverId }));
-            }
+          return created;
+        },
+        onSynced: (op, created) => {
+          if (op.action !== 'create' || !op.tempId) return;
+          const serverId = created?.id ?? op.clientId;
+          if (!serverId) return;
+          rememberIdMapping(op.tempId, serverId);
+          const key = ENTITY_COLLECTION[op.entity];
+          if (key && created) {
+            setData(prev => {
+              const list = prev[key] as any[];
+              // A racing server reload may have wiped the temp row;
+              // insert the synced row instead of losing it from UI.
+              const next = list.some((item: any) => item.id === op.tempId)
+                ? list.map((item: any) => item.id === op.tempId ? created : item)
+                : list.some((item: any) => item.id === serverId) ? list : [created, ...list];
+              return { ...prev, [key]: next };
+            });
           }
-          removeOp(op.opId);
-          synced += 1;
-        } catch (error) {
-          if (isNetworkError(error) && getOnline()) break; // still offline: keep queue
-          if (!getOnline() && /failed to fetch|load failed|network timeout/i.test(getErrorMessage(error))) break;
-          // Server rejected this op (validation/limit/deleted target).
-          // NEVER drop it: dropping made the saved entry disappear on
-          // reopen with only an easily-missed toast. Keep it queued and
-          // visible, retry on next open/online (5-min cooldown), and
-          // tell the user. Deleting the entry cancels the queued op.
-          console.error('Offline sync rejected op', op, error);
-          markOnline(); // the server answered: never show "offline" for this
-          updateOp(op.opId, { syncError: getErrorMessage(error), rejectedAt: Date.now() });
-          toast({
-            variant: 'destructive',
-            title: 'One offline change could not sync yet',
-            description: `${op.entity} ${op.action}: ${getErrorMessage(error)}. It is still saved on this device and will retry.`,
-          });
-          break;
+          // Rewrite temp references still sitting in local state.
+          setData(prev => rewriteRefs(prev, { [op.tempId as string]: serverId }));
+        },
+      });
+
+      if (result.failed.length) {
+        markOnline(); // the server answered: never show "offline" for this
+        // Learn the exact limit from a limit rejection, so the next
+        // offline save can warn before queueing (income has no online
+        // pre-check, so this is its only teacher).
+        for (const op of result.failed) {
+          const monthly = getMonthlyLimitReached(new Error(op.syncError || ''));
+          if (monthly) cachePlanLimit(monthly.feature === 'income entry' ? 'income' : 'expenses', monthly.limit);
+          const goalLimit = getSavingsGoalLimitReached(new Error(op.syncError || ''));
+          if (goalLimit !== null) cachePlanLimit('savingsGoals', goalLimit);
+          const investmentLimit = getInvestmentLimitReached(new Error(op.syncError || ''));
+          if (investmentLimit !== null) cachePlanLimit('investments', investmentLimit);
+          console.error('Offline sync rejected op', op.opId, op.entity, op.action, op.syncError);
         }
+        const first = result.failed[0];
+        const more = result.failed.length > 1 ? ` ${result.failed.length - 1} more also could not sync.` : '';
+        const syncedNote = result.synced > 0
+          ? `${result.synced} other change${result.synced === 1 ? '' : 's'} synced fine. `
+          : '';
+        toast({
+          variant: 'destructive',
+          title: result.failed.length === 1 ? 'One change could not sync yet' : 'Some changes could not sync yet',
+          description: `${syncedNote}${describeOfflineOp(first)} — ${plainSyncError(first.syncError)}${more} Tap the top banner to retry, edit, or discard.`,
+        });
+      }
+      if (result.synced > 0 && loadQueueForUser(uid).length === 0) {
+        toast({ title: 'Back online', description: 'All offline changes synced to your account.' });
+      }
+      if (result.synced > 0) {
+        window.dispatchEvent(new Event('xpenzy:offline-synced'));
       }
     } finally {
       syncingRef.current = false;
-    }
-    if (synced > 0 && loadQueue().length === 0) {
-      toast({ title: 'Back online', description: 'All offline changes synced to your account.' });
-      window.dispatchEvent(new Event('xpenzy:offline-synced'));
     }
   }, [toast]);
 
@@ -732,6 +882,230 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       window.clearInterval(retry);
     };
   }, [syncOfflineQueue]);
+
+  // --- Pending sync list actions (tap the top banner) ------------------
+  const retryPendingSync = (opId?: string) => {
+    if (opId) clearOpError(opId);
+    else loadQueue().forEach((op) => { if (op.syncError) clearOpError(op.opId); });
+    void syncOfflineQueue(true, opId);
+  };
+
+  const editPendingSync = (opId: string, patch: Record<string, unknown>): boolean => {
+    const before = loadQueue().find((op) => op.opId === opId);
+    if (!before) return false;
+    const edited = editOpPayload(opId, patch);
+    if (!edited) return false;
+    // Keep the optimistic row in step with the edited queued change.
+    const key = ENTITY_COLLECTION[edited.entity];
+    const rowId = edited.tempId ?? edited.targetId;
+    if (key && rowId) {
+      setData(prev => ({
+        ...prev,
+        [key]: (prev[key] as any[]).map((item: any) => item.id === rowId ? { ...item, ...patch } : item),
+      }));
+    }
+    // Amount edits on deposits/contributions move the parent total too.
+    const amountDelta = patch.amount !== undefined
+      ? Number(patch.amount || 0) - Number((before.payload as any)?.amount ?? (before.before as any)?.amount ?? 0)
+      : 0;
+    if (amountDelta !== 0 && edited.entity === 'savingsTransaction') {
+      const goalId = (edited.payload as any)?.savings_goal_id ?? (edited.before as any)?.savings_goal_id;
+      setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === goalId ? { ...g, current: Number(g.current || 0) + amountDelta } : g) }));
+    }
+    if (amountDelta !== 0 && edited.entity === 'investmentTransaction') {
+      const investmentId = (edited.payload as any)?.investment_id ?? (edited.before as any)?.investment_id;
+      setData(prev => ({ ...prev, investments: prev.investments.map(i => i.id === investmentId ? { ...i, invested: Number(i.invested || 0) + amountDelta, current: Number(i.current || 0) + amountDelta } : i) }));
+    }
+    window.dispatchEvent(new Event('xpenzy:pending-sync-changed'));
+    return true;
+  };
+
+  // Undo one discarded op's optimistic local effect. Returns false when
+  // the local state cannot be restored exactly (legacy op with no
+  // before-snapshot); the caller then reloads from the server if online,
+  // and the confirm dialog has already told the user the screen may
+  // keep showing the change until the next refresh. Never silent.
+  const revertDiscardedOp = (next: FinancialData, op: OfflineOp): { data: FinancialData; exact: boolean } => {
+    const key = ENTITY_COLLECTION[op.entity];
+    const payload = (op.payload || {}) as Record<string, any>;
+    const before = op.before as Record<string, any> | undefined;
+    let exact = true;
+    let data = next;
+
+    const adjustGoal = (goalId: unknown, delta: number) => {
+      if (typeof goalId !== 'string' || !delta) return;
+      data = { ...data, savings: data.savings.map(g => g.id === goalId ? { ...g, current: Number(g.current || 0) + delta } : g) };
+    };
+    const adjustInvestment = (investmentId: unknown, investedDelta: number, currentDelta: number) => {
+      if (typeof investmentId !== 'string' || (!investedDelta && !currentDelta)) return;
+      data = { ...data, investments: data.investments.map(i => i.id === investmentId
+        ? { ...i, invested: Number(i.invested || 0) + investedDelta, current: Number(i.current || 0) + currentDelta } : i) };
+    };
+
+    if (op.action === 'create') {
+      if (key) {
+        data = { ...data, [key]: (data[key] as any[]).filter((item: any) => item.id !== op.tempId && item.id !== op.clientId) };
+      }
+      if (op.entity === 'savingsTransaction') adjustGoal(payload.savings_goal_id, -Number(payload.amount || 0));
+      if (op.entity === 'investmentTransaction') adjustInvestment(payload.investment_id, -Number(payload.amount || 0), -Number(payload.amount || 0));
+      if (op.entity === 'investmentAssetEvent') {
+        if (op.meta?.beforeInvested !== undefined) {
+          data = { ...data, investments: data.investments.map(i => i.id === payload.investment_id
+            ? { ...i, invested: Number(op.meta?.beforeInvested), current: Number(op.meta?.beforeCurrent) } : i) };
+        } else exact = false;
+      }
+      if (op.entity === 'investmentAssetDetails') {
+        data = { ...data, investmentAssetDetails: data.investmentAssetDetails.filter(d => d.investment_id !== payload.investment_id) };
+      }
+      return { data, exact };
+    }
+
+    if (op.action === 'update') {
+      if (op.entity === 'investmentAssetDetails') {
+        if (before) {
+          data = { ...data, investmentAssetDetails: data.investmentAssetDetails.map(d => d.investment_id === op.targetId ? { ...d, ...before } : d) };
+        } else exact = false;
+        return { data, exact };
+      }
+      if (key && op.targetId) {
+        const list = data[key] as any[];
+        if (before && list.some((item: any) => item.id === op.targetId)) {
+          // Restore only the fields this change touched; later queued
+          // changes to other fields stay as the user left them.
+          const restored: Record<string, unknown> = {};
+          for (const field of Object.keys(payload)) {
+            if (field in before) restored[field] = before[field];
+          }
+          data = { ...data, [key]: list.map((item: any) => item.id === op.targetId ? { ...item, ...restored } : item) };
+          if (op.entity === 'savingsTransaction' && payload.amount !== undefined) {
+            adjustGoal(before.savings_goal_id, Number(before.amount || 0) - Number(payload.amount || 0));
+          }
+          if (op.entity === 'investmentTransaction' && payload.amount !== undefined) {
+            const delta = Number(before.amount || 0) - Number(payload.amount || 0);
+            adjustInvestment(before.investment_id, delta, delta);
+          }
+          if (op.entity === 'investmentAssetEvent' && op.meta?.beforeInvested !== undefined) {
+            data = { ...data, investments: data.investments.map(i => i.id === payload.investment_id
+              ? { ...i, invested: Number(op.meta?.beforeInvested), current: Number(op.meta?.beforeCurrent) } : i) };
+          }
+        } else {
+          exact = false;
+        }
+      }
+      return { data, exact };
+    }
+
+    if (op.action === 'delete') {
+      if (key && before && !(data[key] as any[]).some((item: any) => item.id === before.id)) {
+        data = { ...data, [key]: [before, ...(data[key] as any[])] };
+        if (op.entity === 'savingsTransaction') adjustGoal(before.savings_goal_id, Number(before.amount || 0));
+        if (op.entity === 'investmentTransaction') adjustInvestment(before.investment_id, Number(before.amount || 0), Number(before.amount || 0));
+        if (op.entity === 'investmentAssetEvent') exact = false; // totals need server truth
+      } else if (key && !before) {
+        exact = false;
+      }
+      return { data, exact };
+    }
+
+    // rpc
+    if (op.entity === 'savingsGoal') adjustGoal(payload.goal_id, Number(payload.withdrawal_amount || 0));
+    else if (op.entity === 'investment') {
+      adjustInvestment(payload.target_investment_id, Number(op.meta?.investedPart ?? payload.invested_amount ?? 0), Number(payload.proceeds_amount || 0));
+    } else if (op.entity === 'account') {
+      if (before && 'defaultAccountId' in before) {
+        data = { ...data, accounts: data.accounts.map(a => ({ ...a, isDefault: a.id === before.defaultAccountId })) };
+      } else exact = false;
+    }
+    // preference/profile: the setting stays as set on this phone; only
+    // the waiting sync copy is discarded (confirm dialog says so).
+    return { data, exact };
+  };
+
+  const discardPendingSync = async (opId: string): Promise<number> => {
+    if (syncingRef.current) {
+      toast({ title: 'Syncing now', description: 'Wait a moment for sync to finish, then discard.' });
+      return 0;
+    }
+    const { removed } = discardOp(opId);
+    if (!removed.length) return 0;
+
+    let exact = true;
+    setData(prev => {
+      let next = prev;
+      // Dependents first, chosen op last, so parent-row removal does
+      // not strand a dependent's revert.
+      for (const op of [...removed].reverse()) {
+        const reverted = revertDiscardedOp(next, op);
+        next = reverted.data;
+        if (!reverted.exact) exact = false;
+      }
+      return next;
+    });
+
+    // Reminders live outside FinancialData: fix their offline cache so
+    // a discarded reminder does not reappear, then tell the page.
+    for (const op of removed) {
+      if (op.entity !== 'note') continue;
+      const cached = loadCachedNotes();
+      if (op.action === 'create') {
+        saveCachedNotes(cached.filter((n) => n.id !== op.tempId && n.id !== op.clientId));
+      } else if (op.action === 'update' && op.before) {
+        saveCachedNotes(cached.map((n) => (n.id === op.targetId ? { ...n, ...(op.before as object) } : n)));
+      } else if (op.action === 'delete' && op.before && !cached.some((n) => n.id === (op.before as any).id)) {
+        saveCachedNotes([op.before as any, ...cached]);
+      } else {
+        // Update/delete with no before-snapshot: cache cannot be
+        // restored exactly; server reload / next refresh settles it.
+        exact = false;
+      }
+    }
+    window.dispatchEvent(new Event('xpenzy:pending-sync-changed'));
+
+    // Online: reload the touched collections from the server so the
+    // screen shows server truth even when local revert was approximate
+    // (legacy ops, asset-event totals, uncertain attempts). Remaining
+    // queued changes are re-applied on top.
+    if (getOnline()) {
+      const getters: Partial<Record<keyof FinancialData, () => Promise<any[]>>> = {
+        expenses: () => expenseService.getAll(), income: () => incomeService.getAll(),
+        accounts: () => financialAccountService.getAll(), transfers: () => accountTransferService.getAll(),
+        budgets: () => budgetService.getAll(), savings: () => savingsService.getAll(),
+        savingsTransactions: () => savingsTransactionService.getAll(),
+        investments: () => investmentService.getAll(),
+        investmentTransactions: () => investmentTransactionService.getAll(),
+        investmentAssetDetails: () => investmentAssetDetailsService.getAll(),
+        investmentAssetEvents: () => investmentAssetEventService.getAll(),
+      };
+      const keys = new Set<keyof FinancialData>();
+      for (const op of removed) {
+        const key = ENTITY_COLLECTION[op.entity];
+        if (key) keys.add(key);
+        if (op.entity === 'savingsTransaction' || op.entity === 'savingsGoal') { keys.add('savings'); keys.add('savingsTransactions'); }
+        if (op.entity.startsWith('investment')) { keys.add('investments'); keys.add('investmentTransactions'); keys.add('investmentAssetDetails'); keys.add('investmentAssetEvents'); }
+      }
+      try {
+        const fetched: Partial<FinancialData> = {};
+        await Promise.all([...keys].map(async (key) => {
+          const getter = getters[key];
+          if (getter) (fetched as any)[key] = await getter();
+        }));
+        if (Object.keys(fetched).length) {
+          setData(prev => applyQueueToData({ ...prev, ...fetched }));
+          exact = true;
+        }
+      } catch {
+        // Local revert already applied; a failed refresh must not undo it.
+      }
+    }
+
+    toast({
+      title: removed.length === 1 ? 'Change discarded' : `${removed.length} linked changes discarded`,
+      description: exact
+        ? 'It will not sync. Your other data is unchanged.'
+        : 'It will not sync. This screen will match your account after the next refresh.',
+    });
+    return removed.length;
+  };
 
   const [accountFeaturesAvailable, setAccountFeaturesAvailable] = useState(false);
 
@@ -867,13 +1241,19 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setAccountFeaturesAvailable(true);
   };
 
-  // Load all data on component mount, but only if user is authenticated
+  // Load all data on mount and whenever the signed-in account changes
+  // (sign-out clears to empty via the owner listener above; the next
+  // sign-in loads that account's own cache + server data).
   React.useEffect(() => {
     let cancelled = false;
+    if (!ownerId) { setIsLoading(false); return; }
     // Per slice, whichever of current UI state / offline cache still
     // has rows. A slice already wiped in one of them must not win.
     const richestBase = (cached: FinancialData | null): FinancialData => {
-      const current = dataRef.current;
+      // Current UI rows only count if they belong to this owner; after
+      // an account switch they may still be the previous user's.
+      const current = dataOwnerRef.current === ownerId
+        ? dataRef.current : EMPTY_FINANCIAL_DATA;
       const base = { ...EMPTY_FINANCIAL_DATA } as FinancialData;
       (Object.keys(EMPTY_FINANCIAL_DATA) as Array<keyof FinancialData>).forEach((key) => {
         (base[key] as unknown[]) = (current[key] as unknown[]).length > 0
@@ -886,9 +1266,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       // Connectivity flaps on iOS fired overlapping loads; one at a time.
       if (loadingRef.current) return;
       loadingRef.current = true;
-      const cachedFirst = loadOfflineCache();
-      if (cachedFirst || loadQueue().length) {
-        setData(applyQueueToData(cachedFirst || EMPTY_FINANCIAL_DATA));
+      const cachedFirst = loadOfflineCache(ownerId);
+      if (cachedFirst || loadQueueForUser(ownerId).length) {
+        setData(applyQueueToData(cachedFirst || EMPTY_FINANCIAL_DATA, ownerId));
         setIsLoading(false);
       }
       const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
@@ -926,13 +1306,18 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           }
         }
         const user = session?.user ?? null;
+        // Session now belongs to a different account than this load
+        // started for: stop. The owner listener swaps the cache and
+        // this effect re-runs for the new account; merging here would
+        // mix the previous user's cached slices into their data.
+        if (cancelled || (user && user.id !== ownerId)) return;
         if (!user) {
           // Never query collections unauthenticated: RLS answers with
           // empty lists, and merging those over the cache wipes the
           // user's data from Home and from the offline cache.
           if (hasCachedAuthSession()) {
-            const cached = loadOfflineCache();
-            setData(applyQueueToData(richestBase(cached)));
+            const cached = loadOfflineCache(ownerId);
+            setData(applyQueueToData(richestBase(cached), ownerId));
             recordLoadDiagnostic([{
               collection: 'auth_session',
               code: 'EMPTY_OVERWRITE_PREVENTED',
@@ -1104,7 +1489,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           }
         }
 
-        setData(applyQueueToData(merged));
+        if (cancelled || dataOwnerRef.current !== ownerId) return;
+        setData(applyQueueToData(merged, ownerId));
         setAccountFeaturesAvailable(Boolean(loaded.accounts) || merged.accounts.length > 0);
         if (successCount > 0) {
           markOnline();
@@ -1112,7 +1498,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           // partial/prevented load keeps last-saved slices that may
           // be stale, so the toast policy must still see the old age.
           if (loadComplete) markCacheFresh();
-          if (!prevented.length && loadQueue().length) void syncOfflineQueue(true);
+          if (!prevented.length && loadQueueForUser(ownerId).length) void syncOfflineQueue(true);
         }
         if ((failures.length || prevented.length) && shouldToastLoadFailure({
           successCount,
@@ -1129,9 +1515,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
       } catch (error) {
         recordLoadDiagnostic([describeLoadError('load', error)], 1, getConnectivityState());
-        if (hasCachedAuthSession()) {
-          const cached = loadOfflineCache();
-          setData(applyQueueToData(richestBase(cached)));
+        if (hasCachedAuthSession() && !cancelled && dataOwnerRef.current === ownerId) {
+          const cached = loadOfflineCache(ownerId);
+          setData(applyQueueToData(richestBase(cached), ownerId));
           if (shouldToastLoadFailure({
             successCount: 0, hasCache: Boolean(cached), cacheAge: cacheAgeMs(),
             verifiedOffline: getConnectivityState() === 'offline',
@@ -1149,7 +1535,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
     };
 
-    void loadAllData();
+    // If the previous account's load is still in flight, wait for it
+    // to finish (it bails out via `cancelled`) instead of skipping
+    // this account's load entirely.
+    let startTimer = 0;
+    const startLoad = () => {
+      if (cancelled) return;
+      if (loadingRef.current) { startTimer = window.setTimeout(startLoad, 500); return; }
+      void loadAllData();
+    };
+    startLoad();
     let wasOnline = getOnline();
     const unsubscribe = subscribeOnline(() => {
       const nowOnline = getOnline();
@@ -1160,9 +1555,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     });
     return () => {
       cancelled = true;
+      window.clearTimeout(startTimer);
       unsubscribe();
     };
-  }, [toast, syncOfflineQueue]);
+  }, [toast, syncOfflineQueue, ownerId]);
 
   const addAccount = async (account: Omit<FinancialAccount, 'id'>) => {
     if (!getOnline()) return queueCreate('account', account as any, 'Account');
@@ -1578,7 +1974,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>,
   ): Promise<boolean> => {
     if (!getOnline() || isTempId(investmentId)) {
-      enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields } });
+      enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields }, before: dataRef.current.investmentAssetDetails.find((d) => d.investment_id === investmentId) as any });
       setData(prev => ({ ...prev, investmentAssetDetails: prev.investmentAssetDetails.map(d => d.investment_id === investmentId ? { ...d, ...fields } : d) }));
       savedOfflineToast('Investment details');
       return true;
@@ -1590,7 +1986,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       return true;
     } catch (error) {
       if (isNetworkError(error)) {
-        enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields } });
+        enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields }, before: dataRef.current.investmentAssetDetails.find((d) => d.investment_id === investmentId) as any });
         setData(prev => ({ ...prev, investmentAssetDetails: prev.investmentAssetDetails.map(d => d.investment_id === investmentId ? { ...d, ...fields } : d) }));
         savedOfflineToast('Investment details');
         return true;
@@ -1641,7 +2037,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       const provisional = { ...event, id: 'pending', user_id: '', created_at: new Date().toISOString() } as InvestmentAssetEvent;
       const metrics = calculateInvestmentAssetMetrics(investment, details, [...data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id), provisional]);
       const clientId = newClientId(); const tempId = tempIdFor(clientId);
-      enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId: clientId, opId: clientId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue } });
+      enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId: clientId, opId: clientId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue, beforeInvested: investment.invested, beforeCurrent: investment.current } });
       setData(prev => ({
         ...prev,
         investmentAssetEvents: [...prev.investmentAssetEvents, { ...provisional, id: tempId }],
@@ -1702,7 +2098,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         const provisional = { ...event, id: 'pending', user_id: '', created_at: new Date().toISOString() } as InvestmentAssetEvent;
         const metrics = calculateInvestmentAssetMetrics(investment, details, [...data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id), provisional]);
         const clientId = operationId; const tempId = tempIdFor(clientId);
-        enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId, opId: operationId, uncertain: true, attemptedAt: Date.now(), payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue, fallbackAttempted } });
+        enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId, opId: operationId, uncertain: true, attemptedAt: Date.now(), payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue, beforeInvested: investment.invested, beforeCurrent: investment.current, fallbackAttempted } });
         setData(prev => ({
           ...prev,
           investmentAssetEvents: [...prev.investmentAssetEvents, { ...provisional, id: tempId }],
@@ -1744,7 +2140,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         .map(item => item.id === eventId ? { ...item, ...event } : item);
       const metrics = calculateInvestmentAssetMetrics(investment, details, relatedEvents);
       if (!getOnline() || isTempId(eventId) || isTempId(event.investment_id)) {
-        enqueueOp({ entity: 'investmentAssetEvent', action: 'update', targetId: eventId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue } });
+        enqueueOp({ entity: 'investmentAssetEvent', action: 'update', targetId: eventId, payload: event as any, before: snapshotRow('investmentAssetEvent', eventId), meta: { invested: metrics.invested, current: metrics.currentValue, beforeInvested: investment.invested, beforeCurrent: investment.current } });
         setData(prev => ({
           ...prev,
           investmentAssetEvents: prev.investmentAssetEvents.map(i => i.id === eventId ? { ...i, ...event } : i),
@@ -1763,7 +2159,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (investment && details) {
           const related = data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id).map(i => i.id === eventId ? { ...i, ...event } : i);
           const metrics = calculateInvestmentAssetMetrics(investment, details, related);
-          enqueueOp({ entity: 'investmentAssetEvent', action: 'update', targetId: eventId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue } });
+          enqueueOp({ entity: 'investmentAssetEvent', action: 'update', targetId: eventId, payload: event as any, before: snapshotRow('investmentAssetEvent', eventId), meta: { invested: metrics.invested, current: metrics.currentValue, beforeInvested: investment.invested, beforeCurrent: investment.current } });
           setData(prev => ({ ...prev, investmentAssetEvents: prev.investmentAssetEvents.map(i => i.id === eventId ? { ...i, ...event } : i), investments: prev.investments.map(i => i.id === investment.id ? { ...i, invested: metrics.invested, current: metrics.currentValue } : i) }));
           savedOfflineToast('Investment transaction');
           return true;
@@ -2735,7 +3131,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       deleteInvestment,
       deleteBudget,
       markGoalCompleted,
-      restoreGoal
+      restoreGoal,
+      retryPendingSync,
+      editPendingSync,
+      discardPendingSync
     }}>
       {children}
       <PlanLimitDialogHost />

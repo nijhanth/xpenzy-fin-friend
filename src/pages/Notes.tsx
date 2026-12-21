@@ -18,7 +18,7 @@ import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
 import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { getOnline, isNetworkError } from '@/lib/connectivity';
 import { enqueueOp, newClientId, tempIdFor, isTempId } from '@/lib/offlineQueue';
-import { NOTES_CACHE_KEY, loadCachedNotes, applyNoteQueue } from '@/lib/notesCache';
+import { loadCachedNotes, saveCachedNotes, applyNoteQueue } from '@/lib/notesCache';
 
 type Note = {
   id: string;
@@ -119,7 +119,7 @@ export const Notes = () => {
       const data = await database.notes.getAll();
       const merged = applyNoteQueue(data as Note[]) as Note[];
       setNotes(merged);
-      try { localStorage.setItem(NOTES_CACHE_KEY, JSON.stringify(merged)); } catch { /* ignore */ }
+      saveCachedNotes(merged as any);
     } catch (error: any) {
       const cached = applyNoteQueue(loadCachedNotes()) as Note[];
       if (cached.length) setNotes(cached);
@@ -130,13 +130,19 @@ export const Notes = () => {
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem(NOTES_CACHE_KEY, JSON.stringify(notes)); } catch { /* ignore */ }
+    saveCachedNotes(notes as any);
   }, [notes]);
 
   useEffect(() => {
     const onSynced = () => { void loadNotes(); };
     window.addEventListener('xpenzy:offline-synced', onSynced);
-    return () => window.removeEventListener('xpenzy:offline-synced', onSynced);
+    // Pending sync list edit/discard of a reminder: reload so the list
+    // matches what is still queued.
+    window.addEventListener('xpenzy:pending-sync-changed', onSynced);
+    return () => {
+      window.removeEventListener('xpenzy:offline-synced', onSynced);
+      window.removeEventListener('xpenzy:pending-sync-changed', onSynced);
+    };
   }, [loadNotes]);
 
   useEffect(() => {
@@ -166,7 +172,7 @@ export const Notes = () => {
   const handleUpdateNote = async (noteData: any) => {
     if (!editingNote) return;
     const queueLocal = () => {
-      enqueueOp({ entity: 'note', action: 'update', targetId: editingNote.id, payload: noteData });
+      enqueueOp({ entity: 'note', action: 'update', targetId: editingNote.id, payload: noteData, before: { ...editingNote } as any });
       setNotes((prev) => prev.map((n) => n.id === editingNote.id ? { ...n, ...noteData } : n));
       toast.success('Saved offline', { description: 'Reminder change will sync when internet returns.' });
       setEditingNote(null);
@@ -185,7 +191,7 @@ export const Notes = () => {
 
   const handleDeleteNote = async (id: string) => {
     const queueLocal = () => {
-      enqueueOp({ entity: 'note', action: 'delete', targetId: id });
+      enqueueOp({ entity: 'note', action: 'delete', targetId: id, before: notes.find((n) => n.id === id) as any });
       setNotes((prev) => prev.filter((n) => n.id !== id));
       toast.success('Saved offline', { description: 'Reminder delete will sync when internet returns.' });
     };
@@ -207,7 +213,7 @@ export const Notes = () => {
     }
 
     const queueLocal = () => {
-      enqueueOp({ entity: 'note', action: 'update', targetId: note.id, payload: { is_completed: true } });
+      enqueueOp({ entity: 'note', action: 'update', targetId: note.id, payload: { is_completed: true }, before: { ...note } as any });
       setNotes((prev) => prev.map((n) => n.id === note.id ? { ...n, is_completed: true } : n));
       toast.success('Saved offline', { description: 'Reminder completion will sync when internet returns.' });
     };
@@ -390,7 +396,7 @@ export const Notes = () => {
         for (const investment of financialData.investments.filter((i) => i.linked_note_id === reopeningNote.id)) {
           await updateInvestmentEntry(investment.id, { linked_note_id: null }, false);
         }
-        enqueueOp({ entity: 'note', action: 'update', targetId: reopeningNote.id, payload: { is_completed: false } });
+        enqueueOp({ entity: 'note', action: 'update', targetId: reopeningNote.id, payload: { is_completed: false }, before: { ...reopeningNote } as any });
         setNotes((prev) => prev.map((n) => n.id === reopeningNote.id ? { ...n, is_completed: false } : n));
         toast.success('Saved offline', { description: 'Reminder reopen will sync when internet returns.' });
         setReopeningNote(null);

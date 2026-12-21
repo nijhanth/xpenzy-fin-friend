@@ -24,7 +24,8 @@ import {
 import { REPLAY_TOUR_EVENT } from '@/lib/newUserTour';
 import { getOnline, isNetworkError, probeConnectivity, useOnline } from '@/lib/connectivity';
 import { loadCachedSettings, saveCachedSettings, withSettingsTimeout } from '@/lib/settingsCache';
-import { enqueueOp } from '@/lib/offlineQueue';
+import { enqueueOp, pendingCount } from '@/lib/offlineQueue';
+import { formatBackupCounts, getBackupCounts, missingBackupSections, totalBackupCount } from '@/lib/backupIntegrity';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { UserMenu } from '@/components/ui/user-menu';
@@ -91,7 +92,13 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
   const [driveAccount, setDriveAccount] = useState(() => localStorage.getItem('xpenzy-drive-account'));
   const [restorePreview, setRestorePreview] = useState<any>(null);
+  const [restoreSource, setRestoreSource] = useState<{ kind: string; fileName?: string; fileDate?: string | null; driveAccount?: string | null } | null>(null);
+  const [restoreResult, setRestoreResult] = useState<any>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  // Backup requested while phone-only changes are still unsynced: warn
+  // first, let the user cancel or knowingly continue without them.
+  const [pendingExportWarning, setPendingExportWarning] = useState<{ action: 'download' | 'drive'; count: number } | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const userId = user?.id;
   const { toast } = useToast();
@@ -593,49 +600,59 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
 
-  const handleExportData = async () => {
-    if (await needsInternet('Backup download')) return;
+  const runExport = async (action: 'download' | 'drive', pending: number) => {
+    if (isExporting) return;
+    setIsExporting(true);
     try {
-      const data = await database.dataExport.exportAllData();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
-      a.click();
-      toast({
-        title: "Success",
-        description: "Backup downloaded. Keep this file safe.",
-      });
+      // Throws if ANY part could not be read — no partial file, no
+      // false "Success". The pending count is stamped into the file.
+      const data = await database.dataExport.exportAllData(pending);
+      const countsText = formatBackupCounts(data.counts || getBackupCounts(data));
+      const pendingNote = pending > 0 ? ` ${pending} unsynced phone change${pending === 1 ? '' : 's'} NOT included.` : '';
+      if (action === 'download') {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast({
+          title: 'Backup downloaded',
+          description: `${countsText}.${pendingNote} Keep this file safe.`,
+        });
+      } else {
+        const file = await uploadBackupToDrive(data);
+        const now = new Date().toISOString();
+        localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(localStorage.getItem('xpenzy-drive-account'));
+        toast({ title: 'Saved to Google Drive', description: `${file.name || 'Xpenzy backup uploaded.'} ${countsText}.${pendingNote}` });
+      }
     } catch (error) {
       console.error('Error exporting data:', error);
       toast({
-        title: "Error",
-        description: "Failed to download backup",
-        variant: "destructive",
+        title: action === 'drive' ? 'Google Drive backup failed' : 'Backup failed',
+        description: error instanceof Error ? error.message : 'Backup was NOT created. Please try again.',
+        variant: 'destructive',
       });
-    }
+    } finally { setIsExporting(false); }
   };
 
-
-
-  const handleDriveBackup = async () => {
-    if (await needsInternet('Google Drive backup')) return;
-    try {
-      const data = await database.dataExport.exportAllData();
-      const file = await uploadBackupToDrive(data);
-      const now = new Date().toISOString();
-      localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(localStorage.getItem('xpenzy-drive-account'));
-      toast({ title: 'Saved to Google Drive', description: file.name || 'Xpenzy backup uploaded.' });
-    } catch (error) {
-      toast({ title: 'Google Drive backup failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
-    }
+  const requestExport = async (action: 'download' | 'drive') => {
+    if (await needsInternet(action === 'drive' ? 'Google Drive backup' : 'Backup download')) return;
+    const pending = pendingCount();
+    if (pending > 0) { setPendingExportWarning({ action, count: pending }); return; }
+    await runExport(action, 0);
   };
+  const handleExportData = () => void requestExport('download');
+  const handleDriveBackup = () => void requestExport('drive');
+
   const handleDriveRestore = async () => {
     if (await needsInternet('Google Drive restore')) return;
     try {
-      const { backup } = await downloadLatestBackupFromDrive();
+      const { backup, name, createdTime, driveAccount: account } = await downloadLatestBackupFromDrive();
       if (!backup || (!Array.isArray(backup.expenses) && !Array.isArray(backup.income))) throw new Error('Latest Drive file is not an Xpenzy backup');
+      setRestoreResult(null);
+      setRestoreSource({ kind: 'Google Drive', fileName: name, fileDate: createdTime, driveAccount: account });
       setRestorePreview(backup);
     } catch (error) {
       toast({ title: 'Google Drive restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
@@ -649,6 +666,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     try {
       const parsed = JSON.parse(await file.text());
       if (!parsed || (!Array.isArray(parsed.expenses) && !Array.isArray(parsed.income))) throw new Error('Not an Xpenzy backup file');
+      setRestoreResult(null);
+      setRestoreSource({ kind: 'Backup file', fileName: file.name, fileDate: new Date(file.lastModified).toISOString() });
       setRestorePreview(parsed);
     } catch {
       toast({ title: 'Invalid backup file', description: 'Choose the JSON file downloaded from Xpenzy backup.', variant: 'destructive' });
@@ -656,14 +675,11 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   };
   const confirmRestore = async () => {
     if (await needsInternet('Backup restore')) return;
-    if (!restorePreview) return;
+    if (!restorePreview || isRestoring) return;
     setIsRestoring(true);
     try {
       const result: any = await database.dataExport.restoreBackup(restorePreview);
-      setRestorePreview(null);
-      const failed = Object.entries(result).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0);
-      toast({ title: failed ? 'Backup restored with some skipped rows' : 'Backup restored',
-        description: failed ? `${failed} rows skipped. ${result._firstError || ''} Close and reopen app.` : 'Close and reopen the app to see restored data.' });
+      setRestoreResult(result);
     } catch (error) {
       toast({ title: 'Restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
     } finally { setIsRestoring(false); }
@@ -1026,16 +1042,17 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             variant="outline" 
             className="w-full justify-start h-12"
             onClick={handleExportData}
+            disabled={isExporting}
           >
             <Download className="w-4 h-4 mr-3" />
-            Download backup
+            {isExporting ? 'Preparing backup…' : 'Download backup'}
           </Button>
           <input ref={restoreInputRef} type="file" accept="application/json,.json" className="hidden" onChange={handleRestoreFile} aria-label="Choose backup file" />
           <Button variant="outline" className="w-full justify-start h-12" onClick={() => restoreInputRef.current?.click()}>
             <Upload className="w-4 h-4 mr-3" />
             Restore backup
           </Button>
-          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()} onClick={() => void handleDriveBackup()}>
+          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured() || isExporting} onClick={() => void handleDriveBackup()}>
             <Upload className="w-4 h-4 mr-3" />
             {isGoogleDriveConfigured() ? 'Backup to Google Drive' : 'Google Drive backup (setup pending)'}
           </Button>
@@ -1174,21 +1191,113 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
       <p className="pt-2 text-center text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
 
-      <Dialog open={Boolean(restorePreview)} onOpenChange={(open) => { if (!open) setRestorePreview(null); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Restore this backup?</DialogTitle>
-          <DialogDescription>Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.</DialogDescription></DialogHeader>
-          {restorePreview && (
-            <div className="space-y-3 text-sm">
-              <p>Expenses: <strong>{restorePreview.expenses?.length || 0}</strong> · Income: <strong>{restorePreview.income?.length || 0}</strong></p>
-              <p>Budgets: <strong>{restorePreview.budgets?.length || 0}</strong> · Savings goals: <strong>{restorePreview.savings?.length || 0}</strong> · Investments: <strong>{restorePreview.investments?.length || 0}</strong></p>
-              <p>Accounts: <strong>{restorePreview.accounts?.length || 0}</strong> · Reminders: <strong>{restorePreview.notes?.length || 0}</strong></p>
-              {restorePreview.exportedAt && <p className="text-muted-foreground">Backup date: {new Date(restorePreview.exportedAt).toLocaleDateString('en-IN')}</p>}
-              <Button className="h-12 w-full" disabled={isRestoring} onClick={() => void confirmRestore()}>
-                {isRestoring ? 'Restoring…' : 'Yes, restore backup'}
-              </Button>
-            </div>
-          )}
+      <AlertDialog open={Boolean(pendingExportWarning)} onOpenChange={(open) => { if (!open) setPendingExportWarning(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Some changes are not synced yet</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingExportWarning?.count} change{pendingExportWarning?.count === 1 ? '' : 's'} saved on this phone
+              {pendingExportWarning?.count === 1 ? ' has' : ' have'} not reached your account yet, so
+              {pendingExportWarning?.count === 1 ? ' it' : ' they'} will NOT be in this backup.
+              Best: connect to the internet, wait for sync to finish, then back up.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel — sync first</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              const warning = pendingExportWarning;
+              setPendingExportWarning(null);
+              if (warning) void runExport(warning.action, warning.count);
+            }}>
+              Continue without them
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog open={Boolean(restorePreview)} onOpenChange={(open) => { if (!open && !isRestoring) { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); } }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          {restoreResult ? (() => {
+            const failed = Object.entries(restoreResult).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0);
+            const unlinked = Number(restoreResult._unlinkedRows || 0);
+            const restoredTotal = Object.entries(restoreResult)
+              .filter(([k]) => !k.startsWith('_') && !k.endsWith('_failed') && !k.endsWith('_unlinked'))
+              .reduce((sum, [, v]: any) => sum + Number(v), 0);
+            const clean = failed === 0 && unlinked === 0;
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>{clean ? 'Backup restored' : 'Backup restored — please check'}</DialogTitle>
+                  <DialogDescription>
+                    {restoredTotal} item{restoredTotal === 1 ? '' : 's'} restored into {user?.email || 'your account'}.
+                    Close and reopen the app to see everything.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3 text-sm">
+                  {unlinked > 0 && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      {unlinked} entr{unlinked === 1 ? 'y was' : 'ies were'} saved WITHOUT their account / goal link,
+                      because that account or goal was not in this backup. The amounts are saved —
+                      open those entries and choose the account or goal again.
+                    </p>
+                  )}
+                  {failed > 0 && (
+                    <p className="rounded-xl bg-destructive/10 p-3 text-destructive">
+                      {failed} item{failed === 1 ? '' : 's'} could not be saved and {failed === 1 ? 'was' : 'were'} skipped.
+                      {restoreResult._firstError ? ` First problem: ${restoreResult._firstError}` : ''}
+                    </p>
+                  )}
+                  {clean && <p className="text-muted-foreground">Everything in this backup file was restored with its links intact.</p>}
+                  <Button className="h-12 w-full" onClick={() => { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); }}>
+                    Done
+                  </Button>
+                </div>
+              </>
+            );
+          })() : restorePreview && (() => {
+            const counts = getBackupCounts(restorePreview);
+            const missing = missingBackupSections(restorePreview);
+            const excludedPending = Number(restorePreview.excludedPendingOfflineCount || 0);
+            return (
+              <>
+                <DialogHeader><DialogTitle>Restore this backup?</DialogTitle>
+                <DialogDescription>Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.</DialogDescription></DialogHeader>
+                <div className="space-y-3 text-sm">
+                  <div className="space-y-1 rounded-xl bg-muted/50 p-3">
+                    {restoreSource && <p>Source: <strong>{restoreSource.kind}</strong>{restoreSource.fileName ? <> · {restoreSource.fileName}</> : null}</p>}
+                    {restoreSource?.driveAccount && <p>Google account: <strong>{restoreSource.driveAccount}</strong></p>}
+                    {restorePreview.user?.email && <p>Backup belongs to: <strong>{restorePreview.user.email}</strong></p>}
+                    <p>Will restore into: <strong>{user?.email || 'your signed-in account'}</strong></p>
+                    {restorePreview.exportedAt && <p>Backup date: {new Date(restorePreview.exportedAt).toLocaleString('en-IN')}</p>}
+                    {restoreSource?.fileDate && <p>File date: {new Date(restoreSource.fileDate).toLocaleString('en-IN')}</p>}
+                  </div>
+                  <p><strong>{totalBackupCount(counts)} items</strong> in this backup:</p>
+                  <p className="text-muted-foreground">{formatBackupCounts(counts)}</p>
+                  <p className="text-muted-foreground">
+                    Profile name and app settings from the backup will replace your current ones.
+                    Your login, password and subscription will not change.
+                  </p>
+                  {missing.length > 0 && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      Not in this backup file: {missing.join(', ')}. Those will stay as they are now.
+                    </p>
+                  )}
+                  {excludedPending > 0 && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      When this backup was made, {excludedPending} change{excludedPending === 1 ? '' : 's'} on that phone
+                      had not synced yet and {excludedPending === 1 ? 'is' : 'are'} NOT in this file.
+                    </p>
+                  )}
+                  <Button className="h-12 w-full" disabled={isRestoring} onClick={() => void confirmRestore()}>
+                    {isRestoring ? 'Restoring…' : 'Yes, restore backup'}
+                  </Button>
+                  <Button variant="outline" className="h-12 w-full" disabled={isRestoring} onClick={() => { setRestorePreview(null); setRestoreSource(null); }}>
+                    Cancel
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

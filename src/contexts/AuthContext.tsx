@@ -4,6 +4,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { readCachedSession, resolveAuthSession } from '@/lib/authSession';
 import { markDeviceSignedInNow, registerCurrentDevice } from '@/lib/userDevices';
+import { clearUserLocalData, reconcileDriveOwner } from '@/lib/userIsolation';
+import { disablePushForSignOut } from '@/lib/pushNotifications';
 
 interface AuthContextType {
   user: User | null;
@@ -44,6 +46,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(!initialSession);
   const explicitSignOutRef = useRef(false);
   const hadUserRef = useRef(Boolean(initialSession));
+  const lastUserIdRef = useRef<string | null>(initialSession?.user?.id ?? null);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +66,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!resolved && event === 'SIGNED_OUT' && hadUserRef.current && !explicitSignOutRef.current) {
         toast.error('Session expired', { description: 'Please sign in again to continue.' });
       }
-      if (!resolved) hadUserRef.current = false;
+      // Sign-out isolation: when a session genuinely ends (explicit
+      // sign-out, another tab, sign-out-all, revoked device, expired
+      // refresh token — all reach here with storage already empty),
+      // delete the departing user's personal device-local data and
+      // cancel this device's push subscription so their alerts (with
+      // amounts) stop. A slow session check never reaches here with
+      // a stored session present, so offline reopen is unaffected.
+      // The server push row is deleted in signOut() itself, while
+      // still authenticated; here only the local unsubscribe can run.
+      const departingId = lastUserIdRef.current;
+      if (!resolved && hadUserRef.current && departingId) {
+        clearUserLocalData(departingId);
+        void disablePushForSignOut(null);
+      } else if (resolved && departingId && resolved.user.id !== departingId) {
+        // Direct account switch without sign-out: same cleanup for
+        // the previous account before the new one takes over.
+        clearUserLocalData(departingId);
+        void disablePushForSignOut(null);
+      }
+      if (resolved) lastUserIdRef.current = resolved.user.id;
+      if (!resolved) { hadUserRef.current = false; lastUserIdRef.current = null; }
       applySession(resolved);
     };
 
@@ -133,7 +156,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!cancelled && result === 'revoked') {
         toast.error('Signed out', { description: 'This device was signed out from another device.' });
         explicitSignOutRef.current = true;
+        await disablePushForSignOut(user.id);
         await supabase.auth.signOut({ scope: 'local' });
+        clearUserLocalData(user.id);
+        explicitSignOutRef.current = false;
         if (!cancelled) { setSession(null); setUser(null); setLoading(false); }
       }
     };
@@ -151,6 +177,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The connected Google Drive email label belongs to one account:
+  // clear it whenever a different account (or nobody) is signed in.
+  useEffect(() => {
+    reconcileDriveOwner(user?.id ?? null);
+  }, [user?.id]);
 
   const signUp = async (email: string, password: string, displayName?: string) => {
     const redirectUrl = `${window.location.origin}/?confirmed=1`;
@@ -180,15 +212,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = async () => {
     explicitSignOutRef.current = true;
-    const { error } = await supabase.auth.signOut();
+    const departingId = user?.id ?? lastUserIdRef.current;
+    // Delete this device's push row + cancel the subscription first,
+    // while still authenticated, so the previous user's alerts stop
+    // reaching this phone. Best-effort: never blocks sign-out.
+    await disablePushForSignOut(departingId);
+    let error: any = null;
+    try {
+      ({ error } = await withAuthTimeout(supabase.auth.signOut(), 8000));
+    } catch (timeoutError) {
+      error = timeoutError;
+    }
+    if (error) {
+      // Offline / server unreachable: signing out on this device must
+      // still work (shared phone), so fall back to a local sign-out.
+      const { error: localError } = await supabase.auth.signOut({ scope: 'local' });
+      error = localError;
+    }
     if (!error) {
+      // Finance/AI/notification/Drive caches for this account are
+      // deleted; owner-tagged queued offline changes stay hidden and
+      // sync only if this same account signs back in.
+      clearUserLocalData(departingId);
       hadUserRef.current = false;
+      lastUserIdRef.current = null;
       setSession(null);
       setUser(null);
       setLoading(false);
-    } else {
-      explicitSignOutRef.current = false;
     }
+    explicitSignOutRef.current = false;
     return { error };
   };
 

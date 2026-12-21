@@ -48,3 +48,36 @@ export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ 
   if (prefError) return { ok: false, reason: prefError.message };
   return { ok: true };
 }
+
+/**
+ * Stop this device receiving the departing user's push alerts (which
+ * can contain amounts) on sign-out. The server row is deleted first,
+ * while the user is still authenticated (RLS only allows deleting
+ * one's own row), then the browser subscription itself is cancelled
+ * so the endpoint is dead even if the row delete could not run —
+ * e.g. the session already ended (revoked device, sign-out-all,
+ * expired token), where `userId` is passed as null and only the local
+ * unsubscribe happens. Best-effort with a timeout: a slow network
+ * must never trap the user in a signed-in state on a shared phone.
+ */
+export async function disablePushForSignOut(userId: string | null): Promise<void> {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const registration = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => { setTimeout(() => resolve(null), 3000); }),
+    ]);
+    const subscription = await registration?.pushManager.getSubscription().catch(() => null);
+    if (!subscription) return;
+    if (userId) {
+      try {
+        await Promise.race([
+          (supabase as any).from('push_subscriptions').delete()
+            .eq('user_id', userId).eq('endpoint', subscription.endpoint),
+          new Promise((resolve) => { setTimeout(resolve, 4000); }),
+        ]);
+      } catch { /* local unsubscribe below still stops delivery */ }
+    }
+    await subscription.unsubscribe().catch(() => undefined);
+  } catch { /* push cleanup must never block sign-out */ }
+}
