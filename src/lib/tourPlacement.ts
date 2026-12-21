@@ -69,8 +69,15 @@ export function placeTourCard(
   }
   const candidates: Candidate[] = [];
 
+  // A wide target (e.g. a full-width filter toolbar) has no usable
+  // side space: side placement would sit over its centre. Wide targets
+  // only ever get the card above or below them, and a smaller minimum
+  // height is accepted there (internal scroll) rather than overlapping.
+  const wide = hole.width > vw * 0.6;
+  const minVertical = wide ? 72 : 120;
+
   const addVertical = (side: 'below' | 'above', availHeight: number, preference: number) => {
-    if (availHeight < 120) return;
+    if (availHeight < minVertical) return;
     const used = Math.min(cardHeight, availHeight);
     candidates.push({
       side,
@@ -107,11 +114,31 @@ export function placeTourCard(
   const belowFirst = targetCentreY < vh * 0.55;
   addVertical('below', vh - margin - (holeBottom + gap), belowFirst ? 4 : 2);
   addVertical('above', hole.top - gap - margin, belowFirst ? 2 : 4);
-  addHorizontal('right', vw - margin - (holeRight + gap), 1);
-  addHorizontal('left', hole.left - gap - margin, 1);
+  if (!wide) {
+    addHorizontal('right', vw - margin - (holeRight + gap), 1);
+    addHorizontal('left', hole.left - gap - margin, 1);
+  }
 
   if (candidates.length === 0) {
-    // Target fills the screen: overlay at the bottom, shrunk.
+    // No side has comfortable room. Still never overlay the target:
+    // take whichever of above/below has more room and cap the card
+    // height to it (the tour scrolls the target near the top first,
+    // so this is only a last resort for very short screens).
+    const belowAvail = vh - margin - (holeBottom + gap);
+    const aboveAvail = hole.top - gap - margin;
+    if (Math.max(belowAvail, aboveAvail) > 0) {
+      const below = belowAvail >= aboveAvail;
+      const avail = below ? belowAvail : aboveAvail;
+      const used = Math.min(cardHeight, avail);
+      return {
+        top: below ? holeBottom + gap : hole.top - gap - used,
+        left: centeredLeft,
+        width: cardWidth,
+        maxHeight: avail,
+        side: below ? 'below' : 'above',
+      };
+    }
+    // Target fills the whole screen height: overlay is unavoidable.
     const maxHeight = Math.min(cardHeight, vh * 0.6);
     return {
       top: vh - margin - maxHeight,

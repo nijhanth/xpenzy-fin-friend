@@ -780,13 +780,13 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       </section>
 
       {/* One-row toolbar: report tabs + date chips in a single scroll row. Period is shown once, in the hero. */}
-      <div data-tour="reports-filter" className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
+      <div className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
         <div className="flex items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Report type">
             {reportTypes.map(type => {
               const TypeIcon = type.icon;
               const selected = reportType === type.id;
-              return <Button key={type.id} type="button" aria-pressed={selected} variant="ghost" className={'h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-3.5 w-3.5" />{type.label}</Button>;
+              return <Button key={type.id} type="button" data-tour={type.id === 'overview' ? 'reports-filter' : undefined} aria-pressed={selected} variant="ghost" className={'h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-3.5 w-3.5" />{type.label}</Button>;
             })}
           </div>
           {!isSnapshotReport && (

@@ -304,7 +304,7 @@ const STEPS: TourStep[] = [
     target: '[data-tour="reports-filter"]',
     title: 'Understand your month',
     why: 'Reports breaks your money down category, payment mode and account wise, with charts and Excel/PDF export. Calendar shows the same money date by date.',
-    what: 'Use the highlighted filter below the summary to choose the report type and date range. Export is at the bottom of the page. Open Calendar from More for a date-wise view.',
+    what: 'Use the highlighted Overview filter below the summary to choose the report type; date chips are in the same row. Export is at the bottom of the page. Open Calendar from More for a date-wise view.',
     Dummy: DummyReports,
   },
   {
@@ -339,6 +339,8 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   // Real measured card height (scrollHeight = full content even when the
   // card is height-capped and scrolling). Conservative estimate first.
   const [cardHeight, setCardHeight] = useState(640);
+  const cardHeightRef = useRef(640);
+  cardHeightRef.current = cardHeight;
   const returnScreenRef = useRef<string>('dashboard');
   const screenRef = useRef(currentScreen);
   screenRef.current = currentScreen;
@@ -450,12 +452,25 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
         setRect(null);
         return;
       }
-      // Bring off-screen targets into view once; fixed buttons are
-      // already in the viewport so they never trigger a scroll.
+      // Bring the target near the top of the screen once, leaving the
+      // space below it for the tour card. Centring the target (the old
+      // scrollIntoView) left too little room above AND below, so the
+      // card could sit over a wide target like the Reports filter row.
+      // Fixed buttons are already in the viewport, never scroll for them.
       const fixedTarget = current.target.includes('"ai"') || current.target.includes('"add"]');
-      if (!scrolled && !fixedTarget && (r.top < 64 || r.bottom > window.innerHeight - 24)) {
+      const vh = window.innerHeight;
+      const spaceBelow = vh - r.bottom;
+      const spaceAbove = r.top;
+      const cardRoom = Math.min(cardHeightRef.current, vh * 0.6);
+      if (
+        !scrolled &&
+        !fixedTarget &&
+        (r.top < 64 ||
+          r.bottom > vh - 24 ||
+          (Math.max(spaceBelow, spaceAbove) < cardRoom && r.top > 84))
+      ) {
         scrolled = true;
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        window.scrollBy({ top: r.top - 76, behavior: 'smooth' });
       }
       setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
     };
@@ -532,7 +547,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
   // Card placement uses the measured card height and never overlaps the
   // hole: below/above/side, shrunk with internal scroll if needed.
   const placement = placeTourCard(hole, window.innerWidth, window.innerHeight, cardHeight);
-  const dim = 'fixed z-[120] bg-black/60 backdrop-blur-[1px] transition-all duration-300';
+  const dim = 'fixed z-[120] bg-black/60 backdrop-blur-[1px]';
 
   return (
     <>
@@ -545,7 +560,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
           {/* Block taps on the real button during the tour; Next is the path. */}
           <div className="fixed z-[120]" style={{ top: hole.top, left: hole.left, width: hole.width, height: hole.height }} aria-hidden="true" />
           <div
-            className="pointer-events-none fixed z-[121] animate-pulse rounded-[20px] border-[3px] border-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.25),0_0_18px_hsl(var(--primary)/0.45)] transition-all duration-300"
+            className="pointer-events-none fixed z-[121] animate-pulse rounded-[20px] border-[3px] border-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.25),0_0_18px_hsl(var(--primary)/0.45)]"
             style={{ top: hole.top, left: hole.left, width: hole.width, height: hole.height }}
             aria-hidden="true"
           />
@@ -560,7 +575,7 @@ export const NewUserTour = ({ currentScreen }: { currentScreen?: string }) => {
         aria-modal="true"
         aria-labelledby="xpenzy-tour-title"
         aria-describedby="xpenzy-tour-body"
-        className="fixed z-[122] flex flex-col overflow-hidden rounded-[26px] border border-border/70 bg-card text-card-foreground shadow-2xl transition-all duration-300"
+        className="fixed z-[122] flex flex-col overflow-hidden rounded-[26px] border border-border/70 bg-card text-card-foreground shadow-2xl"
         style={{
           top: placement.top,
           left: placement.left,
