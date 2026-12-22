@@ -1,5 +1,6 @@
 import {
   budgetInterval,
+  roundToPaise,
   duplicateBudgetKey,
   isDateInInterval,
   normalizeBudgetName,
@@ -424,17 +425,17 @@ export function monthAllocationSummary(
   month: number,
 ): MonthAllocationSummary {
   const cash = monthCashFlow(data, year, month);
-  const used = cash.expenses + cash.savingsAdded + cash.investmentsAdded - cash.returned;
+  const used = roundToPaise(cash.expenses + cash.savingsAdded + cash.investmentsAdded - cash.returned);
   const relevant = data.budgets.filter((budget) => budgetCoversMonth(budget, year, month));
 
   const monthInterval = {
     start: new Date(year, month, 1),
     end: new Date(year, month + 1, 0, 23, 59, 59, 999),
   };
-  const budgetedUsed = uniqueMatchedTotal(relevant.map((budget) => ({
+  const budgetedUsed = roundToPaise(uniqueMatchedTotal(relevant.map((budget) => ({
     matchedEntries: matchedEntriesForBudget(budget, data, { year, month })
       .filter((entry) => !entry.date || isDateInInterval(entry.date, monthInterval)),
-  })));
+  }))));
 
   const groups = new Map<string, CarryBudget[]>();
   relevant.forEach((budget) => {
@@ -449,7 +450,9 @@ export function monthAllocationSummary(
       .find((candidate) => budgets.some((budget) => budget.period === candidate)) || 'monthly';
     const chosen = budgets.filter((budget) => budget.period === period);
     const limit = chosen.reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
-    const allocation = period === 'yearly' ? limit / 12 : limit;
+    // Yearly share quantized to paise (₹10,000/12 = ₹833.33) so
+    // allocation - used = plan left exactly as displayed.
+    const allocation = roundToPaise(period === 'yearly' ? limit / 12 : limit);
     allocationByPeriod[period] += allocation;
     return {
       key,
@@ -462,22 +465,26 @@ export function monthAllocationSummary(
           && budgets.some((budget) => budget.period === candidate)),
     };
   });
-  const allocation = rows.reduce((sum, row) => sum + row.allocation, 0);
+  const allocation = roundToPaise(rows.reduce((sum, row) => sum + row.allocation, 0));
   return {
     year,
     month,
-    income: cash.income,
-    expenses: cash.expenses,
-    savingsAdded: cash.savingsAdded,
-    investmentsAdded: cash.investmentsAdded,
-    returned: cash.returned,
+    income: roundToPaise(cash.income),
+    expenses: roundToPaise(cash.expenses),
+    savingsAdded: roundToPaise(cash.savingsAdded),
+    investmentsAdded: roundToPaise(cash.investmentsAdded),
+    returned: roundToPaise(cash.returned),
     used,
     budgetedUsed,
-    unbudgetedUsed: used - budgetedUsed,
+    unbudgetedUsed: roundToPaise(used - budgetedUsed),
     allocation,
-    allocationByPeriod,
-    planLeft: allocation - used,
-    cashLeft: cash.income - used,
+    allocationByPeriod: {
+      monthly: roundToPaise(allocationByPeriod.monthly),
+      weekly: roundToPaise(allocationByPeriod.weekly),
+      yearly: roundToPaise(allocationByPeriod.yearly),
+    },
+    planLeft: roundToPaise(allocation - used),
+    cashLeft: roundToPaise(cash.income - used),
     rows,
   };
 }

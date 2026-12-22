@@ -31,7 +31,7 @@ import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
-import { formatBudgetPeriod, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, safeSpendCap } from '@/lib/budgetTotals';
+import { formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, roundToPaise, safeSpendCap } from '@/lib/budgetTotals';
 import { matchedEntriesForBudget, monthAllocationSummary, returnedCashInRange } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
@@ -335,13 +335,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       const overlapDays = Math.max(0, Math.round(
         (new Date(`${overlapEnd}T12:00:00`).getTime() - new Date(`${overlapStart}T12:00:00`).getTime()) / 86400000) + 1);
       const daysInMonth = new Date(y, m + 1, 0).getDate();
-      return total + summary.allocation * Math.min(1, overlapDays / daysInMonth);
+      return total + roundToPaise(summary.allocation * Math.min(1, overlapDays / daysInMonth));
     }, 0);
     const rangeMoney = moneyForRange(data, budgetPeriodRange.start, budgetPeriodRange.end);
     const rangeReturned = returnedCashInRange(data, budgetPeriodRange.start, budgetPeriodRange.end);
-    const rangeSpent = rangeMoney.expenses + rangeMoney.savingsAdded
-      + rangeMoney.investmentsAdded - rangeReturned;
-    const budgetCashLeft = rangeMoney.income - rangeSpent;
+    const rangeSpent = roundToPaise(rangeMoney.expenses + rangeMoney.savingsAdded
+      + rangeMoney.investmentsAdded - rangeReturned);
+    const budgetCashLeft = roundToPaise(rangeMoney.income - rangeSpent);
     const unbudgetedUsed = allocationSummaries.reduce(
       (total, summary) => total + summary.unbudgetedUsed, 0);
     const budgetCategories = mergedMonthly
@@ -471,9 +471,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       spent,
       monthInvestmentContributions,
       received,
-      budget,
+      budget: roundToPaise(budget),
       rangeSpent,
-      remaining: budget - rangeSpent,
+      remaining: roundToPaise(budget - rangeSpent),
       budgetCashLeft,
       budgetIncome: rangeMoney.income,
       unbudgetedUsed,
@@ -539,7 +539,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
     .toLocaleDateString(locale, { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
-    ? hasActiveAccount ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days. This month flow: income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = ${inrSigned(stats.budgetCashLeft)}.` : `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days.`
+    ? hasActiveAccount ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrExactSigned(stats.remaining)}, ÷ ${guidanceDays} days. This month flow: income ${inrExact(stats.budgetIncome)} − used ${inrExact(stats.rangeSpent)} = ${inrExactSigned(stats.budgetCashLeft)}.` : `Income ${inrExact(stats.budgetIncome)} − used ${inrExact(stats.rangeSpent)} = cash left ${inrExactSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrExactSigned(stats.remaining)}, ÷ ${guidanceDays} days.`
     : null;
   const safeFormulaNote = safeCap
     ? [
@@ -757,7 +757,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   </p>
                   <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${cashLeftForCap >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(cashLeftForCap))}</p>
                   <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && safePerDay > 0 ? <>{t('safePerDay')} <span className="text-foreground">{inr(safePerDay)}{t('perDay')}</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Safe ₹0/day'}</p>
-                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">{t('planLeft')} {inrSigned(stats.remaining)} · {t('used')} {inr(stats.rangeSpent)} {t('of')} {inr(stats.budget)}</p>
+                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">{t('planLeft')} {inrExactSigned(stats.remaining)} · {t('used')} {inrExact(stats.rangeSpent)} {t('of')} {inrExact(stats.budget)}</p>
                   {showBudgetInfo && (
                     <div className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
                       <p>Weekly + monthly + yearly allocation for this period · {budgetPeriodLabel}</p>

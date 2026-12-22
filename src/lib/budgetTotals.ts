@@ -10,6 +10,26 @@ export interface BudgetPeriodFields {
 
 export interface DateInterval { start: Date; end: Date }
 
+/** Round to exact paise. Allocation (yearly limit / 12), used and
+ *  plan left are all quantized to paise BEFORE display, so the
+ *  shown equation always holds: allocation - used = plan left.
+ *  Rounding each to whole rupees separately broke it by ₹1
+ *  (₹1,000.49 - ₹0.51 showed as ₹1,000 - ₹1, plan left ₹1,000). */
+export const roundToPaise = (amount: number): number =>
+  Math.round((Number(amount) || 0) * 100) / 100;
+
+/** ₹ with exact paise only when there are paise: ₹2,805, ₹833.33. */
+export const inrExact = (amount: number): string => {
+  const paise = Math.round(Math.abs(Number(amount) || 0) * 100);
+  const rupees = Math.floor(paise / 100).toLocaleString('en-IN');
+  const rest = paise % 100;
+  return rest === 0 ? `₹${rupees}` : `₹${rupees}.${String(rest).padStart(2, '0')}`;
+};
+
+/** Signed exact rupees: -₹167.18, never ₹-167.18. */
+export const inrExactSigned = (amount: number): string =>
+  amount < 0 ? `-${inrExact(amount)}` : inrExact(amount);
+
 const dayStart = (year: number, month: number, day = 1) => new Date(year, month, day, 0, 0, 0, 0);
 const dayEnd = (year: number, month: number, day: number) => new Date(year, month, day, 23, 59, 59, 999);
 export const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();

@@ -20,7 +20,7 @@ import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
-import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, mergedBudgetGroups, normalizeBudgetName, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeBudgetName, roundToPaise, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
@@ -821,11 +821,11 @@ export const Budget = () => {
   const monthSummary = periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1
     ? monthAllocationSummary(data, selectedYear, selectedMonth)
     : null;
-  const totalBudget = monthSummary
+  const totalBudget = roundToPaise(monthSummary
     ? monthSummary.allocation
-    : mergedGroups.reduce((sum, group) => sum + group.limit, 0);
-  const totalSpent = monthSummary ? monthSummary.used : uniqueMatchedTotal(shownBudgets);
-  const remainingBudget = totalBudget - totalSpent;
+    : mergedGroups.reduce((sum, group) => sum + group.limit, 0));
+  const totalSpent = roundToPaise(monthSummary ? monthSummary.used : uniqueMatchedTotal(shownBudgets));
+  const remainingBudget = roundToPaise(totalBudget - totalSpent);
   const budgetUsage = totalBudget > 0 ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
   const overBudgetCount = mergedGroups.filter((group) => group.spent > group.limit).length;
   const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
@@ -921,9 +921,9 @@ export const Budget = () => {
   const safeFormula = safeCap
     ? monthSummary
       ? isSelectedCurrentMonth && data.accounts.some(a => a.isActive)
-        ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap ?? 0)}. Safe = smaller of cash left and plan left ${inrSigned(remainingBudget)}, ÷ ${guidanceDays} days. This month flow: income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = ${inrSigned(monthSummary.cashLeft)}.`
-        : `Income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = cash left ${inrSigned(monthSummary.cashLeft)}. Safe = smaller of cash left and plan left ${inrSigned(remainingBudget)}, ÷ ${guidanceDays} days.`
-      : `Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}. Plan left ${inrSigned(remainingBudget)}. Safe = smaller of the two, ÷ ${guidanceDays} days.`
+        ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap ?? 0)}. Safe = smaller of cash left and plan left ${inrExactSigned(remainingBudget)}, ÷ ${guidanceDays} days. This month flow: income ${inrExact(monthSummary.income)} − used ${inrExact(totalSpent)} = ${inrExactSigned(monthSummary.cashLeft)}.`
+        : `Income ${inrExact(monthSummary.income)} − used ${inrExact(totalSpent)} = cash left ${inrExactSigned(monthSummary.cashLeft)}. Safe = smaller of cash left and plan left ${inrExactSigned(remainingBudget)}, ÷ ${guidanceDays} days.`
+      : `Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}. Plan left ${inrExactSigned(remainingBudget)}. Safe = smaller of the two, ÷ ${guidanceDays} days.`
     : null;
   const safeFormulaNote = safeCap
     ? [
@@ -969,7 +969,7 @@ export const Budget = () => {
             ? <>{t('safePerDay')} <b>₹{Math.round(safePerDay).toLocaleString(locale)}{t('perDay')}</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
             : <b>{shownBudgets.length === 0 && !monthSummary ? 'No budgets in this view' : 'Safe ₹0/day'}</b>}
         </p>
-        <p className="break-words text-xs font-medium tabular-nums text-white">{t('planLeft')} {inrSigned(remainingBudget)} · {t('used')} ₹{Math.round(totalSpent).toLocaleString(locale)} {t('of')} ₹{Math.round(totalBudget).toLocaleString(locale)}</p>
+        <p className="break-words text-xs font-medium tabular-nums text-white">{t('planLeft')} {inrExactSigned(remainingBudget)} · {t('used')} {inrExact(totalSpent)} {t('of')} {inrExact(totalBudget)}</p>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
