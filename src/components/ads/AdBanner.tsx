@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+
+type Ad = { id: string; title: string; image_url: string; link_url: string };
+
+// Design samples shown until the first real ad is added from Admin.
+// Remove this fallback when ads go live if an empty slot is preferred.
+const SAMPLE_ADS: Ad[] = [
+  { id: 'sample-1', title: 'Premium Ad', image_url: '', link_url: '' },
+  { id: 'sample-2', title: 'Your offer here', image_url: '', link_url: '' },
+];
+
+/**
+ * Square sponsored banner for Free users, between the Home money card and
+ * the Monthly budget card. Ads come from Admin → Ad banners (ad_banners).
+ * Swipe left/right, auto-rotates every 5s, dots, close hides for the session.
+ * Standard/Premium users never see it.
+ */
+export function AdBanner() {
+  const { user } = useAuth();
+  const [ads, setAds] = useState<Ad[]>([]);
+  const [isFree, setIsFree] = useState<boolean | null>(null);
+  const [index, setIndex] = useState(0);
+  const [closed, setClosed] = useState(() => sessionStorage.getItem('xpenzy-ad-closed') === '1');
+  const trackRef = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef(false);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const { data: sub } = await supabase
+        .from('user_subscriptions').select('plan').eq('user_id', user.id).maybeSingle();
+      if (cancelled) return;
+      const free = !sub || sub.plan === 'free';
+      setIsFree(free);
+      if (!free) return;
+      const { data, error } = await supabase
+        .from('ad_banners')
+        .select('id,title,image_url,link_url')
+        .eq('is_active', true)
+        .order('priority', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (cancelled) return;
+      setAds(!error && data && data.length > 0 ? (data as Ad[]) : SAMPLE_ADS);
+    })();
+    return () => { cancelled = true; };
+  }, [user]);
+
+  // Auto-rotate every 5 seconds (paused while touching/swiping).
+  useEffect(() => {
+    if (ads.length < 2 || closed) return;
+    const timer = window.setInterval(() => {
+      if (pausedRef.current) return;
+      setIndex((current) => {
+        const next = (current + 1) % ads.length;
+        const track = trackRef.current;
+        if (track) track.scrollTo({ left: next * track.clientWidth, behavior: 'smooth' });
+        return next;
+      });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [ads.length, closed]);
+
+  if (closed || isFree !== true || ads.length === 0) return null;
+
+  const goTo = (next: number) => {
+    setIndex(next);
+    const track = trackRef.current;
+    if (track) track.scrollTo({ left: next * track.clientWidth, behavior: 'smooth' });
+  };
+
+  return (
+    <section aria-label="Sponsored" className="relative overflow-hidden rounded-[28px] border-[3px] border-[#d4af37] bg-white p-4 shadow-[0_18px_40px_rgba(0,0,0,0.10)] dark:bg-[#111111]">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#b8860b] dark:text-[#d4af37]">Sponsored</span>
+        <button
+          type="button"
+          aria-label="Close ad"
+          onClick={() => { sessionStorage.setItem('xpenzy-ad-closed', '1'); setClosed(true); }}
+          className="flex h-8 w-8 items-center justify-center rounded-full text-neutral-500 transition hover:bg-neutral-100 active:scale-95 dark:hover:bg-white/10"
+        >
+          <X className="h-5 w-5" aria-hidden />
+        </button>
+      </div>
+
+      <div
+        ref={trackRef}
+        onTouchStart={() => { pausedRef.current = true; }}
+        onTouchEnd={() => { window.setTimeout(() => { pausedRef.current = false; }, 4000); }}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          if (el.clientWidth > 0) setIndex(Math.round(el.scrollLeft / el.clientWidth));
+        }}
+        className="mt-2 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {ads.map((ad) => (
+          <div key={ad.id} className="w-full shrink-0 snap-center">
+            <a
+              href={ad.link_url || undefined}
+              target={ad.link_url ? '_blank' : undefined}
+              rel={ad.link_url ? 'noopener noreferrer sponsored' : undefined}
+              onClick={(event) => { if (!ad.link_url) event.preventDefault(); }}
+              className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl bg-[#fff8e1] text-center dark:bg-[#1a1710]"
+              aria-label={ad.title || 'Sponsored banner'}
+            >
+              {ad.image_url ? (
+                <img src={ad.image_url} alt={ad.title || 'Sponsored'} className="h-full w-full object-cover" loading="lazy" />
+              ) : (
+                <span>
+                  <span className="block text-[32px] font-black leading-tight text-neutral-800 dark:text-neutral-100">{ad.title || 'Premium Ad'}</span>
+                  <span className="mt-1 block text-sm text-neutral-500">Square banner</span>
+                </span>
+              )}
+            </a>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-3 flex items-center justify-between">
+        <span className="text-sm text-neutral-500">Free users only</span>
+        {ads.length > 1 && (
+          <span className="flex items-center gap-1.5" aria-label={`Ad ${index + 1} of ${ads.length}`}>
+            {ads.map((ad, dot) => (
+              <button
+                key={ad.id}
+                type="button"
+                aria-label={`Show ad ${dot + 1}`}
+                onClick={() => goTo(dot)}
+                className={`h-2 rounded-full transition-all ${dot === index ? 'w-5 bg-[#d4af37]' : 'w-2 bg-neutral-300 dark:bg-neutral-600'}`}
+              />
+            ))}
+          </span>
+        )}
+        <a
+          href={ads[index]?.link_url || undefined}
+          target={ads[index]?.link_url ? '_blank' : undefined}
+          rel={ads[index]?.link_url ? 'noopener noreferrer sponsored' : undefined}
+          onClick={(event) => { if (!ads[index]?.link_url) event.preventDefault(); }}
+          className="rounded-full bg-[#d4af37] px-5 py-2 text-sm font-bold text-neutral-900 transition active:scale-95"
+        >
+          View
+        </a>
+      </div>
+    </section>
+  );
+}
