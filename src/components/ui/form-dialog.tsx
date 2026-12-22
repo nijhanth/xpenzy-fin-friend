@@ -269,7 +269,7 @@ export function FormDialog({
     <div
       onFocusCapture={handleBodyFocus}
       className={cn(
-        "min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4",
+        "min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 py-4 [touch-action:pan-y]",
         bodyClassName,
       )}
     >
@@ -280,7 +280,7 @@ export function FormDialog({
   const footerBar = !hideFooter && (
     <div
       className={cn(
-        "flex shrink-0 items-center gap-3 border-t border-border/70 bg-background/95 px-4 pt-3 backdrop-blur",
+        "flex w-full min-w-0 shrink-0 flex-wrap items-center gap-3 border-t border-border/70 bg-background/95 px-4 pt-3 backdrop-blur",
         "pb-[max(0.75rem,env(safe-area-inset-bottom))]",
         footerClassName,
       )}
@@ -295,7 +295,7 @@ export function FormDialog({
               onClick={requestClose}
               disabled={saving}
               className={cn(
-                "h-11 flex-1 rounded-xl text-[15px] font-medium sm:flex-none sm:px-6",
+                "h-11 min-w-0 flex-1 rounded-xl px-3 text-[15px] font-medium sm:flex-none sm:px-6",
                 cancelClassName,
               )}
             >
@@ -309,7 +309,7 @@ export function FormDialog({
               disabled={saving || saveDisabled}
               aria-busy={saving}
               className={cn(
-                "h-11 flex-1 rounded-xl text-[15px] font-semibold shadow-sm sm:min-w-[150px] sm:flex-none sm:px-6",
+                "h-11 min-w-0 flex-1 rounded-xl px-3 text-[15px] font-semibold shadow-sm sm:min-w-[150px] sm:flex-none sm:px-6",
                 saveClassName,
               )}
             >
@@ -353,7 +353,7 @@ export function FormDialog({
               : undefined
           }
           className={cn(
-            "flex flex-col gap-0 overflow-hidden rounded-[1.25rem] p-0 shadow-2xl",
+            "flex min-w-0 flex-col gap-0 overflow-x-hidden overflow-y-hidden rounded-[1.25rem] p-0 shadow-2xl",
             "transition-[top,max-height] duration-200 ease-out",
             SIZE_CLASSES[size],
             className,
@@ -393,7 +393,7 @@ export function FormDialog({
             <form
               onSubmit={handleSubmit}
               noValidate={noValidate}
-              className="flex min-h-0 flex-1 flex-col"
+              className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
             >
               {body}
               {footerBar}

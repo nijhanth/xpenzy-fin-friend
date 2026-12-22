@@ -13,6 +13,28 @@
   transform: translate(-50%, -50%) !important;
 }
 
+/* Add/Edit popups must fit the phone: no left-right movement.
+   Covers Radix Dialog/AlertDialog and custom role=dialog sheets. */
+[role="dialog"]:not(.max-w-none), [role="alertdialog"]:not(.max-w-none) {
+  box-sizing: border-box;
+  max-width: calc(100vw - 1.5rem);
+  overflow-x: hidden !important;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+[role="dialog"] *, [role="alertdialog"] * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+[role="dialog"] :is(input, select, textarea),
+[role="alertdialog"] :is(input, select, textarea) {
+  max-width: 100%;
+}
+[role="dialog"] :is(img, video, canvas, svg),
+[role="alertdialog"] :is(img, video, canvas, svg) {
+  max-width: 100%;
+}
+
 @layer utilities {
   .scrollbar-hide {
     -ms-overflow-style: none;
