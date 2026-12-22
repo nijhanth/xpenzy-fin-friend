@@ -206,7 +206,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
               render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} label="Paid from account (required for new money)" required showWhenEmpty />
+                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} label="Paid from account (required for new money)" required showWhenEmpty entryDate={form.watch('date')} />
                   </FormControl>
                   <FormMessage />
                   <p className="text-xs text-muted-foreground">New money must come from an account: that balance reduces and this investment increases. Profit/loss-only update needs no account.</p>

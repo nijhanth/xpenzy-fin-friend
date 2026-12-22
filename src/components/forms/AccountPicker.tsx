@@ -10,9 +10,11 @@ interface AccountPickerProps {
   compact?: boolean;
   showWhenEmpty?: boolean;
   required?: boolean;
+  /** Entry date: before account opening = old history note. */
+  entryDate?: string;
 }
 
-export const AccountPicker = ({ accounts, value, onChange, id, label, compact = false, showWhenEmpty = false, required = false }: AccountPickerProps) => {
+export const AccountPicker = ({ accounts, value, onChange, id, label, compact = false, showWhenEmpty = false, required = false, entryDate }: AccountPickerProps) => {
   const shownLabel = label || (required ? 'Account (required)' : 'Account (optional)');
   if (accounts.length === 0) {
     if (!showWhenEmpty) return null;
@@ -25,6 +27,8 @@ export const AccountPicker = ({ accounts, value, onChange, id, label, compact = 
       </div>
     );
   }
+  const selected = accounts.find(account => account.id === value);
+  const oldHistory = Boolean(entryDate && selected?.openingBalanceDate && entryDate < selected.openingBalanceDate);
 
   const availableAccounts = accounts.filter(account => account.isActive || account.id === value);
   return (
@@ -44,6 +48,9 @@ export const AccountPicker = ({ accounts, value, onChange, id, label, compact = 
           </option>
         ))}
       </select>
+      {oldHistory && (
+        <p className="text-xs text-muted-foreground">Old history: this date is before {selected?.name} opening balance ({selected?.openingBalanceDate}), so bank balance will not change.</p>
+      )}
     </div>
   );
 };

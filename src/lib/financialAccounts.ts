@@ -44,3 +44,27 @@ export const getAccountBalances = (
 
   return balances;
 };
+
+export interface OpeningCutoffAccount { id: string; openingBalanceDate?: string; isActive?: boolean }
+
+/**
+ * Old-history rule (one definition everywhere): an entry dated before
+ * its linked account's opening-balance date is already inside that
+ * opening balance, so it must not move today's bank, month flow or
+ * budget again. Unmapped entries use the earliest account opening as
+ * cutoff (pre-account history, e.g. statement import). No accounts =
+ * nothing is old history (legacy flow unchanged). Opening date itself
+ * counts (balance is start-of-day).
+ */
+export function isPreOpeningHistory(
+  accounts: OpeningCutoffAccount[] | undefined,
+  accountId: string | null | undefined,
+  date: string | undefined,
+): boolean {
+  if (!accounts?.length || !date) return false;
+  const key = String(date).slice(0, 10);
+  const linked = accountId ? accounts.find(a => a.id === accountId) : undefined;
+  const cutoff = linked?.openingBalanceDate
+    || accounts.map(a => a.openingBalanceDate).filter(Boolean).sort()[0];
+  return Boolean(cutoff && key < String(cutoff).slice(0, 10));
+}

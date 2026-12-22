@@ -9,6 +9,7 @@ import {
   type MatchedEntry,
 } from './budgetTotals';
 import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney';
+import { isPreOpeningHistory } from './financialAccounts';
 
 /**
  * Budget carry-forward planning numbers.
@@ -52,7 +53,7 @@ export interface CarryBudget {
 export interface CarryData {
   income: { amount: number; date: string; accountId?: string | null }[];
   expenses: { id: string; amount: number; date: string; category: string; customCategory?: string; accountId?: string | null; goalId?: string | null }[];
-  savingsTransactions: { id: string; savings_goal_id: string; amount: number; date: string; notes?: string; account_id?: string | null }[];
+  savingsTransactions: { id: string; savings_goal_id: string; amount: number; date: string; notes?: string; account_id?: string | null; destination_account_id?: string | null }[];
   investmentTransactions: { id: string; investment_id: string; amount: number; date: string; notes?: string; account_id?: string | null }[];
   investmentAssetEvents: {
     id: string; investment_id: string; event_type: string; date: string;
@@ -91,13 +92,15 @@ export function returnedCashInRange(data: CarryData, start: string, end: string)
   const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
   let total = data.investmentTransactions
     .filter((entry) => inRange(entry.date) && Number(entry.amount || 0) < 0
-      && !entry.notes?.startsWith('Statement snapshot:'))
+      && !entry.notes?.startsWith('Statement snapshot:')
+      && !isPreOpeningHistory(data.accounts, entry.account_id, entry.date))
     .reduce((sum, entry) => {
       const proceeds = entry.notes?.match(/Manual redemption: proceeds=([0-9.]+)/)?.[1];
       return sum + (proceeds ? Number(proceeds) : Math.abs(Number(entry.amount || 0)));
     }, 0);
   total += (data.investmentAssetEvents || [])
-    .filter((event) => inRange(event.date) && event.event_type === 'sale')
+    .filter((event) => inRange(event.date) && event.event_type === 'sale'
+      && !isPreOpeningHistory(data.accounts, event.account_id, event.date))
     .reduce((sum, event) => sum + Math.max(0,
       Number(event.quantity || 0) * Number(event.unit_price || 0)
       - Number(event.fees || 0) - Number(event.taxes || 0)), 0);
@@ -119,10 +122,12 @@ export interface MonthCashFlow {
 export function monthCashFlow(data: CarryData, year: number, month: number): MonthCashFlow {
   const key = monthKey(year, month);
   const income = data.income
-    .filter((entry) => inMonth(entry.date, key))
+    .filter((entry) => inMonth(entry.date, key)
+      && !isPreOpeningHistory(data.accounts, entry.accountId, entry.date))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   const expenses = data.expenses
-    .filter((entry) => inMonth(entry.date, key))
+    .filter((entry) => inMonth(entry.date, key)
+      && !isPreOpeningHistory(data.accounts, entry.accountId, entry.date))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   // Shared "added" definition with Home (incl. starting holdings like
   // Digi Gold and detailed asset events) so in-hand reconciles.
@@ -267,12 +272,14 @@ export function matchedEntriesForBudget(
     return [
       ...data.investmentTransactions
         .filter((transaction) => transaction.investment_id === budget.linked_id
+          && !isPreOpeningHistory(data.accounts, transaction.account_id, transaction.date)
           && Number(transaction.amount || 0) > 0
           && !transaction.notes?.startsWith('Statement snapshot:')
           && isDateInInterval(transaction.date, interval))
         .map((transaction) => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date })),
       ...(data.investmentAssetEvents || [])
         .filter((event) => event.investment_id === budget.linked_id
+          && !isPreOpeningHistory(data.accounts, event.account_id, event.date)
           && (event.event_type === 'purchase' || event.event_type === 'opening')
           && isDateInInterval(event.date, interval))
         .map((event) => ({
@@ -290,7 +297,8 @@ export function matchedEntriesForBudget(
     // exclusion as Home "Added in <month>"), so it must not use up the
     // savings budget. Withdrawals stay: they reduce what was added.
     const eligible = goalTransactions.filter((transaction) =>
-      !transaction.notes?.startsWith('Existing balance adjustment:')
+      !isPreOpeningHistory(data.accounts, transaction.destination_account_id || transaction.account_id, transaction.date)
+      && !transaction.notes?.startsWith('Existing balance adjustment:')
       && !transaction.notes?.startsWith('Existing balance allocation:'));
     return goalTransactions.length > 0
       ? eligible
@@ -304,6 +312,7 @@ export function matchedEntriesForBudget(
   }
   return data.expenses
     .filter((expense) => isDateInInterval(expense.date, interval)
+      && !isPreOpeningHistory(data.accounts, expense.accountId, expense.date)
       && (normalizeBudgetName(expense.category) === normalizeBudgetName(budget.category)
         || normalizeBudgetName(expense.customCategory) === normalizeBudgetName(budget.category)))
     .map((expense) => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0), date: expense.date }));

@@ -151,7 +151,12 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         const allocated = allocatedByAccount(data);
         const sourceId = formData.from_account_id && formData.from_account_id !== destination.id
           ? formData.from_account_id : destination.id;
-        const freeInSource = Math.max(0, (balances.get(sourceId) || 0) - (allocated.get(sourceId) || 0));
+        // Old history (before opening): allocation of opening money,
+        // so check against full balance, not free-after-goals.
+        const oldHistory = Boolean(destination.openingBalanceDate && formData.date < destination.openingBalanceDate);
+        const freeInSource = oldHistory
+          ? Math.max(0, balances.get(sourceId) || 0)
+          : Math.max(0, (balances.get(sourceId) || 0) - (allocated.get(sourceId) || 0));
         if (formData.amount > freeInSource) {
           form.setError('amount', { message: `Only ${formatCurrency(freeInSource)} free in ${activeAccounts.find(a => a.id === sourceId)?.name || 'that account'} after goal allocations. Add income/opening balance or choose another From account.` });
           form.setFocus('amount');

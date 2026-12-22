@@ -25,7 +25,7 @@ import {
   savingsAddedInRange,
   type AddedMoneyData,
 } from './addedMoney';
-import { getAccountBalances } from './financialAccounts';
+import { getAccountBalances, isPreOpeningHistory } from './financialAccounts';
 import type { FinancialData } from '@/types/financial';
 
 export const ACTUAL_CASH_LEFT_LABEL = 'Actual cash left';
@@ -87,8 +87,8 @@ export function moneyFromTotals(input: MoneyTotalsInput): MoneyPeriod {
 }
 
 export type MoneyData = AddedMoneyData & {
-  income?: { amount: number; date: string }[];
-  expenses?: { amount: number; date: string }[];
+  income?: { amount: number; date: string; accountId?: string | null }[];
+  expenses?: { amount: number; date: string; accountId?: string | null }[];
 };
 
 const dateKey = (date?: string) => String(date || '').slice(0, 10);
@@ -103,9 +103,12 @@ const inRange = (date: string | undefined, start: string, end: string) => {
  * "added" comes from addedMoney.ts.
  */
 export function moneyForRange(data: MoneyData, start: string, end: string): MoneyPeriod {
-  const sumInRange = (entries?: { amount: number; date: string }[]) =>
+  const sumInRange = (entries?: { amount: number; date: string; accountId?: string | null }[]) =>
     (entries || [])
-      .filter((entry) => inRange(entry.date, start, end))
+      // Pre-opening entries are old history inside the opening
+      // balance: shown in lists, never in period flow again.
+      .filter((entry) => inRange(entry.date, start, end)
+        && !isPreOpeningHistory(data.accounts, entry.accountId, entry.date))
       .reduce((total, entry) => total + num(entry.amount), 0);
   return moneyFromTotals({
     income: sumInRange(data.income),

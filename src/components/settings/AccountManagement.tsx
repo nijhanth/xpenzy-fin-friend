@@ -476,7 +476,7 @@ export const AccountManagement = () => {
                 {fieldError('account-opening-balance')}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="account-opening-date">Balance as of</Label>
+                <Label htmlFor="account-opening-date">Balance as of (start of day)</Label>
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
                 {fieldError('account-opening-date')}
               </div>
@@ -485,7 +485,7 @@ export const AccountManagement = () => {
               <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Starting cash amount (₹)' : account.accountType === 'wallet' ? 'Wallet balance amount (₹)' : 'Opening balance (₹)'}</Label>
               <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
               {fieldError('account-opening-balance')}
-              <Label htmlFor="account-opening-date">Balance as of</Label>
+              <Label htmlFor="account-opening-date">Balance as of (start of day)</Label>
               <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
               {fieldError('account-opening-date')}
             </div>}
