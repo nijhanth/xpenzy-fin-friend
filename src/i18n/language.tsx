@@ -33,6 +33,7 @@ const dict: Record<string, [string, string, string, string]> = {
   reminders: ['Reminders', 'நினைவூட்டல்கள்', 'रिमाइंडर', 'రిమైండర్లు'],
   reminder: ['Reminder', 'நினைவூட்டல்', 'रिमाइंडर', 'రిమైండర్'],
   reports: ['Reports', 'அறிக்கைகள்', 'रिपोर्ट', 'నివేదికలు'],
+  waitingApprovals: ['Waiting Approvals', 'காத்திருக்கும் ஒப்புதல்கள்', 'प्रतीक्षा अनुमोदन', 'వేచి ఉన్న ఆమోదాలు'],
   news: ['News', 'செய்திகள்', 'समाचार', 'వార్తలు'],
   subscription: ['Subscription', 'சந்தா', 'सदस्यता', 'సభ్యత్వం'],
   settings: ['Settings', 'அமைப்புகள்', 'सेटिंग्स', 'సెట్టింగులు'],

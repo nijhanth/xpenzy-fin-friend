@@ -11,3 +11,6 @@ verify_jwt = false
 
 [functions.delete-account]
 verify_jwt = true
+
+[functions.email-inbound]
+verify_jwt = false

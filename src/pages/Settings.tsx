@@ -43,6 +43,7 @@ import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Security } from './Security';
+import { EmailAutoAdd } from '@/components/settings/EmailAutoAdd';
 import { CARD_COLORS, CARD_PAGE_LABELS, cardStyleFromConfig, getCardConfig, resetCardConfig, setCardConfig, type CardPage } from '@/lib/cardColors';
 import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
 import { driveBackupReminderState, normalizeDrivePeriod } from '@/lib/driveBackupReminder';
@@ -890,6 +891,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           </div>
         )}
       </div>
+      <EmailAutoAdd onOpenWaiting={() => onNavigate?.('waiting')} />
       <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
           {(resolvedTheme || theme) === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}

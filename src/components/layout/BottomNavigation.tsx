@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Home, List, Target, MoreHorizontal, Wallet, PiggyBank, TrendingUp,
-  BarChart3, Calendar, BellRing, Settings, CreditCard, Plus, ReceiptText, Newspaper,
+  BarChart3, Calendar, BellRing, Settings, CreditCard, Plus, ReceiptText, Newspaper, Inbox,
   type LucideIcon,
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -11,6 +11,7 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { buildNotifications, loadNotificationPrefs, loadReadIds } from '@/lib/notificationCenter';
 import { loadCachedNotes } from '@/lib/notesCache';
 import { useLanguage } from '@/i18n/language';
+import { pendingCount as waitingPendingCount, WAITING_EVENT } from '@/lib/waitingApprovals';
 
 export type AddKind = 'expense' | 'income' | 'savings' | 'investment' | 'reminder' | 'budget';
 
@@ -31,6 +32,7 @@ const moreItems = [
   { id: 'notes', label: 'reminders', icon: BellRing },
   { id: 'reports', label: 'reports', icon: BarChart3 },
   { id: 'news', label: 'news', icon: Newspaper },
+  { id: 'waiting', label: 'waitingApprovals', icon: Inbox },
   { id: 'subscription', label: 'subscription', icon: CreditCard },
   { id: 'settings', label: 'settings', icon: Settings },
 ];
@@ -77,6 +79,12 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
   const [unreadBySection, setUnreadBySection] = useState<Record<string, number>>({});
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [overdueReminders, setOverdueReminders] = useState(0);
+  const [waitingCount, setWaitingCount] = useState(() => waitingPendingCount());
+  useEffect(() => {
+    const update = () => setWaitingCount(waitingPendingCount());
+    window.addEventListener(WAITING_EVENT, update);
+    return () => window.removeEventListener(WAITING_EVENT, update);
+  }, []);
 
   const refreshBadges = useCallback(async () => {
     const now = new Date();
@@ -128,13 +136,16 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
             : `${count} unread notification${count === 1 ? '' : 's'}`,
         };
       }
+      if (id === 'waiting') {
+        return { count: waitingCount, label: `${waitingCount} waiting approval${waitingCount === 1 ? '' : 's'}` };
+      }
       const count = unreadBySection[id] || 0;
       return { count, label: `${count} unread notification${count === 1 ? '' : 's'}` };
     },
-    [overdueReminders, unreadBySection],
+    [overdueReminders, unreadBySection, waitingCount],
   );
 
-  const moreBadge = unreadTotal > 0 ? unreadTotal : overdueReminders;
+  const moreBadge = unreadTotal > 0 ? unreadTotal : Math.max(overdueReminders, waitingCount);
 
   const NavBtn = ({ label, icon: Icon, active, onClick, badge, ariaLabel, expanded }: {
     label: string; icon: LucideIcon; active?: boolean; onClick: () => void;

@@ -6,9 +6,18 @@ export interface PendingApproval {
   paymentMode: 'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Net Banking';
   date: string; // YYYY-MM-DD
   note: string;
-  source: string; // SMS / GPay / PhonePe / Bank
+  source: string; // SMS / GPay / PhonePe / Bank / Email
   raw: string;
   createdAt: number;
+  merchant?: string;
+  accountId?: string | null;
+  bankHint?: string;
+  lastFour?: string;
+  reference?: string;
+  fingerprint?: string;
+  channel?: 'sms' | 'email' | 'paste';
+  trusted?: boolean;
+  remote?: boolean; // true = row in email_pending_approvals
 }
 
 const PENDING_KEY = 'xpenzy-waiting-approvals';
@@ -69,7 +78,9 @@ const INCOME_RULES: Array<[RegExp, string]> = [
 
 const BANKS = ['ICICI', 'HDFC', 'SBI', 'Axis', 'Kotak', 'PNB', 'BOB', 'Canara', 'Indian Bank', 'IDFC', 'Yes Bank', 'Federal', 'IOB', 'Union Bank'];
 
-function parseAmount(text: string): number | null {
+function parseAmount(rawText: string): number | null {
+  // Drop balance mentions first so "Avl Bal Rs.12,000" is never the amount.
+  const text = rawText.replace(/(?:avl\.?\s*bal|available balance|closing balance|balance is|bal[:\s])[^.]{0,40}/gi, ' ');
   const patterns = [
     /(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i,
     /([\d,]+(?:\.\d{1,2})?)\s*(?:rs\.?|inr|₹)/i,
@@ -105,6 +116,37 @@ function parseDate(text: string): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+const MERCHANT_STOP = /^(?:your|the|a|an|account|bank|upi|ref|on|via|using|through|imps|neft|rtgs)\b/i;
+
+/** Best-effort merchant/payee name: "to ZEPTO", "at AMAZON", "for NETFLIX". */
+export function parseMerchant(text: string): string | undefined {
+  const patterns = [
+    /(?:paid to|sent to|transferred to|payment to|to)\s+([A-Za-z][A-Za-z0-9&.'\- ]{1,40}?)(?=\s+(?:via|on|using|through|ref|upi|a\/c|account|for rs|rs\.?|inr|₹)|[.,]|$)/i,
+    /(?:at|for)\s+([A-Za-z][A-Za-z0-9&.'\- ]{1,40}?)(?=\s+(?:via|on|using|through|ref|upi|a\/c|account|rs\.?|inr|₹)|[.,]|$)/i,
+    /(?:from)\s+([A-Za-z][A-Za-z0-9&.'\- ]{1,40}?)(?=\s+(?:via|on|using|through|ref|upi|a\/c|account|rs\.?|inr|₹)|[.,]|$)/i,
+  ];
+  for (const p of patterns) {
+    const m = text.match(p);
+    if (!m) continue;
+    const name = m[1].replace(/\s+/g, ' ').trim().replace(/\s+(?:ltd|limited|pvt|private)$/i, '');
+    if (name.length >= 2 && !MERCHANT_STOP.test(name) && !/^\d+$/.test(name)) {
+      return name === name.toUpperCase() ? name.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : name;
+    }
+  }
+  return undefined;
+}
+
+export function parseLastFour(text: string): string | undefined {
+  const m = text.match(/(?:a\/c|account|acct|card)[^0-9]{0,12}(?:x{2,}|\*{2,}|ending\s*)?(\d{4})\b/i)
+    || text.match(/\b[x*]{2,}(\d{4})\b/);
+  return m?.[1];
+}
+
+export function parseReference(text: string): string | undefined {
+  const m = text.match(/(?:ref(?:erence)?(?:\s*(?:no|number|id))?|utr|txn(?:\s*id)?|transaction id)[:\s#-]*([A-Za-z0-9]{6,24})/i);
+  return m?.[1];
+}
+
 /** Parse one bank/UPI SMS into a pending approval. Returns null if no amount found. */
 export function parseSms(text: string): PendingApproval | null {
   const clean = text.trim();
@@ -136,6 +178,8 @@ export function parseSms(text: string): PendingApproval | null {
   else if (/neft|imps|rtgs/i.test(clean)) paymentMode = 'Bank Transfer';
   else if (/atm|cash/i.test(clean)) paymentMode = 'Cash';
 
+  const merchant = parseMerchant(clean);
+  const bankHint = BANKS.find((b) => new RegExp(`\\b${b}\\b`, 'i').test(clean));
   let source = 'SMS';
   if (/gpay|google pay/i.test(clean)) source = 'GPay';
   else if (/phonepe/i.test(clean)) source = 'PhonePe';
@@ -150,7 +194,12 @@ export function parseSms(text: string): PendingApproval | null {
     category,
     paymentMode,
     date: parseDate(clean),
-    note: label,
+    note: merchant || label,
+    merchant,
+    bankHint,
+    lastFour: parseLastFour(clean),
+    reference: parseReference(clean),
+    channel: 'sms',
     source,
     raw: clean.slice(0, 300),
     createdAt: Date.now(),
