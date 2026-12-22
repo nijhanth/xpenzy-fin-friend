@@ -14,3 +14,6 @@ verify_jwt = true
 
 [functions.email-inbound]
 verify_jwt = false
+
+[functions.resolve-ad-image]
+verify_jwt = true
