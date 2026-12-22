@@ -103,6 +103,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     return () => window.removeEventListener('xpenzy:tour-open-accounts', openAccounts);
   }, []);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
@@ -864,13 +865,30 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </button>
         {securityOpen && <div className="mt-2"><Security embedded onChangePassword={() => setShowChangePassword(true)} /></div>}
       </div>
-      <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
-        <div><p className="font-medium">{t('language')}</p><p className="text-sm text-muted-foreground">{t('languageHint')}</p></div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {languageOptions.map((o) => (
-            <button key={o.value} type="button" aria-pressed={language === o.value} onClick={() => setLanguage(o.value)} className={`min-h-11 rounded-full px-3 py-2 text-sm font-medium ${language === o.value ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>{o.native}</button>
-          ))}
-        </div>
+      <div className="overflow-hidden rounded-[24px] border border-border/70 bg-card shadow-sm">
+        <button type="button" onClick={() => setLanguageOpen(!languageOpen)} aria-expanded={languageOpen}
+          className="flex w-full items-center justify-between gap-3 p-4 text-left active:scale-[0.99]">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Languages className="h-5 w-5" /></span>
+            <div className="min-w-0"><p className="font-medium">{t('language')}</p><p className="text-sm text-muted-foreground">{t('languageHint')}</p></div>
+          </div>
+          <span className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
+            {languageOptions.find((o) => o.value === language)?.native}
+            <span className="text-lg">{languageOpen ? '⌃' : '›'}</span>
+          </span>
+        </button>
+        {languageOpen && (
+          <div className="border-t border-border/60 p-2" role="listbox" aria-label={t('language')}>
+            {languageOptions.map((o) => (
+              <button key={o.value} type="button" role="option" aria-selected={language === o.value}
+                onClick={() => { setLanguage(o.value); setLanguageOpen(false); }}
+                className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm ${language === o.value ? 'bg-primary/10 font-semibold text-primary' : 'text-foreground'}`}>
+                <span>{o.native}</span>
+                {language === o.value && <Check className="h-4 w-4 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
