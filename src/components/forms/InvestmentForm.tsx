@@ -55,7 +55,7 @@ interface InvestmentFormProps {
 }
 
 export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, editingId }) => {
-  const { addInvestment, updateInvestmentEntry, updateInvestmentAssetDetails, updateInvestmentAssetEvent, updateInvestmentTransaction, data } = useFinancial();
+  const { addInvestment, addInvestmentTransaction, updateInvestmentEntry, updateInvestmentAssetDetails, updateInvestmentAssetEvent, updateInvestmentTransaction, data } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
   const [relatedReminderId, setRelatedReminderId] = useState('');
@@ -63,6 +63,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
   const submitLock = useRef(false);
   const [paidFromAccountId, setPaidFromAccountId] = useState<string | null>(null);
   const [initialPaidFromAccountId, setInitialPaidFromAccountId] = useState<string | null>(null);
+  const [initialAmount, setInitialAmount] = useState('');
   const remindersUsedElsewhere = useMemo(() => new Set([
     ...data.expenses.filter(item => item.linkedNoteId).map(item => item.linkedNoteId as string),
     ...data.savingsTransactions.filter(item => item.linked_note_id).map(item => item.linked_note_id as string),
@@ -105,7 +106,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
           || data.investmentTransactions
             .filter(transaction => transaction.investment_id === editingId && transaction.amount > 0 && transaction.account_id)
             .sort((a, b) => a.date.localeCompare(b.date))[0]?.account_id
-          || getDefaultAccountId(data.accounts);
+          || null;
         setPaidFromAccountId(linkedAccountId);
         setInitialPaidFromAccountId(linkedAccountId);
         const property = parseRealEstateDetails(existingEntry.notes);
@@ -133,6 +134,9 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
     } else if (!editingId && open) {
       setRelatedReminderId('');
       initialReminderIdRef.current = '';
+      setInitialAmount('');
+      setPaidFromAccountId(getDefaultAccountId(data.accounts));
+      setInitialPaidFromAccountId(getDefaultAccountId(data.accounts));
       form.reset({
         type: 'Mutual Fund', name: '', date: istToday(), notes: '', customType: '',
         invested: 0, current: 0, propertyType: '', propertyLocation: '', propertyArea: '',
@@ -238,7 +242,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
         }
       }
       let mappedCount = 0;
-      if (paidFromAccountId) {
+      if (paidFromAccountId !== initialPaidFromAccountId) {
         const eventsToMap = data.investmentAssetEvents.filter(event =>
           event.investment_id === editingId
           && (event.event_type === 'purchase' || event.event_type === 'opening')
@@ -269,12 +273,39 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
           : `${formData.name} investment updated successfully!`
       });
     } else {
+      const amount = initialAmount.trim() === '' ? 0 : Number(initialAmount);
+      if (!Number.isFinite(amount) || amount < 0) {
+        toast({ variant: 'destructive', title: 'Enter a valid amount', description: 'Amount invested must be zero or more.' });
+        return;
+      }
+      if (paidFromAccountId && amount <= 0) {
+        toast({ variant: 'destructive', title: 'Enter amount invested', description: 'Paid from account needs an amount, so bank balance can reduce correctly.' });
+        return;
+      }
       const saved = await addInvestment(investmentData);
       if (!saved) return;
-      if (saved && relatedReminderId) void offerReminderCompletion(relatedReminderId);
+      if (amount > 0) {
+        try {
+          await addInvestmentTransaction({
+            investment_id: saved.id,
+            amount,
+            date: formData.date,
+            account_id: paidFromAccountId,
+            linked_note_id: relatedReminderId || null,
+            notes: `Initial investment in ${formData.name}`,
+            profit_loss: 0,
+          }, false);
+        } catch {
+          toast({ variant: 'destructive', title: 'Holding saved, amount not saved', description: 'Open Monthly Update and add the amount again.' });
+          form.reset(); onClose(); return;
+        }
+      }
+      if (relatedReminderId) void offerReminderCompletion(relatedReminderId);
       toast({
         title: "Investment Added",
-        description: `${formData.name} investment added successfully!`
+        description: amount > 0 && paidFromAccountId
+          ? `${formData.name} added. Bank balance reduced by ₹${amount.toLocaleString('en-IN')}.`
+          : `${formData.name} investment added successfully!`
       });
     }
     
@@ -296,12 +327,12 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
       open={open}
       onClose={onClose}
       title={isEditing ? 'Edit Investment' : 'Add Investment Holding'}
-      description={!isEditing ? 'Create the holding once, then use Monthly Update to record contributions and profit/loss by date.' : undefined}
+      description={!isEditing ? 'Add amount and Paid from account if money is leaving your bank now. Leave amount blank for an existing holding.' : undefined}
       onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
       saveLabel={isEditing ? 'Update Investment' : 'Add Investment'}
       saveClassName="bg-investment text-white"
       saving={isSaving}
-      dirty={form.formState.isDirty || relatedReminderId !== initialReminderIdRef.current || paidFromAccountId !== initialPaidFromAccountId}
+      dirty={form.formState.isDirty || relatedReminderId !== initialReminderIdRef.current || paidFromAccountId !== initialPaidFromAccountId || initialAmount !== ''}
       size="sm"
     >
       <Form {...form}>
@@ -531,12 +562,16 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
               </div>
             )}
 
-            {isEditing && (
-              <div className="space-y-1">
-                <AccountPicker id="investment-paid-from-account" accounts={data.accounts} value={paidFromAccountId} onChange={setPaidFromAccountId} label="Paid from account (optional)" />
-                <p className="text-xs text-muted-foreground">Maps existing purchases that are not linked to an account yet.</p>
+            {!isEditing && (
+              <div className="space-y-2">
+                <label htmlFor="investment-initial-amount" className="text-sm font-medium leading-none">Amount invested now (₹) — optional</label>
+                <Input id="investment-initial-amount" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="e.g. 5000" value={initialAmount} onChange={event => setInitialAmount(event.target.value)} />
               </div>
             )}
+            <div className="space-y-1">
+              <AccountPicker id="investment-paid-from-account" accounts={data.accounts} value={paidFromAccountId} onChange={setPaidFromAccountId} label="Paid from account (optional)" showWhenEmpty />
+              <p className="text-xs text-muted-foreground">{isEditing ? 'Changing this remaps existing purchases linked to the old account. Bank balance updates automatically.' : 'If selected with an amount, that bank balance reduces and investment increases. Leave Not specified for existing/old holding.'}</p>
+            </div>
 
             <FormField
               control={form.control}

@@ -110,7 +110,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
     try {
       if (editingId) {
         const existingTransaction = data.investmentTransactions.find(transaction => transaction.id === editingId);
-        const saved = await updateInvestmentTransaction(editingId, { ...formData, account_id: formData.account_id ?? null, linked_note_id: relatedReminderId || null });
+        const saved = await updateInvestmentTransaction(editingId, { ...formData, account_id: formData.amount > 0 ? formData.account_id ?? null : null, linked_note_id: relatedReminderId || null });
         if (!saved) return;
         if (relatedReminderId && relatedReminderId !== existingTransaction?.linked_note_id) {
           void offerReminderCompletion(relatedReminderId);
@@ -120,7 +120,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
           investment_id: investmentId,
           amount: formData.amount,
           date: formData.date,
-          account_id: formData.account_id ?? null,
+          account_id: formData.amount > 0 ? formData.account_id ?? null : null,
           linked_note_id: relatedReminderId || null,
           notes: formData.notes || (formData.amount > 0 ? `Monthly contribution to ${investmentName}` : `Monthly performance update for ${investmentName}`),
           profit_loss: formData.profit_loss
@@ -203,9 +203,9 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
               render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
+                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} label="Paid from account (optional)" showWhenEmpty />
                   </FormControl>
-                  {data.accounts.length > 0 && <p className="text-xs text-muted-foreground">Select the account funding this contribution. Don’t also record the same money as an account transfer.</p>}
+                  <p className="text-xs text-muted-foreground">If selected, that bank balance reduces and this investment increases. Leave Not specified for old/existing money.</p>
                 </FormItem>
               )}
             />

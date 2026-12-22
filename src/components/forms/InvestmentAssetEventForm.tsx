@@ -494,7 +494,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               {fieldError('asset-event-maturity')}
             </div>
           </div>}
-          {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' ? 'Received in account (optional)' : 'Paid from account (optional)'} />}
+          {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' ? 'Received in account (optional)' : 'Paid from account (optional)'} showWhenEmpty />}
           <div className="space-y-2">
             <Label htmlFor="asset-event-notes">Notes (optional)</Label>
             <Textarea id="asset-event-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />

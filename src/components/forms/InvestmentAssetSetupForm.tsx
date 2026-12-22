@@ -587,7 +587,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           </div>}
 
           {!isLegacySetup && <div className="space-y-2">
-            {!isLegacySetup && <AccountPicker id="asset-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (optional)" />}
+            {!isLegacySetup && <AccountPicker id="asset-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (optional)" showWhenEmpty />}
             <Label htmlFor="asset-notes">Notes (optional)</Label>
             <Textarea id="asset-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />
           </div>}
