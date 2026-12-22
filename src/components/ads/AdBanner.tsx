@@ -16,12 +16,13 @@ const SAMPLE_ADS: Ad[] = [
  * Square sponsored banner for Free users, between the Home money card and
  * the Monthly budget card. Ads come from Admin → Ad banners (ad_banners).
  * Swipe left/right, auto-rotates every 5s, dots, close hides for the session.
- * Standard/Premium users never see it.
+ * Admin controls global on/off and Free-only; views/clicks are tracked.
  */
 export function AdBanner() {
   const { user } = useAuth();
   const [ads, setAds] = useState<Ad[]>([]);
   const [isFree, setIsFree] = useState<boolean | null>(null);
+  const [freeOnly, setFreeOnly] = useState(true);
   const [index, setIndex] = useState(0);
   const [closed, setClosed] = useState(() => sessionStorage.getItem('xpenzy-ad-closed') === '1');
   const trackRef = useRef<HTMLDivElement>(null);
@@ -31,12 +32,20 @@ export function AdBanner() {
     if (!user) return;
     let cancelled = false;
     (async () => {
+      // Admin global controls: banner on/off + Free-only toggle.
+      // Pre-migration (no ad_settings yet) defaults to on + Free only.
+      const { data: settings } = await supabase
+        .from('ad_settings').select('banner_enabled,free_only').eq('id', 1).maybeSingle();
+      if (cancelled) return;
+      if (settings && settings.banner_enabled === false) { setIsFree(false); return; }
+      const onlyFree = settings ? settings.free_only !== false : true;
+      setFreeOnly(onlyFree);
       const { data: sub } = await supabase
         .from('user_subscriptions').select('plan').eq('user_id', user.id).maybeSingle();
       if (cancelled) return;
       const free = !sub || sub.plan === 'free';
       setIsFree(free);
-      if (!free) return;
+      if (onlyFree && !free) return;
       const { data, error } = await supabase
         .from('ad_banners')
         .select('id,title,image_url,link_url')
@@ -48,6 +57,20 @@ export function AdBanner() {
     })();
     return () => { cancelled = true; };
   }, [user]);
+
+  // Track one view per real ad per session (samples are not counted).
+  useEffect(() => {
+    const ad = ads[index];
+    if (!ad || closed || ad.id.startsWith('sample-')) return;
+    const key = `xpenzy-ad-viewed-${ad.id}`;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, '1');
+    void supabase.rpc('track_ad_view', { p_ad_id: ad.id });
+  }, [ads, index, closed]);
+
+  const trackClick = (ad: Ad) => {
+    if (!ad.id.startsWith('sample-')) void supabase.rpc('track_ad_click', { p_ad_id: ad.id });
+  };
 
   // Auto-rotate every 5 seconds (paused while touching/swiping, tab hidden,
   // or the user prefers reduced motion — swipe/dots still work).
@@ -66,7 +89,7 @@ export function AdBanner() {
     return () => window.clearInterval(timer);
   }, [ads.length, closed]);
 
-  if (closed || isFree !== true || ads.length === 0) return null;
+  if (closed || isFree === null || (freeOnly && !isFree) || ads.length === 0) return null;
 
   const goTo = (next: number) => {
     setIndex(next);
@@ -105,7 +128,7 @@ export function AdBanner() {
               href={ad.link_url || undefined}
               target={ad.link_url ? '_blank' : undefined}
               rel={ad.link_url ? 'noopener noreferrer sponsored' : undefined}
-              onClick={(event) => { if (!ad.link_url) event.preventDefault(); }}
+              onClick={(event) => { if (!ad.link_url) event.preventDefault(); else trackClick(ad); }}
               className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl bg-[#fff8e1] text-center dark:bg-[#1a1710]"
               aria-label={ad.title || 'Sponsored banner'}
             >
@@ -123,7 +146,7 @@ export function AdBanner() {
       </div>
 
       <div className="relative z-[3] mt-3 flex items-center justify-between">
-        <span className="text-sm text-neutral-500">Free users only</span>
+        <span className="text-sm text-neutral-500">{freeOnly ? 'Free users only' : 'Sponsored offer'}</span>
         {ads.length > 1 && (
           <span className="flex items-center gap-1.5" aria-label={`Ad ${index + 1} of ${ads.length}`}>
             {ads.map((ad, dot) => (
@@ -141,7 +164,7 @@ export function AdBanner() {
           href={ads[index]?.link_url || undefined}
           target={ads[index]?.link_url ? '_blank' : undefined}
           rel={ads[index]?.link_url ? 'noopener noreferrer sponsored' : undefined}
-          onClick={(event) => { if (!ads[index]?.link_url) event.preventDefault(); }}
+          onClick={(event) => { if (!ads[index]?.link_url) event.preventDefault(); else trackClick(ads[index]); }}
           className="ad-premium-view rounded-full px-5 py-2 text-sm font-bold text-neutral-900 transition active:scale-95"
         >
           View
