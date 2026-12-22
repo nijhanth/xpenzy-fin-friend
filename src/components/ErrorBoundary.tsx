@@ -3,6 +3,7 @@ import { getOnline } from '@/lib/connectivity';
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  message: string;
 }
 
 /**
@@ -15,10 +16,10 @@ interface ErrorBoundaryState {
  * it still renders even if the app CSS failed to load.
  */
 export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { hasError: false };
+  state: ErrorBoundaryState = { hasError: false, message: '' };
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    return { hasError: true, message: error instanceof Error ? error.message : String(error ?? '') };
   }
 
   componentDidCatch(error: unknown) {
@@ -26,10 +27,27 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   private retry = () => {
-    this.setState({ hasError: false });
+    this.setState({ hasError: false, message: '' });
   };
 
-  private reload = () => {
+  private reload = async () => {
+    // A stale cached bundle after a deploy can keep crashing on reload
+    // (old shell + old assets served by the service worker). When online,
+    // drop the app-shell caches and unregister the worker first so the
+    // reload fetches the current build. User data lives in localStorage /
+    // Supabase, not Cache Storage, so nothing of theirs is removed.
+    try {
+      if (getOnline() && 'caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+      if (getOnline() && 'serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister()));
+      }
+    } catch {
+      // Best effort only; reload regardless.
+    }
     window.location.reload();
   };
 
@@ -60,6 +78,11 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             ? 'You are offline. Your last saved data is on this device — tap Retry, or reconnect to the internet and reload.'
             : 'Something went wrong while opening the app. Tap Retry, or reload the app.'}
         </p>
+        {this.state.message ? (
+          <p style={{ margin: 0, maxWidth: 340, fontSize: 12, lineHeight: 1.4, color: '#6b7280', wordBreak: 'break-word' }}>
+            {this.state.message}
+          </p>
+        ) : null}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
           <button
             type="button"

@@ -15,7 +15,10 @@ interface AccountPickerProps {
 }
 
 export const AccountPicker = ({ accounts: accountsProp, value, onChange, id, label, compact = false, showWhenEmpty = false, required = false, entryDate }: AccountPickerProps) => {
-  const accounts = Array.isArray(accountsProp) ? accountsProp : [];
+  // Old cached data can contain partial account rows; never let one bad
+  // row crash the whole add form.
+  const accounts = (Array.isArray(accountsProp) ? accountsProp : [])
+    .filter(account => account && typeof account.id === 'string' && account.id.length > 0);
   const shownLabel = label || (required ? 'Account (required)' : 'Account (optional)');
   if (accounts.length === 0) {
     if (!showWhenEmpty) return null;
@@ -45,7 +48,7 @@ export const AccountPicker = ({ accounts: accountsProp, value, onChange, id, lab
         <option value="none">{required ? 'Select account' : 'Not specified'}</option>
         {availableAccounts.map(account => (
           <option key={account.id} value={account.id}>
-            {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}{!account.isActive ? ' (archived)' : ''}
+            {account.name || 'Account'}{account.bankName ? ` · ${account.bankName}` : ''}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}{!account.isActive ? ' (archived)' : ''}
           </option>
         ))}
       </select>

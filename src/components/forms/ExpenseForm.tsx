@@ -74,7 +74,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   // categories (same list as Quick Add), plus "Custom".
   const categoryOptions = useMemo(() => {
     if (!expenseDate) {
-      return [...mergeExpenseCategories(data.expenses.map((entry) => entry.category), []), 'Custom'];
+      return [...new Set([...mergeExpenseCategories(data.expenses.map((entry) => entry.category), []), 'Custom'])];
     }
 
     const expenseDateObj = new Date(expenseDate);
@@ -117,14 +117,14 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     const recentCategories = [...data.expenses]
       .sort((a, b) => (b.date > a.date ? 1 : -1))
       .map((entry) => entry.category);
-    return [
+    return [...new Set([
       ...mergeExpenseCategories(
         [...budgetCategories, ...(existingCategory ? [existingCategory] : []), ...recentCategories],
         budgetCategories,
         16,
       ),
       'Custom',
-    ];
+    ])];
   }, [data.budgets, data.expenses, expenseDate, editingId]);
 
   // Budget info for the selected category in the expense date's period only,
@@ -459,9 +459,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="accountId"
               render={({ field }) => (
                 <FormItem>
-                  <FormControl>
-                    <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={expenseDate} />
-                  </FormControl>
+                  <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={expenseDate} />
                   <FormMessage />
                 </FormItem>
               )}
@@ -509,7 +507,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                         </FormControl>
                         <SelectContent className="bg-background border-border z-50">
                           <SelectItem value="__none__">No goal linked</SelectItem>
-                          {activeGoals.map(g => (
+                          {activeGoals.filter(g => g.id).map(g => (
                             <SelectItem key={g.id} value={g.id}>
                               {g.name}
                             </SelectItem>

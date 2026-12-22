@@ -1,7 +1,7 @@
 import type { FinancialAccount, FinancialData } from '@/types/financial';
 
-export const getDefaultAccountId = (accounts: FinancialAccount[]) =>
-  accounts.find(account => account.isActive && account.isDefault)?.id ?? null;
+export const getDefaultAccountId = (accounts: FinancialAccount[] | null | undefined) =>
+  (Array.isArray(accounts) ? accounts : []).find(account => account?.isActive && account?.isDefault)?.id ?? null;
 
 export const getAccountBalances = (
   data: Pick<FinancialData, 'accounts' | 'income' | 'expenses' | 'savingsTransactions' | 'investmentTransactions' | 'investmentAssetEvents' | 'transfers'>,
