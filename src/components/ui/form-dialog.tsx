@@ -280,7 +280,7 @@ export function FormDialog({
   const footerBar = !hideFooter && (
     <div
       className={cn(
-        "flex w-full min-w-0 shrink-0 flex-wrap items-center gap-3 border-t border-border/70 bg-background/95 px-4 pt-3 backdrop-blur",
+        "flex w-full min-w-0 shrink-0 flex-wrap items-center gap-3 border-t border-border/70 bg-background px-4 pt-3",
         "pb-[max(0.75rem,env(safe-area-inset-bottom))]",
         footerClassName,
       )}
@@ -346,10 +346,29 @@ export function FormDialog({
           }}
           style={
             viewport
-              ? {
-                  top: viewport.offsetTop + viewport.height / 2,
-                  maxHeight: Math.max(220, viewport.height - 24),
-                }
+              ? (() => {
+                  // Keep the whole popup inside the iPhone safe area:
+                  // title/X below the Dynamic Island, footer above the
+                  // home indicator (keyboard open covers the indicator,
+                  // so only a plain 12px margin is needed then).
+                  const rootStyle = getComputedStyle(document.documentElement)
+                  const sat =
+                    parseFloat(rootStyle.getPropertyValue("--sat")) || 0
+                  const sab =
+                    parseFloat(rootStyle.getPropertyValue("--sab")) || 0
+                  const keyboardOpen =
+                    viewport.height < window.innerHeight * 0.75
+                  const topMargin = sat + 12
+                  const bottomMargin = keyboardOpen ? 12 : sab + 12
+                  const maxHeight = Math.max(
+                    220,
+                    viewport.height - topMargin - bottomMargin,
+                  )
+                  return {
+                    top: viewport.offsetTop + topMargin + maxHeight / 2,
+                    maxHeight,
+                  }
+                })()
               : undefined
           }
           className={cn(
@@ -361,7 +380,7 @@ export function FormDialog({
         >
           <div
             className={cn(
-              "flex shrink-0 items-center gap-2 border-b border-border/70 py-2.5 pl-5 pr-2.5",
+              "flex shrink-0 items-center gap-2 border-b border-border/70 bg-background py-2.5 pl-5 pr-2.5",
               headerClassName,
             )}
           >

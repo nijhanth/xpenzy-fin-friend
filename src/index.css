@@ -13,11 +13,20 @@
   transform: translate(-50%, -50%) !important;
 }
 
-/* Add/Edit popups must fit the phone: no left-right movement.
-   Covers Radix Dialog/AlertDialog and custom role=dialog sheets. */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+}
+
+/* Add/Edit popups must fit the phone: no left-right movement, and never
+   slide under the iPhone Dynamic Island / home indicator.
+   Covers Radix Dialog/AlertDialog and custom role=dialog sheets.
+   Full-screen sheets (.max-w-none, e.g. Budget Add/Copy) pad their own
+   header with the safe area instead. */
 [role="dialog"]:not(.max-w-none), [role="alertdialog"]:not(.max-w-none) {
   box-sizing: border-box;
   max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - var(--sat) - var(--sab) - 1.5rem);
   overflow-x: hidden !important;
   overscroll-behavior: contain;
   touch-action: pan-y;

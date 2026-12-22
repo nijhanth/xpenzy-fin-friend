@@ -131,7 +131,7 @@ const AppRoutes = () => {
               ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved in phone`
               : `Syncing ${pendingSync} change${pendingSync === 1 ? '' : 's'}…`
             : 'Synced ✓';
-        const bannerClass = `fixed inset-x-0 top-0 z-[100] w-full px-4 py-1.5 text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`;
+        const bannerClass = `fixed inset-x-0 top-0 z-[100] w-full px-4 pb-1.5 pt-[calc(env(safe-area-inset-top)+0.375rem)] text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`;
         // Tap opens the Pending sync list (retry / edit / discard each
         // waiting change). The brief "Synced ✓" stays a plain status.
         return pendingSync > 0 || connectivity === 'offline' ? (

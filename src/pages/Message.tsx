@@ -463,7 +463,7 @@ export const Message = () => {
 
       {/* Start conversation dialog */}
       {showModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && setShowModal(false)}>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-foreground/35 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-[calc(env(safe-area-inset-top)+1rem)] backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && setShowModal(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="new-chat-title" className="w-full max-w-md overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
             <div className="flex items-start justify-between border-b border-border/70 p-5">
               <div><div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><Users className="h-4 w-4" /></div><h3 id="new-chat-title" className="font-semibold text-foreground">Start a conversation</h3><p className="mt-1 text-sm text-muted-foreground">Find someone by their name.</p></div>

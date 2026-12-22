@@ -155,10 +155,10 @@ export const NotificationCenter = ({ onNavigate, onAddExpense }: { onNavigate: (
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          className="bottom-0 left-0 top-auto flex max-h-[88dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-b-none rounded-t-[28px] border-b-0 p-0 shadow-2xl duration-300 data-[state=closed]:slide-out-to-bottom-10 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:zoom-out-100 data-[state=open]:slide-in-from-bottom-10 data-[state=open]:slide-in-from-left-0 data-[state=open]:zoom-in-100 sm:bottom-auto sm:left-[50%] sm:top-[50%] sm:max-h-[85dvh] sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border-b sm:data-[state=closed]:slide-out-to-bottom-2 sm:data-[state=open]:slide-in-from-bottom-2"
+          className="bottom-0 left-0 top-auto flex max-h-[calc(100dvh-env(safe-area-inset-top)-0.75rem)] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-b-none rounded-t-[28px] border-b-0 p-0 shadow-2xl duration-300 data-[state=closed]:slide-out-to-bottom-10 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:zoom-out-100 data-[state=open]:slide-in-from-bottom-10 data-[state=open]:slide-in-from-left-0 data-[state=open]:zoom-in-100 sm:bottom-auto sm:left-[50%] sm:top-[50%] sm:max-h-[85dvh] sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border-b sm:data-[state=closed]:slide-out-to-bottom-2 sm:data-[state=open]:slide-in-from-bottom-2"
           aria-describedby={undefined}
         >
-          <DialogHeader className="shrink-0 border-b bg-background/95 px-5 pb-4 pt-3 text-left backdrop-blur sm:pt-5">
+          <DialogHeader className="shrink-0 border-b bg-background px-5 pb-4 pt-3 text-left sm:pt-5">
             <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-muted sm:hidden" aria-hidden />
             <div className="flex items-center gap-3 pr-12">
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-md shadow-emerald-600/25">
