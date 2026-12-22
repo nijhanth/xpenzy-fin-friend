@@ -9,6 +9,7 @@ import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { describeLoadError, recordLoadDiagnostic, markCacheFresh, cacheAgeMs, shouldToastLoadFailure, isAuthLoadError, type LoadFailure } from '@/lib/loadDiagnostics';
 import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, guardCachePersist, financialLoadStateAfterAttempt, type FinancialLoadState } from '@/lib/financialLoadGuard';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
+import { appendLocalAccountHistory, diffAccountEvents, linkedAccountEntryCount, removeLocalAccountHistory } from '@/lib/accountHistory';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { PlanLimitDialogHost, planLimitHeadline, showPlanLimitReached } from '@/components/subscriptions/PlanLimitDialog';
@@ -25,7 +26,9 @@ interface FinancialContextType {
   resetFinancialData: () => void;
   refreshAccounts: () => Promise<void>;
   addAccount: (account: Omit<FinancialAccount, 'id'>) => Promise<void>;
-  updateAccount: (id: string, account: Omit<FinancialAccount, 'id'>) => Promise<void>;
+  updateAccount: (id: string, account: Omit<FinancialAccount, 'id'>, options?: { reason?: string | null }) => Promise<void>;
+  /** Archive when entries are linked; hard-delete only when none are. */
+  deleteAccount: (id: string, reason?: string | null) => Promise<'archived' | 'deleted'>;
   setDefaultAccount: (id: string | null) => Promise<void>;
   addAccountTransfer: (transfer: Omit<AccountTransfer, 'id'>) => Promise<void>;
   deleteAccountTransfer: (id: string) => Promise<void>;
@@ -521,6 +524,10 @@ const applyQueueToData = (
               : next.transfers,
           };
         }
+      } else if (op.entity === 'account' && 'accountId' in payload) {
+        // Queued set-default (e.g. after deleting the old default
+        // offline): keep the optimistic default across a reload.
+        next = { ...next, accounts: next.accounts.map((a: any) => ({ ...a, isDefault: a.id === payload.accountId })) };
       } else if (op.entity === 'investment' && payload.target_investment_id) {
         const investedPart = Number((op.meta as any)?.investedPart ?? payload.invested_amount ?? 0);
         next = { ...next, investments: next.investments.map((i: any) => i.id === payload.target_investment_id
@@ -608,8 +615,9 @@ const executeOfflineOp = async (
       case 'income:update': return await incomeService.update(targetId!, payload as any);
       case 'income:delete': return await incomeService.delete(targetId!);
       case 'account:create': return await financialAccountService.create(withId as any);
-      case 'account:update': return await financialAccountService.update(targetId!, payload as any);
-      case 'account:rpc': return await financialAccountService.setDefault(payload.accountId ?? null);
+      case 'account:update': return await financialAccountService.update(targetId!, payload as any, { reason: meta.reason ?? null, clientEventId: meta.clientEventId ?? null });
+      case 'account:delete': return await financialAccountService.deleteAccount(targetId!, { reason: meta.reason ?? null, clientEventId: meta.clientEventId ?? null });
+      case 'account:rpc': return await financialAccountService.setDefault(payload.accountId ?? null, payload.clientEventId ?? null);
       case 'transfer:create': return await accountTransferService.create(withId as any);
       case 'transfer:delete': return await accountTransferService.delete(targetId!);
       case 'budget:create': return await budgetService.create(withId as any);
@@ -868,8 +876,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     return row ? { ...row } : undefined;
   };
 
-  const queueUpdate = (entity: OfflineEntity, targetId: string, payload: Record<string, unknown>, label: string) => {
-    enqueueOp({ entity, action: 'update', targetId, payload, before: snapshotRow(entity, targetId) });
+  const queueUpdate = (entity: OfflineEntity, targetId: string, payload: Record<string, unknown>, label: string, meta?: Record<string, unknown>) => {
+    enqueueOp({ entity, action: 'update', targetId, payload, meta, before: snapshotRow(entity, targetId) });
     const key = ENTITY_COLLECTION[entity];
     if (key) {
       setData(prev => ({
@@ -880,8 +888,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     savedOfflineToast(label);
   };
 
-  const queueDelete = (entity: OfflineEntity, targetId: string, label: string) => {
-    enqueueOp({ entity, action: 'delete', targetId, before: snapshotRow(entity, targetId) });
+  const queueDelete = (entity: OfflineEntity, targetId: string, label: string, meta?: Record<string, unknown>) => {
+    enqueueOp({ entity, action: 'delete', targetId, meta, before: snapshotRow(entity, targetId) });
     const key = ENTITY_COLLECTION[entity];
     if (key) setData(prev => ({ ...prev, [key]: (prev[key] as any[]).filter((item: any) => item.id !== targetId) }));
     savedOfflineToast(label);
@@ -1190,6 +1198,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
     const { removed } = discardOp(opId);
     if (!removed.length) return 0;
+    // A discarded offline account change never happened: its local
+    // history rows go with it (server rows were never written).
+    for (const op of removed) {
+      if (op.entity !== 'account') continue;
+      const clientEventId = (op.meta?.clientEventId ?? op.payload?.clientEventId) as string | undefined;
+      if (clientEventId) removeLocalAccountHistory(currentStoredUserId(), { clientEventIds: [clientEventId] });
+      if (op.action === 'create' && op.clientId) {
+        removeLocalAccountHistory(currentStoredUserId(), { accountIds: [op.clientId] });
+      }
+    }
 
     let exact = true;
     setData(prev => {
@@ -1272,6 +1290,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [accountFeaturesAvailable, setAccountFeaturesAvailable] = useState(false);
 
   const resetFinancialData = () => {
+    removeLocalAccountHistory(currentStoredUserId(), {});
     allowEmptyCacheRef.current = true;
     completeSnapshotRef.current = true;
     setHasCompleteSnapshot(true);
@@ -1759,46 +1778,187 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     setLoadAttempt((attempt) => attempt + 1);
   };
 
+  // Local history copy: shows offline and before the history
+  // migration runs; deduped against server rows by client event id.
+  const recordLocalAccountHistory = (
+    before: FinancialAccount | null,
+    after: FinancialAccount | null,
+    options: { clientEventId?: string | null; reason?: string | null; linkedEntries?: number | null } = {},
+  ) => {
+    appendLocalAccountHistory(
+      currentStoredUserId(),
+      diffAccountEvents(before, after, options),
+    );
+  };
+
   const addAccount = async (account: Omit<FinancialAccount, 'id'>) => {
-    if (!getOnline()) return queueCreate('account', account as any, 'Account');
+    if (!getOnline()) {
+      const local = queueCreate('account', account as any, 'Account');
+      // The queued create lands under its client UUID, so record
+      // history against that id (temp id is offline-<clientId>).
+      const clientId = isTempId(local.id) ? local.id.slice('offline-'.length) : local.id;
+      recordLocalAccountHistory(null, { ...account, id: clientId });
+      return;
+    }
     try {
       const saved = await financialAccountService.create(account);
       setData(prev => ({ ...prev, accounts: [...prev.accounts, saved] }));
+      recordLocalAccountHistory(null, saved);
     } catch (error) {
-      if (isNetworkError(error)) return queueCreate('account', account as any, 'Account');
+      if (isNetworkError(error)) {
+        const local = queueCreate('account', account as any, 'Account');
+        const clientId = isTempId(local.id) ? local.id.slice('offline-'.length) : local.id;
+        recordLocalAccountHistory(null, { ...account, id: clientId });
+        return;
+      }
       console.error('Error adding financial account:', error);
       throw error;
     }
   };
 
-  const updateAccount = async (id: string, account: Omit<FinancialAccount, 'id'>) => {
-    if (!getOnline() || isTempId(id)) { queueUpdate('account', id, account as any, 'Account'); return; }
+  const updateAccount = async (
+    id: string,
+    account: Omit<FinancialAccount, 'id'>,
+    options: { reason?: string | null } = {},
+  ) => {
+    const before = dataRef.current.accounts.find(item => item.id === id) ?? null;
+    const clientEventId = newClientId();
+    // is_default is owned by setDefaultAccount (the update RPC/table
+    // write ignores it), so it must not diff into history here.
+    const after: FinancialAccount = {
+      ...account, id, isDefault: before?.isDefault ?? account.isDefault,
+    };
+    const linkedEntries = before && before.isActive && !account.isActive
+      ? linkedAccountEntryCount(dataRef.current, id)
+      : null;
+    const record = () => recordLocalAccountHistory(before, after, {
+      clientEventId, reason: options.reason ?? null, linkedEntries,
+    });
+    if (!getOnline() || isTempId(id)) {
+      queueUpdate('account', id, account as any, 'Account', {
+        reason: options.reason ?? null, clientEventId,
+      });
+      record();
+      return;
+    }
     try {
-      const saved = await financialAccountService.update(id, account);
+      const saved = await financialAccountService.update(id, account, {
+        reason: options.reason ?? null, clientEventId,
+      });
       setData(prev => ({ ...prev, accounts: prev.accounts.map(item => item.id === id ? saved : item) }));
+      record();
     } catch (error) {
-      if (isNetworkError(error)) { queueUpdate('account', id, account as any, 'Account'); return; }
+      if (isNetworkError(error)) {
+        queueUpdate('account', id, account as any, 'Account', {
+          reason: options.reason ?? null, clientEventId,
+        });
+        record();
+        return;
+      }
       console.error('Error updating financial account:', error);
       throw error;
     }
   };
 
-  const setDefaultAccount = async (id: string | null) => {
+  const deleteAccount = async (
+    id: string,
+    reason?: string | null,
+  ): Promise<'archived' | 'deleted'> => {
+    const before = dataRef.current.accounts.find(item => item.id === id) ?? null;
+    if (!before) return 'deleted';
+    const linkedEntries = linkedAccountEntryCount(dataRef.current, id);
+    const clientEventId = newClientId();
+
+    // Linked entries: archive, never erase. Entries and history stay,
+    // the amount leaves every total, Restore brings it back.
+    if (linkedEntries > 0) {
+      const { id: _id, ...rest } = before;
+      await updateAccount(id, { ...rest, isActive: false, isDefault: false }, { reason });
+      return 'archived';
+    }
+
+    const recordDeleted = () => recordLocalAccountHistory(before, null, {
+      clientEventId, reason: reason ?? null, linkedEntries: 0,
+    });
     if (!getOnline() || isTempId(id)) {
-      queueRpc('account', { accountId: id }, 'Default account');
+      queueDelete('account', id, 'Account', { reason: reason ?? null, clientEventId });
+      recordDeleted();
+      return 'deleted';
+    }
+    try {
+      const outcome = await financialAccountService.deleteAccount(id, {
+        reason: reason ?? null, clientEventId,
+      });
+      if (outcome === 'deleted') {
+        setData(prev => ({ ...prev, accounts: prev.accounts.filter(item => item.id !== id) }));
+        recordDeleted();
+      } else {
+        // Server found linked entries this phone cannot see (recurring
+        // rule, email bank mapping): it archived instead of deleting.
+        setData(prev => ({
+          ...prev,
+          accounts: prev.accounts.map(item => item.id === id
+            ? { ...item, isActive: false, isDefault: false } : item),
+        }));
+        recordLocalAccountHistory(
+          before,
+          { ...before, isActive: false },
+          { clientEventId, reason: reason ?? null, linkedEntries: null },
+        );
+      }
+      return outcome;
+    } catch (error) {
+      if (isNetworkError(error)) {
+        // Replay is idempotent server-side (already-gone = deleted).
+        queueDelete('account', id, 'Account', { reason: reason ?? null, clientEventId });
+        recordDeleted();
+        return 'deleted';
+      }
+      console.error('Error deleting financial account:', error);
+      throw error;
+    }
+  };
+
+  const setDefaultAccount = async (id: string | null) => {
+    const previousDefault = dataRef.current.accounts.find(item => item.isDefault) ?? null;
+    const nextDefault = id
+      ? dataRef.current.accounts.find(item => item.id === id) ?? null
+      : null;
+    const clientEventId = newClientId();
+    const record = () => {
+      if (previousDefault && previousDefault.id !== id) {
+        recordLocalAccountHistory(
+          previousDefault,
+          { ...previousDefault, isDefault: false },
+          { clientEventId },
+        );
+      }
+      if (nextDefault && !nextDefault.isDefault) {
+        recordLocalAccountHistory(
+          nextDefault,
+          { ...nextDefault, isDefault: true },
+          { clientEventId },
+        );
+      }
+    };
+    if (!getOnline() || isTempId(id)) {
+      queueRpc('account', { accountId: id, clientEventId }, 'Default account');
       setData(prev => ({ ...prev, accounts: prev.accounts.map(item => ({ ...item, isDefault: item.id === id })) }));
+      record();
       return;
     }
     try {
-      await financialAccountService.setDefault(id);
+      await financialAccountService.setDefault(id, clientEventId);
       setData(prev => ({
         ...prev,
         accounts: prev.accounts.map(item => ({ ...item, isDefault: item.id === id })),
       }));
+      record();
     } catch (error) {
       if (isNetworkError(error)) {
-        queueRpc('account', { accountId: id }, 'Default account');
+        queueRpc('account', { accountId: id, clientEventId }, 'Default account');
         setData(prev => ({ ...prev, accounts: prev.accounts.map(item => ({ ...item, isDefault: item.id === id })) }));
+        record();
         return;
       }
       console.error('Error setting default financial account:', error);
@@ -3378,6 +3538,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       refreshAccounts,
       addAccount,
       updateAccount,
+      deleteAccount,
       setDefaultAccount,
       addAccountTransfer,
       deleteAccountTransfer,

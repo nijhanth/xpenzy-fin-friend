@@ -124,6 +124,50 @@ export interface FinancialAccount {
   openingBalanceDate: string;
   isActive: boolean;
   isDefault: boolean;
+  /** Server created_at when known (history backfill display). */
+  createdAt?: string | null;
+}
+
+export type AccountHistoryCategory = 'balance' | 'edit' | 'deleted';
+
+export type AccountHistoryEventType =
+  | 'created' | 'balance_changed' | 'edited' | 'archived' | 'deleted'
+  | 'restored' | 'default_set' | 'default_removed';
+
+export interface AccountHistoryChange {
+  field: string;
+  label: string;
+  oldValue: string | number | boolean | null;
+  newValue: string | number | boolean | null;
+}
+
+export interface AccountHistoryDetails {
+  changes?: AccountHistoryChange[];
+  openingBalance?: { oldValue: number | null; newValue: number | null };
+  openingBalanceDate?: { oldValue: string | null; newValue: string | null };
+  restart?: boolean;
+  linkedEntries?: number | null;
+  hardDeleted?: boolean;
+  backfilled?: boolean;
+  snapshot?: Record<string, unknown>;
+}
+
+/** One row of the common account history (all accounts, one timeline). */
+export interface AccountHistoryEvent {
+  id: string;
+  accountId: string | null;
+  accountName: string;
+  bankName?: string | null;
+  lastFour?: string | null;
+  eventType: AccountHistoryEventType;
+  category: AccountHistoryCategory;
+  details: AccountHistoryDetails;
+  reason?: string | null;
+  clientEventId?: string | null;
+  source: 'app' | 'backfill' | 'local' | 'synthesized';
+  createdAt: string;
+  /** Local copy not yet matched by a server row (offline / pre-migration). */
+  pending?: boolean;
 }
 
 export interface AccountTransfer {

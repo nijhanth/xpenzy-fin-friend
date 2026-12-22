@@ -12,9 +12,11 @@ import {
   PendingApproval, isWaitingEnabled, loadPending, parseSmsBatch, savePending,
 } from '@/lib/waitingApprovals';
 import {
-  approvalFingerprint, fetchRemotePending, forwardAddress, learnFromConfirm,
-  loadEmailConfig, looksDuplicate, parseBankEmail, pullMerchantRules,
-  resolveRemotePending, ruleForMerchant, setMerchantTrusted,
+  EmailConnection, approvalFingerprint, bankLabel, fetchEmailConnections,
+  fetchRemotePending, forwardAddress, learnFromConfirm, loadBankMappings,
+  loadEmailConnections,
+  looksDuplicate, parseBankEmail, pullMerchantRules, resolveRemotePending,
+  ruleForMerchant, setMerchantTrusted, visibleConnections,
 } from '@/lib/emailForward';
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -36,7 +38,9 @@ export const WaitingApprovals = () => {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const enabled = isWaitingEnabled();
-  const config = loadEmailConfig();
+  const [connections, setConnections] = useState<EmailConnection[]>(
+    () => visibleConnections(loadEmailConnections()),
+  );
   const accounts = useMemo(() => data.accounts.filter((a) => a.isActive), [data.accounts]);
 
   useEffect(() => { savePending(localPending); }, [localPending]);
@@ -45,6 +49,8 @@ export const WaitingApprovals = () => {
     setRefreshing(true);
     try {
       await pullMerchantRules();
+      const { connections: loaded } = await fetchEmailConnections();
+      setConnections(visibleConnections(loaded));
       setRemotePending(await fetchRemotePending());
     } finally { setRefreshing(false); }
   }, []);
@@ -60,6 +66,7 @@ export const WaitingApprovals = () => {
       const byLastFour = accounts.find((a) => a.lastFour === item.lastFour);
       if (byLastFour) return byLastFour.id;
     }
+    if (item.needsBankMap) return null; // user selects once; we remember it
     if (item.bankHint) {
       const byBank = accounts.find((a) =>
         `${a.bankName} ${a.name}`.toLowerCase().includes(item.bankHint!.toLowerCase()));
@@ -85,7 +92,7 @@ export const WaitingApprovals = () => {
   [data.income, data.expenses]);
 
   const importPaste = () => {
-    const fromEmail = parseBankEmail('', paste);
+    const fromEmail = parseBankEmail('', paste, { mappings: loadBankMappings() });
     const parsed = fromEmail && !paste.includes('\n\n') ? [fromEmail] : parseSmsBatch(paste);
     if (!parsed.length) {
       toast({ title: 'No amount found', description: 'Paste a bank SMS/email with an amount like Rs.500 debited.' });
@@ -140,7 +147,12 @@ export const WaitingApprovals = () => {
       learnFromConfirm(item);
       if (item.remote) await resolveRemotePending(item.id, 'approved', item);
       removeItem(item);
-      toast({ title: 'Added', description: `${item.merchant || item.note} ${inr(item.amount)} recorded.` });
+      toast({
+        title: 'Added',
+        description: item.needsBankMap && item.bankHint
+          ? `${item.merchant || item.note} ${inr(item.amount)} recorded. ${bankLabel(item.bankHint, item.lastFour)} mapped to this account for next time.`
+          : `${item.merchant || item.note} ${inr(item.amount)} recorded.`,
+      });
     } finally { setBusy(false); }
   };
 
@@ -155,6 +167,7 @@ export const WaitingApprovals = () => {
     try {
       for (const item of pending) {
         if (isDuplicate(item)) continue; // never bulk-save a likely duplicate
+        if (!item.accountId) continue; // unmapped bank: select account first
         // Sequential so account balances/limits stay correct.
         // eslint-disable-next-line no-await-in-loop
         const ok = await approveOne(item);
@@ -202,13 +215,30 @@ export const WaitingApprovals = () => {
 
       <section className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <p className="flex items-center gap-2 font-medium"><Mail className="h-4 w-4" /> Email auto-add</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Forward bank/UPI debit-credit mails to <span className="font-medium text-foreground">{forwardAddress(config.token)}</span> —
-          they wait here for your Confirm. Setup steps are in Settings → Email auto-add.
-          {config.trustedAutoEnabled
-            ? ' Trusted shops you marked will save automatically.'
-            : ' Trusted auto-save is OFF.'}
-        </p>
+        {connections.length === 0 ? (
+          <p className="mt-1 text-sm text-muted-foreground">
+            Connect your Gmail in Settings → Email auto-add. Bank/UPI mails
+            will wait here for your Confirm.
+          </p>
+        ) : (
+          <div className="mt-2 space-y-1.5">
+            {connections.map((connection) => (
+              <p key={connection.token} className="min-w-0 break-all text-sm text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {connection.sourceEmail || 'Your Gmail'}
+                </span>
+                {' '}({connection.status === 'active' ? 'Active' : 'Paused'})
+                {' → '}{forwardAddress(connection.token)}
+                {connection.trustedAutoEnabled
+                  ? ' · trusted shops auto-save'
+                  : ''}
+              </p>
+            ))}
+            <p className="text-xs text-muted-foreground">
+              Setup steps are in Settings → Email auto-add.
+            </p>
+          </div>
+        )}
       </section>
 
       <section className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
@@ -246,9 +276,15 @@ export const WaitingApprovals = () => {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate font-semibold">{item.merchant || item.note} · {item.category}</p>
-                      <p className="text-sm text-muted-foreground">
+                      <p className="break-words text-sm text-muted-foreground">
+                        {(item.bankHint || item.lastFour)
+                          ? `${bankLabel(item.bankHint, item.lastFour)} · `
+                          : ''}
                         {item.source} · {item.paymentMode} · {formatDisplayDate(item.date)}
                         {account ? ` · ${account.name}` : ''}
+                      </p>
+                      <p className="break-all text-xs text-muted-foreground">
+                        via {item.sourceEmail || (item.channel === 'email' ? 'email' : item.source)}
                       </p>
                       {duplicate && (
                         <p className="mt-1 text-sm font-medium text-amber-600 dark:text-amber-400">
@@ -260,6 +296,35 @@ export const WaitingApprovals = () => {
                       {item.type === 'income' ? '+' : '−'}{inr(item.amount)}
                     </p>
                   </div>
+
+                  {item.needsBankMap && (
+                    <div className="mt-3 rounded-2xl bg-amber-500/10 p-3">
+                      <p className="text-sm font-medium">
+                        {bankLabel(item.bankHint, item.lastFour)} is not mapped yet
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Select its account once — next mail from this bank
+                        {item.lastFour ? '' : ' (no last 4 in mail)'} will use it
+                        automatically.
+                      </p>
+                      <select
+                        value={item.accountId ?? ''}
+                        onChange={(e) => updateItem(item.id, {
+                          accountId: e.target.value || null,
+                        })}
+                        className="mt-2 h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm"
+                        aria-label={`Account for ${bankLabel(item.bankHint, item.lastFour)}`}
+                      >
+                        <option value="">Select account (required)</option>
+                        {accounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}{a.bankName ? ` · ${a.bankName}` : ''}
+                            {a.lastFour ? ` ••${a.lastFour}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {editingId === item.id && (
                     <div className="mt-3 grid grid-cols-2 gap-2">

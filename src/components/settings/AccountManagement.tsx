@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownUp, Building2, Info, Pencil, Plus, RotateCcw, Star, Trash2, Wallet } from 'lucide-react';
+import { ArrowDownUp, Building2, History, Info, Pencil, Plus, RotateCcw, Star, Trash2, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormDialog } from '@/components/ui/form-dialog';
@@ -10,6 +10,8 @@ import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances } from '@/lib/financialAccounts';
+import { linkedAccountEntryCount } from '@/lib/accountHistory';
+import { AccountHistoryDialog } from '@/components/settings/AccountHistoryDialog';
 import type { FinancialAccount, FinancialAccountType } from '@/types/financial';
 
 const banks = [
@@ -62,7 +64,7 @@ const emptyAccount = (): Omit<FinancialAccount, 'id'> => ({
 });
 
 export const AccountManagement = () => {
-  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer } = useFinancial();
+  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, deleteAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer } = useFinancial();
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -77,6 +79,12 @@ export const AccountManagement = () => {
   const [transferDate, setTransferDate] = useState(today());
   const [transferNotes, setTransferNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<FinancialAccount | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [balanceReason, setBalanceReason] = useState('');
+  const [originalBalance, setOriginalBalance] = useState<{ amount: number; date: string } | null>(null);
   const [showBalanceHelp, setShowBalanceHelp] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const savingLockRef = useRef(false);
@@ -121,6 +129,8 @@ export const AccountManagement = () => {
 
   const beginAdd = () => {
     setShowBalanceHelp(false);
+    setBalanceReason('');
+    setOriginalBalance(null);
     setEditingId(null);
     setAccount(emptyAccount());
     setBankChoice('');
@@ -130,6 +140,8 @@ export const AccountManagement = () => {
 
   const beginEdit = (selected: FinancialAccount) => {
     setShowBalanceHelp(false);
+    setBalanceReason('');
+    setOriginalBalance({ amount: selected.openingBalance, date: selected.openingBalanceDate });
     setEditingId(selected.id);
     setAccount({
       name: selected.name,
@@ -196,7 +208,14 @@ export const AccountManagement = () => {
           ? account.isDefault
           : account.isActive && (account.isDefault || !data.accounts.some(item => item.isDefault && item.isActive)),
       };
-      if (editingId) await updateAccount(editingId, savedAccount);
+      if (editingId) {
+        const balanceChanged = originalBalance
+          && (originalBalance.amount !== savedAccount.openingBalance
+            || originalBalance.date !== savedAccount.openingBalanceDate);
+        await updateAccount(editingId, savedAccount, {
+          reason: balanceChanged ? balanceReason.trim() || null : null,
+        });
+      }
       else await addAccount(savedAccount);
       if (editingId && account.isDefault && !account.isActive) {
         const replacement = data.accounts.find(item => item.id !== editingId && item.isActive);
@@ -275,18 +294,29 @@ export const AccountManagement = () => {
     return item ? `${item.name} · ${item.bankName}` : 'Archived account';
   };
 
-  const handleDeleteAccount = async (item: FinancialAccount) => {
-    if (!window.confirm(`Delete ${item.name}? It will be archived and removed from new transactions. Past transactions and balances stay in history, and you can restore it later.`)) return;
+  const deleteLinkedCount = deleteTarget
+    ? linkedAccountEntryCount(data, deleteTarget.id)
+    : 0;
+
+  const confirmDeleteAccount = async () => {
+    if (!deleteTarget || isDeleting) return;
+    const item = deleteTarget;
+    setIsDeleting(true);
     try {
-      const { id: _id, ...rest } = item;
-      await updateAccount(item.id, { ...rest, isActive: false, isDefault: false });
+      const outcome = await deleteAccount(item.id, deleteReason.trim() || null);
       if (item.isDefault) {
         const replacement = data.accounts.find((accountItem) => accountItem.id !== item.id && accountItem.isActive);
         await setDefaultAccount(replacement?.id ?? null);
       }
-      toast({ title: 'Account deleted', description: `${item.name} is archived. Past transactions remain in history.` });
+      setDeleteTarget(null);
+      setDeleteReason('');
+      toast(outcome === 'archived'
+        ? { title: 'Account deleted', description: `${item.name} is archived. Past entries remain in history and you can restore it.` }
+        : { title: 'Account deleted', description: `${item.name} had no linked entries, so it was permanently deleted. Its history remains in Accounts History.` });
     } catch (error) {
       toast({ title: 'Could not delete account', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -320,7 +350,10 @@ export const AccountManagement = () => {
           <CardTitle className="flex items-center gap-2 text-lg font-semibold">
             <Building2 className="h-5 w-5" /> Accounts
           </CardTitle>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)} disabled={isLoading}>
+              <History className="mr-1 h-4 w-4" /> History
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setTransferOpen(true)} disabled={isLoading || !accountFeaturesAvailable || activeAccounts.length < 2}>
               <ArrowDownUp className="mr-1 h-4 w-4" /> Transfer
             </Button>
@@ -365,13 +398,20 @@ export const AccountManagement = () => {
                       <Pencil className="h-4 w-4" />
                     </Button>
                     {item.isActive ? (
-                      <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${item.name}`} title="Delete account" onClick={() => { void handleDeleteAccount(item); }}>
+                      <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${item.name}`} title="Delete account" onClick={() => { setDeleteReason(''); setDeleteTarget(item); }}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     ) : (
-                      <Button variant="ghost" size="sm" aria-label={`Restore ${item.name}`} onClick={() => { void handleRestoreAccount(item); }}>
-                        Restore
-                      </Button>
+                      <>
+                        <Button variant="ghost" size="sm" aria-label={`Restore ${item.name}`} onClick={() => { void handleRestoreAccount(item); }}>
+                          Restore
+                        </Button>
+                        {linkedAccountEntryCount(data, item.id) === 0 && (
+                          <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Permanently delete ${item.name}`} title="Delete permanently" onClick={() => { setDeleteReason(''); setDeleteTarget(item); }}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -536,6 +576,21 @@ export const AccountManagement = () => {
                 </div>
               )}
             </div>
+            {editingId && originalBalance
+              && (originalBalance.amount !== account.openingBalance
+                || originalBalance.date !== account.openingBalanceDate) && (
+              <div className="space-y-2">
+                <Label htmlFor="account-balance-reason">Reason for balance change (optional)</Label>
+                <Input
+                  id="account-balance-reason"
+                  maxLength={240}
+                  placeholder="e.g. Bank balance did not match"
+                  value={balanceReason}
+                  onChange={event => setBalanceReason(event.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">Saved in Accounts History with the old and new balance.</p>
+              </div>
+            )}
             {editingId && (
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={account.isActive} onChange={event => setAccount({ ...account, isActive: event.target.checked })} />
@@ -587,6 +642,52 @@ export const AccountManagement = () => {
               <Label htmlFor="transfer-notes">Note (optional)</Label>
               <Input id="transfer-notes" maxLength={240} value={transferNotes} onChange={event => setTransferNotes(event.target.value)} />
             </div>
+        </div>
+      </FormDialog>
+
+      <AccountHistoryDialog
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        accounts={data.accounts}
+        onRestore={handleRestoreAccount}
+      />
+
+      <FormDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => { if (!isDeleting) setDeleteTarget(null); }}
+        title={deleteTarget ? `Delete ${deleteTarget.name}?` : 'Delete account?'}
+        description={deleteLinkedCount > 0
+          ? `${deleteLinkedCount} ${deleteLinkedCount === 1 ? 'entry is' : 'entries are'} linked to this account. It will be archived: entries and history stay, the amount is removed from totals, and you can restore it anytime.`
+          : 'No entries are linked to this account, so it will be permanently deleted. Its history will remain in Accounts History.'}
+        size="sm"
+        saving={isDeleting}
+        footer={(
+          <>
+            <Button type="button" variant="outline" className="h-11 flex-1 rounded-xl" disabled={isDeleting} onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              className="h-11 flex-1 rounded-xl"
+              disabled={isDeleting}
+              onClick={() => { void confirmDeleteAccount(); }}
+            >
+              {isDeleting ? 'Deleting…' : deleteLinkedCount > 0 ? 'Delete (archive)' : 'Delete permanently'}
+            </Button>
+          </>
+        )}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="account-delete-reason">Reason (optional)</Label>
+          <Input
+            id="account-delete-reason"
+            maxLength={240}
+            placeholder="e.g. Account closed"
+            value={deleteReason}
+            onChange={event => setDeleteReason(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">Saved in Accounts History.</p>
         </div>
       </FormDialog>
     </>

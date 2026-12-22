@@ -1,7 +1,8 @@
 import { supabase } from '@/integrations/supabase/client';
 import { callIdempotentRpc, type IdempotentRpcOptions } from '@/lib/idempotentRpc';
 import { assertExportComplete, getBackupCounts, linksThatWouldBeStripped } from '@/lib/backupIntegrity';
-import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
+import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer, AccountHistoryEvent } from '@/types/financial';
+import { isMissingHistorySchemaError } from '@/lib/accountHistory';
 
 // Local session first: auth.getUser() is a network call that hangs/fails
 // offline and stalls every save. The stored session carries the user id;
@@ -821,6 +822,26 @@ export const savingsTransactionService = {
   }
 };
 
+const mapFinancialAccount = (account: any): FinancialAccount => ({
+  id: account.id,
+  name: account.name,
+  bankName: account.bank_name,
+  accountType: account.account_type as FinancialAccount['accountType'],
+  branchName: account.branch_name,
+  ifscCode: account.ifsc_code,
+  lastFour: account.last_four,
+  openingBalance: Number(account.opening_balance || 0),
+  openingBalanceDate: account.opening_balance_date,
+  isActive: account.is_active,
+  isDefault: account.is_default,
+  createdAt: account.created_at ?? null,
+});
+
+export interface AccountChangeOptions {
+  reason?: string | null;
+  clientEventId?: string | null;
+}
+
 export const financialAccountService = {
   async getAll(): Promise<FinancialAccount[]> {
     const { data: user } = await supabase.auth.getUser();
@@ -831,19 +852,7 @@ export const financialAccountService = {
       .eq('user_id', user.user.id)
       .order('created_at', { ascending: true });
     if (error) throw error;
-    return (data || []).map(account => ({
-      id: account.id,
-      name: account.name,
-      bankName: account.bank_name,
-      accountType: account.account_type as FinancialAccount['accountType'],
-      branchName: account.branch_name,
-      ifscCode: account.ifsc_code,
-      lastFour: account.last_four,
-      openingBalance: Number(account.opening_balance || 0),
-      openingBalanceDate: account.opening_balance_date,
-      isActive: account.is_active,
-      isDefault: account.is_default,
-    }));
+    return (data || []).map(mapFinancialAccount);
   },
 
   async create(account: Omit<FinancialAccount, 'id'> & { id?: string }): Promise<FinancialAccount> {
@@ -864,30 +873,33 @@ export const financialAccountService = {
       is_default: account.isDefault,
     }).select().single();
     if (error) throw error;
-    return {
-      id: data.id,
-      name: data.name,
-      bankName: data.bank_name,
-      accountType: data.account_type as FinancialAccount['accountType'],
-      branchName: data.branch_name,
-      ifscCode: data.ifsc_code,
-      lastFour: data.last_four,
-      openingBalance: Number(data.opening_balance || 0),
-      openingBalanceDate: data.opening_balance_date,
-      isActive: data.is_active,
-      isDefault: data.is_default,
-    };
+    return mapFinancialAccount(data);
   },
 
-  async setDefault(id: string | null): Promise<void> {
+  async setDefault(id: string | null, clientEventId?: string | null): Promise<void> {
     const { error } = await supabase.rpc('set_default_financial_account', {
       p_account_id: id,
+      p_client_event_id: clientEventId ?? null,
     });
-    if (error) throw error;
+    if (!error) return;
+    // Pre-history-migration database: the old one-argument function is
+    // still there. Retry exactly as before; history stays local.
+    if (isMissingHistorySchemaError(error)) {
+      const retry = await supabase.rpc('set_default_financial_account', {
+        p_account_id: id,
+      });
+      if (retry.error) throw retry.error;
+      return;
+    }
+    throw error;
   },
 
-  async update(id: string, account: Omit<FinancialAccount, 'id'>): Promise<FinancialAccount> {
-    const { data, error } = await supabase.from('financial_accounts').update({
+  async update(
+    id: string,
+    account: Omit<FinancialAccount, 'id'>,
+    options: AccountChangeOptions = {},
+  ): Promise<FinancialAccount> {
+    const payload = {
       name: account.name.trim(),
       bank_name: account.bankName.trim(),
       account_type: account.accountType,
@@ -897,20 +909,83 @@ export const financialAccountService = {
       opening_balance: account.openingBalance,
       opening_balance_date: account.openingBalanceDate,
       is_active: account.isActive,
-    }).eq('id', id).select().single();
+    };
+    // RPC carries the optional reason + client event id into the
+    // history trigger. Before the migration runs it does not exist:
+    // fall back to the direct update the app always used.
+    const rpc = await (supabase.rpc as any)('update_financial_account', {
+      p_account_id: id,
+      p_account: payload,
+      p_reason: options.reason?.trim() || null,
+      p_client_event_id: options.clientEventId ?? null,
+    });
+    if (!rpc.error && rpc.data) return mapFinancialAccount(rpc.data);
+    if (rpc.error && !isMissingHistorySchemaError(rpc.error)) throw rpc.error;
+    const { data, error } = await supabase.from('financial_accounts')
+      .update(payload).eq('id', id).select().single();
     if (error) throw error;
+    return mapFinancialAccount(data);
+  },
+
+  /**
+   * Delete an account: the server archives it when entries are linked
+   * (entries/history stay, amount leaves totals, Restore works) and
+   * hard-deletes only when nothing links to it. Before the migration
+   * there is no safe hard delete, so fall back to archiving.
+   */
+  async deleteAccount(
+    id: string,
+    options: AccountChangeOptions = {},
+  ): Promise<'archived' | 'deleted'> {
+    const rpc = await (supabase.rpc as any)('delete_financial_account', {
+      p_account_id: id,
+      p_reason: options.reason?.trim() || null,
+      p_client_event_id: options.clientEventId ?? null,
+    });
+    if (!rpc.error) return rpc.data === 'deleted' ? 'deleted' : 'archived';
+    if (!isMissingHistorySchemaError(rpc.error)) throw rpc.error;
+    const { data, error } = await supabase.from('financial_accounts')
+      .update({ is_active: false, is_default: false })
+      .eq('id', id).select('id');
+    if (error) throw error;
+    return data?.length ? 'archived' : 'deleted';
+  },
+};
+
+export const accountHistoryService = {
+  /**
+   * Server history, newest first. `available:false` means the history
+   * migration has not run yet — the caller shows the local/synthesized
+   * copy instead of crashing or showing an empty timeline.
+   */
+  async getAll(limit = 500): Promise<{ events: AccountHistoryEvent[]; available: boolean }> {
+    const userId = await currentUserId();
+    if (!userId) throw new Error('Not authenticated');
+    const { data, error } = await (supabase.from as any)('account_history')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) {
+      if (isMissingHistorySchemaError(error)) return { events: [], available: false };
+      throw error;
+    }
     return {
-      id: data.id,
-      name: data.name,
-      bankName: data.bank_name,
-      accountType: data.account_type as FinancialAccount['accountType'],
-      branchName: data.branch_name,
-      ifscCode: data.ifsc_code,
-      lastFour: data.last_four,
-      openingBalance: Number(data.opening_balance || 0),
-      openingBalanceDate: data.opening_balance_date,
-      isActive: data.is_active,
-      isDefault: data.is_default,
+      available: true,
+      events: (data || []).map((row: any) => ({
+        id: row.id,
+        accountId: row.account_id ?? null,
+        accountName: row.account_name,
+        bankName: row.bank_name ?? null,
+        lastFour: row.last_four ?? null,
+        eventType: row.event_type,
+        category: row.category,
+        details: row.details || {},
+        reason: row.reason ?? null,
+        clientEventId: row.client_event_id ?? null,
+        source: row.source === 'backfill' ? 'backfill' : 'app',
+        createdAt: row.created_at,
+      })),
     };
   },
 };
@@ -1340,6 +1415,10 @@ const dataExportService = {
 
     const accountsResult = await supabase.from('financial_accounts').delete().eq('user_id', user.id);
     if (accountsResult.error && !isMissingAccountSchemaError(accountsResult.error)) throw accountsResult.error;
+
+    // The delete above recorded history rows; a reset starts clean.
+    // Best effort: pre-migration databases have no history to clear.
+    try { await (supabase.rpc as any)('clear_account_history'); } catch { /* no history table yet */ }
   }
 };
 

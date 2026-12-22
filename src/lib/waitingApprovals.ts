@@ -18,6 +18,14 @@ export interface PendingApproval {
   channel?: 'sms' | 'email' | 'paste';
   trusted?: boolean;
   remote?: boolean; // true = row in email_pending_approvals
+  /** Connected Gmail this mail was forwarded from (email channel). */
+  sourceEmail?: string;
+  /** email_forward_configs row id the mail arrived through. */
+  emailConfigId?: string;
+  /** email_bank_mappings row for this bank+last4, when known/detected. */
+  bankMappingId?: string;
+  /** Bank+last4 seen but not mapped to an account yet: user picks once. */
+  needsBankMap?: boolean;
 }
 
 const PENDING_KEY = 'xpenzy-waiting-approvals';
