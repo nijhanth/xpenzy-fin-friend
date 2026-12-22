@@ -3,7 +3,13 @@ import { X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 
-type Ad = { id: string; title: string; image_url: string; link_url: string };
+type Ad = {
+  id: string; title: string; image_url: string; link_url: string;
+  image_fit?: 'cover' | 'contain' | 'fill' | null;
+  image_zoom?: number | null;
+  image_pos_x?: number | null;
+  image_pos_y?: number | null;
+};
 
 // Design samples shown until the first real ad is added from Admin.
 // Remove this fallback when ads go live if an empty slot is preferred.
@@ -25,6 +31,7 @@ export function AdBanner() {
   const [freeOnly, setFreeOnly] = useState(true);
   const [index, setIndex] = useState(0);
   const [closed, setClosed] = useState(() => sessionStorage.getItem('xpenzy-ad-closed') === '1');
+  const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
   const trackRef = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
 
@@ -46,14 +53,17 @@ export function AdBanner() {
       const free = !sub || sub.plan === 'free';
       setIsFree(free);
       if (onlyFree && !free) return;
-      const { data, error } = await supabase
+      const query = (columns: string) => supabase
         .from('ad_banners')
-        .select('id,title,image_url,link_url')
+        .select(columns)
         .eq('is_active', true)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
+      // Fit columns arrive with the image-fit migration; fall back before it runs.
+      let { data, error } = await query('id,title,image_url,link_url,image_fit,image_zoom,image_pos_x,image_pos_y');
+      if (error) ({ data, error } = await query('id,title,image_url,link_url'));
       if (cancelled) return;
-      setAds(!error && data && data.length > 0 ? (data as Ad[]) : SAMPLE_ADS);
+      setAds(!error && data && data.length > 0 ? (data as unknown as Ad[]) : SAMPLE_ADS);
     })();
     return () => { cancelled = true; };
   }, [user]);
@@ -129,11 +139,30 @@ export function AdBanner() {
               target={ad.link_url ? '_blank' : undefined}
               rel={ad.link_url ? 'noopener noreferrer sponsored' : undefined}
               onClick={(event) => { if (!ad.link_url) event.preventDefault(); else trackClick(ad); }}
-              className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl bg-[#fff8e1] text-center dark:bg-[#1a1710]"
+              className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl bg-[#fff8e1] text-center dark:bg-[#1a1710]"
               aria-label={ad.title || 'Sponsored banner'}
             >
-              {ad.image_url ? (
-                <img src={ad.image_url} alt={ad.title || 'Sponsored'} className="ad-premium-img h-full w-full object-cover" loading="lazy" />
+              {ad.image_url && !brokenIds[ad.id] ? (
+                <>
+                  {(ad.image_fit ?? 'cover') === 'contain' && (
+                    <img src={ad.image_url} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl" loading="lazy" />
+                  )}
+                  <span className="ad-premium-img relative block h-full w-full">
+                    <img
+                      src={ad.image_url}
+                      alt={ad.title || 'Sponsored'}
+                      className="h-full w-full"
+                      style={{
+                        objectFit: ad.image_fit ?? 'cover',
+                        objectPosition: `${ad.image_pos_x ?? 50}% ${ad.image_pos_y ?? 50}%`,
+                        transform: `scale(${Math.min(3, Math.max(1, Number(ad.image_zoom) || 1))})`,
+                        transformOrigin: `${ad.image_pos_x ?? 50}% ${ad.image_pos_y ?? 50}%`,
+                      }}
+                      loading="lazy"
+                      onError={() => setBrokenIds((current) => ({ ...current, [ad.id]: true }))}
+                    />
+                  </span>
+                </>
               ) : (
                 <span>
                   <span className="block text-[32px] font-black leading-tight text-neutral-800 dark:text-neutral-100">{ad.title || 'Premium Ad'}</span>
