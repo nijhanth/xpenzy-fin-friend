@@ -459,3 +459,52 @@
 
 @keyframes xpenzy-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
 @media (prefers-reduced-motion:reduce){.landing-page *{animation:none!important;transition:none!important}}
+
+/* Premium animated ad banner (Free users, Home) — subtle, never disturbing */
+@property --ad-gold-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+@keyframes ad-gold-spin { to { --ad-gold-angle: 360deg; } }
+@keyframes ad-soft-glow {
+  0%, 100% { box-shadow: 0 18px 40px rgba(0,0,0,.10), 0 0 0 1px rgba(212,175,55,.25), 0 6px 24px rgba(212,175,55,.18); }
+  50% { box-shadow: 0 18px 44px rgba(0,0,0,.12), 0 0 0 1px rgba(212,175,55,.45), 0 8px 34px rgba(212,175,55,.34); }
+}
+@keyframes ad-shine-sweep {
+  0%, 55% { transform: translateX(-160%) skewX(-18deg); opacity: 0; }
+  65% { opacity: 1; }
+  85%, 100% { transform: translateX(260%) skewX(-18deg); opacity: 0; }
+}
+@keyframes ad-image-zoom { from { transform: scale(1); } to { transform: scale(1.06); } }
+@keyframes ad-view-shine {
+  0%, 60% { transform: translateX(-180%) skewX(-20deg); }
+  90%, 100% { transform: translateX(320%) skewX(-20deg); }
+}
+@keyframes ad-enter { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.ad-premium {
+  position: relative;
+  border: 3px solid transparent;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    conic-gradient(from var(--ad-gold-angle), #b8860b, #f6e27a, #d4af37, #fff3c4, #b8860b, #f6e27a, #d4af37) border-box;
+  animation: ad-enter .55s ease both, ad-gold-spin 7s linear infinite, ad-soft-glow 4.5s ease-in-out infinite;
+}
+.dark .ad-premium {
+  background:
+    linear-gradient(#111111, #111111) padding-box,
+    conic-gradient(from var(--ad-gold-angle), #8a6508, #f6e27a, #d4af37, #fff3c4, #8a6508, #f6e27a, #d4af37) border-box;
+}
+.ad-premium-shine { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; z-index: 2; }
+.ad-premium-shine::after {
+  content: ''; position: absolute; top: -10%; bottom: -10%; left: 0; width: 42%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,.38), rgba(246,226,122,.28), transparent);
+  animation: ad-shine-sweep 5.5s ease-in-out infinite;
+}
+.ad-premium-img { animation: ad-image-zoom 9s ease-in-out infinite alternate; will-change: transform; }
+.ad-premium-view { position: relative; overflow: hidden; background: linear-gradient(120deg, #c79a1b, #f6e27a 55%, #d4af37); box-shadow: 0 4px 14px rgba(212,175,55,.45); }
+.ad-premium-view::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 45%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,.75), transparent);
+  animation: ad-view-shine 3.8s ease-in-out infinite;
+}
+.ad-premium-dot-active { box-shadow: 0 0 8px rgba(212,175,55,.8); }
+@media (prefers-reduced-motion: reduce) {
+  .ad-premium, .ad-premium-shine::after, .ad-premium-img, .ad-premium-view::after { animation: none !important; }
+}

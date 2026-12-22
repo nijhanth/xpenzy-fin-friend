@@ -49,11 +49,13 @@ export function AdBanner() {
     return () => { cancelled = true; };
   }, [user]);
 
-  // Auto-rotate every 5 seconds (paused while touching/swiping).
+  // Auto-rotate every 5 seconds (paused while touching/swiping, tab hidden,
+  // or the user prefers reduced motion — swipe/dots still work).
   useEffect(() => {
     if (ads.length < 2 || closed) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const timer = window.setInterval(() => {
-      if (pausedRef.current) return;
+      if (pausedRef.current || document.hidden) return;
       setIndex((current) => {
         const next = (current + 1) % ads.length;
         const track = trackRef.current;
@@ -73,8 +75,9 @@ export function AdBanner() {
   };
 
   return (
-    <section aria-label="Sponsored" className="relative overflow-hidden rounded-[28px] border-[3px] border-[#d4af37] bg-white p-4 shadow-[0_18px_40px_rgba(0,0,0,0.10)] dark:bg-[#111111]">
-      <div className="flex items-center justify-between">
+    <section aria-label="Sponsored" className="ad-premium relative overflow-hidden rounded-[28px] p-4">
+      <span className="ad-premium-shine" aria-hidden />
+      <div className="relative z-[3] flex items-center justify-between">
         <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#b8860b] dark:text-[#d4af37]">Sponsored</span>
         <button
           type="button"
@@ -94,7 +97,7 @@ export function AdBanner() {
           const el = event.currentTarget;
           if (el.clientWidth > 0) setIndex(Math.round(el.scrollLeft / el.clientWidth));
         }}
-        className="mt-2 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative z-[1] mt-2 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {ads.map((ad) => (
           <div key={ad.id} className="w-full shrink-0 snap-center">
@@ -107,7 +110,7 @@ export function AdBanner() {
               aria-label={ad.title || 'Sponsored banner'}
             >
               {ad.image_url ? (
-                <img src={ad.image_url} alt={ad.title || 'Sponsored'} className="h-full w-full object-cover" loading="lazy" />
+                <img src={ad.image_url} alt={ad.title || 'Sponsored'} className="ad-premium-img h-full w-full object-cover" loading="lazy" />
               ) : (
                 <span>
                   <span className="block text-[32px] font-black leading-tight text-neutral-800 dark:text-neutral-100">{ad.title || 'Premium Ad'}</span>
@@ -119,7 +122,7 @@ export function AdBanner() {
         ))}
       </div>
 
-      <div className="mt-3 flex items-center justify-between">
+      <div className="relative z-[3] mt-3 flex items-center justify-between">
         <span className="text-sm text-neutral-500">Free users only</span>
         {ads.length > 1 && (
           <span className="flex items-center gap-1.5" aria-label={`Ad ${index + 1} of ${ads.length}`}>
@@ -129,7 +132,7 @@ export function AdBanner() {
                 type="button"
                 aria-label={`Show ad ${dot + 1}`}
                 onClick={() => goTo(dot)}
-                className={`h-2 rounded-full transition-all ${dot === index ? 'w-5 bg-[#d4af37]' : 'w-2 bg-neutral-300 dark:bg-neutral-600'}`}
+                className={`h-2 rounded-full transition-all ${dot === index ? 'ad-premium-dot-active w-5 bg-[#d4af37]' : 'w-2 bg-neutral-300 dark:bg-neutral-600'}`}
               />
             ))}
           </span>
@@ -139,7 +142,7 @@ export function AdBanner() {
           target={ads[index]?.link_url ? '_blank' : undefined}
           rel={ads[index]?.link_url ? 'noopener noreferrer sponsored' : undefined}
           onClick={(event) => { if (!ads[index]?.link_url) event.preventDefault(); }}
-          className="rounded-full bg-[#d4af37] px-5 py-2 text-sm font-bold text-neutral-900 transition active:scale-95"
+          className="ad-premium-view rounded-full px-5 py-2 text-sm font-bold text-neutral-900 transition active:scale-95"
         >
           View
         </a>
