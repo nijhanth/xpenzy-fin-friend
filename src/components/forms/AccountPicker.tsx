@@ -14,7 +14,8 @@ interface AccountPickerProps {
   entryDate?: string;
 }
 
-export const AccountPicker = ({ accounts, value, onChange, id, label, compact = false, showWhenEmpty = false, required = false, entryDate }: AccountPickerProps) => {
+export const AccountPicker = ({ accounts: accountsProp, value, onChange, id, label, compact = false, showWhenEmpty = false, required = false, entryDate }: AccountPickerProps) => {
+  const accounts = Array.isArray(accountsProp) ? accountsProp : [];
   const shownLabel = label || (required ? 'Account (required)' : 'Account (optional)');
   if (accounts.length === 0) {
     if (!showWhenEmpty) return null;

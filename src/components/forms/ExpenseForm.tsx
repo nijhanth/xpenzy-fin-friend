@@ -460,9 +460,9 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={form.watch('date')} />
-                    <FormMessage />
+                    <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={expenseDate} />
                   </FormControl>
+                  <FormMessage />
                 </FormItem>
               )}
             />

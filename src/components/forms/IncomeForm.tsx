@@ -272,8 +272,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
                 <FormItem>
                   <FormControl>
                     <AccountPicker id="income-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={form.watch('date')} />
-                    <FormMessage />
                   </FormControl>
+                  <FormMessage />
                 </FormItem>
               )}
             />
