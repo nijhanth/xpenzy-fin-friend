@@ -169,7 +169,7 @@ const makeWelcomeMessage = (language: ChatLanguage): Message => ({ id: '1', role
 const getSavedChatLanguage = (): ChatLanguage => {
   if (typeof window === 'undefined') return 'en';
   try {
-    const saved = window.localStorage.getItem('xpenzy-ai-chat-language');
+    const saved = window.localStorage.getItem('xpenzy-app-language') || window.localStorage.getItem('xpenzy-ai-chat-language');
     return chatLanguages.some((language) => language.value === saved) ? saved as ChatLanguage : 'en';
   } catch {
     return 'en';
@@ -672,6 +672,15 @@ export const FloatingAIAssistant = () => {
       if (recorderRef.current) void stopRecordingRef.current(false);
     }
   }, [conversationMode]);
+
+  useEffect(() => {
+    const onAppLanguage = (e: Event) => {
+      const l = (e as CustomEvent).detail as ChatLanguage;
+      if (chatLanguages.some((o) => o.value === l)) setChatLanguage(l);
+    };
+    window.addEventListener('xpenzy-app-language-change', onAppLanguage);
+    return () => window.removeEventListener('xpenzy-app-language-change', onAppLanguage);
+  }, []);
 
   useEffect(() => {
     chatLanguageRef.current = chatLanguage;

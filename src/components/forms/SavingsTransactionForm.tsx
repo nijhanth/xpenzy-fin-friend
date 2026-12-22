@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLanguage } from '@/i18n/language';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -57,6 +58,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
   availableBalance,
   mode = 'add'
 }) => {
+  const { t } = useLanguage();
   const isWithdraw = mode === 'withdraw';
   const { data, addSavingsTransaction, updateSavingsTransaction, withdrawFromSavingsGoal, addAccount } = useFinancial();
   const activeAccounts = data.accounts.filter(account => account.isActive);
@@ -226,7 +228,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               render={({ field }) => (
                 <FormItem>
                   <div className="flex items-center justify-between gap-2">
-                    <FormLabel>Amount (₹)</FormLabel>
+                    <FormLabel>{t('amount')} (₹)</FormLabel>
                     <Button
                       type="button"
                       variant="link"
@@ -269,7 +271,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
               name="date"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Date</FormLabel>
+                  <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>
@@ -316,7 +318,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
                   name="destination_account_id"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel htmlFor="savings-kept-account">Where is this money kept? (required)</FormLabel>
+                      <FormLabel htmlFor="savings-kept-account">{t('whereKept')} ({t('required')})</FormLabel>
                       <FormControl>
                         <select
                           id="savings-kept-account"
@@ -357,7 +359,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
                   name="from_account_id"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel htmlFor="savings-from-account">From account (optional)</FormLabel>
+                      <FormLabel htmlFor="savings-from-account">{t('fromAccount')} ({t('optional')})</FormLabel>
                       <FormControl>
                         <select
                           id="savings-from-account"
@@ -391,7 +393,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
               name="notes"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Notes (Optional)</FormLabel>
+                  <FormLabel>{t('notes')} ({t('optional')})</FormLabel>
                   <FormControl>
                     <Textarea
                       placeholder={isWithdraw ? 'For example, returned to bank balance' : 'Add any notes about this transaction...'}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useLanguage } from '@/i18n/language';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -48,6 +49,7 @@ interface IncomeFormProps {
 }
 
 export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId }) => {
+  const { t } = useLanguage();
   const { addIncome, updateIncome, data } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
@@ -151,7 +153,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     <FormDialog
       open={open}
       onClose={onClose}
-      title={isEditing ? 'Edit Income' : 'Add Income'}
+      title={isEditing ? `${t('edit')} ${t('income')}` : t('addIncome')}
       onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
       saveLabel={isEditing ? 'Update Income' : 'Add Income'}
       saveClassName="bg-gradient-income"
@@ -166,7 +168,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="amount"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Amount (₹)</FormLabel>
+                  <FormLabel>{t('amount')} (₹)</FormLabel>
                   <FormControl>
                     <Input
                       type="number"
@@ -187,7 +189,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="date"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Date</FormLabel>
+                  <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>
@@ -201,7 +203,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="category"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Category</FormLabel>
+                  <FormLabel>{t('category')}</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
@@ -280,7 +282,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="notes"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Notes (Optional)</FormLabel>
+                  <FormLabel>{t('notes')} ({t('optional')})</FormLabel>
                   <FormControl>
                     <Textarea placeholder="Add any notes..." {...field} />
                   </FormControl>

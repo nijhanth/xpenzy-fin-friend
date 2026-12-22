@@ -54,6 +54,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { maskEmail, maskName } from '@/lib/security';
 import { useTheme } from 'next-themes';
+import { useLanguage, languageOptions } from '@/i18n/language';
 import { readLoadDiagnostic } from '@/lib/loadDiagnostics';
 
 // India-only app: "today" is the IST calendar day, never the UTC day
@@ -83,6 +84,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { user } = useAuth();
   const { preferences } = usePrivacy();
   const { theme, resolvedTheme, setTheme } = useTheme();
+  const { t, language, setLanguage } = useLanguage();
   const { resetFinancialData, data: financialData } = useFinancial();
   const online = useOnline();
   const [accountsOpen, setAccountsOpen] = useState(() => {
@@ -768,7 +770,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       {/* Header */}
       <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Settings</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('settings')}</h1>
           
         </div>
       </div>
@@ -845,7 +847,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       <div>
         <button type="button" onClick={() => setAccountsOpen(!accountsOpen)} aria-expanded={accountsOpen}
           className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
-          <div><p className="font-medium">Accounts</p>
+          <div><p className="font-medium">{t('accounts')}</p>
           <p className="text-sm text-muted-foreground">{financialData.accounts.filter((a) => a.isActive).length} active account{financialData.accounts.filter((a) => a.isActive).length === 1 ? '' : 's'} · bank, wallet, cash</p></div>
           <span className="text-lg text-muted-foreground">{accountsOpen ? '⌃' : '›'}</span>
         </button>
@@ -856,16 +858,24 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         <button type="button" onClick={() => setSecurityOpen(!securityOpen)} aria-expanded={securityOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-5 w-5" /></span>
-            <div><p className="font-medium">Security</p><p className="text-sm text-muted-foreground">App Lock, change password, sign out devices</p></div>
+            <div><p className="font-medium">{t('security')}</p><p className="text-sm text-muted-foreground">App Lock, change password, sign out devices</p></div>
           </div>
           <span className="text-lg text-muted-foreground">{securityOpen ? '⌃' : '›'}</span>
         </button>
         {securityOpen && <div className="mt-2"><Security embedded onChangePassword={() => setShowChangePassword(true)} /></div>}
       </div>
       <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+        <div><p className="font-medium">{t('language')}</p><p className="text-sm text-muted-foreground">{t('languageHint')}</p></div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {languageOptions.map((o) => (
+            <button key={o.value} type="button" aria-pressed={language === o.value} onClick={() => setLanguage(o.value)} className={`min-h-11 rounded-full px-3 py-2 text-sm font-medium ${language === o.value ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>{o.native}</button>
+          ))}
+        </div>
+      </div>
+      <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
           {(resolvedTheme || theme) === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          <div><p className="font-medium">Appearance</p><p className="text-sm text-muted-foreground">Auto follows your mobile</p></div>
+          <div><p className="font-medium">{t('appearance')}</p><p className="text-sm text-muted-foreground">Auto follows your mobile</p></div>
         </div>
         <div className="mt-3 grid grid-cols-3 gap-2">
           {([['light','☀️ Light'],['dark','🌙 Dark'],['system','📱 Auto']] as const).map(([value,label]) => (

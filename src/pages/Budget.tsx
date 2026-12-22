@@ -14,6 +14,7 @@ import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, Pi
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { useLanguage } from '@/i18n/language';
 import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
@@ -182,6 +183,7 @@ const BudgetDialogHeader = ({ title, subtitle, closeDisabled }: {
 );
 
 export const Budget = () => {
+  const { t, locale } = useLanguage();
   const { toast } = useToast();
   const { data, isLoading: isFinancialLoading, hasCompleteSnapshot, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
   const cardGradient = useCardGradient('budget');
@@ -940,7 +942,7 @@ export const Budget = () => {
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="text-lg font-bold tracking-tight sm:text-xl">Budgets</h1>
+            <h1 className="text-lg font-bold tracking-tight sm:text-xl">{t('budgets')}</h1>
             <p className="truncate text-[11px] font-medium text-white/90">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -952,14 +954,14 @@ export const Budget = () => {
             </button>
           </div>
         </div>
-        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{monthSummary ? (monthSummary.cashLeft >= 0 ? 'Cash left · in hand' : 'Cash overspent') : remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
-        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.round(Math.abs(monthSummary ? monthSummary.cashLeft : remainingBudget)).toLocaleString('en-IN')}</p>
+        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{monthSummary ? (monthSummary.cashLeft >= 0 ? t('cashLeft') : 'Cash overspent') : remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
+        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.round(Math.abs(monthSummary ? monthSummary.cashLeft : remainingBudget)).toLocaleString(locale)}</p>
         <p className="break-words text-xs font-medium text-white">
           {safePerDay !== null && safePerDay > 0
-            ? <>Safe <b>₹{Math.round(safePerDay).toLocaleString('en-IN')}/day</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
+            ? <>{t('safePerDay')} <b>₹{Math.round(safePerDay).toLocaleString(locale)}{t('perDay')}</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
             : <b>{shownBudgets.length === 0 && !monthSummary ? 'No budgets in this view' : 'Safe ₹0/day'}</b>}
         </p>
-        <p className="break-words text-xs font-medium tabular-nums text-white">Plan left {inrSigned(remainingBudget)} · Used ₹{Math.round(totalSpent).toLocaleString('en-IN')} of ₹{Math.round(totalBudget).toLocaleString('en-IN')}</p>
+        <p className="break-words text-xs font-medium tabular-nums text-white">{t('planLeft')} {inrSigned(remainingBudget)} · {t('used')} ₹{Math.round(totalSpent).toLocaleString(locale)} {t('of')} ₹{Math.round(totalBudget).toLocaleString(locale)}</p>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
@@ -971,7 +973,7 @@ export const Budget = () => {
             {safeFormula && (shownBudgets.length > 0 || monthSummary) && <p className="tabular-nums">{safeFormula}</p>}
             {safeFormulaNote && (shownBudgets.length > 0 || monthSummary) && <p className="text-amber-200/90">{safeFormulaNote}</p>}
             <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="font-bold text-amber-300 underline-offset-2 active:scale-[0.98]">
-              Unbudgeted ₹{Math.round(unbudgetedExpenses).toLocaleString('en-IN')} — tap to map
+              Unbudgeted ₹{Math.round(unbudgetedExpenses).toLocaleString(locale)} — tap to map
             </button>
           </div>
         )}
@@ -1011,7 +1013,7 @@ export const Budget = () => {
             </SheetTitle>
             <SheetDescription>
               Map a full category or one expense to an existing budget.
-              Total: <span className="font-semibold text-orange-500">₹{unbudgetedExpenses.toLocaleString('en-IN')}</span>
+              Total: <span className="font-semibold text-orange-500">₹{unbudgetedExpenses.toLocaleString(locale)}</span>
             </SheetDescription>
           </SheetHeader>
 
@@ -1050,7 +1052,7 @@ export const Budget = () => {
                             </p>
                           </div>
                           <p className="shrink-0 font-bold tabular-nums text-orange-500">
-                            ₹{group.total.toLocaleString('en-IN')}
+                            ₹{group.total.toLocaleString(locale)}
                           </p>
                         </div>
                         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
@@ -1101,7 +1103,7 @@ export const Budget = () => {
                             </p>
                           </div>
                           <p className="shrink-0 font-semibold tabular-nums">
-                            ₹{Number(expense.amount || 0).toLocaleString('en-IN')}
+                            ₹{Number(expense.amount || 0).toLocaleString(locale)}
                           </p>
                         </div>
                         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
@@ -1568,8 +1570,8 @@ export const Budget = () => {
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
                       <p className="truncate text-xs text-muted-foreground">
-                        ₹{budget.spent.toLocaleString('en-IN')} / ₹{budget.limit_amount.toLocaleString('en-IN')}
-                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}
+                        ₹{budget.spent.toLocaleString(locale)} / ₹{budget.limit_amount.toLocaleString(locale)}
+                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString(locale)}/month` : ''}
                       </p>
                       <p className="truncate text-[11px] text-muted-foreground">{budgetPeriodLabel(budget)}</p>
                       {budget.isDuplicate && (() => {
@@ -1584,7 +1586,7 @@ export const Budget = () => {
                     </div>
                     <div className="shrink-0 text-right">
                       <p className={`text-sm font-bold tabular-nums ${leftColor}`}>
-                        {remaining >= 0 ? `₹${remaining.toLocaleString('en-IN')} left` : `₹${Math.abs(remaining).toLocaleString('en-IN')} over`}
+                        {remaining >= 0 ? `₹${remaining.toLocaleString(locale)} left` : `₹${Math.abs(remaining).toLocaleString(locale)} over`}
                       </p>
                       <p className="text-[11px] text-muted-foreground">{pct.toFixed(0)}% used</p>
                     </div>
@@ -1593,7 +1595,7 @@ export const Budget = () => {
                       onDelete={() => handleDeleteBudget(budget.id)}
                       itemName="budget"
                       deleteTitle="Delete this budget?"
-                      deleteDescription={`“${budget.category}” · ₹${Number(budget.limit_amount || 0).toLocaleString('en-IN')} limit · ${budgetPeriodLabel(budget)} · ₹${Number(budget.spent || 0).toLocaleString('en-IN')} spent/saved. The budget plan is removed; your entries stay. This cannot be undone.`}
+                      deleteDescription={`“${budget.category}” · ₹${Number(budget.limit_amount || 0).toLocaleString(locale)} limit · ${budgetPeriodLabel(budget)} · ₹${Number(budget.spent || 0).toLocaleString(locale)} spent/saved. The budget plan is removed; your entries stay. This cannot be undone.`}
                     />
                   </div>
                   <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted">
@@ -1617,7 +1619,7 @@ export const Budget = () => {
           <CardContent>
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                ₹{unbudgetedExpenses.toLocaleString('en-IN')} of expenses have no budget category.
+                ₹{unbudgetedExpenses.toLocaleString(locale)} of expenses have no budget category.
               </p>
               <Button variant="outline" className="mt-2 h-11" onClick={() => setIsUnbudgetedSheetOpen(true)}>
                 View expenses

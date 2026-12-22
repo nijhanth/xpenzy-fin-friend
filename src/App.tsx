@@ -15,6 +15,7 @@ import { PrivacyPolicy, TermsAndConditions, RefundPolicy } from "./pages/Legal";
 import { Auth } from "./pages/Auth";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { PrivacyProvider } from "@/contexts/PrivacyContext";
+import { LanguageProvider } from "@/i18n/language";
 import { FinancialProvider } from "@/contexts/FinancialContext";
 import { useNoteReminders } from "./hooks/useNoteReminders";
 import { useAppLock } from "./hooks/useAppLock";
@@ -172,6 +173,7 @@ const AppRoutes = () => {
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
+      <LanguageProvider>
       <PrivacyProvider>
         <FinancialProvider>
           <NotificationProvider>
@@ -187,6 +189,7 @@ const App = () => (
           </NotificationProvider>
         </FinancialProvider>
       </PrivacyProvider>
+      </LanguageProvider>
     </AuthProvider>
   </QueryClientProvider>
 );

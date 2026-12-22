@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { useLanguage } from '@/i18n/language';
 import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
@@ -119,6 +120,7 @@ interface Props {
 }
 
 export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
+  const { t, locale } = useLanguage();
   const { data, isLoading, hasCompleteSnapshot, refreshBudgets, refreshExpenses, refreshIncome, refreshSavingsTransactions, refreshInvestmentTransactions } = useFinancial();
   const cardGradient = useCardGradient('home');
   const { user, signOut } = useAuth();
@@ -354,7 +356,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         // Only label the month when the range spans months, otherwise
         // identical-looking rows (Dec Food vs Nov Food) would confuse.
         periodLabel: periodMonths.length > 1 && group.rows[0].year != null && group.rows[0].month != null
-          ? new Date(group.rows[0].year, group.rows[0].month).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+          ? new Date(group.rows[0].year, group.rows[0].month).toLocaleDateString(locale, { month: 'short', year: 'numeric' })
           : '',
       }))
       .sort((a, b) => (b.limit > 0 ? b.spent / b.limit : 0) - (a.limit > 0 ? a.spent / a.limit : 0));
@@ -397,7 +399,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         periodLabel: period === 'weekly' && group.rows[0].week != null
           ? `Week ${group.rows[0].week}`
           : period === 'yearly'
-            ? `from ${new Date(group.rows[0].year ?? year, group.rows[0].month ?? 0).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`
+            ? `from ${new Date(group.rows[0].year ?? year, group.rows[0].month ?? 0).toLocaleDateString(locale, { month: 'short', year: 'numeric' })}`
             : '',
       }));
     };
@@ -411,7 +413,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     for (const cursor = new Date(monthCursor); cursor <= finalMonth; cursor.setMonth(cursor.getMonth() + 1)) {
       const monthKey = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
       monthlyMoneyBreakdown.push({
-        month: cursor.toLocaleDateString('en-IN', { month: 'short' }),
+        month: cursor.toLocaleDateString(locale, { month: 'short' }),
         monthKey,
         income: 0,
         expenses: 0,
@@ -493,7 +495,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   }, [data, monthKey, month, year, dayOfMonth, budgetPeriodRange, categoryDateFilter.range, flowPeriod, topExpensesDateFilter.range]);
 
   const firstName = (user?.user_metadata?.display_name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/)[0];
-  const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
+  const greeting = now.getHours() < 12 ? t('goodMorning') : now.getHours() < 18 ? t('goodAfternoon') : t('goodEvening');
   const budgetUsed = stats.budget > 0 ? Math.max(0, Math.min(100, (stats.rangeSpent / stats.budget) * 100)) : 0;
   // Same helpers as the Budgets page: days left in the period including
   // today (22 Dec in 1-31 Dec = 10 days), then safe/day is the smaller
@@ -530,7 +532,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     : null;
   const safePerDay = safeCap ? safeCap.perDay : budgetGuidance.amount;
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
-    .toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    .toLocaleDateString(locale, { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
     ? `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days.`
     : null;
@@ -541,7 +543,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       stats.unbudgetedUsed > 0.5 ? `Not in budget ${inr(stats.unbudgetedUsed)} is counted in used.` : '',
     ].filter(Boolean).join(' ')
     : '';
-  const currentMonthShort = now.toLocaleDateString('en-IN', { month: 'short' });
+  const currentMonthShort = now.toLocaleDateString(locale, { month: 'short' });
   // Savings "added" is net of withdrawals: a negative month means more
   // was withdrawn than added, so label it withdrawn (net), not added -₹.
   const savingsNetLabel = stats.monthSavingsContributions < 0 ? 'Withdrawn (net)' : 'Added';
@@ -587,7 +589,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     return tones[hash % tones.length];
   };
   const topExpensesTotal = stats.topExpenses.reduce((total, e) => total + Number(e.amount || 0), 0);
-  const dateLabel = now.toLocaleDateString('en-IN', {
+  const dateLabel = now.toLocaleDateString(locale, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
@@ -649,7 +651,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <div className="relative flex items-start justify-between gap-4">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-[13px] font-medium text-white/70">
-                Actual cash left
+                {t('actualCashLeft')}
                 <button type="button" onClick={() => toggleInfo('left')} aria-expanded={openInfo === 'left'} aria-controls="left-this-month-info" aria-label="How actual cash left is calculated" title="How this is calculated" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
                   <Info className="h-4 w-4" aria-hidden />
                 </button>
@@ -670,27 +672,27 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 <span className="absolute inset-0 animate-ping rounded-2xl bg-white/20 [animation-duration:2.2s]" aria-hidden />
                 <Wallet className="wallet-icon-wiggle relative h-6 w-6" aria-hidden />
               </span>
-              <span className="text-[10px] font-semibold leading-none text-white/85">Accounts</span>
+              <span className="text-[10px] font-semibold leading-none text-white/85">{t('accounts')}</span>
             </button>
           </div>
           <div className="relative mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/15 pt-3 sm:gap-x-8">
             {([
               {
-                id: 'income' as const, label: 'Income', value: stats.received, icon: TrendingUp, sub: undefined as string | undefined,
+                id: 'income' as const, label: t('income'), value: stats.received, icon: TrendingUp, sub: undefined as string | undefined,
                 info: `This month ${isLoading ? '—' : inr(stats.received)} · ${stats.monthIncome.length} ${stats.monthIncome.length === 1 ? 'entry' : 'entries'}`,
               },
               {
-                id: 'expenses' as const, label: 'Expenses', value: stats.spent, icon: TrendingDown, sub: undefined as string | undefined,
+                id: 'expenses' as const, label: t('expenses'), value: stats.spent, icon: TrendingDown, sub: undefined as string | undefined,
                 info: `This month ${isLoading ? '—' : inr(stats.spent)} · ${stats.monthExpenses.length} ${stats.monthExpenses.length === 1 ? 'entry' : 'entries'}`,
               },
               {
-                id: 'savings' as const, label: 'Savings', value: stats.savings, icon: PiggyBank,
+                id: 'savings' as const, label: t('savings'), value: stats.savings, icon: PiggyBank,
                 sub: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount}`,
                 info: `${savingsNetLabel} in ${currentMonthShort} ${savingsNetAmount} · Allocated to goals inside accounts ${isLoading ? '—' : inr(stats.savings)} · Free balance ${isLoading ? '—' : inr(snapshot.freeBalance)}`,
               },
               {
-                id: 'investments' as const, label: 'Investments', value: stats.investments, icon: CircleDollarSign,
-                sub: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)}`,
+                id: 'investments' as const, label: t('investments'), value: stats.investments, icon: CircleDollarSign,
+                sub: `${t('addedIn')} ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)}`,
                 info: `Added in ${currentMonthShort} ${isLoading ? '—' : inr(stats.monthInvestmentContributions)} · ${data.investments.length} ${data.investments.length === 1 ? 'holding' : 'holdings'} · Current value ${isLoading ? '—' : inr(stats.investments)}`,
               },
             ]).map(({ id, label, value, icon: Icon, sub, info }) => (
@@ -716,10 +718,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">
         <div className="min-w-0 overflow-hidden rounded-[24px] border border-amber-500/40 bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.22),transparent_45%),linear-gradient(145deg,#ffffff,#fbf7ea)] p-4 shadow-[0_18px_40px_rgba(0,0,0,0.12)] dark:border-amber-500/50 dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.25),transparent_45%),linear-gradient(145deg,#1a1710,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)] sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div><p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Budget</p><h2 className="mt-0.5 text-[20px] font-black text-foreground">Monthly budget</h2><p className="mt-0.5 text-xs text-muted-foreground">{budgetPeriodLabel}</p></div>
+            <div><p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">{t('budget')}</p><h2 className="mt-0.5 text-[20px] font-black text-foreground">{t('monthlyBudget')}</h2><p className="mt-0.5 text-xs text-muted-foreground">{budgetPeriodLabel}</p></div>
             <div className="flex flex-wrap items-center gap-1">
               <DateRangeFilterControl filter={budgetDateFilter} widget="Monthly budget" />
-              <Button variant="ghost" className="h-10 shrink-0 px-2 text-sm text-primary" onClick={() => onNavigate('budget')}>Manage <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
+              <Button variant="ghost" className="h-10 shrink-0 px-2 text-sm text-primary" onClick={() => onNavigate('budget')}>{t('manage')} <ArrowRight className="ml-1 h-4 w-4" aria-hidden /></Button>
             </div>
           </div>
           {isLoading ? <div className="mt-4 space-y-3">{[1,2,3].map((i)=><Skeleton key={i} className="h-16 w-full rounded-2xl" />)}</div> : stats.budget > 0 ? (
@@ -736,19 +738,19 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   </ResponsiveContainer>
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                     <span className={`text-[22px] font-black leading-none tabular-nums ${budgetUsed >= 100 ? 'text-destructive' : 'text-[#b8860b] dark:text-[#d4af37]'}`}>{Math.round(budgetUsed)}%</span>
-                    <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Used</span>
+                    <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">{t('used')}</span>
                   </div>
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-foreground/70">
-                    <span>{stats.budgetCashLeft >= 0 ? 'Cash left · in hand' : 'Cash overspent'}</span>
+                    <span>{stats.budgetCashLeft >= 0 ? t('cashLeft') : 'Cash overspent'}</span>
                     <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted active:scale-95">
                       <Info className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </p>
                   <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${stats.budgetCashLeft >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.budgetCashLeft))}</p>
-                  <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && safePerDay > 0 ? <>Safe <span className="text-foreground">{inr(safePerDay)}/day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Safe ₹0/day'}</p>
-                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">Plan left {inrSigned(stats.remaining)} · Used {inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
+                  <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && safePerDay > 0 ? <>{t('safePerDay')} <span className="text-foreground">{inr(safePerDay)}{t('perDay')}</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Safe ₹0/day'}</p>
+                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">{t('planLeft')} {inrSigned(stats.remaining)} · {t('used')} {inr(stats.rangeSpent)} {t('of')} {inr(stats.budget)}</p>
                   {showBudgetInfo && (
                     <div className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
                       <p>Weekly + monthly + yearly allocation for this period · {budgetPeriodLabel}</p>
@@ -812,7 +814,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <div className="mt-4 flex gap-2" role="tablist" aria-label="Category type">
             {([
               { id: 'expenses', label: 'Expense' },
-              { id: 'savings', label: 'Savings' },
+              { id: 'savings', label: t('savings') },
               { id: 'investment', label: 'Investment' },
             ] as const).map(({ id, label }) => (
               <button key={id} type="button" role="tab" aria-selected={categoryType === id} onClick={() => setCategoryType(id)} className={`min-h-11 flex-1 rounded-full px-3 py-2 text-[13px] transition-colors ${categoryType === id ? 'bg-[#16a34a] font-bold text-white shadow-[0_8px_20px_rgba(22,163,74,0.35)] dark:bg-[#22c55e]' : 'bg-[#eef2ee] text-muted-foreground hover:text-foreground dark:bg-white/10'}`}>
@@ -940,7 +942,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               return <li key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 ${categoryTone(entry.detail)}`} aria-hidden>{categoryEmoji(entry.detail)}</span>
-                  <div className="min-w-0"><p className="truncate text-[15px] font-bold text-foreground">{entry.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{entry.detail} · {new Date(`${entry.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p></div>
+                  <div className="min-w-0"><p className="truncate text-[15px] font-bold text-foreground">{entry.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{entry.detail} · {new Date(`${entry.date}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}</p></div>
                 </div>
                 <p className={`shrink-0 text-[15px] font-extrabold tabular-nums ${isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{isIncome ? '+' : '−'}{inr(entry.amount)}</p>
               </li>;
@@ -990,7 +992,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 ${categoryTone(expense.category)}`} aria-hidden>{categoryEmoji(expense.category)}</span>
                     <div className="min-w-0">
                       <p className="flex items-center gap-1.5 truncate text-[15px] font-bold text-foreground"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black tabular-nums ${rankTone}`}>{index + 1}</span><span className="truncate">{expense.notes?.trim() || expense.category}</span></p>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{expense.category} · {new Date(`${expense.date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{expense.category} · {new Date(`${expense.date}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
                     </div>
                   </div>
                   <div className="shrink-0 text-right">

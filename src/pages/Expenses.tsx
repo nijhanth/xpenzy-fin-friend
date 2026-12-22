@@ -31,6 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { useLanguage } from '@/i18n/language';
 import { BulkAccountMap } from '@/components/ui/bulk-account-map';
 import { RecurringSplit } from '@/components/expenses/RecurringSplit';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
@@ -93,6 +94,7 @@ const shortPaymentMode = (mode?: string) => {
 };
 
 export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
+  const { t, locale } = useLanguage();
   const { data, isLoading: isFinancialLoading } = useFinancial();
   const pendingExpenseIds = usePendingEntryIds('expense');
   const cardGradient = useCardGradient('expenses');
@@ -471,7 +473,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Expenses</h1>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{t('expenses')}</h1>
                       </div>
           <Button data-tour="add-expense" className="h-11 shrink-0 rounded-full bg-rose-500 px-4 font-semibold text-white hover:bg-rose-400" onClick={() => setIsFormOpen(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add expense
@@ -490,7 +492,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           <Input
             id="transaction-search"
             aria-label="Search transactions"
-            placeholder="Search expenses"
+            placeholder={t('search')}
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             className="h-12 rounded-full pl-9 text-base"
@@ -643,7 +645,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             {([
               ['this-week', 'This week'],
               ['last-week', 'Last week'],
-              ['this-month', 'This month'],
+              ['this-month', t('thisMonth')],
               ['last-month', 'Last month'],
             ] as const).map(([value, label]) => (
               <button
@@ -703,10 +705,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
             <div className="min-w-0">
               <CardTitle className="flex items-center gap-2 text-[17px] font-black tracking-tight text-foreground">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400"><CreditCard className="h-4 w-4" aria-hidden /></span>
-                {searchQuery.trim() ? 'Matching expenses' : isThisMonth && categoryFilter === 'all' && accountFilter === 'all' ? 'This month expenses' : 'Expenses'}
+                {searchQuery.trim() ? t('matchingExpenses') : t('expenses')}
               </CardTitle>
               <p className="mt-1 truncate pl-11 text-xs text-muted-foreground">
-                Showing {visibleExpenses.length} of {filteredExpenses.length} · Total {formatCurrency(totalExpenses)} ({scopeLabel}){scheduledFilteredExpenses.length ? ` · +${scheduledFilteredExpenses.length} scheduled not in total` : ''}
+                {t('showing')} {visibleExpenses.length} {t('of')} {filteredExpenses.length} · {t('total')} {formatCurrency(totalExpenses)} ({scopeLabel}){scheduledFilteredExpenses.length ? ` · +${scheduledFilteredExpenses.length} scheduled not in total` : ''}
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -802,10 +804,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 </section>
               ))}
               <div className="flex flex-col items-center gap-1 border-t border-border/60 px-4 py-3">
-                <p className="text-xs text-muted-foreground">Showing {visibleExpenses.length} of {filteredExpenses.length} expenses</p>
+                <p className="text-xs text-muted-foreground">{t('showing')} {visibleExpenses.length} {t('of')} {filteredExpenses.length} {t('expenses')}</p>
                 {visibleCount < filteredExpenses.length && (
                   <Button variant="outline" className="h-11 rounded-full px-5 font-bold" onClick={() => setVisibleCount((count) => count + 20)}>
-                    <ChevronDown className="mr-1.5 h-4 w-4" aria-hidden /> Show more 20
+                    <ChevronDown className="mr-1.5 h-4 w-4" aria-hidden /> {t('showMore')} 20
                   </Button>
                 )}
               </div>

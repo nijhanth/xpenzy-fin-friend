@@ -10,37 +10,38 @@ import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { buildNotifications, loadNotificationPrefs, loadReadIds } from '@/lib/notificationCenter';
 import { loadCachedNotes } from '@/lib/notesCache';
+import { useLanguage } from '@/i18n/language';
 
 export type AddKind = 'expense' | 'income' | 'savings' | 'investment' | 'reminder' | 'budget';
 
 const leftItems = [
-  { id: 'dashboard', label: 'Home', icon: Home },
-  { id: 'expenses', label: 'Expenses', icon: List },
+  { id: 'dashboard', label: 'home', icon: Home },
+  { id: 'expenses', label: 'expenses', icon: List },
 ];
 
 const rightItems = [
-  { id: 'budget', label: 'Budgets', icon: Target },
+  { id: 'budget', label: 'budgets', icon: Target },
 ];
 
 const moreItems = [
-  { id: 'income', label: 'Income', icon: Wallet },
-  { id: 'savings', label: 'Savings', icon: PiggyBank },
-  { id: 'investments', label: 'Investments', icon: TrendingUp },
-  { id: 'calendar', label: 'Calendar', icon: Calendar },
-  { id: 'notes', label: 'Reminders', icon: BellRing },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
-  { id: 'news', label: 'News', icon: Newspaper },
-  { id: 'subscription', label: 'Subscription', icon: CreditCard },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'income', label: 'income', icon: Wallet },
+  { id: 'savings', label: 'savings', icon: PiggyBank },
+  { id: 'investments', label: 'investments', icon: TrendingUp },
+  { id: 'calendar', label: 'calendar', icon: Calendar },
+  { id: 'notes', label: 'reminders', icon: BellRing },
+  { id: 'reports', label: 'reports', icon: BarChart3 },
+  { id: 'news', label: 'news', icon: Newspaper },
+  { id: 'subscription', label: 'subscription', icon: CreditCard },
+  { id: 'settings', label: 'settings', icon: Settings },
 ];
 
 const addItems: { kind: AddKind; label: string; hint: string; icon: LucideIcon; iconClass: string }[] = [
-  { kind: 'expense', label: 'Expense', hint: 'Money going out', icon: ReceiptText, iconClass: 'text-rose-600 dark:text-rose-400' },
-  { kind: 'income', label: 'Income', hint: 'Money coming in', icon: Wallet, iconClass: 'text-emerald-600 dark:text-emerald-400' },
-  { kind: 'savings', label: 'Savings', hint: 'New savings goal', icon: PiggyBank, iconClass: 'text-sky-600 dark:text-sky-400' },
-  { kind: 'investment', label: 'Investment', hint: 'Add a holding', icon: TrendingUp, iconClass: 'text-violet-600 dark:text-violet-400' },
-  { kind: 'reminder', label: 'Reminder', hint: 'Bill or due date', icon: BellRing, iconClass: 'text-amber-600 dark:text-amber-400' },
-  { kind: 'budget', label: 'Budget', hint: 'Category limit', icon: Target, iconClass: 'text-teal-600 dark:text-teal-400' },
+  { kind: 'expense', label: 'expense', hint: 'moneyOut', icon: ReceiptText, iconClass: 'text-rose-600 dark:text-rose-400' },
+  { kind: 'income', label: 'income', hint: 'moneyIn', icon: Wallet, iconClass: 'text-emerald-600 dark:text-emerald-400' },
+  { kind: 'savings', label: 'savings', hint: 'newGoal', icon: PiggyBank, iconClass: 'text-sky-600 dark:text-sky-400' },
+  { kind: 'investment', label: 'investment', hint: 'addHolding', icon: TrendingUp, iconClass: 'text-violet-600 dark:text-violet-400' },
+  { kind: 'reminder', label: 'reminder', hint: 'billDue', icon: BellRing, iconClass: 'text-amber-600 dark:text-amber-400' },
+  { kind: 'budget', label: 'budget', hint: 'categoryLimit', icon: Target, iconClass: 'text-teal-600 dark:text-teal-400' },
 ];
 
 const Badge = ({ count, label }: { count: number; label: string }) => {
@@ -62,6 +63,7 @@ interface Props {
 }
 
 export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
+  const { t } = useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const keyboardOpen = useKeyboardOpen();
@@ -175,7 +177,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
       >
         <div className="mx-auto flex max-w-2xl items-end px-2 pb-[env(safe-area-inset-bottom)]">
           {leftItems.map((i) => (
-            <NavBtn key={i.id} {...i} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
+            <NavBtn key={i.id} {...i} label={t(i.label)} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
           ))}
           <div className="flex flex-1 flex-col items-center justify-center pb-1">
             <button
@@ -189,19 +191,19 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
             >
               <Plus className="h-7 w-7" aria-hidden />
             </button>
-            <span className="mt-0.5 text-xs font-semibold text-primary">Add</span>
+            <span className="mt-0.5 text-xs font-semibold text-primary">{t('add')}</span>
           </div>
           {rightItems.map((i) => (
-            <NavBtn key={i.id} {...i} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
+            <NavBtn key={i.id} {...i} label={t(i.label)} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
           ))}
           <NavBtn
             // Show where the user currently is instead of a bare "More".
-            label={currentMore ? currentMore.label : 'More'}
+            label={currentMore ? t(currentMore.label) : t('more')}
             icon={MoreHorizontal}
             active={inMore}
             badge={moreBadge}
             expanded={moreOpen}
-            ariaLabel={currentMore ? `More sections, current section ${currentMore.label}` : 'More sections'}
+            ariaLabel={currentMore ? `${t('more')}, ${t(currentMore.label)}` : t('more')}
             onClick={() => setMoreOpen(true)}
           />
         </div>
@@ -209,7 +211,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
 
       <Sheet open={addOpen} onOpenChange={setAddOpen}>
         <SheetContent side="bottom" className={sheetClass}>
-          <SheetHeader><SheetTitle>Add</SheetTitle></SheetHeader>
+          <SheetHeader><SheetTitle>{t('add')}</SheetTitle></SheetHeader>
           {/* 6 options: full 2x3 grid on phones, 3x2 on wider screens. */}
           <div className="grid grid-cols-2 gap-3 py-4 sm:grid-cols-3">
             {addItems.map(({ kind, label, hint, icon: Icon, iconClass }) => (
@@ -220,8 +222,8 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
                 className="flex min-h-11 flex-col items-center gap-1.5 rounded-2xl border border-border p-4 text-base font-semibold transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Icon className={cn('h-7 w-7', iconClass)} aria-hidden />
-                {label}
-                <span className="text-center text-xs font-normal text-muted-foreground">{hint}</span>
+                {t(label)}
+                <span className="text-center text-xs font-normal text-muted-foreground">{t(hint)}</span>
               </button>
             ))}
           </div>
@@ -231,9 +233,9 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
         <SheetContent side="bottom" className={sheetClass}>
           <SheetHeader>
-            <SheetTitle>More</SheetTitle>
+            <SheetTitle>{t('more')}</SheetTitle>
             <p className="text-sm text-muted-foreground">
-              {currentMore ? <>You are in <span className="font-semibold text-primary">{currentMore.label}</span></> : 'All sections'}
+              {currentMore ? <>{t('youAreIn')} <span className="font-semibold text-primary">{t(currentMore.label)}</span></> : t('allSections')}
             </p>
           </SheetHeader>
           {/* 9 sections in a compact, full 3x3 grid at every width. */}
@@ -247,7 +249,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
                   type="button"
                   onClick={() => { onTabChange(id); setMoreOpen(false); }}
                   aria-current={active ? 'page' : undefined}
-                  aria-label={badge.count > 0 ? `${label}, ${badge.label}` : undefined}
+                  aria-label={badge.count > 0 ? `${t(label)}, ${badge.label}` : undefined}
                   className={cn(
                     'relative flex min-h-11 flex-col items-center justify-center gap-1.5 rounded-xl p-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     active
@@ -259,8 +261,8 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
                     <Icon className="h-5 w-5" aria-hidden />
                     <Badge count={badge.count} label={badge.label} />
                   </span>
-                  <span className="max-w-full truncate">{label}</span>
-                  {active && <span className="text-[11px] font-semibold uppercase tracking-wide">Current</span>}
+                  <span className="max-w-full truncate">{t(label)}</span>
+                  {active && <span className="text-[11px] font-semibold uppercase tracking-wide">{t('current')}</span>}
                 </button>
               );
             })}

@@ -1,4 +1,5 @@
 
+import { useLanguage } from '@/i18n/language';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -43,6 +44,7 @@ interface ExpenseFormProps {
 
 
 export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editingId }) => {
+  const { t } = useLanguage();
   const { addExpense, updateExpense, updateBudget, data, markGoalCompleted } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
@@ -313,7 +315,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       <Dialog open={open} onOpenChange={(next) => { if (!next && !form.formState.isSubmitting) onClose(); }}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[425px]">
         <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4">
-          <DialogTitle>{isEditing ? 'Edit Expense' : 'Add Expense'}</DialogTitle>
+          <DialogTitle>{isEditing ? `${t('edit')} ${t('expense')}` : t('addExpense')}</DialogTitle>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
@@ -323,7 +325,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="amount"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Amount (₹)</FormLabel>
+                  <FormLabel>{t('amount')} (₹)</FormLabel>
                   <FormControl>
                     <Input
                       type="number"
@@ -343,7 +345,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="date"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Date</FormLabel>
+                  <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>
@@ -357,7 +359,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="category"
               render={({ field }) => (
                 <FormItem>
-              <FormLabel>Category</FormLabel>
+              <FormLabel>{t('category')}</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
@@ -469,7 +471,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="notes"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Notes (Optional)</FormLabel>
+                  <FormLabel>{t('notes')} ({t('optional')})</FormLabel>
                   <FormControl>
                     <Textarea placeholder="Add any notes..." {...field} />
                   </FormControl>
