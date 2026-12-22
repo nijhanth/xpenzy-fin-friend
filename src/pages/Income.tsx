@@ -1,10 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, AreaChart, Area, CartesianGrid, Tooltip, Cell, ReferenceLine } from 'recharts';
-import { Plus, TrendingUp, Calendar, DollarSign, Tag, BarChart3, WalletCards, Sparkles, Calculator, ArrowUpRight, Clock } from 'lucide-react';
+import { Plus, TrendingUp, Calendar, Tag, BarChart3, WalletCards, Sparkles, Calculator, ArrowUpRight, Clock, ChevronDown, Landmark } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { BulkAccountMap } from '@/components/ui/bulk-account-map';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
@@ -62,6 +61,26 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 }).format(amount);
 
+const sourceEmoji = (name: string) => {
+  const n = name.toLowerCase();
+  if (n.includes('salary') || n.includes('payroll')) return '💼';
+  if (n.includes('freelance') || n.includes('client')) return '🧑‍💻';
+  if (n.includes('business') || n.includes('shop')) return '🏪';
+  if (n.includes('invest') || n.includes('dividend') || n.includes('interest') || n.includes('mutual') || n.includes('stock')) return '📈';
+  if (n.includes('rent') || n.includes('property')) return '🏠';
+  if (n.includes('gift')) return '🎁';
+  if (n.includes('refund') || n.includes('cashback')) return '↩️';
+  if (n.includes('bonus')) return '🎉';
+  return '💰';
+};
+const sourceTone = (name: string) => {
+  const tones = ['ring-emerald-500/30','ring-amber-500/30','ring-sky-500/30','ring-violet-500/30','ring-teal-500/30','ring-rose-500/30'];
+  let hash = 0;
+  for (const ch of name.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return tones[hash % tones.length];
+};
+const shortPaymentMode = (mode?: string) => mode === 'Bank Transfer' ? 'Bank' : mode === 'Net Banking' ? 'Net bank' : (mode || '');
+
 export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const { data, isLoading: isFinancialLoading } = useFinancial();
   const pendingIncomeIds = usePendingEntryIds('income');
@@ -69,6 +88,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<(typeof data.income)[number] | null>(null);
   const [timePeriod, setTimePeriod] = useState<'7d' | '30d' | '3m'>('30d');
+  const [visibleCount, setVisibleCount] = useState(20);
   
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -120,6 +140,20 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
     () => [...data.income].sort((a, b) => b.date.localeCompare(a.date)),
     [data.income]
   );
+  const visibleIncome = sortedIncome.slice(0, visibleCount);
+  const visibleGroups = useMemo(() => {
+    const groups = new Map<string, typeof visibleIncome>();
+    visibleIncome.forEach((entry) => {
+      const key = entry.date?.slice(0, 7) || 'unknown';
+      groups.set(key, [...(groups.get(key) || []), entry]);
+    });
+    return [...groups.entries()].map(([key, entries]) => ({
+      key,
+      entries,
+      label: key === 'unknown' ? 'Income' : new Date(`${key}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
+      total: entries.filter((entry) => entry.date <= todayKey).reduce((sum, entry) => sum + entry.amount, 0),
+    }));
+  }, [visibleIncome, todayKey]);
 
   // Generate growth data based on daily income with time period filter
   const growthData = useMemo(() => {
@@ -311,71 +345,95 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         </Card>
       </div>
 
-      {/* Income Entries List */}
-      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold sm:text-lg">
-            <DollarSign className="w-5 h-5" />
-            Income history <Badge variant="secondary">{currentIncome.length} {currentIncome.length === 1 ? 'entry' : 'entries'}{scheduledIncome.length ? ` · ${scheduledIncome.length} scheduled` : ''}</Badge>
-          </CardTitle>
-          <Button variant="outline" className="h-11" onClick={onViewReport}>
-            <BarChart3 className="w-4 h-4 mr-2" />
-            View Report
-          </Button>
+      {/* Income Entries List — same premium compact rows as Expenses */}
+      <Card className="overflow-hidden rounded-[24px] border-border/80 bg-card shadow-[0_18px_45px_-28px_rgba(0,0,0,0.45)]">
+        <CardHeader className="border-b border-border/70 bg-[linear-gradient(135deg,rgba(16,185,129,0.12),transparent_55%)] px-4 py-3 sm:px-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <CardTitle className="flex items-center gap-2 text-[17px] font-black tracking-tight text-foreground">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><Landmark className="h-4 w-4" aria-hidden /></span>
+                Income history
+              </CardTitle>
+              <p className="mt-1 truncate pl-11 text-xs text-muted-foreground">
+                Showing {visibleIncome.length} of {data.income.length} · Total {formatCurrency(totalIncome)} (all-time){scheduledIncome.length ? ` · +${scheduledIncome.length} scheduled not in total` : ''}
+              </p>
+            </div>
+            <Button variant="outline" className="h-10 shrink-0 rounded-full px-3 text-[13px] font-bold" onClick={onViewReport}>
+              <BarChart3 className="mr-1.5 h-4 w-4" aria-hidden /> Report
+            </Button>
+          </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-0">
           {data.income.length > 0 ? (
-            <div className="max-h-[1000px] space-y-3 overflow-y-auto overscroll-contain pr-2" aria-label="Income history; scroll to view more">
-              {sortedIncome.map((entry) => {
-                const isPendingSync = isTempId(entry.id) || pendingIncomeIds.has(entry.id);
-                return (
-                <div 
-                  key={entry.id} 
-                  className="flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-all duration-200 hover:shadow-card sm:p-4"
-                >
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${stripPropertyMarkers(entry.notes) || entry.category}${isPendingSync ? ' (saved in phone, will sync when online)' : ''}`}>
-                    <p className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                      <span className="break-words">{stripPropertyMarkers(entry.notes) || entry.category}</span>
-                      {isPendingSync && (
-                        <span title="Saved in phone · will sync when online" className="shrink-0">
-                          <Clock className="h-3.5 w-3.5 text-amber-500" aria-hidden />
-                          <span className="sr-only">Saved in phone, will sync when online</span>
-                        </span>
-                      )}
-                    </p>
-                    <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-                      {entry.date > todayKey ? 'Scheduled — not in totals · ' : ''}{entry.category} · {entry.paymentMode}{entry.accountId ? ` · ${data.accounts.find((a) => a.id === entry.accountId)?.name || 'Account'}` : ''} · {formatDisplayDate(entry.date)}
-                    </p>
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <p className="font-semibold tabular-nums text-foreground">₹{entry.amount.toLocaleString('en-IN')}</p>
-                    <EditDeleteMenu
-                      onView={() => setViewingEntry(entry)}
-                      onEdit={() => handleEdit(entry.id)}
-                      onDelete={() => handleDelete(entry.id)}
-                      itemName="income entry"
-                      deleteTitle="Delete Income Entry"
-                      deleteDescription="Are you sure you want to delete this income entry? This action cannot be undone."
-                    />
-                  </div>
-                </div>
-                );
-              })}
+            <div aria-label="Income history">
+              {visibleGroups.map((group) => (
+                <section key={group.key} aria-label={group.label}>
+                  <h3 className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border/50 bg-muted/70 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-muted-foreground backdrop-blur sm:px-5">
+                    <span>{group.label}</span>
+                    <span className="tabular-nums normal-case text-emerald-600 dark:text-emerald-400">+{formatCurrency(group.total)}</span>
+                  </h3>
+                  <ul className="divide-y divide-border/60">
+                    {group.entries.map((entry) => {
+                      const source = entry.customCategory?.trim() || entry.category;
+                      const title = stripPropertyMarkers(entry.notes)?.trim() || source;
+                      const account = entry.accountId ? data.accounts.find((a) => a.id === entry.accountId) : undefined;
+                      const accountName = account ? `${account.name}${account.lastFour ? ` ••${account.lastFour}` : ''}` : '';
+                      const metadata = [
+                        entry.date > todayKey ? 'Scheduled — not in totals' : '',
+                        title !== source ? source : '',
+                        shortPaymentMode(entry.paymentMode),
+                        accountName || 'No account mapped',
+                      ].filter(Boolean).join(' · ');
+                      const isPendingSync = isTempId(entry.id) || pendingIncomeIds.has(entry.id);
+                      return (
+                        <li key={entry.id} className="grid grid-cols-[44px_minmax(0,1fr)_92px_44px] items-center gap-2.5 px-3 py-3 transition-colors hover:bg-muted/40 sm:grid-cols-[48px_minmax(0,1fr)_112px_44px] sm:gap-3 sm:px-5">
+                          <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${sourceTone(source)}`} aria-hidden>{sourceEmoji(source)}</span>
+                          <button type="button" className="min-w-0 text-left" onClick={() => setViewingEntry(entry)} aria-label={`View details for ${title}${isPendingSync ? ' (saved in phone, will sync when online)' : ''}`}>
+                            <p className="flex min-w-0 items-center gap-1.5 text-[15px] font-bold text-foreground">
+                              <span className="truncate">{title}</span>
+                              {isPendingSync && <span title="Saved in phone · will sync when online" className="shrink-0"><Clock className="h-3.5 w-3.5 text-amber-500" aria-hidden /><span className="sr-only">Saved in phone, will sync when online</span></span>}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">{metadata}</p>
+                          </button>
+                          <div className="w-[92px] shrink-0 text-right sm:w-[112px]">
+                            <p className="whitespace-nowrap text-[14px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 sm:text-[15px]">+₹{entry.amount.toLocaleString('en-IN')}</p>
+                            <p className="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">{formatDisplayDate(entry.date)}</p>
+                          </div>
+                          <EditDeleteMenu
+                            onView={() => setViewingEntry(entry)}
+                            onEdit={() => handleEdit(entry.id)}
+                            onDelete={() => handleDelete(entry.id)}
+                            itemName="income entry"
+                            deleteTitle="Delete this income?"
+                            deleteDescription={`“${title}” · ₹${entry.amount.toLocaleString('en-IN')} · ${formatDisplayDate(entry.date)} · ${source}. This cannot be undone.`}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+              <div className="flex flex-col items-center gap-1 border-t border-border/60 px-4 py-3">
+                <p className="text-xs text-muted-foreground">Showing {visibleIncome.length} of {data.income.length} entries</p>
+                {visibleCount < data.income.length && (
+                  <Button variant="outline" className="h-11 rounded-full px-5 font-bold" onClick={() => setVisibleCount((count) => count + 20)}>
+                    <ChevronDown className="mr-1.5 h-4 w-4" aria-hidden /> Show more 20
+                  </Button>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="py-12 text-center text-muted-foreground">
-              <DollarSign className="w-16 h-16 mx-auto mb-4 opacity-50" />
-              <h3 className="text-lg font-medium mb-2">No Income Entries</h3>
-              <p className="text-sm mb-4">Add your first income entry.</p>
-              <Button onClick={() => setIsFormOpen(true)} className="h-12 bg-gradient-income px-6 text-base">
-                <Plus className="w-4 h-4 mr-2" />
-                Add First Income
+            <div className="px-4 py-12 text-center text-muted-foreground">
+              <span className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/10 text-2xl" aria-hidden>💰</span>
+              <h3 className="font-medium text-foreground">No income entries</h3>
+              <p className="mt-1 text-sm">Add your first income entry.</p>
+              <Button onClick={() => setIsFormOpen(true)} className="mt-3 h-11 rounded-full bg-emerald-600 px-5 font-bold text-white hover:bg-emerald-500">
+                <Plus className="mr-1.5 h-4 w-4" aria-hidden /> Add first income
               </Button>
             </div>
           )}
         </CardContent>
       </Card>
-      
 
       <EntryDetailsDialog
         title={viewingEntry ? (stripPropertyMarkers(viewingEntry.notes) || viewingEntry.category) : null}
