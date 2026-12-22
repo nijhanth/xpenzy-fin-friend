@@ -4,14 +4,24 @@
  * Worker on add.xpenzy.in (see docs/email-forward-setup.md).
  *
  * POST { to, from, subject, text } with header x-email-secret.
- * - Looks up the private token -> user. Unknown/disabled token: drop.
- * - Gmail forwarding confirmation mail: stores the code on the config row
- *   so the user can read it in the app.
- * - Parses amount/direction/merchant by rules (free, no AI). Unparseable
- *   mail is dropped, never guessed.
- * - Inserts email_pending_approvals (unique fingerprint = duplicate guard).
- * - Trusted merchant + trusted_auto_enabled ON -> saves expense/income
- *   directly and marks the row auto_saved. Default is OFF: wait for Confirm.
+ * - Looks up the private token -> that connected email's config row.
+ *   Unknown, paused or removed token: drop (future mail rejected; old
+ *   entries/history are never touched).
+ * - Gmail forwarding confirmation mail: stores the code on THAT email's
+ *   config row so the user can read it under that email in Settings.
+ * - Parses amount/direction/merchant/bank/last-4 by rules (free, no AI).
+ *   Unparseable mail is dropped, never guessed.
+ * - Bank + last-4 mapping for this email preselects the Xpenzy account.
+ *   An unmapped bank creates a detected mapping row (account null) so
+ *   Settings/Waiting Approvals can ask the user to map it once; a mail
+ *   with no last 4 uses the remembered bank-only mapping.
+ * - Inserts email_pending_approvals with email_config_id + source_email
+ *   (unique fingerprint = duplicate guard, also across two Gmails).
+ * - Trusted merchant + trusted_auto_enabled ON + known account -> saves
+ *   expense/income directly and marks the row auto_saved. Default OFF.
+ *
+ * Requires migration 20261222234500 (connections + bank mappings) to be
+ * run BEFORE deploying this version.
  */
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -35,6 +45,9 @@ const CATEGORY_RULES: Array<[RegExp, string]> = [
 ];
 const BANKS = ['ICICI', 'HDFC', 'SBI', 'Axis', 'Kotak', 'PNB', 'BOB', 'Canara', 'Indian Bank', 'IDFC', 'Yes Bank', 'Federal', 'IOB', 'Union Bank'];
 const merchantKey = (m: string) => m.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Must match bankKey() in src/lib/emailForward.ts.
+const bankKey = (b: string) =>
+  b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+bank$/, '');
 
 function parseAmount(raw: string): number | null {
   const text = raw.replace(/(?:avl\.?\s*bal|available balance|closing balance|balance is|bal[:\s])[^.]{0,40}/gi, ' ');
@@ -93,7 +106,10 @@ Deno.serve(async (req) => {
   const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const { data: config } = await supabase
     .from('email_forward_configs').select('*').eq('token', token).maybeSingle();
-  if (!config || !config.enabled) return json({ ok: true, dropped: 'unknown or disabled' });
+  // Paused/removed emails reject future mail; history stays untouched.
+  if (!config || !config.enabled || (config.status && config.status !== 'active')) {
+    return json({ ok: true, dropped: 'unknown, paused or removed' });
+  }
 
   const subject = String(payload.subject || '');
   const body = String(payload.text || '').slice(0, 20000);
@@ -106,7 +122,7 @@ Deno.serve(async (req) => {
     if (code) {
       await supabase.from('email_forward_configs')
         .update({ gmail_confirm_code: code, gmail_confirm_at: new Date().toISOString() })
-        .eq('user_id', config.user_id);
+        .eq('id', config.id);
     }
     return json({ ok: true, gmailConfirm: Boolean(code) });
   }
@@ -138,7 +154,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Smart learn: learned merchant rule wins for category/account/mode.
+  // Smart learn: learned merchant rule wins for category/mode/trust.
   let accountId: string | null = null;
   let trusted = false;
   if (merchant) {
@@ -150,17 +166,84 @@ Deno.serve(async (req) => {
       trusted = rule.trusted === true;
     }
   }
-  if (!accountId && lastFour) {
-    const { data: account } = await supabase.from('financial_accounts').select('id')
-      .eq('user_id', config.user_id).eq('last_four', lastFour).maybeSingle();
-    accountId = account?.id || null;
+
+  // Bank mapping for THIS email wins for the account: bank + last 4 ->
+  // mapped Xpenzy account. No last 4 in the mail -> remembered bank-only
+  // mapping. Unmapped bank -> detected row the user maps once in the app.
+  let bankMappingId: string | null = null;
+  let needsBankMap = false;
+  if (bankHint || lastFour) {
+    const { data: mappings } = await supabase.from('email_bank_mappings')
+      .select('*').eq('user_id', config.user_id)
+      .eq('email_config_id', config.id);
+    const rows = mappings || [];
+    const key = bankHint ? bankKey(bankHint) : null;
+    let mapping = key && lastFour
+      ? rows.find((m: any) => m.bank_key === key && m.last_four === lastFour)
+      : undefined;
+    if (!mapping && key && !lastFour) {
+      mapping = rows.find((m: any) => m.bank_key === key && !m.last_four);
+    }
+    if (!mapping && !key && lastFour) {
+      const byLastFour = rows.filter((m: any) => m.last_four === lastFour);
+      if (byLastFour.length === 1) mapping = byLastFour[0];
+    }
+    if (!mapping) {
+      const { data: detected } = await supabase.from('email_bank_mappings')
+        .insert({
+          user_id: config.user_id,
+          email_config_id: config.id,
+          bank_name: bankHint || 'Unknown bank',
+          bank_key: key || 'unknown',
+          last_four: lastFour,
+          account_id: null,
+          detected: true,
+        })
+        .select('*')
+        .maybeSingle();
+      mapping = detected || undefined;
+      if (!mapping) {
+        // Lost a race with a parallel mail: re-read the detected row.
+        let query = supabase.from('email_bank_mappings').select('*')
+          .eq('user_id', config.user_id).eq('email_config_id', config.id)
+          .eq('bank_key', key || 'unknown');
+        query = lastFour ? query.eq('last_four', lastFour) : query.is('last_four', null);
+        const { data: again } = await query.maybeSingle();
+        mapping = again || undefined;
+      }
+    }
+    if (mapping) {
+      bankMappingId = mapping.id;
+      if (mapping.account_id) {
+        // Only preselect an account that is still the user's and active.
+        const { data: account } = await supabase.from('financial_accounts')
+          .select('id').eq('user_id', config.user_id)
+          .eq('id', mapping.account_id).eq('is_active', true).maybeSingle();
+        if (account) accountId = account.id;
+        else needsBankMap = true;
+      } else {
+        needsBankMap = true;
+      }
+    } else {
+      needsBankMap = true;
+    }
+  }
+  if (needsBankMap && lastFour) {
+    // Helpful preselect only (still needs mapping): an existing Xpenzy
+    // account with the same last 4. Confirming remembers the mapping.
+    const { data: account } = await supabase.from('financial_accounts')
+      .select('id').eq('user_id', config.user_id)
+      .eq('last_four', lastFour).eq('is_active', true).maybeSingle();
+    if (account) accountId = account.id;
   }
 
   const fingerprint = reference
     ? `ref:${reference.toLowerCase()}`
     : [type, amount.toFixed(2), entryDate, merchantKey(merchant || '')].join('|');
 
-  const autoSave = config.trusted_auto_enabled === true && trusted;
+  // Never auto-save without a known account or with an unmapped bank.
+  const autoSave = config.trusted_auto_enabled === true && trusted
+    && Boolean(accountId) && !needsBankMap;
   const { data: pending, error: insertError } = await supabase
     .from('email_pending_approvals')
     .insert({
@@ -176,6 +259,9 @@ Deno.serve(async (req) => {
       last_four: lastFour,
       reference,
       fingerprint,
+      email_config_id: config.id,
+      source_email: config.source_email || null,
+      bank_mapping_id: bankMappingId,
       source: bankHint ? `${bankHint} email` : 'Email',
       raw_excerpt: text.slice(0, 500),
       status: autoSave ? 'auto_saved' : 'pending',
@@ -191,6 +277,10 @@ Deno.serve(async (req) => {
     }
     return json({ error: insertError.message }, 500);
   }
+
+  await supabase.from('email_forward_configs')
+    .update({ last_received_at: new Date().toISOString() })
+    .eq('id', config.id);
 
   if (autoSave) {
     const notes = [merchant || category, bankHint ? `${bankHint} email` : 'Email'].join(' · ');
