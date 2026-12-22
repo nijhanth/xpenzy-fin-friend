@@ -34,6 +34,7 @@ type Note = {
   notes?: string | null;
   repeat_monthly?: boolean | null;
   repeat_anchor_day?: number | null;
+  recurring_rule_id?: string | null;
   updated_at?: string;
 };
 
@@ -654,13 +655,18 @@ export const Notes = () => {
                               {isMonthlyRepeat(note) && (
                                 <Badge variant="outline" className="gap-1 text-[10px]"><Repeat className="h-3 w-3" />Repeats monthly</Badge>
                               )}
+                              {note.recurring_rule_id && (
+                                <Badge variant="outline" className="gap-1 text-[10px]"><Repeat className="h-3 w-3" />Auto recurring expense</Badge>
+                              )}
                             </div>
                           </div>
                           <div className="flex shrink-0 items-start gap-1">
                             <p className="pt-1 text-sm font-bold tabular-nums text-foreground sm:text-base">{currency(note.amount)}</p>
-                            <EditDeleteMenu onEdit={() => setEditingNote(note)} onDelete={() => handleDeleteNote(note.id)} itemName="reminder"
-                              deleteTitle="Delete this reminder?"
-                              deleteDescription={`“${note.title}” · ${currency(note.amount)} · due ${formatDisplayDate(note.due_date)} · ${note.category}. This cannot be undone.`} />
+                            {!note.recurring_rule_id && (
+                              <EditDeleteMenu onEdit={() => setEditingNote(note)} onDelete={() => handleDeleteNote(note.id)} itemName="reminder"
+                                deleteTitle="Delete this reminder?"
+                                deleteDescription={`“${note.title}” · ${currency(note.amount)} · due ${formatDisplayDate(note.due_date)} · ${note.category}. This cannot be undone.`} />
+                            )}
                           </div>
                         </div>
                         {note.notes && <p className="mt-3 whitespace-pre-wrap break-words text-sm text-muted-foreground">{note.notes}</p>}
@@ -719,14 +725,18 @@ export const Notes = () => {
                             <span className={`inline-flex items-center gap-1.5 font-medium ${due.className}`}><DueIcon className="h-3.5 w-3.5" />{due.label}</span>
                             {note.reminder && <span className="inline-flex items-center gap-1.5 text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />{note.reminder}</span>}
                           </div>
-                          <div className="grid grid-cols-2 gap-2 sm:flex">
-                            <Button variant="outline" onClick={() => openExpenseLinker(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
-                              {noteLinkedInvestments.length ? 'Link another month' : hasLinkedTransactions ? 'Change link' : 'Link transaction'}
-                            </Button>
-                            <Button variant={note.is_completed ? 'outline' : 'secondary'} onClick={() => handleMarkComplete(note)} disabled={completingIds.has(note.id)} aria-busy={completingIds.has(note.id)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
-                              {note.is_completed ? 'Reopen' : isMonthlyRepeat(note) ? 'Mark paid' : 'Mark complete'}
-                            </Button>
-                          </div>
+                          {note.recurring_rule_id ? (
+                            <p className="text-xs text-muted-foreground">Auto-adds on due date. Edit or pause in Expenses → Recurring.</p>
+                          ) : (
+                            <div className="grid grid-cols-2 gap-2 sm:flex">
+                              <Button variant="outline" onClick={() => openExpenseLinker(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
+                                {noteLinkedInvestments.length ? 'Link another month' : hasLinkedTransactions ? 'Change link' : 'Link transaction'}
+                              </Button>
+                              <Button variant={note.is_completed ? 'outline' : 'secondary'} onClick={() => handleMarkComplete(note)} disabled={completingIds.has(note.id)} aria-busy={completingIds.has(note.id)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
+                                {note.is_completed ? 'Reopen' : isMonthlyRepeat(note) ? 'Mark paid' : 'Mark complete'}
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

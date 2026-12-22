@@ -8,6 +8,8 @@ import { unmappedMoneySummary } from '@/lib/moneySelectors';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { Button } from '@/components/ui/button';
 import { MapEntriesDialog } from '@/components/ui/bulk-account-map';
+import { processDueRecurring } from '@/lib/recurringExpenseService';
+import { useToast } from '@/hooks/use-toast';
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -18,7 +20,8 @@ interface AppLayoutProps {
 }
 
 export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }: AppLayoutProps) => {
-  const { data, hasCompleteSnapshot } = useFinancial();
+  const { data, hasCompleteSnapshot, addExpense, refreshExpenses } = useFinancial();
+  const { toast } = useToast();
   const accountState = unmappedMoneySummary(data);
   const [mapEntriesOpen, setMapEntriesOpen] = useState(false);
   const [glow, setGlow] = useState(() => localStorage.getItem('xpenzy-bg-style') || (localStorage.getItem('xpenzy-bg-glow') === 'off' ? 'plain' : 'glow'));
@@ -27,6 +30,25 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     window.addEventListener('xpenzy-bg-glow', handler);
     return () => window.removeEventListener('xpenzy-bg-glow', handler);
   }, []);
+  // Recurring expenses auto-add on app open, whichever page opens first.
+  // The DB runner is occurrence-unique; the service shares one in-flight
+  // run with the Expenses-page button so nothing duplicates.
+  useEffect(() => {
+    if (!hasCompleteSnapshot) return;
+    let cancelled = false;
+    processDueRecurring(addExpense)
+      .then(async (result) => {
+        if (cancelled || !result.created.length) return;
+        await refreshExpenses();
+        toast({
+          title: 'Recurring expense added',
+          description: result.created.map((item) => `${item.name} · ${item.occurrenceDate}`).join(', '),
+        });
+      })
+      .catch((error) => console.error('Recurring expenses could not run', error));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCompleteSnapshot]);
   return (
   <div className="relative min-h-screen overflow-x-clip bg-background font-xpenzy">
     {glow === 'glow' && <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden dark:opacity-40">
