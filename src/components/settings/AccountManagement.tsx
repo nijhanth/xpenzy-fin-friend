@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownUp, Building2, Pencil, Plus, Star, Trash2, Wallet } from 'lucide-react';
+import { ArrowDownUp, Building2, Info, Pencil, Plus, RotateCcw, Star, Trash2, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormDialog } from '@/components/ui/form-dialog';
@@ -77,6 +77,7 @@ export const AccountManagement = () => {
   const [transferDate, setTransferDate] = useState(today());
   const [transferNotes, setTransferNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [showBalanceHelp, setShowBalanceHelp] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const savingLockRef = useRef(false);
   const accountSnapshotRef = useRef('');
@@ -119,6 +120,7 @@ export const AccountManagement = () => {
   const balances = useMemo(() => getAccountBalances(data), [data]);
 
   const beginAdd = () => {
+    setShowBalanceHelp(false);
     setEditingId(null);
     setAccount(emptyAccount());
     setBankChoice('');
@@ -127,6 +129,7 @@ export const AccountManagement = () => {
   };
 
   const beginEdit = (selected: FinancialAccount) => {
+    setShowBalanceHelp(false);
     setEditingId(selected.id);
     setAccount({
       name: selected.name,
@@ -471,25 +474,68 @@ export const AccountManagement = () => {
                 {fieldError('account-last-four')}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="account-opening-balance">Opening balance (₹)</Label>
+                <Label htmlFor="account-opening-balance">Money in account (₹)</Label>
                 <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
                 {fieldError('account-opening-balance')}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="account-opening-date">Balance as of (start of day)</Label>
+                <Label htmlFor="account-opening-date">Balance date</Label>
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
                 {fieldError('account-opening-date')}
               </div>
             </div>}
             {['cash', 'wallet', 'other'].includes(account.accountType) && <div className="space-y-2">
-              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Starting cash amount (₹)' : account.accountType === 'wallet' ? 'Wallet balance amount (₹)' : 'Opening balance (₹)'}</Label>
+              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Cash in hand now (₹)' : account.accountType === 'wallet' ? 'Money in wallet now (₹)' : 'Money in account (₹)'}</Label>
               <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
               {fieldError('account-opening-balance')}
-              <Label htmlFor="account-opening-date">Balance as of (start of day)</Label>
+              <Label htmlFor="account-opening-date">Balance date</Label>
               <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
               {fieldError('account-opening-date')}
             </div>}
-            <p className="text-xs text-muted-foreground">The tracked balance starts with this amount on the selected date. Transactions before that date are excluded.</p>
+            <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-sm font-semibold">
+                    <RotateCcw className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                    {editingId ? 'Balance mismatch? Restart here' : 'Start with today’s balance'}
+                    <button
+                      type="button"
+                      onClick={() => setShowBalanceHelp(value => !value)}
+                      aria-expanded={showBalanceHelp}
+                      aria-controls="account-balance-help"
+                      aria-label="How account balance restart works"
+                      title="How this works"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-primary transition hover:bg-primary/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                    >
+                      <Info className="h-4 w-4" aria-hidden />
+                    </button>
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                    Enter the money in this account today and keep the date as today. This money is not income.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => {
+                    setAccount(previous => ({ ...previous, openingBalanceDate: today() }));
+                    window.setTimeout(() => document.getElementById('account-opening-balance')?.focus(), 50);
+                  }}
+                >
+                  Restart today
+                </Button>
+              </div>
+              {showBalanceHelp && (
+                <div id="account-balance-help" className="mt-3 space-y-2 border-t border-primary/15 pt-3 text-xs leading-5 text-muted-foreground">
+                  <p><b className="text-foreground">Old entries:</b> Anything before the balance date stays as history. It will not add or deduct again.</p>
+                  <p><b className="text-foreground">New entries:</b> From tomorrow, income adds to this account. Expense, savings and investment deduct from this account.</p>
+                  <p><b className="text-foreground">Example:</b> Bank balance today is ₹35,000. Tomorrow you spend ₹500, so the account becomes ₹34,500. Last month’s SIP stays history and does not deduct again.</p>
+                  <p>Entries dated on the balance date also count. If today’s entries are already added in Xpenzy, enter the balance from before those entries.</p>
+                </div>
+              )}
+            </div>
             {editingId && (
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={account.isActive} onChange={event => setAccount({ ...account, isActive: event.target.checked })} />
