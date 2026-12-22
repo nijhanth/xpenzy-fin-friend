@@ -28,8 +28,8 @@ import { useToast } from '@/hooks/use-toast';
 import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
-import { formatBudgetPeriod, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, safeSpendCap, uniqueMatchedTotal } from '@/lib/budgetTotals';
-import { cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget } from '@/lib/budgetCarryForward';
+import { formatBudgetPeriod, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, safeSpendCap } from '@/lib/budgetTotals';
+import { matchedEntriesForBudget, monthAllocationSummary, returnedCashInRange } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
@@ -314,8 +314,32 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     const mergedMonthly = mergedBudgetGroups(
       budgetInstances.map((row) => ({ ...row.budget, matchedEntries: row.matchedEntries })),
     );
-    const budget = mergedMonthly.reduce((total, group) => total + group.limit, 0);
-    const rangeSpent = uniqueMatchedTotal(budgetInstances);
+    // Monthly allocation counts every period's share for this month:
+    // monthly limits + weekly limits in the month + yearly limits / 12
+    // (same category/goal in two periods counted once). Used is all
+    // money out in the range — expenses + savings added + investments
+    // added - returned — including yearly-goal money added this month
+    // and anything unbudgeted, so income - used = cash left exactly.
+    const allocationSummaries = periodMonths.map(({ year: y, month: m }) =>
+      monthAllocationSummary(data, y, m));
+    const budget = allocationSummaries.reduce((total, summary, index) => {
+      const { year: y, month: m } = periodMonths[index];
+      const monthStart = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+      const monthEnd = toDateKey(new Date(y, m + 1, 0));
+      const overlapStart = budgetPeriodRange.start > monthStart ? budgetPeriodRange.start : monthStart;
+      const overlapEnd = budgetPeriodRange.end < monthEnd ? budgetPeriodRange.end : monthEnd;
+      const overlapDays = Math.max(0, Math.round(
+        (new Date(`${overlapEnd}T12:00:00`).getTime() - new Date(`${overlapStart}T12:00:00`).getTime()) / 86400000) + 1);
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      return total + summary.allocation * Math.min(1, overlapDays / daysInMonth);
+    }, 0);
+    const rangeMoney = moneyForRange(data, budgetPeriodRange.start, budgetPeriodRange.end);
+    const rangeReturned = returnedCashInRange(data, budgetPeriodRange.start, budgetPeriodRange.end);
+    const rangeSpent = rangeMoney.expenses + rangeMoney.savingsAdded
+      + rangeMoney.investmentsAdded - rangeReturned;
+    const budgetCashLeft = rangeMoney.income - rangeSpent;
+    const unbudgetedUsed = allocationSummaries.reduce(
+      (total, summary) => total + summary.unbudgetedUsed, 0);
     const budgetCategories = mergedMonthly
       .map((group) => ({
         key: group.key,
@@ -446,6 +470,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       budget,
       rangeSpent,
       remaining: budget - rangeSpent,
+      budgetCashLeft,
+      budgetIncome: rangeMoney.income,
+      unbudgetedUsed,
       net: monthMoney.cashLeft,
       savingsRatePercent: monthMoney.savingsRatePercent,
       monthSavingsContributions,
@@ -468,26 +495,14 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const budgetUsed = stats.budget > 0 ? Math.max(0, Math.min(100, (stats.rangeSpent / stats.budget) * 100)) : 0;
   // Same helpers as the Budgets page: days left in the period including
-  // today (21 Dec in 1-31 Dec = 11 days), then safe/day capped at
-  // min(plan left, cumulative cash in hand) - bills due, floored at ₹0.
-  // Cash is cumulative through today (through the period end for a past
-  // period; future income is never assumed). Bills are incomplete
-  // reminders due on/before the period end — for the monthly widget
-  // that is month end, overdue included. Unknown cash/bills stay null
-  // and are labelled, never treated as ₹0.
+  // today (22 Dec in 1-31 Dec = 10 days), then safe/day is the smaller
+  // of cash left this period and plan left, minus bills due, floored.
+  // Example: cash ₹2,805, plan left ₹4,055 -> ₹280/day for 10 days.
+  // Bills are incomplete reminders due on/before the period end.
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
   const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
-  // Cash in hand = free account balance (accounts - goal allocation),
-  // anchored to real account balances. Cumulative records can miss
-  // opening/old money and showed negative while free balance was
-  // positive; only use cumulative for a past period or no accounts.
   const snapshot = netWorthSnapshot(data);
-  const cashForCap = budgetGuidance.phase === 'past'
-    ? cumulativeCashLeft(data, budgetPeriodRange.end)
-    : cumulativeCashNow(data);
-  const cashLeftForCap = budgetGuidance.phase !== 'past' && activeAccounts.length > 0
-    ? snapshot.freeBalance
-    : cashForCap.hasAnchor ? cashForCap.amount : null;
+  const cashLeftForCap = stats.budgetCashLeft;
   const billsDueInfo = (() => {
     if (budgetGuidance.phase === 'past') {
       return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
@@ -517,14 +532,13 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
     .toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
-    ? `Free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}. Plan left ${inrSigned(stats.remaining)}.`
+    ? `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe uses smaller of cash left and plan left ${inrSigned(stats.remaining)}, minus bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}.`
     : null;
   const safeFormulaNote = safeCap
     ? [
-      cashLeftForCap === null ? 'Cash in hand unknown (no records yet) — not counted in Safe.' : '',
       billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
       billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
-      cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
+      stats.unbudgetedUsed > 0.5 ? `Not in budget ${inr(stats.unbudgetedUsed)} is counted in used.` : '',
     ].filter(Boolean).join(' ')
     : '';
   const currentMonthShort = now.toLocaleDateString('en-IN', { month: 'short' });
@@ -724,17 +738,17 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-foreground/70">
-                    <span>{stats.remaining >= 0 ? 'Budget plan left' : 'Over budget plan'}</span>
+                    <span>{stats.budgetCashLeft >= 0 ? 'Cash left · in hand' : 'Cash overspent'}</span>
                     <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted active:scale-95">
                       <Info className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </p>
-                  <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${stats.remaining >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.remaining))}</p>
-                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">Used {inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
-                  <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && stats.remaining > 0 ? <>Safe <span className="text-foreground">{inr(safePerDay)}/day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Budget plan fully used'}</p>
+                  <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${stats.budgetCashLeft >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.budgetCashLeft))}</p>
+                  <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && safePerDay > 0 ? <>Safe <span className="text-foreground">{inr(safePerDay)}/day</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Safe ₹0/day'}</p>
+                  <p className="break-words text-xs font-medium tabular-nums text-foreground/75">Plan left {inrSigned(stats.remaining)} · Used {inr(stats.rangeSpent)} of {inr(stats.budget)}</p>
                   {showBudgetInfo && (
                     <div className="mt-1.5 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
-                      <p>Plan only, not cash in hand · {budgetPeriodLabel}</p>
+                      <p>Weekly + monthly + yearly allocation for this period · {budgetPeriodLabel}</p>
                       {safeFormula && <p className="tabular-nums">{safeFormula}</p>}
                       {safeFormulaNote && <p className="text-amber-700 dark:text-amber-300">{safeFormulaNote}</p>}
                     </div>

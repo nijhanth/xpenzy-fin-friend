@@ -347,6 +347,141 @@ export function monthBudgetRows<T extends CarryBudget>(
   });
 }
 
+export interface MonthAllocationRow {
+  key: string;
+  category: string;
+  linkedType: string;
+  /** Period whose limit supplies this month's allocation. */
+  period: 'monthly' | 'weekly' | 'yearly';
+  /** Monthly share: monthly limit, weekly limits in month, or yearly / 12. */
+  allocation: number;
+  /** Same category/goal also had another period budget, skipped here. */
+  skippedPeriods: Array<'monthly' | 'weekly' | 'yearly'>;
+}
+
+export interface MonthAllocationSummary {
+  year: number;
+  month: number;
+  income: number;
+  expenses: number;
+  savingsAdded: number;
+  investmentsAdded: number;
+  returned: number;
+  /** All money out this month: expenses + savings + investments - returned. */
+  used: number;
+  /** Portion of used matched to a weekly/monthly/yearly budget, once. */
+  budgetedUsed: number;
+  /** used - budgetedUsed; shown in detail, never hidden from used. */
+  unbudgetedUsed: number;
+  /** This month's allocation from weekly + monthly + yearly budgets. */
+  allocation: number;
+  allocationByPeriod: Record<'monthly' | 'weekly' | 'yearly', number>;
+  planLeft: number;
+  /** Income - used. Example: 38250 - 35445 = 2805 in hand. */
+  cashLeft: number;
+  rows: MonthAllocationRow[];
+}
+
+const budgetCoversMonth = (budget: CarryBudget, year: number, month: number): boolean => {
+  if (budget.period === 'monthly') {
+    return (budget.year == null && budget.month == null)
+      || ((budget.year == null || budget.year === year)
+        && (budget.month == null || budget.month === month));
+  }
+  if (budget.period === 'weekly') {
+    return (budget.year == null || budget.year === year)
+      && (budget.month == null || budget.month === month);
+  }
+  const interval = budgetInterval(budget, { year: budget.year ?? year, month: budget.month ?? 0 });
+  const monthStart = new Date(year, month, 1);
+  const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
+  return interval.start <= monthEnd && interval.end >= monthStart;
+};
+
+const allocationIdentity = (budget: CarryBudget): string => {
+  const linkedType = normalizeLinkedType(budget.linked_type);
+  const identity = linkedType !== 'expenses' && budget.linked_id
+    ? budget.linked_id
+    : normalizeBudgetName(budget.category);
+  return `${linkedType}|${identity}`;
+};
+
+/**
+ * One month's budget allocation and actual use, shared by Home and
+ * Budgets. A yearly budget contributes limit / 12 to this month and
+ * weekly budgets in the month contribute their limits, so money added
+ * in December to a yearly Star Health/HDFC goal is December use, not
+ * invisible until the yearly view. If the same category/goal has
+ * budgets in more than one period (e.g. Emergency monthly + yearly),
+ * only one supplies the allocation (monthly, then weekly, then
+ * yearly) — the same allocation is never counted twice. Actual use
+ * is every expense/saving/investment added in the month, matched or
+ * not, so it reconciles with cash flow: income - used = cash left.
+ */
+export function monthAllocationSummary(
+  data: CarryData,
+  year: number,
+  month: number,
+): MonthAllocationSummary {
+  const cash = monthCashFlow(data, year, month);
+  const used = cash.expenses + cash.savingsAdded + cash.investmentsAdded - cash.returned;
+  const relevant = data.budgets.filter((budget) => budgetCoversMonth(budget, year, month));
+
+  const monthInterval = {
+    start: new Date(year, month, 1),
+    end: new Date(year, month + 1, 0, 23, 59, 59, 999),
+  };
+  const budgetedUsed = uniqueMatchedTotal(relevant.map((budget) => ({
+    matchedEntries: matchedEntriesForBudget(budget, data, { year, month })
+      .filter((entry) => !entry.date || isDateInInterval(entry.date, monthInterval)),
+  })));
+
+  const groups = new Map<string, CarryBudget[]>();
+  relevant.forEach((budget) => {
+    const key = allocationIdentity(budget);
+    groups.set(key, [...(groups.get(key) || []), budget]);
+  });
+  const allocationByPeriod: Record<'monthly' | 'weekly' | 'yearly', number> = {
+    monthly: 0, weekly: 0, yearly: 0,
+  };
+  const rows: MonthAllocationRow[] = [...groups.entries()].map(([key, budgets]) => {
+    const period = (['monthly', 'weekly', 'yearly'] as const)
+      .find((candidate) => budgets.some((budget) => budget.period === candidate)) || 'monthly';
+    const chosen = budgets.filter((budget) => budget.period === period);
+    const limit = chosen.reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
+    const allocation = period === 'yearly' ? limit / 12 : limit;
+    allocationByPeriod[period] += allocation;
+    return {
+      key,
+      category: chosen[0].category,
+      linkedType: normalizeLinkedType(chosen[0].linked_type),
+      period,
+      allocation,
+      skippedPeriods: (['monthly', 'weekly', 'yearly'] as const)
+        .filter((candidate) => candidate !== period
+          && budgets.some((budget) => budget.period === candidate)),
+    };
+  });
+  const allocation = rows.reduce((sum, row) => sum + row.allocation, 0);
+  return {
+    year,
+    month,
+    income: cash.income,
+    expenses: cash.expenses,
+    savingsAdded: cash.savingsAdded,
+    investmentsAdded: cash.investmentsAdded,
+    returned: cash.returned,
+    used,
+    budgetedUsed,
+    unbudgetedUsed: used - budgetedUsed,
+    allocation,
+    allocationByPeriod,
+    planLeft: allocation - used,
+    cashLeft: cash.income - used,
+    rows,
+  };
+}
+
 export interface CarryForwardSummary {
   previousYear: number;
   previousMonth: number;

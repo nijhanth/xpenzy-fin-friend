@@ -204,7 +204,8 @@ export function safeSpendCap(input: {
     : Math.min(input.planLeft, input.cashLeft - (input.billsDue ?? 0)));
   return {
     safeTotal,
-    perDay: input.days > 0 ? safeTotal / input.days : 0,
+    // Floor: ₹2,805 / 10 days is ₹280/day, never ₹281 (that overspends).
+    perDay: input.days > 0 ? Math.floor(safeTotal / input.days) : 0,
     cashKnown: input.cashLeft != null,
     billsKnown: input.billsDue != null,
   };

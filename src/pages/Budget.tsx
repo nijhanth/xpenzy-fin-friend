@@ -21,7 +21,7 @@ import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
 import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, mergedBudgetGroups, normalizeBudgetName, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
 import { getAccountBalances } from '@/lib/financialAccounts';
-import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
+import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { netWorthSnapshot } from '@/lib/moneySelectors';
 import { getOnline } from '@/lib/connectivity';
@@ -810,10 +810,18 @@ export const Budget = () => {
   };
   const mergedGroups = mergedBudgetGroups(shownBudgets, shownDuplicateFallback);
   const mergedGroupByKey = new Map(mergedGroups.map((group) => [group.key, group]));
-  const totalBudget = mergedGroups.reduce((sum, group) => sum + group.limit, 0);
-  // Unique matched spend across all shown cards (also stops a monthly +
-  // yearly card pair double-counting the same transaction).
-  const totalSpent = uniqueMatchedTotal(shownBudgets);
+  // Monthly view: allocation is this month's share of weekly +
+  // monthly + yearly budgets (yearly / 12, same category/goal once),
+  // and used is all money out this month, so yearly-goal money added
+  // this month counts here and income - used = cash left. Other
+  // views keep their own period totals.
+  const monthSummary = periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1
+    ? monthAllocationSummary(data, selectedYear, selectedMonth)
+    : null;
+  const totalBudget = monthSummary
+    ? monthSummary.allocation
+    : mergedGroups.reduce((sum, group) => sum + group.limit, 0);
+  const totalSpent = monthSummary ? monthSummary.used : uniqueMatchedTotal(shownBudgets);
   const remainingBudget = totalBudget - totalSpent;
   const budgetUsage = totalBudget > 0 ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
   const overBudgetCount = mergedGroups.filter((group) => group.spent > group.limit).length;
@@ -860,21 +868,21 @@ export const Budget = () => {
   const safeCount = mergedGroups.filter((g) => g.limit <= 0 || g.spent < g.limit * 0.8).length;
 
   // --- Safe-spend cap ---
-  // Safe total = min(budget plan left, actual cash left) - bills still
-  // due in the period, floored at ₹0. Cash left is cumulative in hand:
-  // through today for the current/future period (future income is
-  // never assumed), through the period end for a past period. Bills
-  // are incomplete reminders due on/before the period end (overdue
-  // included). Unknown cash/bills stay null and are labelled, not ₹0.
+  // Monthly view: smaller of this month's cash left and plan left,
+  // minus bills due, floored (cash ₹2,805 / 10 days = ₹280/day).
+  // Other views keep cumulative/free-balance cash. Bills are
+  // incomplete reminders due on/before the period end.
   const guidanceDays = guidance.phase === 'current' ? guidance.daysLeft : guidance.daysInPeriod;
   const cashForCap = guidance.periodEnd
     ? (guidance.phase === 'past'
       ? cumulativeCashLeft(data, format(guidance.periodEnd, 'yyyy-MM-dd'))
       : cashNow)
     : null;
-  const cashLeftForCap = guidance.phase !== 'past' && data.accounts.some(a => a.isActive)
-    ? snapshot.freeBalance
-    : cashForCap?.hasAnchor ? cashForCap.amount : null;
+  const cashLeftForCap = monthSummary
+    ? monthSummary.cashLeft
+    : guidance.phase !== 'past' && data.accounts.some(a => a.isActive)
+      ? snapshot.freeBalance
+      : cashForCap?.hasAnchor ? cashForCap.amount : null;
   const billsDueInfo = (() => {
     if (!guidance.periodEnd || guidance.phase === 'past') {
       return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
@@ -903,14 +911,17 @@ export const Budget = () => {
     : null;
   const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
   const safeFormula = safeCap
-    ? `Free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}. Plan left ${inrSigned(remainingBudget)}.`
+    ? monthSummary
+      ? `Income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = cash left ${inrSigned(monthSummary.cashLeft)}. Safe uses smaller of cash left and plan left ${inrSigned(remainingBudget)}, minus bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}.`
+      : `Free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}. Plan left ${inrSigned(remainingBudget)}.`
     : null;
   const safeFormulaNote = safeCap
     ? [
       cashLeftForCap === null ? 'Cash left unknown (no records yet) — not counted in Safe.' : '',
       billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
       billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
-      cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
+      !monthSummary && cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
+      monthSummary && monthSummary.unbudgetedUsed > 0.5 ? `Not in budget ${inr(monthSummary.unbudgetedUsed)} is counted in used.` : '',
     ].filter(Boolean).join(' ')
     : '';
   const budgetPeriodLabel = (budget: (typeof shownBudgets)[number]) => {
@@ -940,24 +951,24 @@ export const Budget = () => {
             </button>
           </div>
         </div>
-        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
-        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
-        <p className="break-words text-xs font-medium tabular-nums text-white">Used ₹{Math.round(totalSpent).toLocaleString('en-IN')} of ₹{Math.round(totalBudget).toLocaleString('en-IN')}</p>
+        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{monthSummary ? (monthSummary.cashLeft >= 0 ? 'Cash left · in hand' : 'Cash overspent') : remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
+        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.round(Math.abs(monthSummary ? monthSummary.cashLeft : remainingBudget)).toLocaleString('en-IN')}</p>
         <p className="break-words text-xs font-medium text-white">
-          {safePerDay !== null && remainingBudget > 0
+          {safePerDay !== null && safePerDay > 0
             ? <>Safe <b>₹{Math.round(safePerDay).toLocaleString('en-IN')}/day</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
-            : <b>{shownBudgets.length === 0 ? 'No budgets in this view' : 'Budget plan fully used'}</b>}
+            : <b>{shownBudgets.length === 0 && !monthSummary ? 'No budgets in this view' : 'Safe ₹0/day'}</b>}
         </p>
+        <p className="break-words text-xs font-medium tabular-nums text-white">Plan left {inrSigned(remainingBudget)} · Used ₹{Math.round(totalSpent).toLocaleString('en-IN')} of ₹{Math.round(totalBudget).toLocaleString('en-IN')}</p>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
         {showBudgetInfo && (
           <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/90">
-            <p>Plan only, not cash in hand · {overCount} over · {nearCount} near · {safeCount} safe</p>
+            <p>{monthSummary ? 'Weekly + monthly + yearly allocation for this month' : 'Plan only, not cash in hand'} · {overCount} over · {nearCount} near · {safeCount} safe</p>
             {guidancePeriodLabel && <p>{guidancePeriodLabel}</p>}
             {guidance.note && <p>{guidance.note}</p>}
-            {safeFormula && shownBudgets.length > 0 && <p className="tabular-nums">{safeFormula}</p>}
-            {safeFormulaNote && shownBudgets.length > 0 && <p className="text-amber-200/90">{safeFormulaNote}</p>}
+            {safeFormula && (shownBudgets.length > 0 || monthSummary) && <p className="tabular-nums">{safeFormula}</p>}
+            {safeFormulaNote && (shownBudgets.length > 0 || monthSummary) && <p className="text-amber-200/90">{safeFormulaNote}</p>}
             <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="font-bold text-amber-300 underline-offset-2 active:scale-[0.98]">
               Unbudgeted ₹{Math.round(unbudgetedExpenses).toLocaleString('en-IN')} — tap to map
             </button>
