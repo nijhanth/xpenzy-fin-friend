@@ -7,7 +7,7 @@ import { loadCachedNotes, saveCachedNotes } from '@/lib/notesCache';
 import { currentStoredUserId, financeCacheKey } from '@/lib/userIsolation';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
 import { describeLoadError, recordLoadDiagnostic, markCacheFresh, cacheAgeMs, shouldToastLoadFailure, isAuthLoadError, type LoadFailure } from '@/lib/loadDiagnostics';
-import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, guardCachePersist } from '@/lib/financialLoadGuard';
+import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, guardCachePersist, financialLoadStateAfterAttempt, type FinancialLoadState } from '@/lib/financialLoadGuard';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -17,6 +17,10 @@ import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY
 interface FinancialContextType {
   data: FinancialData;
   isLoading: boolean;
+  loadState: FinancialLoadState;
+  hasCompleteSnapshot: boolean;
+  isRefreshingData: boolean;
+  retryLoad: () => void;
   accountFeaturesAvailable: boolean;
   resetFinancialData: () => void;
   refreshAccounts: () => Promise<void>;
@@ -383,6 +387,27 @@ const loadOfflineCache = (
     } as FinancialData;
   } catch { return null; }
 };
+// Completeness is stored beside the cache, per owner. A bare cache
+// object cannot prove every collection was loaded: the partial-load
+// screenshot had expenses but empty income/savings/investments/budgets.
+// Only a load that verified every collection (or an explicit reset)
+// may set this marker; legacy caches without it are treated as
+// unverified and stay behind the loading gate until a full load lands.
+const financeCacheCompleteKey = (userId: string) => `${financeCacheKey(userId)}:complete`;
+const hasCompleteOfflineCache = (userId: string | null | undefined): boolean => {
+  if (!userId) return false;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(financeCacheCompleteKey(userId)) || 'null');
+    return parsed?.complete === true && parsed?.ownerId === userId;
+  } catch { return false; }
+};
+const markOfflineCacheComplete = (userId: string) => {
+  try {
+    localStorage.setItem(financeCacheCompleteKey(userId), JSON.stringify({
+      complete: true, ownerId: userId, savedAt: Date.now(),
+    }));
+  } catch { /* storage unavailable */ }
+};
 const hasCachedAuthSession = (): boolean => {
   try {
     for (let i = 0; i < localStorage.length; i += 1) {
@@ -696,7 +721,17 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const allowEmptyCacheRef = React.useRef(false);
   const [data, setData] = useState<FinancialData>(() =>
     applyQueueToData(loadOfflineCache(initialOwnerId) || EMPTY_FINANCIAL_DATA, initialOwnerId));
-  const [isLoading, setIsLoading] = useState(true);
+  const [hasCompleteSnapshot, setHasCompleteSnapshot] = useState<boolean>(() =>
+    hasCompleteOfflineCache(initialOwnerId));
+  const completeSnapshotRef = React.useRef(hasCompleteOfflineCache(initialOwnerId));
+  const [loadState, setLoadState] = useState<FinancialLoadState>(() =>
+    initialOwnerId ? 'loading' : 'ready');
+  const [isRefreshingData, setIsRefreshingData] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // isLoading means "no complete snapshot to show yet". A refresh over
+  // a verified snapshot keeps that snapshot on screen instead of
+  // replacing totals with skeletons or partial slices.
+  const isLoading = Boolean(ownerId) && !hasCompleteSnapshot;
 
   // Follow sign-in/sign-out (including another tab, revoked device and
   // sign-out-all): swap to the new owner's own cache/queue, or to
@@ -711,7 +746,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       setOwnerId(nextOwnerId);
       allowEmptyCacheRef.current = false;
       setData(applyQueueToData(loadOfflineCache(nextOwnerId) || EMPTY_FINANCIAL_DATA, nextOwnerId));
-      setIsLoading(Boolean(nextOwnerId));
+      completeSnapshotRef.current = hasCompleteOfflineCache(nextOwnerId);
+      setHasCompleteSnapshot(completeSnapshotRef.current);
+      setLoadState(nextOwnerId ? 'loading' : 'ready');
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -732,6 +769,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     // racing a state change) are dropped, never written anywhere.
     const owner = dataOwnerRef.current;
     if (!owner || currentStoredUserId() !== owner) return;
+    // Never persist an unverified partial load. Doing so made the
+    // expenses-only state the new "last saved data" on next open.
+    if (!completeSnapshotRef.current) return;
     try {
       const { toPersist, preventedKeys } = guardCachePersist(
         loadOfflineCache(owner), data, allowEmptyCacheRef.current,
@@ -750,6 +790,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         persistPreventedRef.current = '';
       }
       localStorage.setItem(financeCacheKey(owner), JSON.stringify(toPersist));
+      markOfflineCacheComplete(owner);
       if (Object.values(data).some((list) => list.length > 0)) {
         allowEmptyCacheRef.current = false;
       }
@@ -1232,6 +1273,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const resetFinancialData = () => {
     allowEmptyCacheRef.current = true;
+    completeSnapshotRef.current = true;
+    setHasCompleteSnapshot(true);
+    setLoadState('ready');
     setData({
       income: [],
       expenses: [],
@@ -1372,7 +1416,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   // sign-in loads that account's own cache + server data).
   React.useEffect(() => {
     let cancelled = false;
-    if (!ownerId) { setIsLoading(false); return; }
+    if (!ownerId) { setLoadState('ready'); setIsRefreshingData(false); return; }
     // Per slice, whichever of current UI state / offline cache still
     // has rows. A slice already wiped in one of them must not win.
     const richestBase = (cached: FinancialData | null): FinancialData => {
@@ -1392,12 +1436,27 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       // Connectivity flaps on iOS fired overlapping loads; one at a time.
       if (loadingRef.current) return;
       loadingRef.current = true;
+      setIsRefreshingData(true);
+      setLoadState('loading');
+      // Outcome of THIS attempt. `finally` must not turn a partial or
+      // failed load into "ready" (the old setIsLoading(false) there,
+      // plus clearing loading as soon as any cache existed, rendered
+      // expenses-only data with every other slice as ₹0).
+      let outcome: FinancialLoadState = 'error';
       const cachedFirst = loadOfflineCache(ownerId);
       if (cachedFirst || loadQueueForUser(ownerId).length) {
+        // Seed state for merging/queue replay. Pages render it only
+        // when it is a verified complete snapshot; otherwise the
+        // gate keeps a skeleton up until this load verifies all
+        // collections.
         setData(applyQueueToData(cachedFirst || EMPTY_FINANCIAL_DATA, ownerId));
-        setIsLoading(false);
       }
-      const watchdog = window.setTimeout(() => { if (!cancelled) setIsLoading(false); }, 15000);
+      const watchdog = window.setTimeout(() => {
+        // Slow load: surface partial/retry instead of pretending the
+        // partial data is final. The load keeps running and can
+        // still flip the state to ready when it completes.
+        if (!cancelled && loadingRef.current) setLoadState('partial');
+      }, 15000);
       const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
         Promise.race([promise, new Promise<T>((_resolve, reject) => {
           setTimeout(() => reject(Object.assign(new Error(`Load timed out after ${ms}ms`), { code: 'LOAD_TIMEOUT' })), ms);
@@ -1455,13 +1514,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             })) {
               toast({
                 title: 'Could not load latest data',
-                description: cached
+                description: completeSnapshotRef.current
                   ? 'Showing last saved data. Please try again in a moment.'
                   : 'Failed to load your financial data.',
               });
             }
           }
-          setIsLoading(false);
+          outcome = completeSnapshotRef.current ? 'partial' : 'error';
           return;
         }
 
@@ -1616,6 +1675,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
 
         if (cancelled || dataOwnerRef.current !== ownerId) return;
+        outcome = financialLoadStateAfterAttempt(loadComplete, successCount);
+        if (loadComplete) {
+          completeSnapshotRef.current = true;
+          setHasCompleteSnapshot(true);
+        }
         setData(applyQueueToData(merged, ownerId));
         setAccountFeaturesAvailable(Boolean(loaded.accounts) || merged.accounts.length > 0);
         if (successCount > 0) {
@@ -1634,7 +1698,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         })) {
           toast({
             title: 'Could not load latest data',
-            description: cachedFirst
+            description: completeSnapshotRef.current
               ? 'Showing last saved data. Please try again in a moment.'
               : 'Failed to load your financial data.',
           });
@@ -1650,14 +1714,17 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           })) {
             toast({
               title: 'Could not load latest data',
-              description: cached ? 'Showing last saved data. Please try again in a moment.' : 'Failed to load your financial data.',
+              description: completeSnapshotRef.current ? 'Showing last saved data. Please try again in a moment.' : 'Failed to load your financial data.',
             });
           }
         }
       } finally {
         loadingRef.current = false;
         window.clearTimeout(watchdog);
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled && dataOwnerRef.current === ownerId) {
+          setIsRefreshingData(false);
+          setLoadState(outcome);
+        }
       }
     };
 
@@ -1684,7 +1751,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       window.clearTimeout(startTimer);
       unsubscribe();
     };
-  }, [toast, syncOfflineQueue, ownerId]);
+  }, [toast, syncOfflineQueue, ownerId, loadAttempt]);
+
+  const retryLoad = () => {
+    if (loadingRef.current || !dataOwnerRef.current) return;
+    setLoadState('loading');
+    setLoadAttempt((attempt) => attempt + 1);
+  };
 
   const addAccount = async (account: Omit<FinancialAccount, 'id'>) => {
     if (!getOnline()) return queueCreate('account', account as any, 'Account');
@@ -3296,6 +3369,10 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     <FinancialContext.Provider value={{
       data,
       isLoading,
+      loadState,
+      hasCompleteSnapshot,
+      isRefreshingData,
+      retryLoad,
       accountFeaturesAvailable,
       resetFinancialData,
       refreshAccounts,

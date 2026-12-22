@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, Info, type LucideIcon } from 'lucide-react';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { useMemo, useState } from 'react';
 import { format, startOfMonth, endOfMonth, startOfDay, endOfDay, subMonths, startOfYear, endOfYear, subDays, addDays, addMonths, differenceInCalendarDays } from 'date-fns';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell, AreaChart, Area } from 'recharts';
@@ -237,7 +238,7 @@ const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '' }: {
 };
 
 export const Reports = ({ initialReportType = 'overview' }: { initialReportType?: ReportType }) => {
-  const { data } = useFinancial();
+  const { data, hasCompleteSnapshot } = useFinancial();
   const cardGradient = useCardGradient('reports');
   const [reportType, setReportType] = useState<ReportType>(initialReportType);
   // One shared date filter for every tab, so switching tabs never resets it.
@@ -836,8 +837,11 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     }
   })();
 
+  if (!hasCompleteSnapshot) return <FinancialLoadGate label="reports" />;
+
   return (
     <div className="mx-auto min-h-screen max-w-7xl space-y-2.5 bg-background px-4 pb-40 pt-3 sm:px-6 md:pb-8 animate-fade-in">
+      <FinancialLoadNotice />
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">

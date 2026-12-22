@@ -91,3 +91,23 @@ export const guardCachePersist = <T extends CollectionMap>(
   for (const key of emptiedKeys) toPersist[key] = rows(previousCache[key]);
   return { toPersist: toPersist as T, preventedKeys: emptiedKeys };
 };
+
+export type FinancialLoadState = 'loading' | 'ready' | 'partial' | 'error';
+
+/**
+ * A load is renderable only when every core collection was verified in
+ * this attempt, or when the device already holds a snapshot that was
+ * verified complete by an earlier load. Fresh slices merged over an
+ * unverified/partial base are still partial: rendering them is how
+ * expenses-only data produced Income/Savings/Investments ₹0 and a
+ * negative cash-left total.
+ */
+export const financialLoadStateAfterAttempt = (
+  loadComplete: boolean,
+  successCount: number,
+): FinancialLoadState => loadComplete ? 'ready' : successCount > 0 ? 'partial' : 'error';
+
+export const canRenderFinancialData = (
+  hasCompleteSnapshot: boolean,
+  loadComplete: boolean,
+): boolean => hasCompleteSnapshot || loadComplete;

@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
@@ -118,7 +119,7 @@ interface Props {
 }
 
 export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
-  const { data, isLoading, refreshBudgets, refreshExpenses, refreshIncome, refreshSavingsTransactions, refreshInvestmentTransactions } = useFinancial();
+  const { data, isLoading, hasCompleteSnapshot, refreshBudgets, refreshExpenses, refreshIncome, refreshSavingsTransactions, refreshInvestmentTransactions } = useFinancial();
   const cardGradient = useCardGradient('home');
   const { user, signOut } = useAuth();
   const { toast } = useToast();
@@ -618,8 +619,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     window.location.href = '/auth';
   };
 
+  if (!hasCompleteSnapshot) return <FinancialLoadGate label="home" />;
+
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-40 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
+      <FinancialLoadNotice />
       <header className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">

@@ -14,7 +14,7 @@ import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, Pi
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
-import { PageSkeleton } from '@/components/layout/PageSkeleton';
+import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
@@ -183,7 +183,7 @@ const BudgetDialogHeader = ({ title, subtitle, closeDisabled }: {
 
 export const Budget = () => {
   const { toast } = useToast();
-  const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
+  const { data, isLoading: isFinancialLoading, hasCompleteSnapshot, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
   const cardGradient = useCardGradient('budget');
 
   const [newBudget, setNewBudget] = useState<{
@@ -932,10 +932,11 @@ export const Budget = () => {
     return `${format(budget.interval.start, 'MMMM yyyy')} · Monthly`;
   };
 
-  if (isFinancialLoading) return <PageSkeleton label="budgets" />;
+  if (!hasCompleteSnapshot) return <FinancialLoadGate label="budgets" />;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-40 sm:p-4 animate-fade-in">
+      <FinancialLoadNotice />
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
