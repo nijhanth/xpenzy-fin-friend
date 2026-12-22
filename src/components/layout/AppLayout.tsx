@@ -7,6 +7,7 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { unmappedMoneySummary } from '@/lib/moneySelectors';
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { Button } from '@/components/ui/button';
+import { MapEntriesDialog } from '@/components/ui/bulk-account-map';
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -19,6 +20,7 @@ interface AppLayoutProps {
 export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }: AppLayoutProps) => {
   const { data, hasCompleteSnapshot } = useFinancial();
   const accountState = unmappedMoneySummary(data);
+  const [mapEntriesOpen, setMapEntriesOpen] = useState(false);
   const [glow, setGlow] = useState(() => localStorage.getItem('xpenzy-bg-style') || (localStorage.getItem('xpenzy-bg-glow') === 'off' ? 'plain' : 'glow'));
   useEffect(() => {
     const handler = () => setGlow(localStorage.getItem('xpenzy-bg-style') || 'glow');
@@ -55,9 +57,9 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
             <p className="min-w-0 flex-1">
               {!accountState.hasActiveAccount
                 ? 'Add a bank, cash or wallet account with opening balance. Old entries stay safe.'
-                : `${accountState.totalCount} old ${accountState.totalCount === 1 ? 'entry has' : 'entries have'} no account, so account balance may differ. Map them in Expenses/Income.`}
+                : `${accountState.totalCount} old ${accountState.totalCount === 1 ? 'entry has' : 'entries have'} no account, so account balance may differ. Map them to an account.`}
             </p>
-            <Button size="sm" className="h-10" onClick={() => onTabChange(accountState.hasActiveAccount ? 'expenses' : 'settings')}>
+            <Button size="sm" className="h-10" onClick={() => accountState.hasActiveAccount ? setMapEntriesOpen(true) : onTabChange('settings')}>
               {accountState.hasActiveAccount ? 'Map entries' : 'Add account'}
             </Button>
           </div>
@@ -66,6 +68,7 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
       {children}
       </>)}
     </main>
+    <MapEntriesDialog open={mapEntriesOpen} onClose={() => setMapEntriesOpen(false)} />
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAdd={onAdd} />
     <FloatingAIAssistant />
   </div>
