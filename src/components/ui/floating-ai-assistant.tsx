@@ -1893,6 +1893,14 @@ export const FloatingAIAssistant = () => {
       return;
     }
 
+    const accountRequiredModes = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_investment_contribution'];
+    const savingsKeptId = change.mode === 'create_savings_contribution'
+      ? financialData.savings.find((goal) => goal.id === change.targetId)?.kept_account_id ?? change.accountId : null;
+    if ((accountRequiredModes.includes(change.mode) && !change.accountId)
+      || (change.mode === 'create_savings_contribution' && !savingsKeptId)) {
+      toast.error('Select an account on the review card. Add a bank, cash or wallet account first if needed.');
+      return;
+    }
     // Lock instantly (synchronously, before any await) so double-taps and
     // voice/typed confirms during the save are ignored.
     if (!beginConfirmSave()) return;
@@ -2121,6 +2129,10 @@ export const FloatingAIAssistant = () => {
     }
     if (description.length > 500) {
       toast.error('Description must be 500 characters or fewer.');
+      return;
+    }
+    if (!draftAccountId) {
+      toast.error('Select an account. Add a bank, cash or wallet account first if needed.');
       return;
     }
 

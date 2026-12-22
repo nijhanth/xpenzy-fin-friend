@@ -1219,6 +1219,7 @@ export const Investments = () => {
       failRedemption('redemption-proceeds', 'Enter proceeds received (₹0 or more).');
       return;
     }
+    if (!redemptionAccountId) { failRedemption('redemption-account', 'Select Received in account.'); return; }
     if (redemptionDate > istToday()) {
       failRedemption('redemption-date', 'Withdrawal date cannot be in the future.');
       return;
@@ -1283,6 +1284,7 @@ export const Investments = () => {
     setEditRedemptionError(null);
     if (!editingRedemptionDate) { failEdit('edit-redemption-date', 'Enter the redeem date.'); return; }
     if (editingRedemptionDate > istToday()) { failEdit('edit-redemption-date', 'Redeem date cannot be in the future.'); return; }
+    if (!editingRedemptionAccountId) { failEdit('edit-redemption-account', 'Select Received in account.'); return; }
     if (editingRedemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
       failEdit('edit-redemption-proceeds', 'Enter proceeds received (₹0 or more).');
       return;
@@ -2405,7 +2407,7 @@ export const Investments = () => {
               <p className="text-xs text-muted-foreground">Remaining invested and current value will reduce. Holding stays active.</p>
               {redemptionErrorFor('redemption-invested')}
             </div>}
-            <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (optional)" />
+            <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (required)" required showWhenEmpty />
             {redemptionError && <p role="alert" className="text-sm text-destructive">{redemptionError}</p>}
         </div>
       </FormDialog>
@@ -2433,7 +2435,7 @@ export const Investments = () => {
               <Input id="edit-redemption-proceeds" type="number" inputMode="decimal" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
               {editRedemptionError?.fieldId === 'edit-redemption-proceeds' && <p role="alert" className="text-xs font-medium text-destructive">{editRedemptionError.message}</p>}
             </div>
-            <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (optional)" />
+            <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (required)" required showWhenEmpty />
         </div>
       </FormDialog>
 

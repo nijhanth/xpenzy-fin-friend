@@ -881,11 +881,17 @@ export const Budget = () => {
       ? cumulativeCashLeft(data, format(guidance.periodEnd, 'yyyy-MM-dd'))
       : cashNow)
     : null;
-  const cashLeftForCap = monthSummary
-    ? monthSummary.cashLeft
-    : guidance.phase !== 'past' && data.accounts.some(a => a.isActive)
-      ? snapshot.freeBalance
-      : cashForCap?.hasAnchor ? cashForCap.amount : null;
+  const isSelectedCurrentMonth = selectedYear === new Date().getFullYear() && selectedMonth === new Date().getMonth();
+  // Account-first for the current month: cash left = account balances
+  // free of goal allocation (opening/existing money included, not
+  // income). Past months and no-account old data keep period flow.
+  const cashLeftForCap = monthSummary && isSelectedCurrentMonth && data.accounts.some(a => a.isActive)
+    ? snapshot.freeBalance
+    : monthSummary
+      ? monthSummary.cashLeft
+      : guidance.phase !== 'past' && data.accounts.some(a => a.isActive)
+        ? snapshot.freeBalance
+        : cashForCap?.hasAnchor ? cashForCap.amount : null;
   const billsDueInfo = (() => {
     if (!guidance.periodEnd || guidance.phase === 'past') {
       return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
@@ -914,7 +920,9 @@ export const Budget = () => {
   const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
   const safeFormula = safeCap
     ? monthSummary
-      ? `Income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = cash left ${inrSigned(monthSummary.cashLeft)}. Safe = smaller of cash left and plan left ${inrSigned(remainingBudget)}, ÷ ${guidanceDays} days.`
+      ? isSelectedCurrentMonth && data.accounts.some(a => a.isActive)
+        ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap ?? 0)}. Safe = smaller of cash left and plan left ${inrSigned(remainingBudget)}, ÷ ${guidanceDays} days. This month flow: income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = ${inrSigned(monthSummary.cashLeft)}.`
+        : `Income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = cash left ${inrSigned(monthSummary.cashLeft)}. Safe = smaller of cash left and plan left ${inrSigned(remainingBudget)}, ÷ ${guidanceDays} days.`
       : `Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}. Plan left ${inrSigned(remainingBudget)}. Safe = smaller of the two, ÷ ${guidanceDays} days.`
     : null;
   const safeFormulaNote = safeCap
@@ -954,8 +962,8 @@ export const Budget = () => {
             </button>
           </div>
         </div>
-        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{monthSummary ? (monthSummary.cashLeft >= 0 ? t('cashLeft') : 'Cash overspent') : remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
-        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.round(Math.abs(monthSummary ? monthSummary.cashLeft : remainingBudget)).toLocaleString(locale)}</p>
+        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{monthSummary ? ((cashLeftForCap ?? monthSummary.cashLeft) >= 0 ? t('cashLeft') : 'Cash overspent') : remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
+        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.round(Math.abs(monthSummary ? (cashLeftForCap ?? monthSummary.cashLeft) : remainingBudget)).toLocaleString(locale)}</p>
         <p className="break-words text-xs font-medium text-white">
           {safePerDay !== null && safePerDay > 0
             ? <>{t('safePerDay')} <b>₹{Math.round(safePerDay).toLocaleString(locale)}{t('perDay')}</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>

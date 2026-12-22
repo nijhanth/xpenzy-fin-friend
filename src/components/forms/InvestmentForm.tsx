@@ -278,6 +278,10 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
         toast({ variant: 'destructive', title: 'Enter a valid amount', description: 'Amount invested must be zero or more.' });
         return;
       }
+      if (amount > 0 && !paidFromAccountId) {
+        toast({ variant: 'destructive', title: 'Select Paid from account', description: 'New investment money must come from a bank, cash or wallet account. Leave amount blank only for an existing holding.' });
+        return;
+      }
       if (paidFromAccountId && amount <= 0) {
         toast({ variant: 'destructive', title: 'Enter amount invested', description: 'Paid from account needs an amount, so bank balance can reduce correctly.' });
         return;
@@ -569,8 +573,8 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
               </div>
             )}
             <div className="space-y-1">
-              <AccountPicker id="investment-paid-from-account" accounts={data.accounts} value={paidFromAccountId} onChange={setPaidFromAccountId} label="Paid from account (optional)" showWhenEmpty />
-              <p className="text-xs text-muted-foreground">{isEditing ? 'Changing this remaps existing purchases linked to the old account. Bank balance updates automatically.' : 'If selected with an amount, that bank balance reduces and investment increases. Leave Not specified for existing/old holding.'}</p>
+              <AccountPicker id="investment-paid-from-account" accounts={data.accounts} value={paidFromAccountId} onChange={setPaidFromAccountId} label={isEditing ? "Paid from account" : "Paid from account (required with amount)"} required={!isEditing} showWhenEmpty />
+              <p className="text-xs text-muted-foreground">{isEditing ? 'Changing this remaps existing purchases linked to the old account. Bank balance updates automatically.' : 'If selected with an amount, that bank balance reduces and investment increases. Leave amount blank for existing/old holding, so the bank balance today is not reduced again.'}</p>
             </div>
 
             <FormField

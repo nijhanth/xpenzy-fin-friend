@@ -243,6 +243,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       }
     }
 
+    if (!isLegacySetup && !accountId) { fail('asset-account', 'Select Paid from account. Existing/old holding: use detailed tracking setup so today\'s balance is not reduced again.'); return; }
     if (savingLockRef.current) return;
     savingLockRef.current = true;
     setSaving(true);
@@ -587,7 +588,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           </div>}
 
           {!isLegacySetup && <div className="space-y-2">
-            {!isLegacySetup && <AccountPicker id="asset-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (optional)" showWhenEmpty />}
+            {!isLegacySetup && <AccountPicker id="asset-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (required)" required showWhenEmpty />}
             <Label htmlFor="asset-notes">Notes (optional)</Label>
             <Textarea id="asset-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />
           </div>}

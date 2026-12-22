@@ -223,7 +223,7 @@ export const Calendar = () => {
       {/* Premium month summary */}
       <section className="relative overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-300 to-transparent" />
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Actual cash left · {format(currentDate, 'MMMM yyyy')}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-100/80">Period flow left · {format(currentDate, 'MMMM yyyy')}</p>
         <p className={`mt-0.5 text-[28px] leading-8 font-extrabold sm:text-3xl tabular-nums ${monthInsights.net < 0 ? 'text-rose-200' : ''}`}>{monthInsights.net < 0 ? '−' : ''}{money(Math.abs(monthInsights.net))}</p>
         <p className="mt-0.5 text-[11px] leading-4 text-emerald-100/70">{ACTUAL_CASH_LEFT_FORMULA}</p>
         <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6 sm:gap-2">

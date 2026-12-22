@@ -24,7 +24,7 @@ const expenseSchema = z.object({
   date: z.string().min(1, 'Date is required'),
   category: z.string().min(1, 'Category is required'),
   paymentMode: z.enum(['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking']),
-  accountId: z.string().nullable().optional(),
+  accountId: z.string({ required_error: 'Select an account. Create a bank, cash or wallet account first if needed.' }).min(1, 'Select an account. Create a bank, cash or wallet account first if needed.'),
   notes: z.string().optional().default(''),
   customCategory: z.string().optional().default(''),
   goalId: z.string().nullable().optional()
@@ -60,7 +60,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       date: new Date().toISOString().split('T')[0],
       category: undefined,
       paymentMode: 'UPI',
-      accountId: getDefaultAccountId(data.accounts),
+      accountId: getDefaultAccountId(data.accounts) ?? '',
       notes: '',
       customCategory: '',
       goalId: null
@@ -181,7 +181,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
           date: existingEntry.date,
           category: existingEntry.customCategory ? 'Custom' : existingEntry.category,
           paymentMode: existingEntry.paymentMode as any,
-          accountId: existingEntry.accountId ?? null,
+          accountId: existingEntry.accountId ?? '',
           notes: existingEntry.notes,
           customCategory: existingEntry.customCategory || '',
           goalId: existingEntry.goalId ?? null
@@ -193,7 +193,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         date: new Date().toISOString().split('T')[0],
         category: undefined,
         paymentMode: 'UPI',
-        accountId: getDefaultAccountId(data.accounts),
+        accountId: getDefaultAccountId(data.accounts) ?? '',
         notes: '',
         customCategory: '',
         goalId: null
@@ -258,7 +258,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       category: formData.category === 'Custom' ? formData.customCategory?.trim() || 'Custom' : formData.category,
       subcategory: 'General', // Default subcategory since we removed the field
       paymentMode: formData.paymentMode,
-      accountId: formData.accountId ?? null,
+      accountId: formData.accountId,
       notes: formData.notes || '',
       customCategory: formData.category === 'Custom' ? formData.customCategory : undefined,
       goalId: formData.goalId || null,
@@ -460,7 +460,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
+                    <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty />
+                    <FormMessage />
                   </FormControl>
                 </FormItem>
               )}

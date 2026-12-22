@@ -9,13 +9,17 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 
-type Rule = { id: string; name: string; amount: number; category: string; day: number; lastRun: string };
+type Rule = { id: string; name: string; amount: number; category: string; day: number; lastRun: string; accountId?: string | null };
 const KEY = 'xpenzy-recurring-expenses';
 const load = (): Rule[] => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } };
 
 export const RecurringSplit: React.FC = () => {
-  const { addExpense } = useFinancial();
+  const { addExpense, data } = useFinancial();
+  const [accountId, setAccountId] = useState<string | null>(null);
+  useEffect(() => { if (!accountId) setAccountId(getDefaultAccountId(data.accounts)); }, [data.accounts, accountId]);
   const { toast } = useToast();
   const [open, setOpen] = useState<'recurring' | 'split' | null>(null);
   const [rules, setRules] = useState<Rule[]>(load);
@@ -34,7 +38,9 @@ export const RecurringSplit: React.FC = () => {
     if (!due.length) return;
     (async () => {
       for (const r of due) {
-        await addExpense({ amount: r.amount, category: r.category, subcategory: '', notes: r.name, date: today.toISOString().slice(0, 10), paymentMode: 'UPI' });
+        const ruleAccountId = r.accountId || getDefaultAccountId(data.accounts);
+        if (!ruleAccountId) continue;
+        await addExpense({ amount: r.amount, category: r.category, subcategory: '', notes: r.name, date: today.toISOString().slice(0, 10), paymentMode: 'UPI', accountId: ruleAccountId });
       }
       const next = load().map(r => due.some(d => d.id === r.id) ? { ...r, lastRun: ym } : r);
       localStorage.setItem(KEY, JSON.stringify(next)); setRules(next);
@@ -48,8 +54,9 @@ export const RecurringSplit: React.FC = () => {
     if (!(Number(amount) > 0)) return setRuleError('Enter an amount greater than ₹0.');
     const dayNumber = Number(day);
     if (!Number.isInteger(dayNumber) || dayNumber < 1 || dayNumber > 28) return setRuleError('Enter a day from 1 to 28.');
+    if (!accountId) return setRuleError('Select an account. Add a bank, cash or wallet account first.');
     setRuleError(null);
-    const next = [...rules, { id: crypto.randomUUID(), name: name.trim(), amount: Number(amount), category: name.trim(), day: dayNumber, lastRun: '' }];
+    const next = [...rules, { id: crypto.randomUUID(), name: name.trim(), amount: Number(amount), category: name.trim(), day: dayNumber, lastRun: '', accountId }];
     localStorage.setItem(KEY, JSON.stringify(next)); setRules(next); setName(''); setAmount('');
     toast({ title: 'Recurring expense saved', description: 'It will auto-add every month on chosen day.' });
   };
@@ -71,10 +78,11 @@ export const RecurringSplit: React.FC = () => {
     if (addingShareRef.current) return;
     if (!(Number(splitTotal) > 0)) return setSplitError('Enter the total bill amount.');
     if (!(Number(people) >= 1)) return setSplitError('Enter how many people are splitting (at least 1).');
+    if (!accountId) return setSplitError('Select an account. Add a bank, cash or wallet account first.');
     addingShareRef.current = true;
     setAddingShare(true); setSplitError(null);
     try {
-      const added = await addExpense({ amount: Math.round(share * 100) / 100, category: splitName.trim() || 'Split bill', subcategory: '', notes: `Split ₹${splitTotal} / ${people} people`, date: new Date().toISOString().slice(0, 10), paymentMode: 'UPI' });
+      const added = await addExpense({ amount: Math.round(share * 100) / 100, category: splitName.trim() || 'Split bill', subcategory: '', notes: `Split ₹${splitTotal} / ${people} people`, date: new Date().toISOString().slice(0, 10), paymentMode: 'UPI', accountId });
       if (!added) return setSplitError('Could not add your share. Please try again.');
       setOpen(null); toast({ title: 'Your share added', description: `₹${share.toFixed(2)} expense recorded.` });
     } finally {
@@ -104,6 +112,7 @@ export const RecurringSplit: React.FC = () => {
             <Input placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} className="h-12 text-base" />
             <Input placeholder="Day (1-28)" inputMode="numeric" value={day} onChange={e => setDay(e.target.value)} className="h-12 text-base" />
           </div>
+          <AccountPicker id="recurring-account" accounts={data.accounts} value={accountId} onChange={setAccountId} required showWhenEmpty />
           {ruleError && <p role="alert" className="text-sm text-destructive">{ruleError}</p>}
           <div className="flex gap-2">
             <Button variant="outline" className="h-12 flex-1 rounded-full" onClick={() => { setOpen(null); setRuleError(null); }}>Cancel</Button>
@@ -119,6 +128,7 @@ export const RecurringSplit: React.FC = () => {
             <Input placeholder="Total ₹" inputMode="decimal" value={splitTotal} onChange={e => setSplitTotal(e.target.value)} className="h-12 text-base" />
             <Input placeholder="People" inputMode="numeric" value={people} onChange={e => setPeople(e.target.value)} className="h-12 text-base" />
           </div>
+          <AccountPicker id="split-account" accounts={data.accounts} value={accountId} onChange={setAccountId} required showWhenEmpty />
           {share > 0 && <p className="rounded-2xl bg-muted p-4 text-center text-lg font-bold">Each person: ₹{share.toFixed(2)}</p>}
           {splitError && <p role="alert" className="text-sm text-destructive">{splitError}</p>}
           <div className="flex gap-2">

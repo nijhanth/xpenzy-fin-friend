@@ -506,7 +506,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
   const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
   const snapshot = netWorthSnapshot(data);
-  const cashLeftForCap = stats.budgetCashLeft;
+  const hasActiveAccount = data.accounts.some(a => a.isActive);
+  // Account-first: cash left is money actually in accounts, free of
+  // goal allocation. Opening balance (existing money) counts here,
+  // never as income. No account yet (old data): month flow fallback.
+  const cashLeftForCap = hasActiveAccount ? snapshot.freeBalance : stats.budgetCashLeft;
   const billsDueInfo = (() => {
     if (budgetGuidance.phase === 'past') {
       return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
@@ -535,7 +539,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
     .toLocaleDateString(locale, { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
-    ? `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days.`
+    ? hasActiveAccount ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days. This month flow: income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = ${inrSigned(stats.budgetCashLeft)}.` : `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days.`
     : null;
   const safeFormulaNote = safeCap
     ? [
@@ -657,7 +661,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   <Info className="h-4 w-4" aria-hidden />
                 </button>
               </p>
-              <p className="mt-0.5 text-[11px] leading-4 text-white/60">{currentMonthShort} · {ACTUAL_CASH_LEFT_FORMULA}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-white/60">{hasActiveAccount ? `Accounts ${inr(snapshot.accountsBalance)} − goals ${inr(snapshot.savingsInGoals)}` : `${currentMonthShort} · ${ACTUAL_CASH_LEFT_FORMULA}`}</p>
               {openInfo === 'left' && (
                 <p id="left-this-month-info" className="mt-1 max-w-[17rem] text-[11px] leading-4 text-white/65">
                   <span className="block">Savings {savingsNetLabel.toLowerCase()} in {currentMonthShort} {savingsNetAmount} · Investments added in {currentMonthShort} {isLoading ? '—' : inr(stats.monthInvestmentContributions)}</span>
@@ -665,7 +669,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 </p>
               )}
               {isLoading ? <Skeleton className="mt-2 h-10 w-40 bg-white/15" /> : (
-                <p className="mt-0.5 text-[32px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-4xl">{inr(stats.net)}</p>
+                <p className="mt-0.5 text-[32px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-4xl">{inr(cashLeftForCap)}</p>
               )}
             </div>
             <button type="button" onClick={() => setAccountsOpen(true)} aria-label="View account balances" title="View account balances" className="group relative flex shrink-0 flex-col items-center gap-1 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
@@ -746,12 +750,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-foreground/70">
-                    <span>{stats.budgetCashLeft >= 0 ? t('cashLeft') : 'Cash overspent'}</span>
+                    <span>{cashLeftForCap >= 0 ? t('cashLeft') : 'Cash overspent'}</span>
                     <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted active:scale-95">
                       <Info className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </p>
-                  <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${stats.budgetCashLeft >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(stats.budgetCashLeft))}</p>
+                  <p className={`break-words text-[26px] font-black leading-tight tabular-nums ${cashLeftForCap >= 0 ? 'text-foreground' : 'text-destructive'}`}>{inr(Math.abs(cashLeftForCap))}</p>
                   <p className="break-words text-xs font-semibold text-foreground/80">{safePerDay !== null && safePerDay > 0 ? <>{t('safePerDay')} <span className="text-foreground">{inr(safePerDay)}{t('perDay')}</span>{budgetGuidance.phase === 'current' && budgetGuidance.daysLeft !== null ? <> · {budgetGuidance.daysLeft} {budgetGuidance.daysLeft === 1 ? 'day' : 'days'} left</> : budgetGuidance.daysInPeriod ? <> · {budgetGuidance.daysInPeriod} days</> : null}</> : 'Safe ₹0/day'}</p>
                   <p className="break-words text-xs font-medium tabular-nums text-foreground/75">{t('planLeft')} {inrSigned(stats.remaining)} · {t('used')} {inr(stats.rangeSpent)} {t('of')} {inr(stats.budget)}</p>
                   {showBudgetInfo && (

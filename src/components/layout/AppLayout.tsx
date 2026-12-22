@@ -3,6 +3,10 @@ import { FloatingAIAssistant } from '@/components/ui/floating-ai-assistant';
 import { DriveBackupReminderBanner } from '@/components/settings/DriveBackupReminderBanner';
 import { cn } from '@/lib/utils';
 import { useEffect, useState } from 'react';
+import { useFinancial } from '@/contexts/FinancialContext';
+import { unmappedMoneySummary } from '@/lib/moneySelectors';
+import { AccountManagement } from '@/components/settings/AccountManagement';
+import { Button } from '@/components/ui/button';
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -13,6 +17,8 @@ interface AppLayoutProps {
 }
 
 export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }: AppLayoutProps) => {
+  const { data, hasCompleteSnapshot } = useFinancial();
+  const accountState = unmappedMoneySummary(data);
   const [glow, setGlow] = useState(() => localStorage.getItem('xpenzy-bg-style') || (localStorage.getItem('xpenzy-bg-glow') === 'off' ? 'plain' : 'glow'));
   useEffect(() => {
     const handler = () => setGlow(localStorage.getItem('xpenzy-bg-style') || 'glow');
@@ -34,7 +40,31 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
       {activeTab !== 'settings' && activeTab !== 'security' && (
         <DriveBackupReminderBanner onOpenSettings={() => onTabChange('settings')} />
       )}
+      {hasCompleteSnapshot && accountState.needsAccountOnboarding && activeTab !== 'settings' ? (
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pt-6">
+          <div>
+            <h1 className="text-xl font-bold">Add your first account</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Bank, cash or wallet — with the money already in it as opening balance. Opening balance is existing money, not income. After this, income adds to the account and expense, savings and investment deduct from it.</p>
+          </div>
+          <AccountManagement />
+        </div>
+      ) : (<>
+      {hasCompleteSnapshot && (!accountState.hasActiveAccount || accountState.totalCount > 0) && activeTab !== 'settings' && (
+        <div className="mx-auto w-full max-w-6xl px-4 pt-3 sm:px-6" role="alert">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/40 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+            <p className="min-w-0 flex-1">
+              {!accountState.hasActiveAccount
+                ? 'Add a bank, cash or wallet account with opening balance. Old entries stay safe.'
+                : `${accountState.totalCount} old ${accountState.totalCount === 1 ? 'entry has' : 'entries have'} no account, so account balance may differ. Map them in Expenses/Income.`}
+            </p>
+            <Button size="sm" className="h-10" onClick={() => onTabChange(accountState.hasActiveAccount ? 'expenses' : 'settings')}>
+              {accountState.hasActiveAccount ? 'Map entries' : 'Add account'}
+            </Button>
+          </div>
+        </div>
+      )}
       {children}
+      </>)}
     </main>
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAdd={onAdd} />
     <FloatingAIAssistant />

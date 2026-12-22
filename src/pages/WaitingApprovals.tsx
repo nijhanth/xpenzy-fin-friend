@@ -102,6 +102,7 @@ export const WaitingApprovals = () => {
   };
 
   const approveOne = async (item: PendingApproval): Promise<boolean> => {
+    if (!item.accountId) { toast({ title: 'Select an account', description: 'Add a bank, cash or wallet account first, then Confirm.', variant: 'destructive' }); return false; }
     const notes = [item.merchant || item.note, item.source].filter(Boolean).join(' · ');
     if (item.type === 'income') {
       const ok = await addIncome({
@@ -311,7 +312,7 @@ export const WaitingApprovals = () => {
                           className="mt-1 h-11 w-full rounded-md border border-input bg-background px-2 text-sm"
                           aria-label="Account"
                         >
-                          <option value="">No account</option>
+                          <option value="">Select account (required)</option>
                           {accounts.map((a) => (
                             <option key={a.id} value={a.id}>{a.name}{a.bankName ? ` · ${a.bankName}` : ''}</option>
                           ))}
@@ -331,7 +332,7 @@ export const WaitingApprovals = () => {
                   )}
 
                   <div className="mt-3 flex gap-2">
-                    <Button className="h-11 flex-1 rounded-full font-semibold" disabled={busy || !(item.amount > 0)} onClick={() => handleConfirm(item)}>
+                    <Button className="h-11 flex-1 rounded-full font-semibold" disabled={busy || !(item.amount > 0) || !item.accountId} onClick={() => handleConfirm(item)}>
                       <Check className="mr-1 h-4 w-4" /> Confirm
                     </Button>
                     <Button

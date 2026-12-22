@@ -20,6 +20,9 @@ const transactionSchema = z.object({
   profit_loss: z.number().default(0),
   account_id: z.string().nullable().optional()
 }).superRefine((data, context) => {
+  if (data.amount > 0 && !data.account_id) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['account_id'], message: 'Select Paid from account. Create a bank, cash or wallet account first if needed.' });
+  }
   if (data.amount === 0 && data.profit_loss === 0) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: 'Add a contribution or enter this month’s profit/loss' });
   }
@@ -203,9 +206,10 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
               render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} label="Paid from account (optional)" showWhenEmpty />
+                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} label="Paid from account (required for new money)" required showWhenEmpty />
                   </FormControl>
-                  <p className="text-xs text-muted-foreground">If selected, that bank balance reduces and this investment increases. Leave Not specified for old/existing money.</p>
+                  <FormMessage />
+                  <p className="text-xs text-muted-foreground">New money must come from an account: that balance reduces and this investment increases. Profit/loss-only update needs no account.</p>
                 </FormItem>
               )}
             />

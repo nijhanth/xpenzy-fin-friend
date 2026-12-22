@@ -267,6 +267,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
       }
     }
 
+    if ((eventType === 'purchase' || eventType === 'sale') && !accountId) { fail('asset-event-account', eventType === 'sale' ? 'Select Received in account.' : 'Select Paid from account.'); return; }
     const type: InvestmentAssetEventType = eventType;
     if (savingLockRef.current) return;
     savingLockRef.current = true;
@@ -494,7 +495,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               {fieldError('asset-event-maturity')}
             </div>
           </div>}
-          {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' ? 'Received in account (optional)' : 'Paid from account (optional)'} showWhenEmpty />}
+          {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' ? 'Received in account (required)' : 'Paid from account (required)'} required showWhenEmpty />}
           <div className="space-y-2">
             <Label htmlFor="asset-event-notes">Notes (optional)</Label>
             <Textarea id="asset-event-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />

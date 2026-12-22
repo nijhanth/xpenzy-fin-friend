@@ -19,7 +19,7 @@ const incomeSchema = z.object({
   date: z.string().min(1, 'Date is required'),
   category: z.enum(['Salary', 'Freelance', 'Gift', 'Investment', 'Business', 'Custom']),
   paymentMode: z.enum(['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking']),
-  accountId: z.string().nullable().optional(),
+  accountId: z.string({ required_error: 'Select an account. Create a bank, cash or wallet account first if needed.' }).min(1, 'Select an account. Create a bank, cash or wallet account first if needed.'),
   notes: z.string().optional().default(''),
   customCategory: z.string().optional()
 }).superRefine((values, context) => {
@@ -62,7 +62,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
       date: istToday(),
       category: 'Salary',
       paymentMode: 'UPI',
-      accountId: null,
+      accountId: '',
       notes: '',
       customCategory: ''
     }
@@ -78,7 +78,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
           date: existingEntry.date,
           category: existingEntry.category as any,
           paymentMode: existingEntry.paymentMode as any,
-          accountId: existingEntry.accountId ?? null,
+          accountId: existingEntry.accountId ?? '',
           notes: existingEntry.notes,
           customCategory: existingEntry.customCategory || ''
         });
@@ -89,7 +89,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
         date: istToday(),
         category: 'Salary',
         paymentMode: 'UPI',
-        accountId: getDefaultAccountId(data.accounts),
+        accountId: getDefaultAccountId(data.accounts) ?? '',
         notes: '',
         customCategory: '',
       });
@@ -106,7 +106,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
       date: formData.date,
       category: finalCategory,
       paymentMode: formData.paymentMode,
-      accountId: formData.accountId ?? null,
+      accountId: formData.accountId,
       notes: formData.notes || '',
       customCategory: formData.category === 'Custom' ? formData.customCategory : undefined
     };
@@ -271,7 +271,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <AccountPicker id="income-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
+                    <AccountPicker id="income-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty />
+                    <FormMessage />
                   </FormControl>
                 </FormItem>
               )}

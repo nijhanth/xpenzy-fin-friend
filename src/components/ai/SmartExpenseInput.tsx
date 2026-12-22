@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useFinancial } from '@/contexts/FinancialContext';
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { AccountPicker } from '@/components/forms/AccountPicker';
+import { getDefaultAccountId } from '@/lib/financialAccounts';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 
@@ -30,7 +32,9 @@ export const SmartExpenseInput: React.FC = () => {
   const [editMode, setEditMode] = useState(false);
   const [editData, setEditData] = useState<CategorizedExpense>({ amount: 0, category: 'Other', note: '' });
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
-  const { addExpense } = useFinancial();
+  const { addExpense, data: financialData } = useFinancial();
+  const [accountId, setAccountId] = useState<string | null>(null);
+  useEffect(() => { if (!accountId) setAccountId(getDefaultAccountId(financialData.accounts)); }, [financialData.accounts, accountId]);
   const { toast } = useToast();
 
   // Load user's existing categories
@@ -92,6 +96,7 @@ export const SmartExpenseInput: React.FC = () => {
       toast({ title: 'Invalid', description: 'Amount must be greater than 0', variant: 'destructive' });
       return;
     }
+    if (!accountId) { toast({ title: 'Select an account', description: 'Add a bank, cash or wallet account first.', variant: 'destructive' }); return; }
     const savedExpense = await addExpense({
       amount: data.amount,
       date: new Date().toISOString().split('T')[0],
@@ -99,6 +104,7 @@ export const SmartExpenseInput: React.FC = () => {
       subcategory: 'General',
       paymentMode: 'UPI',
       notes: data.note,
+      accountId,
     });
     if (!savedExpense) return;
     toast({ title: 'Expense Added! ✨', description: `₹${data.amount.toLocaleString()} for ${data.note}` });
@@ -188,6 +194,7 @@ export const SmartExpenseInput: React.FC = () => {
                   </div>
                 </div>
               )}
+              <AccountPicker id="smart-expense-account" accounts={financialData.accounts} value={accountId} onChange={setAccountId} required showWhenEmpty />
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={() => setEditMode(!editMode)} className="flex-1">
                   {editMode ? <><X className="w-4 h-4 mr-1" /> Cancel</> : <><Edit2 className="w-4 h-4 mr-1" /> Edit</>}

@@ -116,6 +116,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
     const value = Number(amount);
     if (!value || value <= 0) return setError('Enter an amount greater than 0.');
     if (!category.trim()) return setError('Pick a category.');
+    if (!accountId) return setError('Select an account. Create a bank, cash or wallet account first if needed.');
     if (!date || date > today()) return setError('Choose today or an earlier date.');
     saveLock.current = true;
     setError(null); setSaving(true);
@@ -152,7 +153,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
       <DialogContent className="max-h-[100dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add expense</DialogTitle>
-          <DialogDescription>Just the amount and a category. Everything else is optional.</DialogDescription>
+          <DialogDescription>Amount, category and account. Account balance will reduce.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-2">
@@ -202,7 +203,7 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
               ))}
             </div>
           </div>
-          <AccountPicker id="quick-expense-account" accounts={data.accounts} value={accountId} onChange={setAccountId} />
+          <AccountPicker id="quick-expense-account" accounts={data.accounts} value={accountId} onChange={setAccountId} required showWhenEmpty />
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="qa-date">Date</Label>

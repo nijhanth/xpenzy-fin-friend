@@ -449,7 +449,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const mostUsedPaymentMode = paymentModeData[0];
 
   const kpis = useMemo(() => {
-    const cashLeftKpi = { title: 'Actual cash left', value: currency(totals.cashLeft), detail: ACTUAL_CASH_LEFT_FORMULA, icon: totals.cashLeft >= 0 ? ArrowUpRight : ArrowDownRight, tone: totals.cashLeft >= 0 ? 'blue' as const : 'red' as const };
+    const cashLeftKpi = { title: 'Period flow left', value: currency(totals.cashLeft), detail: ACTUAL_CASH_LEFT_FORMULA, icon: totals.cashLeft >= 0 ? ArrowUpRight : ArrowDownRight, tone: totals.cashLeft >= 0 ? 'blue' as const : 'red' as const };
     const savingsRateKpi = { title: 'Savings rate', value: formatSavingsRate(savingsRate), detail: savingsRate === null ? 'Add income in this period' : 'Saved + invested ÷ income', icon: IndianRupee, tone: 'amber' as const };
     const overview = [
       { title: 'Income', value: currency(totals.income), detail: `${filteredData.income.length} transaction${filteredData.income.length === 1 ? '' : 's'} in period`, icon: TrendingUp, tone: 'green' as const },
@@ -616,7 +616,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         ...(reportType === 'overview' ? [
           ['Total Income (period)', totals.income], ['Total Expenses (period)', totals.expenses],
           ['Savings Added (period)', totals.savingsAdded], ['Investments Added (period)', totals.investmentsAdded],
-          ['Actual Cash Left (period)', totals.cashLeft], ['Savings Rate % (period)', totals.savingsRatePercent ?? ''],
+          ['Period Flow Left', totals.cashLeft], ['Actual Cash Left Today (accounts - goals)', totals.freeBalance], ['Accounts Balance Today', totals.accountsBalance], ['Savings Rate % (period)', totals.savingsRatePercent ?? ''],
           ['Accounts Balance (snapshot)', totals.accountsBalance], ['Savings Allocated Inside Accounts (snapshot)', totals.savings], ['Free Balance (snapshot)', totals.freeBalance],
           ['Investments Value (snapshot)', totals.investments], ['Net Worth (snapshot)', totals.netWorth],
         ] : reportType === 'expenses' ? [
@@ -830,9 +830,12 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         label: 'Money moved · period', value: totals.income + totals.expenses,
         detail: `Income ${currency(totals.income)} · Expenses ${currency(totals.expenses)}`,
       };
-      default: return {
-        label: 'Actual cash left · period', value: totals.cashLeft,
-        detail: `Income ${currency(totals.income)} · Expenses ${currency(totals.expenses)}`,
+      default: return data.accounts.some(a => a.isActive) ? {
+        label: 'Actual cash left · today', value: totals.freeBalance,
+        detail: `Accounts ${currency(totals.accountsBalance)} − goals ${currency(totals.savings)} · Period flow ${currency(totals.cashLeft)}`,
+      } : {
+        label: 'Period flow left', value: totals.cashLeft,
+        detail: `Income ${currency(totals.income)} · Expenses ${currency(totals.expenses)} · Add an account for actual balance`,
       };
     }
   })();
@@ -867,7 +870,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         </div>
         {showReportInfo && (
           <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/75">
-            <p className="tabular-nums">{ACTUAL_CASH_LEFT_FORMULA}: {currency(totals.income)} − {currency(totals.expenses)} − {currency(totals.savingsAdded)} − {currency(totals.investmentsAdded)} = {currency(totals.cashLeft)}</p>
+            <p>Actual cash left today = accounts − goals allocated. Opening balance is existing money, not income.</p>
+            <p className="tabular-nums">Period flow: {ACTUAL_CASH_LEFT_FORMULA}: {currency(totals.income)} − {currency(totals.expenses)} − {currency(totals.savingsAdded)} − {currency(totals.investmentsAdded)} = {currency(totals.cashLeft)}</p>
             <p className="tabular-nums">Savings added {currency(totals.savingsAdded)} · Investments added {currency(totals.investmentsAdded)} · Savings rate {formatSavingsRate(savingsRate)}</p>
             <p>{NET_WORTH_FORMULA}. Goals are inside accounts, not added again. Free = accounts − goals.</p>
             {totals.goalsExceedAccounts && <p className="text-amber-200/90">Goals exceed accounts — assign goals to where kept or add missing account balance.</p>}

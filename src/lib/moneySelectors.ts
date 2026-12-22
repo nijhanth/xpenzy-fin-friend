@@ -284,3 +284,47 @@ export function netWorthSnapshot(
     netWorth: accountsBalance + investmentsValue,
   };
 }
+
+export interface UnmappedMoneySummary {
+  incomeCount: number; expenseCount: number; savingsCount: number; investmentCount: number;
+  totalCount: number;
+  /** Signed effect missing from account balances: +income -expense -savings -investments. */
+  missingAccountEffect: number;
+  hasActiveAccount: boolean;
+  /** Brand-new user: no account and no money records yet. */
+  needsAccountOnboarding: boolean;
+}
+
+/** Old entries stay readable; this only drives warning/mapping UI. */
+export function unmappedMoneySummary(data: FinancialData): UnmappedMoneySummary {
+  const income = (data.income || []).filter(e => !e.accountId);
+  const expenses = (data.expenses || []).filter(e => !e.accountId);
+  const savings = (data.savingsTransactions || []).filter(e => !e.destination_account_id && !e.account_id);
+  const investments = [
+    ...(data.investmentTransactions || []).filter(e => Number(e.amount || 0) > 0 && !e.account_id && !String(e.notes || '').startsWith('Statement snapshot:')),
+    ...(data.investmentAssetEvents || []).filter(e => (e.event_type === 'purchase' || e.event_type === 'sale') && !e.account_id),
+  ];
+  const sum = (rows: { amount?: number }[]) => rows.reduce((s, e) => s + num(e.amount), 0);
+  const hasActiveAccount = (data.accounts || []).some(a => a.isActive);
+  const recordCount = (data.income?.length || 0) + (data.expenses?.length || 0)
+    + (data.savings?.length || 0) + (data.investments?.length || 0)
+    + (data.savingsTransactions?.length || 0) + (data.investmentTransactions?.length || 0);
+  return {
+    incomeCount: income.length, expenseCount: expenses.length,
+    savingsCount: savings.length, investmentCount: investments.length,
+    totalCount: income.length + expenses.length + savings.length + investments.length,
+    missingAccountEffect: sum(income) - sum(expenses) - sum(savings) - sum(investments as { amount?: number }[]),
+    hasActiveAccount,
+    needsAccountOnboarding: !hasActiveAccount && recordCount === 0,
+  };
+}
+
+/**
+ * Account-first cash left (today): opening balances (existing money,
+ * never income) + mapped income - mapped expenses - investment money
+ * out + sale/withdrawal money in, minus goal allocation inside
+ * accounts. That is exactly freeBalance from netWorthSnapshot.
+ */
+export function accountCashLeft(data: Parameters<typeof netWorthSnapshot>[0]): number {
+  return netWorthSnapshot(data).freeBalance;
+}

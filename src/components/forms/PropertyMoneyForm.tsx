@@ -119,6 +119,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
       fail('property-money-amount', mode === 'rent' ? 'Enter the rent amount received.' : 'Enter the amount spent.');
       return;
     }
+    if (!accountId) { fail(mode === 'rent' ? 'property-rent-account' : 'property-spending-account', mode === 'rent' ? 'Select Received in account.' : 'Select Paid from account.'); return; }
     if (savingLockRef.current) return;
     savingLockRef.current = true;
     setSaving(true);
@@ -228,10 +229,10 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
                   </SelectContent>
                 </Select>
               </div>
-              <AccountPicker id="property-rent-account" accounts={data.accounts} value={accountId} onChange={setAccountId} />
+              <AccountPicker id="property-rent-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Received in account (required)" required showWhenEmpty />
             </>
           )}
-          {mode === 'spending' && <AccountPicker id="property-spending-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (optional)" />}
+          {mode === 'spending' && <AccountPicker id="property-spending-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (required)" required showWhenEmpty />}
           <div className="space-y-2">
             <Label htmlFor="property-money-notes">Notes (optional)</Label>
             <Textarea id="property-money-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={400} />
