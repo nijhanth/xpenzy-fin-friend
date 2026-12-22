@@ -127,9 +127,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const [openInfo, setOpenInfo] = useState<'left' | 'income' | 'expenses' | 'savings' | 'investments' | null>(null);
   const [showBudgetInfo, setShowBudgetInfo] = useState(false);
   const toggleInfo = (id: NonNullable<typeof openInfo>) => setOpenInfo((open) => (open === id ? null : id));
-  // Reminders for the safe-spend cap (bills still due), same loading as
-  // the Budgets page. Null = not loaded yet, so bills are labelled
-  // unknown instead of shown as ₹0.
+  // Reminders only to show bills due in the budget info text. Bills
+  // are not subtracted from Safe (see safeSpendCap). Null = not
+  // loaded yet, so bills are labelled unknown instead of shown as ₹0.
   const [reminders, setReminders] = useState<CachedNote[] | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -496,9 +496,9 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const budgetUsed = stats.budget > 0 ? Math.max(0, Math.min(100, (stats.rangeSpent / stats.budget) * 100)) : 0;
   // Same helpers as the Budgets page: days left in the period including
   // today (22 Dec in 1-31 Dec = 10 days), then safe/day is the smaller
-  // of cash left this period and plan left, minus bills due, floored.
+  // of cash left this period and plan left, floored. Bills due are
+  // shown separately, never subtracted (already in plan/cash).
   // Example: cash ₹2,805, plan left ₹4,055 -> ₹280/day for 10 days.
-  // Bills are incomplete reminders due on/before the period end.
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
   const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
   const snapshot = netWorthSnapshot(data);
@@ -524,7 +524,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     ? safeSpendCap({
       planLeft: stats.remaining,
       cashLeft: cashLeftForCap,
-      billsDue: billsDueInfo.billsDue,
       days: guidanceDays,
     })
     : null;
@@ -532,12 +531,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const billsDueByLabel = new Date(`${budgetPeriodRange.end}T12:00:00`)
     .toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const safeFormula = safeCap && guidanceDays
-    ? `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe uses smaller of cash left and plan left ${inrSigned(stats.remaining)}, minus bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}.`
+    ? `Income ${inr(stats.budgetIncome)} − used ${inr(stats.rangeSpent)} = cash left ${inrSigned(cashLeftForCap)}. Safe = smaller of cash left and plan left ${inrSigned(stats.remaining)}, ÷ ${guidanceDays} days.`
     : null;
   const safeFormulaNote = safeCap
     ? [
-      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
-      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
+      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}).` : billsDueInfo.billsDue > 0 ? `Bills due ${inr(billsDueInfo.billsDue)} by ${billsDueByLabel} — shown separately, not subtracted from Safe.` : '',
+      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount.` : '',
       stats.unbudgetedUsed > 0.5 ? `Not in budget ${inr(stats.unbudgetedUsed)} is counted in used.` : '',
     ].filter(Boolean).join(' ')
     : '';

@@ -179,35 +179,37 @@ export function mergedBudgetGroups<
 }
 
 export interface SafeSpendCap {
-  /** min(plan left, free cash - bills due), floored at 0. */
+  /** Smaller of cash left and plan left, floored at 0. */
   safeTotal: number;
   perDay: number;
   cashKnown: boolean;
-  billsKnown: boolean;
 }
 
 /**
- * Safe-to-spend cap: smaller of budget plan left and free cash
- * (accounts - goal allocation) after bills still due are kept aside.
- * Example: min(₹4,783 plan, ₹11,423 free - ₹500 bills) / 11 = ₹435/day. Unknown cash/bills (null) are not treated as ₹0 —
- * they are left out of the cap and must be labelled as unknown/not
- * counted wherever the figure is shown.
+ * Safe/day, simple rule the user asked for:
+ *   floor(smaller of cash left and plan left / days left)
+ * Examples: cash ₹2,805, plan ₹4,055, 10 days -> ₹280/day.
+ *           cash ₹1,418, plan ₹8,568, 10 days -> ₹141/day.
+ * Bills due are NOT subtracted here. Reminders have no reliable link
+ * to a budget, and a bill already allocated in the plan would be
+ * reserved twice; subtracting ₹4,450 bills from ₹1,418 cash also
+ * forced Safe to ₹0 even though cash is left. Bills due are shown
+ * separately in the info text instead. Unknown cash (null) is not
+ * treated as ₹0 — plan left alone is used and labelled.
  */
 export function safeSpendCap(input: {
   planLeft: number;
   cashLeft: number | null;
-  billsDue: number | null;
   days: number;
 }): SafeSpendCap {
   const safeTotal = Math.max(0, input.cashLeft == null
-    ? input.planLeft - (input.billsDue ?? 0)
-    : Math.min(input.planLeft, input.cashLeft - (input.billsDue ?? 0)));
+    ? input.planLeft
+    : Math.min(input.planLeft, input.cashLeft));
   return {
     safeTotal,
     // Floor: ₹2,805 / 10 days is ₹280/day, never ₹281 (that overspends).
     perDay: input.days > 0 ? Math.floor(safeTotal / input.days) : 0,
     cashKnown: input.cashLeft != null,
-    billsKnown: input.billsDue != null,
   };
 }
 

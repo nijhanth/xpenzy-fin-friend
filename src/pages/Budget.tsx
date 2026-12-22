@@ -221,7 +221,8 @@ export const Budget = () => {
   const [dialogMonth, setDialogMonth] = useState(getMonth(new Date()));
   const [dialogWeek, setDialogWeek] = useState(1);
   const [copyBusy, setCopyBusy] = useState(false);
-  // Reminders for the safe-spend cap (bills still due). Null = not
+  // Reminders only to show bills due in the budget info text. Bills
+  // are not subtracted from Safe (see safeSpendCap). Null = not
   // loaded yet, so bills are labelled unknown instead of shown as ₹0.
   const [reminders, setReminders] = useState<CachedNote[] | null>(null);
   useEffect(() => {
@@ -869,9 +870,9 @@ export const Budget = () => {
 
   // --- Safe-spend cap ---
   // Monthly view: smaller of this month's cash left and plan left,
-  // minus bills due, floored (cash ₹2,805 / 10 days = ₹280/day).
-  // Other views keep cumulative/free-balance cash. Bills are
-  // incomplete reminders due on/before the period end.
+  // floored (cash ₹2,805 / 10 days = ₹280/day; test cash ₹1,418,
+  // plan ₹8,568 -> ₹141/day). Other views keep cumulative/free cash.
+  // Bills due are shown separately, never subtracted from Safe.
   const guidanceDays = guidance.phase === 'current' ? guidance.daysLeft : guidance.daysInPeriod;
   const cashForCap = guidance.periodEnd
     ? (guidance.phase === 'past'
@@ -905,21 +906,20 @@ export const Budget = () => {
     ? safeSpendCap({
       planLeft: remainingBudget,
       cashLeft: cashLeftForCap,
-      billsDue: billsDueInfo.billsDue,
       days: guidanceDays,
     })
     : null;
   const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
   const safeFormula = safeCap
     ? monthSummary
-      ? `Income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = cash left ${inrSigned(monthSummary.cashLeft)}. Safe uses smaller of cash left and plan left ${inrSigned(remainingBudget)}, minus bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}.`
-      : `Free cash ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)} − bills ${billsDueInfo.billsDue === null ? 'unknown' : inr(billsDueInfo.billsDue)}. Plan left ${inrSigned(remainingBudget)}.`
+      ? `Income ${inr(monthSummary.income)} − used ${inr(totalSpent)} = cash left ${inrSigned(monthSummary.cashLeft)}. Safe = smaller of cash left and plan left ${inrSigned(remainingBudget)}, ÷ ${guidanceDays} days.`
+      : `Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}. Plan left ${inrSigned(remainingBudget)}. Safe = smaller of the two, ÷ ${guidanceDays} days.`
     : null;
   const safeFormulaNote = safeCap
     ? [
       cashLeftForCap === null ? 'Cash left unknown (no records yet) — not counted in Safe.' : '',
-      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}) — not counted in Safe.` : '',
-      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount not counted.` : '',
+      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}).` : billsDueInfo.billsDue > 0 ? `Bills due ${inr(billsDueInfo.billsDue)} — shown separately, not subtracted from Safe.` : '',
+      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount.` : '',
       !monthSummary && cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
       monthSummary && monthSummary.unbudgetedUsed > 0.5 ? `Not in budget ${inr(monthSummary.unbudgetedUsed)} is counted in used.` : '',
     ].filter(Boolean).join(' ')
