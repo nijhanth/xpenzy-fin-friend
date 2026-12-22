@@ -55,3 +55,29 @@ export const resolveAuthSession = (
   incoming: Session | null,
   cached: Session | null,
 ): Session | null => incoming ?? cached ?? null;
+
+/**
+ * Supabase emits SIGNED_IN not only for a real login: session recovery on
+ * app open and every return to the foreground (_recoverAndRefresh) emit it
+ * too. Only a SIGNED_IN for a user who was not already signed in on this
+ * device is a fresh login. Treating recovery as a fresh login kept moving
+ * this device's "signed in at" time forward, which silently cancelled a
+ * "sign out this device" revoke from another device.
+ */
+export const isFreshSignIn = (
+  previousUserId: string | null,
+  nextUserId: string | null | undefined,
+): boolean => Boolean(nextUserId) && previousUserId !== nextUserId;
+
+/**
+ * A device revoke applies only when it happened after this device's last
+ * fresh login, so signing in again after a revoke works normally.
+ */
+export const deviceRevokedAfterSignIn = (
+  revokedAtIso: string | null | undefined,
+  signedInAtMs: number,
+): boolean => {
+  if (!revokedAtIso) return false;
+  const revokedAt = Date.parse(revokedAtIso);
+  return Number.isFinite(revokedAt) && revokedAt > signedInAtMs;
+};

@@ -515,8 +515,9 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
       toast({ variant: 'destructive', title: 'Update failed', description: error.message });
       return;
     }
-    // Sign out so user logs in fresh with new password
-    await supabase.auth.signOut();
+    // Sign out so user logs in fresh with new password. Local scope only:
+    // the supabase-js default ('global') would log out every other device.
+    await supabase.auth.signOut({ scope: 'local' });
     setOtp('');
     setNewPassword('');
     setConfirmNewPassword('');

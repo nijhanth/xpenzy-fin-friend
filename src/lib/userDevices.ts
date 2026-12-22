@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import { getOnline } from '@/lib/connectivity';
+import { deviceRevokedAfterSignIn } from '@/lib/authSession';
 
 // Signed-in devices: a lightweight registry so the user can see where the
 // account is signed in and sign out a lost/other device. Only a parsed
@@ -61,6 +62,8 @@ export function currentDeviceInfo(): DeviceInfo {
   return parseDeviceInfo(typeof navigator !== 'undefined' ? navigator.userAgent : '', Boolean(standalone));
 }
 
+let fallbackDeviceId: string | null = null;
+
 export function getDeviceId(): string {
   try {
     const existing = localStorage.getItem(DEVICE_ID_KEY);
@@ -71,7 +74,16 @@ export function getDeviceId(): string {
     localStorage.setItem(DEVICE_ID_KEY, id);
     return id;
   } catch {
-    return 'unknown-device';
+    // Storage blocked (private mode / partitioned storage): never fall back
+    // to one shared id — every such device would share a registry row, so
+    // signing out one would sign out all of them. A per-load unique id at
+    // worst adds an extra row in the device list.
+    if (!fallbackDeviceId) {
+      fallbackDeviceId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    }
+    return fallbackDeviceId;
   }
 }
 
@@ -119,7 +131,7 @@ export async function registerCurrentDevice(userId: string, force = false): Prom
       .maybeSingle();
     if (readError) return isDevicesTableMissing(readError) ? 'unavailable' : 'error';
 
-    if (existing?.revoked_at && Date.parse(existing.revoked_at) > deviceSignedInAt()) {
+    if (deviceRevokedAfterSignIn(existing?.revoked_at, deviceSignedInAt())) {
       return 'revoked';
     }
 
@@ -182,6 +194,16 @@ export async function revokeDevice(userId: string, deviceRowId: string): Promise
     .eq('user_id', userId)
     .eq('id', deviceRowId);
   if (error) throw error;
+}
+
+/** Mark only this device signed out in the registry (normal sign-out). */
+export async function revokeCurrentDevice(userId: string): Promise<void> {
+  const now = new Date().toISOString();
+  const { error } = await devicesTable()
+    .update({ revoked_at: now, updated_at: now })
+    .eq('user_id', userId)
+    .eq('device_id', getDeviceId());
+  if (error && !isDevicesTableMissing(error)) throw error;
 }
 
 export async function revokeAllDevices(userId: string): Promise<void> {

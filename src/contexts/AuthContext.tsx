@@ -2,8 +2,8 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
-import { readCachedSession, resolveAuthSession } from '@/lib/authSession';
-import { markDeviceSignedInNow, registerCurrentDevice } from '@/lib/userDevices';
+import { isFreshSignIn, readCachedSession, resolveAuthSession } from '@/lib/authSession';
+import { markDeviceSignedInNow, registerCurrentDevice, revokeCurrentDevice } from '@/lib/userDevices';
 import { clearUserLocalData, reconcileDriveOwner } from '@/lib/userIsolation';
 import { disablePushForSignOut } from '@/lib/pushNotifications';
 
@@ -93,7 +93,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, nextSession) => {
-        if (event === 'SIGNED_IN' && nextSession) markDeviceSignedInNow();
+        // SIGNED_IN also fires on session recovery (app open / return to
+        // foreground). Only a login for a user who was not already signed
+        // in here counts as fresh; otherwise the device registry's
+        // "signed in at" keeps moving and cancels a revoke from another
+        // device.
+        if (event === 'SIGNED_IN' && nextSession
+          && isFreshSignIn(lastUserIdRef.current, nextSession.user.id)) {
+          markDeviceSignedInNow();
+        }
         applyResolved(nextSession, event);
       },
     );
@@ -152,6 +160,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!user) return;
     let cancelled = false;
     const check = async () => {
+      // A sign-out started on this device marks its own registry row
+      // revoked; that must not be read back as "signed out from another
+      // device" while the sign-out is still finishing.
+      if (explicitSignOutRef.current) return;
       const result = await registerCurrentDevice(user.id);
       if (!cancelled && result === 'revoked') {
         toast.error('Signed out', { description: 'This device was signed out from another device.' });
@@ -217,15 +229,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // while still authenticated, so the previous user's alerts stop
     // reaching this phone. Best-effort: never blocks sign-out.
     await disablePushForSignOut(departingId);
+    // Mark only this device signed out in the registry, while still
+    // authenticated, so the Signed-in devices list stays truthful.
+    // Best-effort with a timeout: offline sign-out must still work.
+    if (departingId) {
+      try { await withAuthTimeout(revokeCurrentDevice(departingId), 4000); } catch { /* registry only */ }
+    }
     let error: any = null;
     try {
-      ({ error } = await withAuthTimeout(supabase.auth.signOut(), 8000));
+      // scope 'local' is essential: supabase-js defaults signOut() to
+      // 'global', which revokes every refresh token for the account —
+      // signing out on this phone was logging the user out on every
+      // other device too. 'local' ends only this device's session;
+      // "Sign out all devices" in Security passes 'global' explicitly.
+      ({ error } = await withAuthTimeout(supabase.auth.signOut({ scope: 'local' }), 8000));
     } catch (timeoutError) {
       error = timeoutError;
     }
     if (error) {
       // Offline / server unreachable: signing out on this device must
-      // still work (shared phone), so fall back to a local sign-out.
+      // still work (shared phone), so retry the local sign-out once.
       const { error: localError } = await supabase.auth.signOut({ scope: 'local' });
       error = localError;
     }
