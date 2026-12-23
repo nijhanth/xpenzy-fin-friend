@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, BellRing, Music, Play, Smartphone, Volume2 } from 'lucide-react';
+import { Bell, BellOff, BellRing, Check, CircleDot, Coins, Music, Play, Smartphone, Volume2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -16,16 +16,27 @@ import {
 import type { PushConnectionState } from '@/lib/notificationRules';
 import { useOnline } from '@/lib/connectivity';
 import {
+  APP_NOTIFICATION_SOUNDS, isAppNotificationSound,
   notificationSoundDisplayOptions, previewNotificationSound,
-  type NotificationSoundChoice,
+  type AppNotificationSoundChoice, type NotificationSoundChoice,
 } from '@/lib/notificationSound';
 
-const soundOptions: { value: NotificationSoundChoice; icon: typeof Music; title: string; desc: string }[] = [
-  { value: 'app', icon: Music, title: 'App sound', desc: 'Unique Xpenzy chime' },
-  { value: 'mobile', icon: Volume2, title: 'Mobile default', desc: 'Your phone sound' },
-  { value: 'silent', icon: BellOff, title: 'Silent', desc: 'No sound' },
-];
+const appSoundIcons: Record<AppNotificationSoundChoice, typeof Music> = {
+  app: Music,
+  coin: Coins,
+  bell: BellRing,
+  pop: CircleDot,
+};
 
+const otherSoundOptions: {
+  value: Extract<NotificationSoundChoice, 'mobile' | 'silent'>;
+  icon: typeof Volume2;
+  title: string;
+  desc: string;
+}[] = [
+  { value: 'mobile', icon: Volume2, title: 'Mobile default', desc: 'Use your phone notification sound' },
+  { value: 'silent', icon: BellOff, title: 'Silent', desc: 'Show notifications with no sound' },
+];
 const rows: {key:keyof NotificationPrefs;icon:string;title:string;desc:string}[]=[
  {key:'reminders',icon:'🔔',title:'Reminder due',desc:'Rent, recharge, EMI — tomorrow, today & overdue'},
  {key:'budgets',icon:'🎯',title:'Budget alerts',desc:'At 80% used and when budget crossed'},
@@ -41,7 +52,7 @@ export const NotificationSettings=()=>{
  // server registration), not permission alone. null = still checking.
  const [connection,setConnection]=useState<PushConnectionState|null>(null);
  const [connecting,setConnecting]=useState(false);
- const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone===true);
+ const standalone=typeof window!=='undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & {standalone?:boolean}).standalone===true);
  const isIOS=typeof navigator!=='undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
  const refreshConnection=useCallback(async()=>{
    try{ setConnection(await getPushConnectionStatus()); }
@@ -129,56 +140,146 @@ export const NotificationSettings=()=>{
      const reg='serviceWorker' in navigator?await navigator.serviceWorker.ready.catch(()=>null):null;
      const soundOpts=notificationSoundDisplayOptions(prefs.sound,document.visibilityState==='visible');
      const options={body:'Notifications are working on this device.',icon:'/icon-192x192.png',badge:'/icon-192x192.png',...soundOpts} as NotificationOptions;
-     if(prefs.sound==='app') void previewNotificationSound();
+     if(isAppNotificationSound(prefs.sound)) void previewNotificationSound(prefs.sound);
      if(reg) await reg.showNotification('Xpenzy test notification',options);
      else new Notification('Xpenzy test notification',options);
      toast({title:'Test sent',description:'Check your phone notification area.'});
    }catch{toast({title:'Test failed',description:'Check notification permission for Xpenzy.',variant:'destructive'});}
  };
+ const previewSound=async(choice:AppNotificationSoundChoice,showError=true)=>{
+   const played=await previewNotificationSound(choice);
+   if(!played&&showError) toast({title:'Sound could not play',description:'Check phone volume / silent switch, then tap Preview again.',variant:'destructive'});
+   return played;
+ };
+ const selectSound=(choice:NotificationSoundChoice)=>{
+   set('sound',choice);
+   // Selecting an app tone previews it immediately, like a phone
+   // ringtone picker; the separate Preview button can replay it.
+   if(isAppNotificationSound(choice)) void previewSound(choice,false);
+ };
  return <Card className="min-w-0 overflow-hidden border-border bg-gradient-card shadow-card">
-  <CardHeader><CardTitle className="flex items-center gap-2 text-lg font-semibold"><Bell className="h-5 w-5"/>Notifications</CardTitle></CardHeader>
-  <CardContent className="space-y-4">
-   {!online&&<p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">Offline — toggles save on this phone and sync when internet returns.</p>}
-   <div className="rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-4 text-white">
-    <div className="flex items-center justify-between gap-3"><div><p className="font-bold">{standalone?'Installed app':isIOS?'iPhone browser':'Browser / desktop'}</p><p className="text-xs text-white/80">{standalone?'Lock-screen notifications supported':isIOS?'Install to Home Screen for lock-screen notifications':'Notifications supported after permission'}</p></div>
-    <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold">{connection===null?'Checking…':connection.connected?'● Connected':'Not connected'}</span></div>
-    <p className="mt-2 text-sm font-semibold">This phone: {connection===null?'Checking…':connection.label}</p>
-    {connection&&<p className="mt-0.5 text-xs leading-relaxed text-white/85">{connection.reason}</p>}
+  <CardHeader className="px-4 pb-3 pt-4 sm:px-6 sm:pt-6">
+   <CardTitle className="flex items-center gap-2 text-lg font-semibold"><Bell className="h-5 w-5 shrink-0"/>Notifications</CardTitle>
+  </CardHeader>
+  <CardContent className="space-y-6 px-4 pb-4 pt-0 sm:px-6 sm:pb-6">
+   {!online&&<p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm leading-relaxed">Offline — changes save on this phone and sync when internet returns.</p>}
+
+   <section aria-labelledby="notification-connection-heading" className="rounded-3xl bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-4 text-white">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+     <div className="min-w-0 flex-1">
+      <h3 id="notification-connection-heading" className="font-bold leading-tight">{standalone?'Installed app':isIOS?'iPhone browser':'Browser / desktop'}</h3>
+      <p className="mt-1 text-xs leading-relaxed text-white/80">{standalone?'Lock-screen notifications supported':isIOS?'Install to Home Screen for lock-screen notifications':'Notifications supported after permission'}</p>
+     </div>
+     <span className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-bold">{connection===null?'Checking…':connection.connected?'● Connected':'Not connected'}</span>
+    </div>
+    <p className="mt-3 text-sm font-semibold leading-snug">This phone: {connection===null?'Checking…':connection.label}</p>
+    {connection&&<p className="mt-1 text-xs leading-relaxed text-white/85">{connection.reason}</p>}
     {connection?.connected
-      ?<Button type="button" onClick={test} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><BellRing className="mr-2 h-4 w-4"/>Send test notification</Button>
-      :<Button type="button" onClick={enable} disabled={connecting||connection===null} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><Smartphone className="mr-2 h-4 w-4"/>{connecting?'Connecting…':'Connect this phone'}</Button>}
+      ?<Button type="button" onClick={test} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><BellRing className="mr-2 h-4 w-4 shrink-0"/>Send test notification</Button>
+      :<Button type="button" onClick={enable} disabled={connecting||connection===null} className="mt-3 h-11 w-full bg-white font-bold text-emerald-900 hover:bg-white/90"><Smartphone className="mr-2 h-4 w-4 shrink-0"/>{connecting?'Connecting…':'Connect this phone'}</Button>}
     {isIOS&&!standalone&&<p className="mt-2 text-xs leading-relaxed text-white/85">Safari Share → Add to Home Screen → open Xpenzy icon → Settings → Connect this phone.</p>}
-   </div>
-   <div className="divide-y divide-border rounded-2xl border border-border">
-    {rows.map(row=><div key={row.key} className="flex items-center gap-3 p-3">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-lg">{row.icon}</span>
-      <div className="min-w-0 flex-1"><p className="font-semibold">{row.title}</p><p className="text-xs text-muted-foreground">{row.desc}</p></div>
-      <Switch checked={Boolean(prefs[row.key])} onCheckedChange={v=>set(row.key,v)} aria-label={row.title}/>
-    </div>)}
-   </div>
-   <div>
-    <div className="flex items-center justify-between gap-3">
-     <div><p className="font-semibold">Notification sound</p>
-     <p className="text-xs text-muted-foreground">For this phone. App sound plays when Xpenzy is open; on iPhone, closed-app sound is controlled by iOS.</p></div>
-     <Button type="button" variant="outline" className="h-11 shrink-0 rounded-xl font-bold"
-       onClick={async()=>{ if(!await previewNotificationSound()) toast({title:'Sound could not play',description:'Check phone volume / silent switch, then tap Preview again.',variant:'destructive'}); }}>
-       <Play className="mr-1.5 h-4 w-4"/>Preview
-     </Button>
+   </section>
+
+   <section aria-labelledby="notification-alerts-heading" className="space-y-3">
+    <div>
+     <h3 id="notification-alerts-heading" className="text-base font-semibold leading-tight">Alert types</h3>
+     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Choose which updates Xpenzy can send.</p>
     </div>
-    <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Notification sound">
-     {soundOptions.map(option=>{ const Icon=option.icon; const selected=prefs.sound===option.value; return (
-      <button key={option.value} type="button" role="radio" aria-checked={selected}
-        onClick={()=>set('sound',option.value)}
-        className={`min-h-16 rounded-2xl border p-2 text-center transition active:scale-[0.98] ${selected?'border-emerald-600 bg-emerald-600/10 ring-1 ring-emerald-600':'border-border bg-background'}`}>
-        <Icon className={`mx-auto h-5 w-5 ${selected?'text-emerald-700 dark:text-emerald-400':'text-muted-foreground'}`}/>
-        <span className="mt-1 block text-sm font-bold leading-tight">{option.title}</span>
-        <span className="block text-[11px] leading-tight text-muted-foreground">{option.desc}</span>
-      </button>); })}
+    <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
+     {rows.map(row=><div key={row.key} className="flex min-h-[68px] items-center gap-3 p-3 sm:px-4">
+       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-lg" aria-hidden="true">{row.icon}</span>
+       <div className="min-w-0 flex-1">
+        <p className="font-semibold leading-tight">{row.title}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{row.desc}</p>
+       </div>
+       <Switch className="shrink-0" checked={Boolean(prefs[row.key])} onCheckedChange={v=>set(row.key,v)} aria-label={row.title}/>
+     </div>)}
     </div>
-   </div>
-   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Daily reminder time</p><p className="text-xs text-muted-foreground">Choose any AM / PM time. Default 9:00 PM. Sent within 30 minutes of this time.</p></div>
-    <Input type="time" value={prefs.dailyTime} onChange={e=>{if(e.target.value) set('dailyTime',e.target.value);}} className="h-11 w-36 shrink-0 rounded-xl text-base" aria-label="Daily reminder time"/></div>
-   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Quiet hours</p><p className="text-xs text-muted-foreground">No summary 10 PM – 7 AM</p></div><Switch checked={prefs.quietHours} onCheckedChange={v=>set('quietHours',v)} aria-label="Quiet hours"/></div>
-   <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Hide amounts on lock screen</p><p className="text-xs text-muted-foreground">Show reminder without ₹ amount</p></div><Switch checked={prefs.hideAmounts} onCheckedChange={v=>set('hideAmounts',v)} aria-label="Hide amounts"/></div>
+   </section>
+
+   <section aria-labelledby="notification-sound-heading" className="space-y-3">
+    <div>
+     <h3 id="notification-sound-heading" className="text-base font-semibold leading-tight">Notification sound</h3>
+     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">For this phone. Tap an app sound to select and hear it. App sounds play when Xpenzy is open; on iPhone, closed-app sound is controlled by iOS.</p>
+    </div>
+    <div className="overflow-hidden rounded-2xl border border-border" role="radiogroup" aria-label="Notification sound">
+     <div className="divide-y divide-border">
+      {APP_NOTIFICATION_SOUNDS.map(sound=>{
+        const Icon=appSoundIcons[sound.value];
+        const selected=prefs.sound===sound.value;
+        return <div key={sound.value} className={`flex min-h-[68px] items-stretch gap-2 p-2 transition ${selected?'bg-emerald-600/10':'bg-background'}`}>
+         <button type="button" role="radio" aria-checked={selected} onClick={()=>selectSound(sound.value)}
+           className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1 text-left outline-none transition active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-emerald-600">
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${selected?'bg-emerald-600 text-white':'bg-muted text-muted-foreground'}`}>
+           <Icon className="h-5 w-5"/>
+          </span>
+          <span className="min-w-0 flex-1">
+           <span className="block truncate font-semibold leading-tight">{sound.label}</span>
+           <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{sound.description}</span>
+          </span>
+          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${selected?'border-emerald-600 bg-emerald-600 text-white':'border-border text-transparent'}`} aria-hidden="true">
+           <Check className="h-4 w-4"/>
+          </span>
+         </button>
+         <Button type="button" variant="outline" aria-label={`Preview ${sound.label}`}
+           onClick={()=>void previewSound(sound.value)}
+           className="h-auto min-h-11 w-11 shrink-0 self-center rounded-xl px-0 font-bold sm:w-auto sm:px-3">
+          <Play className="h-4 w-4 sm:mr-1.5"/><span className="hidden sm:inline">Preview</span>
+         </Button>
+        </div>;
+      })}
+      {otherSoundOptions.map(option=>{
+        const Icon=option.icon;
+        const selected=prefs.sound===option.value;
+        return <div key={option.value} className={`flex min-h-[68px] items-stretch gap-2 p-2 transition ${selected?'bg-emerald-600/10':'bg-background'}`}>
+         <button type="button" role="radio" aria-checked={selected} onClick={()=>selectSound(option.value)}
+           className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1 text-left outline-none transition active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-emerald-600">
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${selected?'bg-emerald-600 text-white':'bg-muted text-muted-foreground'}`}>
+           <Icon className="h-5 w-5"/>
+          </span>
+          <span className="min-w-0 flex-1">
+           <span className="block truncate font-semibold leading-tight">{option.title}</span>
+           <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{option.desc}</span>
+          </span>
+          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${selected?'border-emerald-600 bg-emerald-600 text-white':'border-border text-transparent'}`} aria-hidden="true">
+           <Check className="h-4 w-4"/>
+          </span>
+         </button>
+         <span className="hidden w-[104px] shrink-0 sm:block" aria-hidden="true"/>
+        </div>;
+      })}
+     </div>
+    </div>
+   </section>
+
+   <section aria-labelledby="notification-schedule-heading" className="space-y-3">
+    <div>
+     <h3 id="notification-schedule-heading" className="text-base font-semibold leading-tight">Schedule &amp; privacy</h3>
+     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Control when alerts arrive and what appears on the lock screen.</p>
+    </div>
+    <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
+     <div className="flex min-h-[68px] flex-col justify-center gap-3 p-3 sm:flex-row sm:items-center sm:px-4">
+      <div className="min-w-0 flex-1">
+       <p className="font-semibold leading-tight">Daily reminder time</p>
+       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Choose any AM / PM time. Default 9:00 PM. Sent within 30 minutes of this time.</p>
+      </div>
+      <Input type="time" value={prefs.dailyTime} onChange={e=>{if(e.target.value) set('dailyTime',e.target.value);}} className="h-11 w-full shrink-0 rounded-xl text-base sm:w-36" aria-label="Daily reminder time"/>
+     </div>
+     <div className="flex min-h-[68px] items-center gap-3 p-3 sm:px-4">
+      <div className="min-w-0 flex-1">
+       <p className="font-semibold leading-tight">Quiet hours</p>
+       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">No summary 10 PM – 7 AM</p>
+      </div>
+      <Switch className="shrink-0" checked={prefs.quietHours} onCheckedChange={v=>set('quietHours',v)} aria-label="Quiet hours"/>
+     </div>
+     <div className="flex min-h-[68px] items-center gap-3 p-3 sm:px-4">
+      <div className="min-w-0 flex-1">
+       <p className="font-semibold leading-tight">Hide amounts on lock screen</p>
+       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Show reminder without ₹ amount</p>
+      </div>
+      <Switch className="shrink-0" checked={prefs.hideAmounts} onCheckedChange={v=>set('hideAmounts',v)} aria-label="Hide amounts"/>
+     </div>
+    </div>
+   </section>
   </CardContent></Card>;
 };

@@ -204,10 +204,11 @@ Deno.serve(async (req) => {
           // falling back to the account preference, then mobile
           // default. The service worker turns this into the silent
           // flag. No sound file is sent (no binary asset); the
-          // chime itself is WebAudio-only while the app is open.
-          const soundChoice = ['app', 'silent'].includes(sub.sound_choice)
+          // selected tone itself is WebAudio-only while the app is open.
+          const validSoundChoices = ['app', 'coin', 'bell', 'pop', 'silent'];
+          const soundChoice = validSoundChoices.includes(sub.sound_choice)
             ? sub.sound_choice
-            : ['app', 'silent'].includes(prefs.sound_choice) ? prefs.sound_choice : 'mobile';
+            : validSoundChoices.includes(prefs.sound_choice) ? prefs.sound_choice : 'mobile';
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             JSON.stringify({

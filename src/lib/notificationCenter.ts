@@ -12,7 +12,7 @@ export type { NotificationSoundChoice };
 export interface NotificationPrefs {
   reminders: boolean; budgets: boolean; daily: boolean; weekly: boolean; monthly: boolean;
   savingsInvestment: boolean; dailyTime: string; quietHours: boolean; hideAmounts: boolean;
-  /** App chime / mobile default / silent. Stored per user on this
+  /** App tone / mobile default / silent. Stored per user on this
    *  device, and synced per push subscription so each phone keeps
    *  its own choice for closed-app alerts. */
   sound: NotificationSoundChoice;
