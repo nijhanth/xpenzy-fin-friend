@@ -6,6 +6,7 @@ import { enqueueOp, loadQueue, loadQueueForUser, updateOp, markOpUncertain, load
 import { loadCachedNotes, saveCachedNotes } from '@/lib/notesCache';
 import { currentStoredUserId, financeCacheKey } from '@/lib/userIsolation';
 import { callIdempotentRpc } from '@/lib/idempotentRpc';
+import { plainSaveError } from '@/lib/plainError';
 import { describeLoadError, recordLoadDiagnostic, markCacheFresh, cacheAgeMs, shouldToastLoadFailure, isAuthLoadError, type LoadFailure } from '@/lib/loadDiagnostics';
 import { suspiciousEmptyKeys, mergeLoadedCollections, keepRowsIfEmptyRefresh, guardCachePersist, financialLoadStateAfterAttempt, type FinancialLoadState } from '@/lib/financialLoadGuard';
 import { calculateInvestmentAssetMetrics } from '@/lib/investmentCalculations';
@@ -48,7 +49,7 @@ interface FinancialContextType {
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
   addInvestmentAssetDetails: (details: Omit<InvestmentAssetDetails, 'user_id'>) => Promise<boolean>;
   updateInvestmentAssetDetails: (investmentId: string, fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>) => Promise<boolean>;
-  addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
+  addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>, operationId?: string) => Promise<boolean>;
   updateInvestmentAssetEvent: (eventId: string, event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
   deleteInvestmentAssetEvent: (eventId: string) => Promise<boolean>;
   withdrawFromInvestment: (investmentId: string, proceeds: number, date: string, accountId?: string | null, investedAmount?: number | null) => Promise<number | undefined>;
@@ -2024,7 +2025,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       if (isNetworkError(error)) { queueCreate('income', income as any, 'Income'); return true; }
       console.error('Error adding income:', error);
-      toast({ variant: 'destructive', title: 'Error', description: `Failed to save income: ${getErrorMessage(error)}` });
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save income: ${plainSaveError(error)}` });
       return false;
     }
   };
@@ -2121,7 +2122,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({
         variant: 'destructive',
         title: 'Could not close goal',
-        description: getErrorMessage(error),
+        description: plainSaveError(error),
       });
     }
   };
@@ -2148,7 +2149,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       if (isNetworkError(error)) return queueCreate('expense', expense as any, 'Expense') as ExpenseEntry;
       console.error('Error adding expense:', error);
-      toast({ variant: 'destructive', title: 'Error', description: `Failed to save expense: ${getErrorMessage(error)}` });
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save expense: ${plainSaveError(error)}` });
       return undefined;
     }
   };
@@ -2194,7 +2195,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         return false;
       }
       if (isNetworkError(error)) { queueCreate('savingsGoal', savings as any, 'Savings goal'); return true; }
-      toast({ variant: 'destructive', title: 'Error', description: `Failed to save savings goal: ${getErrorMessage(error)}` });
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save savings goal: ${plainSaveError(error)}` });
       return false;
     }
   };
@@ -2294,7 +2295,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       if (isNetworkError(error)) return queueCreate('investment', investment as any, 'Investment') as InvestmentEntry;
       if (!showToast) throw error;
-      toast({ variant: 'destructive', title: 'Error', description: `Failed to save investment: ${getErrorMessage(error)}` });
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to save investment: ${plainSaveError(error)}` });
       return undefined;
     }
   };
@@ -2322,7 +2323,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({
         variant: 'destructive',
         title: 'Could not enable detailed tracking',
-        description: getErrorMessage(error),
+        description: plainSaveError(error),
       });
       return false;
     }
@@ -2351,13 +2352,14 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         return true;
       }
       console.error('Error updating investment details:', error);
-      toast({ variant: 'destructive', title: 'Could not update investment details', description: getErrorMessage(error) });
+      toast({ variant: 'destructive', title: 'Could not update investment details', description: plainSaveError(error) });
       return false;
     }
   };
 
   const addInvestmentAssetEvent = async (
     event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>,
+    providedOperationId?: string,
   ): Promise<boolean> => {
     let investment = data.investments.find(item => item.id === event.investment_id);
     let details = data.investmentAssetDetails.find(item => item.investment_id === event.investment_id);
@@ -2374,7 +2376,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         toast({
           variant: 'destructive',
           title: 'Could not load detailed investment',
-          description: getErrorMessage(error),
+          description: plainSaveError(error),
         });
         return false;
       }
@@ -2395,7 +2397,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (!getOnline() || isTempId(event.investment_id)) {
       const provisional = { ...event, id: 'pending', user_id: '', created_at: new Date().toISOString() } as InvestmentAssetEvent;
       const metrics = calculateInvestmentAssetMetrics(investment, details, [...data.investmentAssetEvents.filter(i => i.investment_id === event.investment_id), provisional]);
-      const clientId = newClientId(); const tempId = tempIdFor(clientId);
+      const clientId = providedOperationId ?? newClientId(); const tempId = tempIdFor(clientId);
       enqueueOp({ entity: 'investmentAssetEvent', action: 'create', tempId, clientId, operationId: clientId, opId: clientId, payload: event as any, meta: { invested: metrics.invested, current: metrics.currentValue, beforeInvested: investment.invested, beforeCurrent: investment.current } });
       setData(prev => ({
         ...prev,
@@ -2405,7 +2407,9 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       savedOfflineToast('Investment transaction');
       return true;
     }
-    const operationId = newClientId();
+    // Caller may pass a stable id so tapping Save again after a failure
+    // replays the SAME operation server-side instead of duplicating it.
+    const operationId = providedOperationId ?? newClientId();
     let fallbackAttempted = false;
     try {
       const { data: authData, error: authError } = await supabase.auth.getUser();
@@ -2471,7 +2475,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       else toast({
         variant: 'destructive',
         title: 'Could not save investment transaction',
-        description: getErrorMessage(error),
+        description: plainSaveError(error),
       });
       return false;
     }
@@ -2525,7 +2529,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
       }
       console.error('Error updating investment transaction:', error);
-      toast({ variant: 'destructive', title: 'Could not update transaction', description: getErrorMessage(error) });
+      toast({ variant: 'destructive', title: 'Could not update transaction', description: plainSaveError(error) });
       return false;
     }
   };
@@ -2551,7 +2555,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     } catch (error) {
       if (isNetworkError(error)) { queueDelete('investmentAssetEvent', eventId, 'Investment transaction'); return true; }
       console.error('Error deleting investment transaction:', error);
-      toast({ variant: 'destructive', title: 'Could not delete transaction', description: getErrorMessage(error) });
+      toast({ variant: 'destructive', title: 'Could not delete transaction', description: plainSaveError(error) });
       return false;
     }
   };
@@ -2807,7 +2811,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({
         variant: 'destructive',
         title: 'Could not withdraw from investment',
-        description: getErrorMessage(error),
+        description: plainSaveError(error),
       });
       return undefined;
     }
@@ -2911,7 +2915,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       if (isRestrictedSavingsGoalError(error)) { showRestrictedSavingsGoalMessage(); return false; }
       console.error('Error adding savings transaction:', error);
-      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
+      toast({ title: "Error", description: plainSaveError(error), variant: "destructive" });
       return false;
     }
   };
@@ -2979,7 +2983,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       if (isRestrictedSavingsGoalError(error)) { showRestrictedSavingsGoalMessage(); return false; }
       console.error('Error allocating existing balance:', error);
-      toast({ variant: 'destructive', title: 'Could not save assignment', description: getErrorMessage(error) });
+      toast({ variant: 'destructive', title: 'Could not save assignment', description: plainSaveError(error) });
       return false;
     }
   };
@@ -3083,7 +3087,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         return true;
       }
       console.error('Error withdrawing from savings goal:', error);
-      toast({ variant: 'destructive', title: 'Could not record withdrawal', description: getErrorMessage(error) });
+      toast({ variant: 'destructive', title: 'Could not record withdrawal', description: plainSaveError(error) });
       return false;
     }
   };
@@ -3470,7 +3474,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({
         variant: "destructive",
         title: "Error",
-        description: `Failed to delete investment and its history: ${getErrorMessage(error)}`
+        description: `Failed to delete investment and its history: ${plainSaveError(error)}`
       });
       return false;
     }
@@ -3497,7 +3501,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       toast({
         variant: "destructive",
         title: "Error",
-        description: `Failed to save budget: ${getErrorMessage(error)}`
+        description: `Failed to save budget: ${plainSaveError(error)}`
       });
       return undefined;
     }

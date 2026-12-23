@@ -11,6 +11,8 @@ import type { InvestmentAssetEvent, InvestmentAssetEventType, InvestmentCompound
 import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, stripPropertyMarkers } from '@/lib/realEstateDetails';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { newClientId } from '@/lib/offlineQueue';
+import { plainSaveError } from '@/lib/plainError';
 
 type EditableEventType = 'opening' | 'purchase' | 'sale' | 'valuation';
 
@@ -164,6 +166,9 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const savingLockRef = useRef(false);
+  // Stable operation id per unchanged attempt: retrying after a failure
+  // replays the same server operation instead of duplicating the event.
+  const attemptRef = useRef<{ key: string; operationId: string } | null>(null);
   const initialSnapshotRef = useRef('');
   const latestSnapshotRef = useRef('');
   const snapshot = JSON.stringify([date, quantity, unitPrice, fees, priceMode, totalAmount, taxes, annualRate, frequency, maturityDate, notes, accountId, selectedAreaUnit]);
@@ -272,6 +277,10 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
     if (savingLockRef.current) return;
     savingLockRef.current = true;
     setSaving(true);
+    const attemptKey = `${investment.id}:${eventType}:${snapshot}`;
+    if (attemptRef.current?.key !== attemptKey) {
+      attemptRef.current = { key: attemptKey, operationId: newClientId() };
+    }
     try {
       const eventData = {
         investment_id: investment.id,
@@ -295,11 +304,11 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
             compounding_frequency: editingEvent.compounding_frequency,
             maturity_date: editingEvent.maturity_date,
           })
-        : await addInvestmentAssetEvent(eventData);
-      if (saved) onClose();
+        : await addInvestmentAssetEvent(eventData, attemptRef.current.operationId);
+      if (saved) { attemptRef.current = null; onClose(); }
       else setErrorMessage('The transaction was not saved. Review the investment access and try again.');
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Could not save this transaction.');
+      setErrorMessage(plainSaveError(error, 'Could not save this transaction. Please try again.'));
     } finally {
       savingLockRef.current = false;
       setSaving(false);

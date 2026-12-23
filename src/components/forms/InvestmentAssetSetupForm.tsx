@@ -11,6 +11,8 @@ import type { InvestmentAssetDetails, InvestmentAssetEventType, InvestmentCompou
 import { encodeRealEstateDetails } from '@/lib/realEstateDetails';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { newClientId } from '@/lib/offlineQueue';
+import { plainSaveError } from '@/lib/plainError';
 
 interface InvestmentAssetSetupFormProps {
   open: boolean;
@@ -139,6 +141,18 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const savingLockRef = useRef(false);
+  // One save attempt = one created investment + stable operation ids.
+  // A retry with the same values resumes it instead of creating a
+  // duplicate empty investment / purchase; changed values first remove
+  // the incomplete attempt. Cleanup is time-bounded so the Saving
+  // button always resets even if the delete request hangs.
+  const attemptRef = useRef<{
+    snapshot: string;
+    operationIds: Record<string, string>;
+    createdInvestment?: InvestmentEntry;
+    detailsCreated: boolean;
+  } | null>(null);
+  const cleanupRef = useRef<{ promise: Promise<boolean>; settled: boolean } | null>(null);
   const initialSnapshotRef = useRef('');
   const latestSnapshotRef = useRef('');
   const snapshot = JSON.stringify([type, name, customType, date, unitLabel, purity, quantity, unitPrice, basis, currentValue, fees, priceMode, totalAmount, taxes, annualRate, frequency, maturityDate, notes, accountId, propertyType, propertyLocation, propertyArea, propertyAreaUnit]);
@@ -248,8 +262,53 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     savingLockRef.current = true;
     setSaving(true);
     let createdInvestment: InvestmentEntry | undefined;
+    // Remove an incomplete attempt, but never let a hanging delete keep
+    // the button on "Saving…" forever. Returns true only when the row
+    // is confirmed gone; while cleanup is still in flight a retry waits
+    // instead of resuming a row that may be deleted underneath it.
+    const rollbackAttempt = async (): Promise<boolean> => {
+      const attempt = attemptRef.current;
+      if (!attempt?.createdInvestment) { attemptRef.current = null; return true; }
+      if (!cleanupRef.current) {
+        const id = attempt.createdInvestment.id;
+        const entry = { settled: false, promise: Promise.resolve(false) };
+        entry.promise = deleteInvestment(id)
+          .catch(() => false)
+          .then(removed => { entry.settled = true; return removed; });
+        cleanupRef.current = entry;
+      }
+      const entry = cleanupRef.current;
+      const removed = await Promise.race([
+        entry.promise,
+        new Promise<boolean>(resolve => { window.setTimeout(() => resolve(false), 8000); }),
+      ]);
+      if (removed) { attemptRef.current = null; cleanupRef.current = null; }
+      // Delete finished but failed: keep the attempt so a same-values
+      // retry resumes it (no duplicate); only a still-running delete
+      // blocks the retry.
+      else if (entry.settled) cleanupRef.current = null;
+      return removed;
+    };
     try {
-      if (!existingInvestment) {
+      // A previous attempt whose cleanup is still running: wait for it
+      // (bounded) before touching anything, same or changed values.
+      if (cleanupRef.current && !await rollbackAttempt()) {
+        setErrorMessage('Previous attempt is still being cleaned up. Tap again in a moment — nothing will be duplicated.');
+        return;
+      }
+      if (attemptRef.current && attemptRef.current.snapshot !== snapshot) {
+        if (!await rollbackAttempt()) {
+          setErrorMessage('Previous attempt could not be cleaned up yet. Tap again in a moment — nothing will be duplicated.');
+          return;
+        }
+      }
+      if (!attemptRef.current) {
+        attemptRef.current = { snapshot, operationIds: {}, detailsCreated: false };
+      }
+      const attempt = attemptRef.current;
+      const operationIdFor = (kind: string) => attempt.operationIds[kind] ??= newClientId();
+      createdInvestment = attempt.createdInvestment;
+      if (!existingInvestment && !createdInvestment) {
         createdInvestment = await addInvestment({
           type,
           name: name.trim(),
@@ -269,6 +328,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           linked_note_id: null,
         }, false);
         if (!createdInvestment) throw new Error('Investment could not be created.');
+        attempt.createdInvestment = createdInvestment;
       }
 
       const investmentId = existingInvestment?.id ?? createdInvestment?.id;
@@ -279,9 +339,14 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
         purity: purity.trim() || null,
         is_legacy_tracking: isLegacySetup,
       };
-      if (!existingDetails && !await addInvestmentAssetDetails(details)) {
-        if (createdInvestment) await deleteInvestment(createdInvestment.id);
-        return;
+      if (!existingDetails && !attempt.detailsCreated) {
+        if (!await addInvestmentAssetDetails(details)) {
+          if (createdInvestment && !await rollbackAttempt()) {
+            setErrorMessage('Save did not finish. Tap again to retry — it will not create a duplicate.');
+          }
+          return;
+        }
+        attempt.detailsCreated = true;
       }
 
       const common = {
@@ -303,7 +368,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             quantity: enteredQuantity,
             unit_price: enteredBasis / enteredQuantity,
             total_value: enteredBasis,
-          });
+          }, operationIdFor('opening'));
           if (!openingSaved) return;
         }
         const valuationSaved = await addInvestmentAssetEvent({
@@ -315,7 +380,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           annual_interest_rate: null,
           compounding_frequency: null,
           maturity_date: null,
-        });
+        }, operationIdFor('valuation'));
         if (!valuationSaved) return;
       } else {
         const purchaseSaved = await addInvestmentAssetEvent({
@@ -326,9 +391,11 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           total_value: null,
           fees: enteredFees,
           taxes: enteredTaxes,
-        });
+        }, operationIdFor('purchase'));
         if (!purchaseSaved) {
-          if (createdInvestment) await deleteInvestment(createdInvestment.id);
+          if (createdInvestment && !await rollbackAttempt()) {
+            setErrorMessage('Save did not finish. Tap again to retry — it will not create a duplicate.');
+          }
           return;
         }
       }
@@ -339,11 +406,12 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           ? 'Your existing balances and transaction history were preserved.'
           : `${name.trim()} is now tracked with purchase, fees, and valuation details.`,
       });
+      attemptRef.current = null;
+      cleanupRef.current = null;
       onClose();
     } catch (error) {
-      if (createdInvestment) await deleteInvestment(createdInvestment.id);
-      const message = error instanceof Error ? error.message : 'Could not save this investment.';
-      setErrorMessage(message);
+      if (createdInvestment) await rollbackAttempt();
+      setErrorMessage(plainSaveError(error, 'Could not save this investment. Please try again.'));
       console.error('Investment setup failed:', error);
     } finally {
       savingLockRef.current = false;
