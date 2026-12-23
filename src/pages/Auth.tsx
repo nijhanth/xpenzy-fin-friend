@@ -21,6 +21,13 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { z } from 'zod';
+import {
+  RESET_LINK_EXPIRED_MESSAGE,
+  friendlyResetRequestError,
+  friendlySetPasswordError,
+  isExpiredRecoveryError,
+  parsePasswordRecoveryLink,
+} from '@/lib/passwordRecovery';
 
 // Validation schemas
 const emailSchema = z.string().trim().email('Invalid email format').max(255);
@@ -42,6 +49,7 @@ type View =
   | 'forgot-email'
   | 'forgot-otp'
   | 'forgot-reset'
+  | 'forgot-link-error'
   | 'forgot-success';
 
 const EMAIL_OTP_LENGTH = 6;
@@ -116,9 +124,23 @@ const AuthShell = ({
 export const Auth = ({ onAuthSuccess }: AuthProps) => {
   const [searchParams] = useSearchParams();
   const requestedView = searchParams.get('mode');
-  const [view, setView] = useState<View>(() => getPendingSignupEmail()
-    ? 'signup-otp'
-    : requestedView === 'signup' ? 'signup' : requestedView === 'signin' ? 'signin' : 'entry');
+  // Capture the reset-link shape before anything cleans the URL. A reset
+  // link creates a session, so without this the user would be signed
+  // straight into the app and never asked for a new password.
+  const [recoveryLink] = useState(() =>
+    parsePasswordRecoveryLink(window.location.search, window.location.hash));
+  const [view, setView] = useState<View>(() => recoveryLink.hasError
+    ? 'forgot-link-error'
+    : recoveryLink.isRecovery
+      ? 'forgot-reset'
+      : getPendingSignupEmail()
+        ? 'signup-otp'
+        : requestedView === 'signup' ? 'signup' : requestedView === 'signin' ? 'signin' : 'entry');
+  // 'checking' while a reset link's session is being confirmed; the
+  // set-password form stays disabled until it is 'ready'.
+  const [recoveryStatus, setRecoveryStatus] = useState<'checking' | 'ready' | 'error'>(
+    () => (recoveryLink.isRecovery && !recoveryLink.hasError ? 'checking' : 'ready'),
+  );
 
   // Sign in / sign up fields
   const [email, setEmail] = useState(getPendingSignupEmail);
@@ -158,10 +180,79 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
   };
 
   useEffect(() => {
-    if (user && view !== 'forgot-reset' && view !== 'forgot-success' && !isVerifyingRecoveryOtp.current) {
+    if (user && view !== 'forgot-reset' && view !== 'forgot-link-error' && view !== 'forgot-success' && !isVerifyingRecoveryOtp.current) {
       onAuthSuccess();
     }
   }, [user, view, onAuthSuccess]);
+
+  // Reset-link landing: confirm the recovery session (hash tokens are
+  // picked up by the Supabase client, a PKCE code is exchanged here),
+  // then show set-new-password. Expired/used links get a plain retry.
+  useEffect(() => {
+    if (!recoveryLink.isRecovery) return;
+    // Remove tokens/code/error from the address bar so they are not kept
+    // in history or screenshots; the session is already stored.
+    const cleanUrl = () => window.history.replaceState(null, '', '/auth?mode=reset-password');
+    if (recoveryLink.hasError) {
+      cleanUrl();
+      setRecoveryStatus('error');
+      return;
+    }
+    let cancelled = false;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+      if (event === 'PASSWORD_RECOVERY' || (session && recoveryLink.code)) {
+        setRecoveryStatus('ready');
+        setView('forgot-reset');
+      }
+    });
+    const confirm = async () => {
+      try {
+        if (recoveryLink.code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(recoveryLink.code);
+          if (cancelled) return;
+          if (error) {
+            setRecoveryStatus('error');
+            setView('forgot-link-error');
+            return;
+          }
+        } else {
+          // Hash-token link: the client stores the session on load.
+          // Give it a moment, then require a real session.
+          for (let attempt = 0; attempt < 10 && !cancelled; attempt += 1) {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (session) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 300));
+          }
+          const { data: { session } } = await supabase.auth.getSession();
+          if (cancelled) return;
+          if (!session) {
+            setRecoveryStatus('error');
+            setView('forgot-link-error');
+            return;
+          }
+        }
+        if (!cancelled) {
+          setRecoveryStatus('ready');
+          setView('forgot-reset');
+        }
+      } catch {
+        if (!cancelled) {
+          setRecoveryStatus('error');
+          setView('forgot-link-error');
+        }
+      } finally {
+        if (!cancelled) cleanUrl();
+      }
+    };
+    void confirm();
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+    // Runs once for the link this page was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -424,25 +515,22 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     setErrors({});
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(emailToUse.trim(), {
-        redirectTo: window.location.origin + '/auth',
+        redirectTo: window.location.origin + '/auth?mode=reset-password',
       });
       if (error) {
-        const code = 'code' in error ? String(error.code) : '';
-        const message = code === 'email_address_not_authorized'
-          ? 'This Supabase project only sends email to organization members. Configure custom SMTP in Supabase Auth settings to email other users.'
-          : code === 'over_email_send_rate_limit'
-            ? 'Too many reset emails were requested. Wait a while before trying again.'
-            : error.message;
+        // Plain message only: never reveal whether this email has an
+        // account, and never show provider/config errors.
+        const message = friendlyResetRequestError(error);
         setErrors({ resetEmail: message });
         toast({ variant: 'destructive', title: 'Could not send reset email', description: message });
         return false;
       }
 
       startCooldown(120);
-      toast({ title: 'Reset request submitted', description: `If an account exists for this email, check your inbox and spam folder for the ${EMAIL_OTP_LENGTH}-digit code.` });
+      toast({ title: 'Check your email', description: 'If an account exists for this email, we sent a reset link and code. Check inbox and spam.' });
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Check your connection and try again.';
+      const message = friendlyResetRequestError(error);
       setErrors({ resetEmail: message });
       toast({ variant: 'destructive', title: 'Could not send reset email', description: message });
       return false;
@@ -481,13 +569,14 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
         type: 'recovery',
       });
       if (error) {
-        setErrors({ otp: 'Invalid or expired code' });
-        toast({ variant: 'destructive', title: 'Verification failed', description: error.message });
+        setErrors({ otp: 'That code is invalid or expired. Check the latest email, or request a new code.' });
+        toast({ variant: 'destructive', title: 'Verification failed', description: 'That code is invalid or expired.' });
         return;
       }
+      setRecoveryStatus('ready');
       goTo('forgot-reset');
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Check your connection and try again.';
+      const message = friendlyResetRequestError(error);
       setErrors({ otp: message });
       toast({ variant: 'destructive', title: 'Verification failed', description: message });
     } finally {
@@ -508,20 +597,41 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     if (Object.keys(fieldErrors).length) return;
 
     setIsLoading(true);
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    setIsLoading(false);
-    if (error) {
-      setErrors({ form: error.message });
-      toast({ variant: 'destructive', title: 'Update failed', description: error.message });
-      return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setRecoveryStatus('error');
+        goTo('forgot-link-error');
+        return;
+      }
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        if (isExpiredRecoveryError(error)) {
+          setRecoveryStatus('error');
+          goTo('forgot-link-error');
+          return;
+        }
+        const message = friendlySetPasswordError(error);
+        setErrors({ form: message });
+        toast({ variant: 'destructive', title: 'Update failed', description: message });
+        return;
+      }
+      // Sign out so user logs in fresh with new password. Local scope only:
+      // the supabase-js default ('global') would log out every other device.
+      const loginEmail = resetEmail.trim() || session.user.email || email;
+      await supabase.auth.signOut({ scope: 'local' });
+      setEmail(loginEmail);
+      setOtp('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      goTo('forgot-success');
+    } catch (error) {
+      const message = friendlySetPasswordError(error);
+      setErrors({ form: message });
+      toast({ variant: 'destructive', title: 'Update failed', description: message });
+    } finally {
+      setIsLoading(false);
     }
-    // Sign out so user logs in fresh with new password. Local scope only:
-    // the supabase-js default ('global') would log out every other device.
-    await supabase.auth.signOut({ scope: 'local' });
-    setOtp('');
-    setNewPassword('');
-    setConfirmNewPassword('');
-    goTo('forgot-success');
   };
 
   // Stable layout component prevents form remounts while typing.
@@ -597,7 +707,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
                   setResetEmail(email);
                   goTo('forgot-email');
                 }}
-                className="text-xs text-primary hover:underline"
+                className="-mr-2 inline-flex min-h-11 items-center px-2 text-sm font-semibold text-primary hover:underline"
               >
                 Forgot password?
               </button>
@@ -847,9 +957,9 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     return (
       <AuthShell onHome={() => navigate('/')}>
         <BackButton to="signin" />
-        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Forgot Password</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Forgot password</h2>
         <p className="text-sm text-muted-foreground mb-6">
-          Enter your email and we'll send you a verification code.
+          Enter your Xpenzy email. If an account exists, we will send a reset link and code.
         </p>
         <form onSubmit={handleSendOtp} className="space-y-5" noValidate>
           <div className="space-y-2">
@@ -864,6 +974,8 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
                 placeholder="you@example.com"
                 className="pl-11 h-12 rounded-xl text-base"
                 disabled={isLoading}
+                autoComplete="email"
+                inputMode="email"
               />
             </div>
             {errors.resetEmail && (
@@ -871,8 +983,11 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             )}
           </div>
           <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading}>
-            {isLoading ? 'Sending...' : 'Send OTP'}
+            {isLoading ? 'Sending...' : 'Send reset email'}
           </Button>
+          <p className="rounded-xl border border-border/70 bg-secondary/40 p-3 text-sm text-muted-foreground">
+            Signed up with Google? You may not have a Xpenzy password to reset — go back and sign in with Google if that option is shown. Google Drive backup alone does not change your Xpenzy password.
+          </p>
         </form>
       </AuthShell>
     );
@@ -884,7 +999,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
         <BackButton to="forgot-email" />
         <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Enter reset code</h2>
         <p className="text-sm text-muted-foreground mb-6">
-          Enter the {EMAIL_OTP_LENGTH}-digit code sent to <span className="font-medium text-foreground">{resetEmail}</span>.
+          If an account exists for <span className="font-medium text-foreground">{resetEmail}</span>, enter the {EMAIL_OTP_LENGTH}-digit code from the email — or tap the reset link in that email. Check spam too.
         </p>
         <form onSubmit={handleVerifyOtp} className="space-y-5" noValidate>
           <div className="flex justify-center">
@@ -928,11 +1043,13 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
       <AuthShell onHome={() => navigate('/')}>
         <div className="flex items-center gap-2 mb-4 text-primary">
           <ShieldCheck className="h-5 w-5" />
-          <span className="text-sm font-medium">Code verified</span>
+          <span className="text-sm font-medium">{recoveryStatus === 'checking' ? 'Checking reset link…' : 'Reset verified'}</span>
         </div>
-        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Set New Password</h2>
+        <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Set new password</h2>
         <p className="text-sm text-muted-foreground mb-6">
-          Choose a strong password you haven't used before.
+          {recoveryStatus === 'checking'
+            ? 'Please wait a moment while we confirm your reset link.'
+            : "Choose a strong password you haven't used before."}
         </p>
         <form onSubmit={handleSetNewPassword} className="space-y-4" noValidate>
           <div className="space-y-2">
@@ -991,10 +1108,41 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
 
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}
 
-          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading}>
-            {isLoading ? 'Updating...' : 'Update Password'}
+          <Button type="submit" className="w-full h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25" disabled={isLoading || recoveryStatus !== 'ready'}>
+            {recoveryStatus === 'checking' ? 'Checking link...' : isLoading ? 'Updating...' : 'Update password'}
           </Button>
+          <p className="text-center text-sm text-muted-foreground">
+            Link not working?{' '}
+            <button type="button" onClick={() => goTo('forgot-email')} className="inline-flex min-h-11 items-center font-medium text-primary hover:underline">
+              Request a new reset email
+            </button>
+          </p>
         </form>
+      </AuthShell>
+    );
+  }
+
+  if (view === 'forgot-link-error') {
+    return (
+      <AuthShell onHome={() => navigate('/')}>
+        <div className="text-center space-y-4 py-4">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-destructive/10 text-destructive">
+            <Lock className="h-8 w-8" />
+          </div>
+          <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground">
+            Reset link expired
+          </h2>
+          <p className="text-sm text-muted-foreground">{RESET_LINK_EXPIRED_MESSAGE}</p>
+          <Button
+            className="w-full mt-2 h-12 rounded-xl text-base font-semibold shadow-lg shadow-primary/25"
+            onClick={() => goTo('forgot-email')}
+          >
+            Request new reset email
+          </Button>
+          <Button variant="outline" className="w-full h-12 rounded-xl text-base font-semibold" onClick={() => goTo('signin')}>
+            Back to sign in
+          </Button>
+        </div>
       </AuthShell>
     );
   }

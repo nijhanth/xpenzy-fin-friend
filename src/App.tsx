@@ -23,6 +23,7 @@ import { installNotificationSoundUnlock, playNotificationChime } from "@/lib/not
 import { useAppLock } from "./hooks/useAppLock";
 import { AppLockScreen } from "./components/ui/app-lock-screen";
 import { PendingSyncDialog } from "@/components/PendingSyncDialog";
+import { parsePasswordRecoveryLink } from "@/lib/passwordRecovery";
 
 const queryClient = new QueryClient();
 
@@ -117,18 +118,21 @@ const AppRoutes = () => {
 
   const currentPath = location.pathname;
   const authMode = new URLSearchParams(location.search).get('mode');
+  // A password-reset email link creates a recovery session. It must land
+  // on "set new password", not be redirected into the app as a login.
+  const recoveryLink = parsePasswordRecoveryLink(location.search, location.hash);
   // Signed out + offline: a clear screen with Retry, not a sign-in form
   // that can only fail (or a blank redirect loop).
   if (!user && !online && (currentPath === '/app' || currentPath === '/auth')) {
     return <OfflineScreen />;
   }
-  if (user && (currentPath === '/' || currentPath === '/auth')) {
+  if (user && (currentPath === '/' || (currentPath === '/auth' && !recoveryLink.isRecovery))) {
     return <Navigate to="/app" replace />;
   }
   if (!user && currentPath === '/app') {
     return <Navigate to="/" replace />;
   }
-  if (!user && currentPath === '/auth' && !authMode) {
+  if (!user && currentPath === '/auth' && !authMode && !recoveryLink.isRecovery) {
     return <Navigate to="/" replace />;
   }
 

@@ -6,6 +6,7 @@ import { isFreshSignIn, readCachedSession, resolveAuthSession } from '@/lib/auth
 import { markDeviceSignedInNow, registerCurrentDevice, revokeCurrentDevice } from '@/lib/userDevices';
 import { clearUserLocalData, reconcileDriveOwner } from '@/lib/userIsolation';
 import { disablePushForSignOut } from '@/lib/pushNotifications';
+import { parsePasswordRecoveryLink } from '@/lib/passwordRecovery';
 
 interface AuthContextType {
   user: User | null;
@@ -111,6 +112,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const linkError = hashParams.get('error_description') || url.searchParams.get('error_description');
     const cameFromConfirm = url.searchParams.get('confirmed') === '1';
+    // Password-reset links are handled by the Auth page (set-new-password
+    // or a plain expired-link retry). Don't toast them here as a generic
+    // confirmation problem, and don't strip the URL before Auth reads it.
+    const recoveryLink = parsePasswordRecoveryLink(url.search, url.hash);
 
     // Hard watchdog: loading must never spin forever (white screen), and it
     // must never clear a stored session either.
@@ -123,7 +128,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (cancelled) return;
         applyResolved(checkedSession);
 
-        if (linkError) {
+        if (linkError && !recoveryLink.isRecovery) {
           toast.error('Confirmation link problem', {
             description: linkError.includes('expired') || linkError.includes('invalid')
               ? 'This link has expired or was already used. Sign in, or sign up again to get a new link.'
@@ -132,7 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else if (cameFromConfirm && checkedSession) {
           toast.success('Email confirmed', { description: 'Welcome to Xpenzy — your account is ready.' });
         }
-        if (linkError || cameFromConfirm) {
+        if ((linkError && !recoveryLink.isRecovery) || cameFromConfirm) {
           url.searchParams.delete('confirmed');
           url.searchParams.delete('error_description');
           url.searchParams.delete('error');
@@ -269,7 +274,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const resetPassword = async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth`
+      redirectTo: `${window.location.origin}/auth?mode=reset-password`
     });
     
     return { error };
