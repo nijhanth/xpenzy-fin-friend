@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
-import { AlertCircle, Bell, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Repeat, Search, TrendingUp, Wallet } from 'lucide-react';
+import { AlertCircle, Bell, BellRing, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Repeat, Search, TrendingUp, Wallet } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +21,12 @@ import { enqueueOp, newClientId, tempIdFor, isTempId } from '@/lib/offlineQueue'
 import { loadCachedNotes, saveCachedNotes, applyNoteQueue } from '@/lib/notesCache';
 import { daysOverdue, isMonthlyRepeat, summarizeStillToPay } from '@/lib/reminderRepeat';
 import { applyReminderCompletion, toastReminderCompletion, REMINDERS_CHANGED_EVENT } from '@/lib/reminderCompletion';
+import {
+  clearPendingReminderFocus, hasSeenReminderPulse, markReminderPulseSeen,
+  OPEN_REMINDER_EVENT, readPendingReminderFocus, reminderAttention,
+  reminderIdFromSearch, sortRemindersForAttention,
+  type PendingReminderFocus,
+} from '@/lib/reminderHighlight';
 
 type Note = {
   id: string;
@@ -111,6 +117,14 @@ export const Notes = () => {
   const [customDateFrom, setCustomDateFrom] = useState('');
   const [customDateTo, setCustomDateTo] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [focusReminderId, setFocusReminderId] = useState<string | null>(() =>
+    reminderIdFromSearch(window.location.search) ?? readPendingReminderFocus()?.reminderId ?? null);
+  const [focusFromAlert, setFocusFromAlert] = useState<boolean>(() =>
+    Boolean(reminderIdFromSearch(window.location.search) || readPendingReminderFocus()?.fromAlert));
+  const [pulseReminderId, setPulseReminderId] = useState<string | null>(null);
+  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const scrolledFocusRef = useRef<string | null>(null);
+  const plainPulseDoneRef = useRef(false);
   const { data: financialData, refreshExpenses, updateExpense, updateSavingsTransaction, updateInvestmentTransaction, updateInvestmentEntry } = useFinancial();
 
   const loadNotes = useCallback(async (showLoading = false) => {
@@ -157,6 +171,22 @@ export const Notes = () => {
   useEffect(() => {
     void loadNotes(true);
   }, [loadNotes]);
+
+  // Notification/badge tap while Reminders is already open.
+  useEffect(() => {
+    const onOpenReminder = (event: Event) => {
+      const detail = (event as CustomEvent<PendingReminderFocus>).detail;
+      setFocusReminderId(detail?.reminderId ?? null);
+      setFocusFromAlert(true);
+      scrolledFocusRef.current = null;
+      setActiveFilter('all');
+      setSelectedCategory('all');
+      setDateFilter('all');
+      setSearchQuery('');
+    };
+    window.addEventListener(OPEN_REMINDER_EVENT, onOpenReminder);
+    return () => window.removeEventListener(OPEN_REMINDER_EVENT, onOpenReminder);
+  }, []);
 
   const handleAddNote = async (noteData: any) => {
     const queueLocal = () => {
@@ -228,7 +258,11 @@ export const Notes = () => {
     setCompletingIds((prev) => new Set(prev).add(note.id));
     try {
       const result = await applyReminderCompletion(note.id);
-      if (result.status === 'completed') toastReminderCompletion(result);
+      if (result.status === 'completed') {
+        toastReminderCompletion(result);
+        if (focusReminderId === note.id) { setFocusReminderId(null); setFocusFromAlert(false); }
+        setPulseReminderId((current) => (current === note.id ? null : current));
+      }
       await loadNotes();
     } catch (error: any) {
       toast.error('Could not update reminder', { description: error.message });
@@ -501,7 +535,7 @@ export const Notes = () => {
   const stillToPay = summarizeStillToPay(notes, todayKey);
   const categories = useMemo(() => [...new Set(notes.map((note) => note.category).filter(Boolean))].sort(), [notes]);
 
-  const filteredNotes = notesByDueDate.filter((note) => {
+  const filteredNotes = sortRemindersForAttention(notesByDueDate.filter((note) => {
     const dueDate = localDate(note.due_date);
     const matchesStatus = activeFilter === 'all'
       || (activeFilter === 'completed' && note.is_completed)
@@ -520,7 +554,7 @@ export const Notes = () => {
     const query = searchQuery.trim().toLowerCase();
     const matchesSearch = !query || [note.title, note.category, note.notes || ''].some((value) => value.toLowerCase().includes(query));
     return matchesStatus && matchesCategory && matchesDate && matchesSearch;
-  });
+  }), todayKey, focusReminderId);
   const hasActiveFilters = activeFilter !== 'all'
     || selectedCategory !== 'all'
     || dateFilter !== 'all'
@@ -546,89 +580,74 @@ export const Notes = () => {
         icon: AlertCircle,
       };
     }
-    if (dueDate.getTime() === today.getTime()) return { label: 'Due today', className: 'text-amber-600 dark:text-amber-400', icon: Clock3 };
+    if (dueDate.getTime() === today.getTime()) return { label: 'Due now · today', className: 'text-amber-600 dark:text-amber-400', icon: Clock3 };
     return { label: `Due ${formatDisplayDate(note.due_date)}`, className: 'text-muted-foreground', icon: CalendarClock };
+  };
+
+  const attentionNotes = sortRemindersForAttention(
+    notes.filter((note) => reminderAttention(note, todayKey) !== null), todayKey, focusReminderId);
+  const attentionFiltered = filteredNotes.filter((note) => reminderAttention(note, todayKey) !== null);
+  const otherFiltered = filteredNotes.filter((note) => reminderAttention(note, todayKey) === null);
+  const focusNote = focusReminderId ? notes.find((note) => note.id === focusReminderId) : undefined;
+  const scrollTarget = focusNote && !focusNote.is_completed
+    ? focusNote
+    : focusFromAlert ? attentionNotes[0] : undefined;
+
+  const startPulse = useCallback((note: Note) => {
+    if (reminderAttention(note, todayKey) === null || hasSeenReminderPulse(note)) return undefined;
+    setPulseReminderId(note.id);
+    // Not tied to effect cleanup: list re-renders must not cancel the
+    // seen-marking, or the pulse class would stick. Touching the card
+    // also marks seen immediately.
+    window.setTimeout(() => {
+      markReminderPulseSeen(note);
+      setPulseReminderId((current) => (current === note.id ? null : current));
+    }, 2600);
+    return undefined;
+  }, [todayKey]);
+
+  // Land on the notified/due card: scroll it into view and pulse once.
+  useEffect(() => {
+    if (loading || !scrollTarget) return undefined;
+    const scrollKey = `${scrollTarget.id}|${scrollTarget.due_date}`;
+    if (scrolledFocusRef.current === scrollKey) return undefined;
+    const element = cardRefs.current.get(scrollTarget.id);
+    if (!element) return undefined; // filtered out or not rendered yet
+    scrolledFocusRef.current = scrollKey;
+    clearPendingReminderFocus();
+    if (reminderIdFromSearch(window.location.search)) {
+      window.history.replaceState(null, '', '/app');
+    }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const frame = window.requestAnimationFrame(() => {
+      element.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    });
+    startPulse(scrollTarget);
+    return () => { window.cancelAnimationFrame(frame); };
+  }, [loading, scrollTarget, filteredNotes, startPulse]);
+
+  // Plain visit (no notification tap): first due card pulses once so it
+  // is obvious which one the badge means. Seen state stops repeats.
+  useEffect(() => {
+    if (loading || focusFromAlert || plainPulseDoneRef.current) return undefined;
+    const first = attentionNotes[0];
+    if (!first) return undefined;
+    plainPulseDoneRef.current = true;
+    return startPulse(first);
+  }, [loading, focusFromAlert, attentionNotes, startPulse]);
+
+  const jumpToReminder = (note: Note) => {
+    clearFilters();
+    setFocusReminderId(note.id);
+    setFocusFromAlert(true);
+    scrolledFocusRef.current = null;
   };
 
   if (loading) {
     return <div className="flex min-h-[60vh] items-center justify-center text-primary"><span className="h-8 w-8 animate-spin rounded-full border-2 border-current border-r-transparent" aria-label="Loading reminders" /></div>;
   }
 
-  return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-8 pt-4 sm:px-6">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient} aria-label="Reminder summary">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reminders</h1>
-            <p className="mt-0.5 text-[13px] text-white/70">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
-          </div>
-          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
-            <Plus className="mr-1 h-4 w-4" /> Add
-          </Button>
-        </div>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Still to pay</p>
-        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(stillToPay.total)}</p>
-        <p className="mt-1 text-[13px] tabular-nums text-white/75">
-          Overdue {currency(stillToPay.overdueAmount)} ({stillToPay.overdueCount}) · Upcoming {currency(stillToPay.upcomingAmount)} ({stillToPay.upcomingCount})
-        </p>
-      </section>
-
-      <section className="space-y-4" aria-label="Your reminders">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="scrollbar-hide flex max-w-full snap-x gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1" role="tablist" aria-label="Filter reminders">
-            {filterOptions.map(({ id, label }) => (
-              <button key={id} type="button" role="tab" aria-selected={activeFilter === id} onClick={() => setActiveFilter(id)} className={`min-h-11 shrink-0 snap-start rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${activeFilter === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? notes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length}</span>
-              </button>
-            ))}
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(12rem,1fr)_10rem_12rem] lg:w-auto lg:min-w-[38rem]">
-            <div className="relative col-span-2 sm:col-span-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search reminders" aria-label="Search reminders" className="h-12 pl-9 text-base" />
-            </div>
-            <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-              <SelectTrigger aria-label="Filter by category" className="h-12 text-base"><SelectValue placeholder="All categories" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All categories</SelectItem>
-                {categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={dateFilter} onValueChange={(value) => setDateFilter(value as ReminderDateFilter)}>
-              <SelectTrigger aria-label="Filter by due date" className="min-h-11"><SelectValue placeholder="All dates" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All dates</SelectItem>
-                <SelectItem value="today">Due today</SelectItem>
-                <SelectItem value="next7days">Next 7 days</SelectItem>
-                <SelectItem value="thisMonth">This month</SelectItem>
-                <SelectItem value="custom">Custom range</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {dateFilter === 'custom' && (
-          <div className="grid grid-cols-2 gap-3 rounded-xl border border-border/70 bg-card/70 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end sm:p-4">
-            <div className="space-y-1.5">
-              <label htmlFor="reminder-date-from" className="text-xs font-medium text-muted-foreground">From</label>
-              <Input id="reminder-date-from" type="date" className="min-h-11" value={customDateFrom} onChange={(event) => setCustomDateFrom(event.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="reminder-date-to" className="text-xs font-medium text-muted-foreground">To</label>
-              <Input id="reminder-date-to" type="date" className="min-h-11" value={customDateTo} onChange={(event) => setCustomDateTo(event.target.value)} />
-            </div>
-            <Button type="button" variant="outline" className="col-span-2 min-h-11 sm:col-span-1" onClick={() => { setCustomDateFrom(''); setCustomDateTo(''); }}>
-              Clear dates
-            </Button>
-            {customDateFrom && customDateTo && customDateFrom > customDateTo && (
-              <p role="alert" className="col-span-2 text-xs text-destructive sm:col-span-3">The start date must be on or before the end date.</p>
-            )}
-          </div>
-        )}
-
-        {filteredNotes.length ? (
-          <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
-            {filteredNotes.map((note) => {
+  const renderNoteCard = (note: Note) => {
               const due = getDueLabel(note);
               const DueIcon = due.icon;
               const noteLinkedExpenses = financialData.expenses.filter((expense) => expense.linkedNoteId === note.id);
@@ -636,13 +655,30 @@ export const Notes = () => {
               const noteLinkedInvestments = financialData.investmentTransactions.filter((transaction) => transaction.linked_note_id === note.id).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
               const noteLinkedInvestmentEntries = financialData.investments.filter((investment) => investment.linked_note_id === note.id);
               const hasLinkedTransactions = noteLinkedExpenses.length + noteLinkedSavings.length + noteLinkedInvestments.length + noteLinkedInvestmentEntries.length > 0;
+              const attention = reminderAttention(note, todayKey);
+              const isFocus = focusReminderId === note.id && !note.is_completed;
               return (
-                <Card key={note.id} className={`overflow-hidden rounded-[24px] border-border/70 shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'opacity-70' : ''}`}>
+                <Card
+                  key={note.id}
+                  ref={(element: HTMLDivElement | null) => {
+                    if (element) cardRefs.current.set(note.id, element);
+                    else cardRefs.current.delete(note.id);
+                  }}
+                  data-reminder-id={note.id}
+                  aria-label={attention ? `${note.title}, ${attention === 'overdue' ? 'overdue' : attention === 'due-today' ? 'due now' : 'due tomorrow'}` : note.title}
+                  onPointerDownCapture={() => {
+                    if (pulseReminderId === note.id) {
+                      markReminderPulseSeen(note);
+                      setPulseReminderId(null);
+                    }
+                  }}
+                  className={`scroll-mt-24 overflow-hidden rounded-[24px] shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'border-border/70 opacity-70' : attention === 'overdue' ? 'border-2 border-rose-500/70 bg-rose-500/[0.04] ring-2 ring-rose-500/20' : attention ? 'border-2 border-amber-500/70 bg-amber-500/[0.05] ring-2 ring-amber-500/20' : 'border-border/70'} ${isFocus ? 'ring-4 ring-primary/30' : ''} ${pulseReminderId === note.id ? 'reminder-focus-pulse' : ''}`}
+                >
                   <CardContent className="p-3.5 sm:p-5">
                     <div className="flex items-start gap-3">
                       {findSubscriptionBrand(note.title) && !note.is_completed
                         ? <SubscriptionBrandIcon title={note.title} />
-                        : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${note.is_completed ? 'bg-muted text-muted-foreground' : due.label === 'Overdue' ? 'bg-rose-500/10 text-rose-600' : 'bg-primary/10 text-primary'}`}>
+                        : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${note.is_completed ? 'bg-muted text-muted-foreground' : attention === 'overdue' ? 'bg-rose-500/10 text-rose-600' : attention ? 'bg-amber-500/10 text-amber-600' : 'bg-primary/10 text-primary'}`}>
                             {note.is_completed ? <Check className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
                           </span>}
                       <div className="min-w-0 flex-1">
@@ -650,6 +686,18 @@ export const Notes = () => {
                           <div className="min-w-0">
                             <h2 className={`break-words text-[17px] font-bold text-foreground ${note.is_completed ? 'line-through' : ''}`}>{note.title}</h2>
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              {attention === 'overdue' && (
+                                <Badge className="gap-1 bg-rose-600 text-[10px] font-bold text-white hover:bg-rose-600"><BellRing className="h-3 w-3" />Overdue</Badge>
+                              )}
+                              {attention === 'due-today' && (
+                                <Badge className="gap-1 bg-amber-500 text-[10px] font-bold text-white hover:bg-amber-500"><BellRing className="h-3 w-3" />Due now</Badge>
+                              )}
+                              {attention === 'due-tomorrow' && (
+                                <Badge variant="outline" className="gap-1 border-amber-500/50 bg-amber-500/10 text-[10px] font-bold text-amber-700 dark:text-amber-300"><BellRing className="h-3 w-3" />Due tomorrow</Badge>
+                              )}
+                              {isFocus && focusFromAlert && (
+                                <Badge variant="outline" className="border-primary/50 bg-primary/10 text-[10px] font-bold text-primary">Notified</Badge>
+                              )}
                               <Badge variant="outline" className="text-[10px]">{note.category}</Badge>
                               <Badge className={`border text-[10px] capitalize ${priorityStyles[note.priority] || priorityStyles.medium}`}>{note.priority || 'medium'} priority</Badge>
                               {isMonthlyRepeat(note) && (
@@ -743,7 +791,130 @@ export const Notes = () => {
                   </CardContent>
                 </Card>
               );
-            })}
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-8 pt-4 sm:px-6">
+      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient} aria-label="Reminder summary">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reminders</h1>
+            <p className="mt-0.5 text-[13px] text-white/70">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
+          </div>
+          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
+            <Plus className="mr-1 h-4 w-4" /> Add
+          </Button>
+        </div>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Still to pay</p>
+        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(stillToPay.total)}</p>
+        <p className="mt-1 text-[13px] tabular-nums text-white/75">
+          Overdue {currency(stillToPay.overdueAmount)} ({stillToPay.overdueCount}) · Upcoming {currency(stillToPay.upcomingAmount)} ({stillToPay.upcomingCount})
+        </p>
+      </section>
+
+      {attentionNotes.length > 0 && (
+        <button
+          type="button"
+          onClick={() => jumpToReminder(scrollTarget && reminderAttention(scrollTarget, todayKey) ? scrollTarget : attentionNotes[0])}
+          className="flex min-h-11 w-full items-center gap-3 rounded-2xl border-2 border-rose-500/40 bg-rose-500/[0.06] px-4 py-3 text-left transition-colors hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white">
+            <BellRing className="h-5 w-5" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-bold text-foreground">
+              {attentionNotes.length} reminder{attentionNotes.length === 1 ? '' : 's'} need{attentionNotes.length === 1 ? 's' : ''} attention
+            </span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {attentionNotes.slice(0, 3).map((note) => {
+                const attention = reminderAttention(note, todayKey);
+                return `${attention === 'overdue' ? 'Overdue' : attention === 'due-today' ? 'Due now' : 'Due tomorrow'}: ${note.title}${Number(note.amount) > 0 ? ` · ${currency(note.amount)}` : ''}`;
+              }).join('  ·  ')}
+            </span>
+          </span>
+          <span className="shrink-0 text-xs font-bold text-rose-600 dark:text-rose-400">View</span>
+        </button>
+      )}
+
+      <section className="space-y-4" aria-label="Your reminders">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="scrollbar-hide flex max-w-full snap-x gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1" role="tablist" aria-label="Filter reminders">
+            {filterOptions.map(({ id, label }) => (
+              <button key={id} type="button" role="tab" aria-selected={activeFilter === id} onClick={() => setActiveFilter(id)} className={`min-h-11 shrink-0 snap-start rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${activeFilter === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? notes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length}</span>
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(12rem,1fr)_10rem_12rem] lg:w-auto lg:min-w-[38rem]">
+            <div className="relative col-span-2 sm:col-span-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search reminders" aria-label="Search reminders" className="h-12 pl-9 text-base" />
+            </div>
+            <Select value={selectedCategory} onValueChange={setSelectedCategory}>
+              <SelectTrigger aria-label="Filter by category" className="h-12 text-base"><SelectValue placeholder="All categories" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All categories</SelectItem>
+                {categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Select value={dateFilter} onValueChange={(value) => setDateFilter(value as ReminderDateFilter)}>
+              <SelectTrigger aria-label="Filter by due date" className="min-h-11"><SelectValue placeholder="All dates" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All dates</SelectItem>
+                <SelectItem value="today">Due today</SelectItem>
+                <SelectItem value="next7days">Next 7 days</SelectItem>
+                <SelectItem value="thisMonth">This month</SelectItem>
+                <SelectItem value="custom">Custom range</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {dateFilter === 'custom' && (
+          <div className="grid grid-cols-2 gap-3 rounded-xl border border-border/70 bg-card/70 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end sm:p-4">
+            <div className="space-y-1.5">
+              <label htmlFor="reminder-date-from" className="text-xs font-medium text-muted-foreground">From</label>
+              <Input id="reminder-date-from" type="date" className="min-h-11" value={customDateFrom} onChange={(event) => setCustomDateFrom(event.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="reminder-date-to" className="text-xs font-medium text-muted-foreground">To</label>
+              <Input id="reminder-date-to" type="date" className="min-h-11" value={customDateTo} onChange={(event) => setCustomDateTo(event.target.value)} />
+            </div>
+            <Button type="button" variant="outline" className="col-span-2 min-h-11 sm:col-span-1" onClick={() => { setCustomDateFrom(''); setCustomDateTo(''); }}>
+              Clear dates
+            </Button>
+            {customDateFrom && customDateTo && customDateFrom > customDateTo && (
+              <p role="alert" className="col-span-2 text-xs text-destructive sm:col-span-3">The start date must be on or before the end date.</p>
+            )}
+          </div>
+        )}
+
+        {filteredNotes.length ? (
+          <div className="space-y-5">
+            {attentionFiltered.length > 0 && (
+              <div className="space-y-3">
+                <h2 className="flex items-center gap-2 px-1 text-sm font-bold text-foreground">
+                  <BellRing className="h-4 w-4 text-rose-600" aria-hidden />
+                  Needs attention
+                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">{attentionFiltered.length}</span>
+                </h2>
+                <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
+                  {attentionFiltered.map(renderNoteCard)}
+                </div>
+              </div>
+            )}
+            {otherFiltered.length > 0 && (
+              <div className="space-y-3">
+                {attentionFiltered.length > 0 && (
+                  <h2 className="px-1 text-sm font-bold text-muted-foreground">
+                    {activeFilter === 'completed' ? 'Completed' : 'All other reminders'}
+                  </h2>
+                )}
+                <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
+                  {otherFiltered.map(renderNoteCard)}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <Card className="border-dashed border-border/80 bg-muted/20 shadow-none">

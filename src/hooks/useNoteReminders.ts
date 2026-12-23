@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { database } from '@/lib/database';
 import { useNotifications } from './useNotifications';
+import { reminderDeepLink } from '@/lib/reminderHighlight';
 
 export const useNoteReminders = () => {
   const { showNotification } = useNotifications();
@@ -49,8 +50,9 @@ export const useNoteReminders = () => {
 
           if (isWithinCurrentMinute) {
             showNotification('Reminder', {
-              body: `${note.title} - Due on ${dueDate.toLocaleDateString()}`,
+              body: `${note.title} - Due on ${dueDate.toLocaleDateString()}. Tap to open this reminder.`,
               tag: `note-${note.id}`,
+              data: { url: reminderDeepLink(note.id), reminderId: note.id },
             });
           }
         });

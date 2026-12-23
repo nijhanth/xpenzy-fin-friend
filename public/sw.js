@@ -143,22 +143,32 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// Handle notification clicks
+// Handle notification clicks: open the exact screen/reminder the
+// notification is about (data.url / data.reminderId), not just /app.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const data = event.notification.data || {};
+  // Same-origin app paths only; never navigate to an arbitrary URL.
+  const rawUrl = typeof data.url === 'string' ? data.url : '/app';
+  const targetUrl = rawUrl.startsWith('/app') ? rawUrl : '/app';
+  const reminderId = typeof data.reminderId === 'string' ? data.reminderId : null;
 
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // Check if there's already a window open
-      for (const client of clientList) {
-        if (client.url === self.registration.scope && 'focus' in client) {
-          return client.focus();
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
+      const appClient = clientList.find((client) => {
+        try { return new URL(client.url).pathname.startsWith('/app'); } catch { return false; }
+      }) || clientList[0];
+      if (appClient) {
+        // Already-open app: tell it which reminder to highlight, then focus.
+        if (reminderId) appClient.postMessage({ type: 'xpenzy:open-reminder', reminderId });
+        else if (targetUrl !== '/app' && 'navigate' in appClient) {
+          try { await appClient.navigate(targetUrl); } catch { /* focus below still helps */ }
         }
+        if ('focus' in appClient) return appClient.focus();
+        return undefined;
       }
-      // If not, open a new window
-      if (clients.openWindow) {
-        return clients.openWindow('/app');
-      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
+      return undefined;
     })
   );
 });

@@ -508,3 +508,15 @@
 @media (prefers-reduced-motion: reduce) {
   .ad-premium, .ad-premium-shine::after, .ad-premium-img, .ad-premium-view::after { animation: none !important; }
 }
+
+/* Reminder due/overdue highlight: one gentle pulse when the notified
+   card first lands in view, then it stays as a static border/badge. */
+@keyframes reminder-focus-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+  35% { box-shadow: 0 0 0 6px rgba(244, 63, 94, .28); }
+  70% { box-shadow: 0 0 0 3px rgba(245, 158, 11, .30); }
+}
+.reminder-focus-pulse { animation: reminder-focus-pulse 1.15s ease-in-out 2; }
+@media (prefers-reduced-motion: reduce) {
+  .reminder-focus-pulse { animation: none !important; }
+}

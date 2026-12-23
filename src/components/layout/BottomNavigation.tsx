@@ -12,6 +12,7 @@ import { buildNotifications, loadNotificationPrefs, loadReadIds } from '@/lib/no
 import { loadCachedNotes } from '@/lib/notesCache';
 import { useLanguage } from '@/i18n/language';
 import { pendingCount as waitingPendingCount, WAITING_EVENT } from '@/lib/waitingApprovals';
+import { firstAttentionReminder, reminderAttention, requestReminderFocus } from '@/lib/reminderHighlight';
 
 export type AddKind = 'expense' | 'income' | 'savings' | 'investment' | 'reminder' | 'budget';
 
@@ -73,9 +74,9 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
   const currentMore = moreItems.find((i) => i.id === activeTab);
   const inMore = Boolean(currentMore);
 
-  // Badges: unread notifications per target section + overdue reminders.
-  // Reminder notifications target 'calendar' in notificationCenter, but for
-  // the user they belong on Reminders, so they are counted there instead.
+  // Badges: unread notifications per target section + due/overdue
+  // reminders. Reminder notifications target 'notes' and carry the
+  // exact reminder id so the tap highlights that card.
   const [unreadBySection, setUnreadBySection] = useState<Record<string, number>>({});
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [overdueReminders, setOverdueReminders] = useState(0);
@@ -89,15 +90,19 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
   const refreshBadges = useCallback(async () => {
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const cachedOverdue = loadCachedNotes().filter(
-      (n) => !n.is_completed && String(n.due_date || '').slice(0, 10) < today,
+    const cachedNotes = loadCachedNotes();
+    const cachedOverdue = cachedNotes.filter(
+      (n) => reminderAttention(n, today) === 'overdue',
+    ).length;
+    const cachedDueToday = cachedNotes.filter(
+      (n) => reminderAttention(n, today) === 'due-today',
     ).length;
     try {
       const [items, read] = [await buildNotifications(data, loadNotificationPrefs()), loadReadIds()];
       const unread = items.filter((i) => !read.includes(i.id));
       const bySection: Record<string, number> = {};
       unread.forEach((i) => {
-        const section = i.target === 'calendar' ? 'notes' : i.target;
+        const section = i.target;
         bySection[section] = (bySection[section] || 0) + 1;
       });
       setUnreadBySection(bySection);
@@ -105,10 +110,11 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
       // Cache can be empty before Reminders was ever opened; the
       // notification build fetches notes itself, so take whichever knows more.
       const notifiedOverdue = items.filter((i) => i.id.startsWith('reminder-overdue-')).length;
-      setOverdueReminders(Math.max(cachedOverdue, notifiedOverdue));
+      // Badge = overdue + due today, whichever source knows more.
+      setOverdueReminders(Math.max(cachedOverdue + cachedDueToday, notifiedOverdue));
     } catch {
       // Offline / data not ready: cached overdue count still works.
-      setOverdueReminders(cachedOverdue);
+      setOverdueReminders(cachedOverdue + cachedDueToday);
     }
   }, [data]);
 
@@ -132,7 +138,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
         return {
           count,
           label: overdueReminders > 0
-            ? `${overdueReminders} overdue reminder${overdueReminders === 1 ? '' : 's'}`
+            ? `${overdueReminders} reminder${overdueReminders === 1 ? '' : 's'} due or overdue`
             : `${count} unread notification${count === 1 ? '' : 's'}`,
         };
       }
@@ -258,7 +264,14 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => { onTabChange(id); setMoreOpen(false); }}
+                  onClick={() => {
+                    if (id === 'notes' && badge.count > 0) {
+                      const now = new Date();
+                      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                      requestReminderFocus(firstAttentionReminder(loadCachedNotes(), today)?.id ?? null);
+                    }
+                    onTabChange(id); setMoreOpen(false);
+                  }}
                   aria-current={active ? 'page' : undefined}
                   aria-label={badge.count > 0 ? `${t(label)}, ${badge.label}` : undefined}
                   className={cn(

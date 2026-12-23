@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
     const quiet = prefs.quiet_hours && (local.hour >= 22 || local.hour < 7);
     const dailyTime = String(prefs.daily_time || '21:00').slice(0, 5);
     const hide = !!prefs.hide_amounts;
-    const messages: { key: string; title: string; body: string; url: string }[] = [];
+    const messages: { key: string; title: string; body: string; url: string; reminderId?: string }[] = [];
 
     // Expenses are fetched once, only at the times a message can be built.
     const needExpenses = (prefs.daily && inSendWindow(local.time, dailyTime))
@@ -108,10 +108,10 @@ Deno.serve(async (req) => {
         const amountText = Number(note.amount) > 0 && !hide ? ` ${money(Number(note.amount))}` : '';
         if (due < local.date) {
           const late = Math.round((Date.parse(`${local.date}T12:00:00Z`) - Date.parse(`${due}T12:00:00Z`)) / 86400000);
-          messages.push({ key: `reminder-overdue-${note.id}-${local.date}`, title: `${note.title} overdue${amountText}`, body: `${late} day${late === 1 ? '' : 's'} late · was due ${due}. Tap to open Calendar.`, url: '/app' });
+          messages.push({ key: `reminder-overdue-${note.id}-${local.date}`, title: `${note.title} overdue${amountText}`, body: `${late} day${late === 1 ? '' : 's'} late · was due ${due}. Tap to open this reminder.`, url: `/app?screen=notes&reminder=${encodeURIComponent(note.id)}`, reminderId: note.id });
         } else {
           const when = due === local.date ? 'due today' : 'due tomorrow';
-          messages.push({ key: `reminder-${note.id}-${local.date}`, title: `${note.title} ${when}${amountText}`, body: due === local.date ? 'Tap to open Calendar and mark it paid.' : 'Keep the amount ready.', url: '/app' });
+          messages.push({ key: `reminder-${note.id}-${local.date}`, title: `${note.title} ${when}${amountText}`, body: due === local.date ? 'Tap to open this reminder and mark it paid.' : 'Keep the amount ready. Tap to open this reminder.', url: `/app?screen=notes&reminder=${encodeURIComponent(note.id)}`, reminderId: note.id });
         }
       }
     }
@@ -202,7 +202,7 @@ Deno.serve(async (req) => {
         try {
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-            JSON.stringify({ title: message.title, body: message.body, tag: message.key, data: { url: message.url } }),
+            JSON.stringify({ title: message.title, body: message.body, tag: message.key, data: { url: message.url, reminderId: message.reminderId } }),
           );
           sent++;
         } catch (e: any) {

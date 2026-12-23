@@ -22,9 +22,28 @@ import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { NewUserTour } from '@/components/onboarding/NewUserTour';
+import { OPEN_REMINDER_EVENT, reminderIdFromSearch, requestReminderFocus } from '@/lib/reminderHighlight';
+
+const KNOWN_SCREENS = new Set([
+  'dashboard', 'home', 'income', 'expenses', 'savings', 'investments',
+  'calendar', 'budget', 'news', 'waiting', 'reports', 'subscription',
+  'notes', 'security', 'settings',
+]);
+
+/** Deep link, e.g. a push tap: /app?screen=notes&reminder=<id>. */
+const initialScreenFromUrl = (): string => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (reminderIdFromSearch(window.location.search)) return 'notes';
+    const screen = params.get('screen');
+    return screen && KNOWN_SCREENS.has(screen) ? screen : 'dashboard';
+  } catch {
+    return 'dashboard';
+  }
+};
 
 const Index = () => {
-  const [currentScreen, setCurrentScreen] = useState('dashboard');
+  const [currentScreen, setCurrentScreen] = useState(initialScreenFromUrl);
   const [addOpen, setAddOpen] = useState(false);
   const [addIncomeOpen, setAddIncomeOpen] = useState(false);
   // Central Add menu target waiting for its page to mount (see handleAdd).
@@ -35,6 +54,7 @@ const Index = () => {
 
   // Every page opens from the top when switching screens.
   useLayoutEffect(() => {
+    if (currentScreen === 'notes' && reminderIdFromSearch(window.location.search)) return;
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
   }, [currentScreen]);
 
@@ -92,6 +112,27 @@ const Index = () => {
     };
     window.addEventListener('xpenzy:navigate', onNavigate);
     return () => window.removeEventListener('xpenzy:navigate', onNavigate);
+  }, []);
+
+  // Notification / badge tap: open Reminders on the exact reminder.
+  useEffect(() => {
+    const showReminders = () => {
+      setPendingAdd(null);
+      setCurrentScreen('notes');
+    };
+    // In-app taps already stored the focus via requestReminderFocus.
+    const onOpenReminder = () => showReminders();
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'xpenzy:open-reminder') return;
+      requestReminderFocus(event.data.reminderId || null);
+      showReminders();
+    };
+    window.addEventListener(OPEN_REMINDER_EVENT, onOpenReminder);
+    navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
+    return () => {
+      window.removeEventListener(OPEN_REMINDER_EVENT, onOpenReminder);
+      navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
+    };
   }, []);
 
   useEffect(() => {

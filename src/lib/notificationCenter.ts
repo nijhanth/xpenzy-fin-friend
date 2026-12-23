@@ -62,6 +62,8 @@ export const markNoSpend = (date: string) => {
 export interface AppNotification {
   id: string; icon: string; title: string; body: string; target: string;
   action?: 'add-expense' | 'no-spend'; actionDate?: string; urgent?: boolean;
+  /** Exact reminder this alert is about, so tapping highlights it. */
+  reminderId?: string;
 }
 const key = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const money = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`;
@@ -85,9 +87,9 @@ export async function buildNotifications(data: any, prefs: NotificationPrefs): P
       const notes = await database.notes.getAll();
       notes.filter((n:any)=>!n.is_completed).forEach((n:any)=>{
         const due = String(n.due_date||'').slice(0,10);
-        if (due < today) { const late = daysBetween(due, today); out.push({id:`reminder-overdue-${n.id}-${today}`,icon:'⚠️',title:`${n.title} overdue${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:`${late} day${late===1?'':'s'} late · was due ${due}. Tap to open Calendar.`,target:'calendar',urgent:true}); }
-        else if (due===today) out.push({id:`reminder-today-${n.id}`,icon:'🔔',title:`${n.title} due today${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:'Tap to open Calendar and mark it paid.',target:'calendar',urgent:true});
-        else if (due===key(tomorrow)) out.push({id:`reminder-tomorrow-${n.id}`,icon:'🔔',title:`${n.title} due tomorrow${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:'Keep the amount ready.',target:'calendar'});
+        if (due < today) { const late = daysBetween(due, today); out.push({id:`reminder-overdue-${n.id}-${today}`,icon:'⚠️',title:`${n.title} overdue${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:`${late} day${late===1?'':'s'} late · was due ${due}. Tap to open this reminder.`,target:'notes',urgent:true,reminderId:n.id}); }
+        else if (due===today) out.push({id:`reminder-today-${n.id}`,icon:'🔔',title:`${n.title} due today${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:'Tap to open this reminder and mark it paid.',target:'notes',urgent:true,reminderId:n.id});
+        else if (due===key(tomorrow)) out.push({id:`reminder-tomorrow-${n.id}`,icon:'🔔',title:`${n.title} due tomorrow${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:'Keep the amount ready. Tap to open this reminder.',target:'notes',reminderId:n.id});
       });
     } catch { /* notes unavailable */ }
   }

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { buildNotifications, loadNotificationPrefs, loadReadIds, markNoSpend, saveReadIds, type AppNotification } from '@/lib/notificationCenter';
+import { requestReminderFocus } from '@/lib/reminderHighlight';
 
 /**
  * Notification bell + popup.
@@ -43,7 +44,11 @@ export const NotificationCenter = ({ onNavigate, onAddExpense }: { onNavigate: (
     markRead(item.id);
     setOpen(false);
     if (item.action === 'add-expense') onAddExpense();
-    else onNavigate(item.target);
+    else {
+      // Land on the exact reminder, highlighted, not just the page.
+      if (item.reminderId) requestReminderFocus(item.reminderId);
+      onNavigate(item.target);
+    }
   };
 
   const goSettings = () => {
