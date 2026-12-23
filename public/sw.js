@@ -125,10 +125,15 @@ registerRoute(
   })
 );
 
-// Handle push notifications
+// Handle push notifications, honouring the sound choice saved for
+// this phone: 'app' = Xpenzy chime, 'mobile' = phone default,
+// 'silent' = no sound. iPhone closed-app sound is controlled by
+// iOS and cannot be overridden by a web app.
 self.addEventListener('push', (event) => {
   const data = event.data?.json() || {};
   const title = data.title || 'Xpenzy';
+  const soundChoice = data.soundChoice === 'app' || data.soundChoice === 'silent'
+    ? data.soundChoice : 'mobile';
   const options = {
     body: data.body || 'You have a new notification',
     icon: '/icon-192x192.png',
@@ -136,11 +141,27 @@ self.addEventListener('push', (event) => {
     tag: data.tag || 'default',
     requireInteraction: data.requireInteraction || false,
     data: data.data || {},
+    silent: soundChoice === 'silent',
   };
+  // No custom sound file (binary asset removed): 'app' chime plays
+  // via WebAudio when a visible client exists (below); closed-app
+  // uses the phone default, 'silent' stays silent.
 
-  event.waitUntil(
-    self.registration.showNotification(title, options)
-  );
+  event.waitUntil((async () => {
+    if (soundChoice === 'app') {
+      // App open and visible: let the page play the chime with
+      // WebAudio and keep the OS notification silent, so the phone
+      // default and the chime never ring together.
+      const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true })
+        .catch(() => []);
+      const visibleClient = clientList.find((client) => client.visibilityState === 'visible');
+      if (visibleClient) {
+        options.silent = true;
+        visibleClient.postMessage({ type: 'xpenzy:notification-sound', tag: options.tag });
+      }
+    }
+    await self.registration.showNotification(title, options);
+  })());
 });
 
 // Handle notification clicks: open the exact screen/reminder the

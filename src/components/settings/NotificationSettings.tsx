@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, BellRing, Smartphone } from 'lucide-react';
+import { Bell, BellOff, BellRing, Music, Play, Smartphone, Volume2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -15,6 +15,16 @@ import {
 } from '@/lib/pushNotifications';
 import type { PushConnectionState } from '@/lib/notificationRules';
 import { useOnline } from '@/lib/connectivity';
+import {
+  notificationSoundDisplayOptions, previewNotificationSound,
+  type NotificationSoundChoice,
+} from '@/lib/notificationSound';
+
+const soundOptions: { value: NotificationSoundChoice; icon: typeof Music; title: string; desc: string }[] = [
+  { value: 'app', icon: Music, title: 'App sound', desc: 'Unique Xpenzy chime' },
+  { value: 'mobile', icon: Volume2, title: 'Mobile default', desc: 'Your phone sound' },
+  { value: 'silent', icon: BellOff, title: 'Silent', desc: 'No sound' },
+];
 
 const rows: {key:keyof NotificationPrefs;icon:string;title:string;desc:string}[]=[
  {key:'reminders',icon:'🔔',title:'Reminder due',desc:'Rent, recharge, EMI — tomorrow, today & overdue'},
@@ -66,7 +76,12 @@ export const NotificationSettings=()=>{
      // Adopt the server copy unless the user already changed
      // something here — their tap wins over hydration.
      if(serverPrefs&&!dirtyRef.current){
-       setPrefs(current=>JSON.stringify(current)===JSON.stringify(serverPrefs)?current:serverPrefs);
+       // Sound is per phone: never let another phone's choice
+       // overwrite this one's during hydration.
+       setPrefs(current=>{
+         const merged={...serverPrefs,sound:current.sound};
+         return JSON.stringify(current)===JSON.stringify(merged)?current:merged;
+       });
      }
      setHydrated(true);
    }).catch(()=>{ if(!cancelled) setHydrated(true); });
@@ -112,8 +127,11 @@ export const NotificationSettings=()=>{
    if(!connection?.connected){await enable();return;}
    try{
      const reg='serviceWorker' in navigator?await navigator.serviceWorker.ready.catch(()=>null):null;
-     if(reg) await reg.showNotification('Xpenzy test notification',{body:'Notifications are working on this device.',icon:'/icon-192x192.png',badge:'/icon-192x192.png'});
-     else new Notification('Xpenzy test notification',{body:'Notifications are working on this device.',icon:'/icon-192x192.png'});
+     const soundOpts=notificationSoundDisplayOptions(prefs.sound,document.visibilityState==='visible');
+     const options={body:'Notifications are working on this device.',icon:'/icon-192x192.png',badge:'/icon-192x192.png',...soundOpts} as NotificationOptions;
+     if(prefs.sound==='app') void previewNotificationSound();
+     if(reg) await reg.showNotification('Xpenzy test notification',options);
+     else new Notification('Xpenzy test notification',options);
      toast({title:'Test sent',description:'Check your phone notification area.'});
    }catch{toast({title:'Test failed',description:'Check notification permission for Xpenzy.',variant:'destructive'});}
  };
@@ -137,6 +155,26 @@ export const NotificationSettings=()=>{
       <div className="min-w-0 flex-1"><p className="font-semibold">{row.title}</p><p className="text-xs text-muted-foreground">{row.desc}</p></div>
       <Switch checked={Boolean(prefs[row.key])} onCheckedChange={v=>set(row.key,v)} aria-label={row.title}/>
     </div>)}
+   </div>
+   <div>
+    <div className="flex items-center justify-between gap-3">
+     <div><p className="font-semibold">Notification sound</p>
+     <p className="text-xs text-muted-foreground">For this phone. App sound plays when Xpenzy is open; on iPhone, closed-app sound is controlled by iOS.</p></div>
+     <Button type="button" variant="outline" className="h-11 shrink-0 rounded-xl font-bold"
+       onClick={async()=>{ if(!await previewNotificationSound()) toast({title:'Sound could not play',description:'Check phone volume / silent switch, then tap Preview again.',variant:'destructive'}); }}>
+       <Play className="mr-1.5 h-4 w-4"/>Preview
+     </Button>
+    </div>
+    <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Notification sound">
+     {soundOptions.map(option=>{ const Icon=option.icon; const selected=prefs.sound===option.value; return (
+      <button key={option.value} type="button" role="radio" aria-checked={selected}
+        onClick={()=>set('sound',option.value)}
+        className={`min-h-16 rounded-2xl border p-2 text-center transition active:scale-[0.98] ${selected?'border-emerald-600 bg-emerald-600/10 ring-1 ring-emerald-600':'border-border bg-background'}`}>
+        <Icon className={`mx-auto h-5 w-5 ${selected?'text-emerald-700 dark:text-emerald-400':'text-muted-foreground'}`}/>
+        <span className="mt-1 block text-sm font-bold leading-tight">{option.title}</span>
+        <span className="block text-[11px] leading-tight text-muted-foreground">{option.desc}</span>
+      </button>); })}
+    </div>
    </div>
    <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Daily reminder time</p><p className="text-xs text-muted-foreground">Choose any AM / PM time. Default 9:00 PM. Sent within 30 minutes of this time.</p></div>
     <Input type="time" value={prefs.dailyTime} onChange={e=>{if(e.target.value) set('dailyTime',e.target.value);}} className="h-11 w-36 shrink-0 rounded-xl text-base" aria-label="Daily reminder time"/></div>

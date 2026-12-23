@@ -2,14 +2,25 @@ import { database } from '@/lib/database';
 import {
   currentStoredUserId, notificationPrefsKey, notificationReadKey, noSpendDatesKey,
 } from '@/lib/userIsolation';
+import {
+  DEFAULT_NOTIFICATION_SOUND, normalizeNotificationSound,
+  type NotificationSoundChoice,
+} from '@/lib/notificationSound';
+
+export type { NotificationSoundChoice };
 
 export interface NotificationPrefs {
   reminders: boolean; budgets: boolean; daily: boolean; weekly: boolean; monthly: boolean;
   savingsInvestment: boolean; dailyTime: string; quietHours: boolean; hideAmounts: boolean;
+  /** App chime / mobile default / silent. Stored per user on this
+   *  device, and synced per push subscription so each phone keeps
+   *  its own choice for closed-app alerts. */
+  sound: NotificationSoundChoice;
 }
 export const defaultNotificationPrefs: NotificationPrefs = {
   reminders: true, budgets: true, daily: true, weekly: true, monthly: false,
   savingsInvestment: false, dailyTime: '21:00', quietHours: true, hideAmounts: false,
+  sound: DEFAULT_NOTIFICATION_SOUND,
 };
 // Prefs/read/no-spend state is per account: a different user signing
 // in on this phone starts from defaults, never the previous user's
@@ -23,7 +34,10 @@ const scopedKey = (build: (userId: string) => string, legacy: string): string | 
 export const loadNotificationPrefs = (): NotificationPrefs => {
   const key = scopedKey(notificationPrefsKey, 'xpenzy-notification-prefs');
   if (!key) return defaultNotificationPrefs;
-  try { return { ...defaultNotificationPrefs, ...JSON.parse(localStorage.getItem(key) || '{}') }; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+    return { ...defaultNotificationPrefs, ...parsed, sound: normalizeNotificationSound(parsed.sound) };
+  }
   catch { return defaultNotificationPrefs; }
 };
 /**

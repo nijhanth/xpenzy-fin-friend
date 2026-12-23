@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellRing, Check, CheckCheck, ChevronRight, Plus, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { buildNotifications, loadNotificationPrefs, loadReadIds, markNoSpend, saveReadIds, type AppNotification } from '@/lib/notificationCenter';
 import { requestReminderFocus } from '@/lib/reminderHighlight';
+import { playNotificationChime } from '@/lib/notificationSound';
 
 /**
  * Notification bell + popup.
@@ -19,8 +20,23 @@ export const NotificationCenter = ({ onNavigate, onAddExpense }: { onNavigate: (
   const [read, setRead] = useState<string[]>(() => loadReadIds());
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
+  // Chime once for a genuinely new unread alert while the app is
+  // open — never for alerts that were already waiting on first load,
+  // and never a burst (playNotificationChime dedupes + cools down).
+  const seenIdsRef = useRef<Set<string> | null>(null);
   const refresh = useCallback(async () => {
-    setItems(await buildNotifications(data, loadNotificationPrefs()));
+    const prefs = loadNotificationPrefs();
+    const next = await buildNotifications(data, prefs);
+    setItems(next);
+    const readIds = loadReadIds();
+    const unreadIds = next.filter((i) => !readIds.includes(i.id)).map((i) => i.id);
+    if (seenIdsRef.current === null) {
+      seenIdsRef.current = new Set(unreadIds);
+    } else {
+      const fresh = unreadIds.filter((id) => !seenIdsRef.current!.has(id));
+      fresh.forEach((id) => seenIdsRef.current!.add(id));
+      if (fresh.length) playNotificationChime(prefs.sound, fresh[0]);
+    }
   }, [data]);
 
   useEffect(() => {

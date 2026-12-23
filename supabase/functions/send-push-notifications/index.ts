@@ -200,9 +200,22 @@ Deno.serve(async (req) => {
       if (logError) continue; // already sent
       for (const sub of subs) {
         try {
+          // Sound choice is per phone (push_subscriptions row),
+          // falling back to the account preference, then mobile
+          // default. The service worker turns this into the silent
+          // flag. No sound file is sent (no binary asset); the
+          // chime itself is WebAudio-only while the app is open.
+          const soundChoice = ['app', 'silent'].includes(sub.sound_choice)
+            ? sub.sound_choice
+            : ['app', 'silent'].includes(prefs.sound_choice) ? prefs.sound_choice : 'mobile';
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-            JSON.stringify({ title: message.title, body: message.body, tag: message.key, data: { url: message.url, reminderId: message.reminderId } }),
+            JSON.stringify({
+              title: message.title, body: message.body, tag: message.key,
+              soundChoice,
+              silent: soundChoice === 'silent',
+              data: { url: message.url, reminderId: message.reminderId },
+            }),
           );
           sent++;
         } catch (e: any) {

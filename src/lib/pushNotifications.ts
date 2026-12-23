@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import type { NotificationPrefs } from '@/lib/notificationCenter';
+import { normalizeNotificationSound } from '@/lib/notificationSound';
 import {
   derivePushConnectionState,
   type PushConnectionState,
@@ -43,14 +44,21 @@ export async function syncNotificationPreferences(
     if (!error && data?.length) return { ok: true };
     if (error) return { ok: false, reason: error.message };
   }
-  const { error } = await (supabase as any).from('notification_preferences').upsert({
+  const row = {
     user_id: user.id,
     reminders: prefs.reminders, budgets: prefs.budgets, daily: prefs.daily,
     weekly: prefs.weekly, monthly: prefs.monthly, savings_investment: prefs.savingsInvestment,
     daily_time: prefs.dailyTime, quiet_hours: prefs.quietHours, hide_amounts: prefs.hideAmounts,
+    sound_choice: normalizeNotificationSound(prefs.sound),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
     updated_at: new Date().toISOString(),
-  });
+  };
+  let { error } = await (supabase as any).from('notification_preferences').upsert(row);
+  if (error && /sound_choice/.test(error.message || '')) {
+    // Migration not run yet: keep every other preference syncing.
+    const { sound_choice: _dropped, ...legacyRow } = row;
+    ({ error } = await (supabase as any).from('notification_preferences').upsert(legacyRow));
+  }
   return error ? { ok: false, reason: error.message } : { ok: true };
 }
 
@@ -74,6 +82,7 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefs 
       monthly: Boolean(data.monthly), savingsInvestment: Boolean(data.savings_investment),
       dailyTime: String(data.daily_time || '21:00').slice(0, 5),
       quietHours: Boolean(data.quiet_hours), hideAmounts: Boolean(data.hide_amounts),
+      sound: normalizeNotificationSound(data.sound_choice),
     };
   } catch { return null; }
 }
@@ -95,14 +104,23 @@ export async function syncPushSubscription(prefs: NotificationPrefs): Promise<{ 
     });
   }
   const json = subscription.toJSON();
-  const { error: subError } = await (supabase as any).from('push_subscriptions').upsert({
+  const subRow = {
     user_id: user.id,
     endpoint: subscription.endpoint,
     p256dh: json.keys?.p256dh || keyToBase64(subscription.getKey('p256dh')),
     auth: json.keys?.auth || keyToBase64(subscription.getKey('auth')),
     user_agent: navigator.userAgent,
+    // This phone's own sound choice for closed-app push.
+    sound_choice: normalizeNotificationSound(prefs.sound),
     updated_at: new Date().toISOString(),
-  }, { onConflict: 'endpoint' });
+  };
+  let { error: subError } = await (supabase as any).from('push_subscriptions')
+    .upsert(subRow, { onConflict: 'endpoint' });
+  if (subError && /sound_choice/.test(subError.message || '')) {
+    const { sound_choice: _dropped, ...legacyRow } = subRow;
+    ({ error: subError } = await (supabase as any).from('push_subscriptions')
+      .upsert(legacyRow, { onConflict: 'endpoint' }));
+  }
   if (subError) return { ok: false, reason: subError.message };
   return syncNotificationPreferences(prefs);
 }

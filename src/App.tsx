@@ -18,6 +18,8 @@ import { PrivacyProvider } from "@/contexts/PrivacyContext";
 import { LanguageProvider } from "@/i18n/language";
 import { FinancialProvider } from "@/contexts/FinancialContext";
 import { useNoteReminders } from "./hooks/useNoteReminders";
+import { loadNotificationPrefs } from "@/lib/notificationCenter";
+import { installNotificationSoundUnlock, playNotificationChime } from "@/lib/notificationSound";
 import { useAppLock } from "./hooks/useAppLock";
 import { AppLockScreen } from "./components/ui/app-lock-screen";
 import { PendingSyncDialog } from "@/components/PendingSyncDialog";
@@ -26,6 +28,19 @@ const queryClient = new QueryClient();
 
 const NotificationProvider = ({ children }: { children: React.ReactNode }) => {
   useNoteReminders();
+  useEffect(() => {
+    // Audio needs a user gesture first; prime on first tap/keypress.
+    installNotificationSoundUnlock();
+    // Push received while the app is open: the service worker shows
+    // a silent notification and asks us to play the Xpenzy chime, so
+    // the phone default and the chime never ring together.
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'xpenzy:notification-sound') return;
+      playNotificationChime(loadNotificationPrefs().sound, String(event.data.tag || 'push'));
+    };
+    navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
+  }, []);
   return <>{children}</>;
 };
 
