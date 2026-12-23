@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { supabase } from '@/integrations/supabase/client';
+import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 
 type Ad = {
@@ -34,6 +34,60 @@ export function AdBanner() {
   const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
   const trackRef = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
+  const accessTokenRef = useRef<string | null>(null);
+  const viewPendingRef = useRef<Set<string>>(new Set());
+
+  // Keep the current access token ready so a click can start its tracking
+  // request synchronously, before the browser opens/backgrounds the link.
+  useEffect(() => {
+    let cancelled = false;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!cancelled) accessTokenRef.current = data.session?.access_token ?? null;
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      accessTokenRef.current = session?.access_token ?? null;
+    });
+    return () => { cancelled = true; listener.subscription.unsubscribe(); };
+  }, [user?.id]);
+
+  // Reliable counter call: keepalive lets the request finish even when the
+  // ad link opens another tab/app. Returns true only when a row was counted.
+  const track = async (kind: 'view' | 'click', ad: Ad): Promise<boolean> => {
+    if (ad.id.startsWith('sample-')) return false;
+    try {
+      let token = accessTokenRef.current;
+      if (!token) {
+        const { data } = await supabase.auth.getSession();
+        token = data.session?.access_token ?? null;
+        accessTokenRef.current = token;
+      }
+      if (!token) throw new Error('No signed-in session for ad tracking');
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/track_ad_${kind}`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ p_ad_id: ad.id }),
+      });
+      const result: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(`track_ad_${kind} failed (${response.status}): ${JSON.stringify(result)}`);
+      }
+      // New RPC returns boolean. Older void RPC returns null on success;
+      // accept it until the tracking migration is run.
+      if (result === false) {
+        console.error(`Ad ${kind} was not counted (ad is off, outside its dates, or banner is off):`, ad.id);
+        return false;
+      }
+      return true;
+    } catch (error) {
+      console.error(`Ad ${kind} tracking failed:`, error);
+      return false;
+    }
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -53,10 +107,16 @@ export function AdBanner() {
       const free = !sub || sub.plan === 'free';
       setIsFree(free);
       if (onlyFree && !free) return;
+      const nowIso = new Date().toISOString();
       const query = (columns: string) => supabase
         .from('ad_banners')
         .select(columns)
         .eq('is_active', true)
+        // Admin RLS can read every ad, so enforce the live date window here
+        // too — otherwise the owner sees off/scheduled/expired ads whose
+        // views/clicks the tracking RPC correctly refuses to count.
+        .or(`starts_at.is.null,starts_at.lte.${nowIso}`)
+        .or(`ends_at.is.null,ends_at.gte.${nowIso}`)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
       // Fit columns arrive with the image-fit migration; fall back before it runs.
@@ -68,19 +128,34 @@ export function AdBanner() {
     return () => { cancelled = true; };
   }, [user]);
 
-  // Track one view per real ad per session (samples are not counted).
+  // Track one view per real ad per user session (samples are not counted).
+  // Mark as viewed only after the counter succeeds, so a failed request can
+  // retry instead of being lost for the whole session.
   useEffect(() => {
     const ad = ads[index];
-    if (!ad || closed || ad.id.startsWith('sample-')) return;
-    const key = `xpenzy-ad-viewed-${ad.id}`;
-    if (sessionStorage.getItem(key)) return;
-    sessionStorage.setItem(key, '1');
-    void supabase.rpc('track_ad_view', { p_ad_id: ad.id });
-  }, [ads, index, closed]);
+    if (!ad || closed || !user || ad.id.startsWith('sample-')) return;
+    const key = `xpenzy-ad-viewed-${user.id}-${ad.id}`;
+    if (sessionStorage.getItem(key) || viewPendingRef.current.has(key)) return;
+    let cancelled = false;
+    let retryTimer: number | undefined;
+    const attempt = (retriesLeft: number) => {
+      viewPendingRef.current.add(key);
+      void track('view', ad).then((counted) => {
+        viewPendingRef.current.delete(key);
+        if (counted) sessionStorage.setItem(key, '1');
+        if (cancelled) return;
+        if (!counted && retriesLeft > 0) retryTimer = window.setTimeout(() => attempt(retriesLeft - 1), 5000);
+      });
+    };
+    attempt(2);
+    return () => { cancelled = true; if (retryTimer) window.clearTimeout(retryTimer); };
+    // track is stable enough for this effect; ads/index/user drive it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ads, index, closed, user]);
 
-  const trackClick = (ad: Ad) => {
-    if (!ad.id.startsWith('sample-')) void supabase.rpc('track_ad_click', { p_ad_id: ad.id });
-  };
+  // Every click counts. The keepalive request starts inside the click
+  // handler, before the link opens, and navigation is never blocked.
+  const trackClick = (ad: Ad) => { void track('click', ad); };
 
   // Auto-rotate every 5 seconds (paused while touching/swiping, tab hidden,
   // or the user prefers reduced motion — swipe/dots still work).
