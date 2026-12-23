@@ -641,7 +641,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
               <p className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(graphData.total)}</p>
             </div>
           </div>
-          <div className="flex gap-1 overflow-x-auto rounded-full bg-muted/70 p-1" role="group" aria-label="Daily spending period">
+          <div className="grid min-w-0 grid-cols-4 gap-1 rounded-full bg-muted/70 p-1" role="group" aria-label="Daily spending period">
             {([
               ['this-week', 'This week'],
               ['last-week', 'Last week'],
@@ -653,7 +653,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 type="button"
                 aria-pressed={graphPeriod === value}
                 onClick={() => setGraphPeriod(value)}
-                className={`h-10 flex-1 whitespace-nowrap rounded-full px-3 text-sm font-medium transition-all ${graphPeriod === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`h-10 min-w-0 truncate rounded-full px-1 text-[11px] font-medium transition-all sm:px-3 sm:text-sm ${graphPeriod === value ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 {label}
               </button>
@@ -673,7 +673,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
               </p>
             </div>
           </div>
-          <div className="h-56 sm:h-64">
+          <div className="h-56 w-full min-w-0 sm:h-64">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart key={`${graphPeriod}-${graphData.total}-${graphData.points.map((point) => point.amount).join(',')}`} data={graphData.points} margin={{ top: 14, right: 8, left: 2, bottom: 2 }}>
                 <defs>

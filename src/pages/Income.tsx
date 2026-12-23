@@ -61,6 +61,14 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 }).format(amount);
 
+// Bar labels share one sixth of a phone card, so ₹33,600 becomes ₹33.6k there.
+const formatCompactCurrency = (amount: number) => {
+  const abs = Math.abs(amount);
+  if (abs >= 100000) return `₹${(amount / 100000).toFixed(abs >= 1000000 ? 0 : 1).replace(/\.0$/, '')}L`;
+  if (abs >= 1000) return `₹${(amount / 1000).toFixed(abs >= 10000 ? 1 : 1).replace(/\.0$/, '')}k`;
+  return formatCurrency(amount);
+};
+
 const sourceEmoji = (name: string) => {
   const n = name.toLowerCase();
   if (n.includes('salary') || n.includes('payroll')) return '💼';
@@ -248,7 +256,7 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
   if (isFinancialLoading) return <PageSkeleton label="income" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-8 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-3 overflow-x-clip p-3 pb-8 animate-fade-in sm:p-6">
       <section className="overflow-hidden rounded-[24px] p-5 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -261,10 +269,10 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
         </div>
         <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-white/60">This month · {monthLabel} so far · {thisMonthEntries.length} {thisMonthEntries.length === 1 ? 'entry' : 'entries'}</p>
         <p className="mt-1 text-4xl font-extrabold tabular-nums">{formatCurrency(thisMonthIncome)}</p>
-        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">All-time total</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(totalIncome)}</p></div>
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Avg/entry · {currentIncome.length} {currentIncome.length === 1 ? 'entry' : 'entries'}</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageEntry)}</p></div>
-          <div className="rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top source (all-time)</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.category || '—'}</p></div>
+        <div className="mt-4 grid min-w-0 grid-cols-3 gap-2 text-center">
+          <div className="min-w-0 rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">All-time total</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(totalIncome)}</p></div>
+          <div className="min-w-0 rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Avg/entry · {currentIncome.length} {currentIncome.length === 1 ? 'entry' : 'entries'}</p><p className="mt-0.5 truncate text-sm font-bold tabular-nums">{formatCurrency(averageEntry)}</p></div>
+          <div className="min-w-0 rounded-2xl bg-white/10 px-2 py-3"><p className="text-xs text-white/70">Top source (all-time)</p><p className="mt-0.5 truncate text-sm font-bold">{topCategory?.category || '—'}</p></div>
         </div>
         {scheduledIncome.length > 0 && <p className="mt-2 text-[12px] text-white/70">+ {scheduledIncome.length} scheduled {scheduledIncome.length === 1 ? 'entry' : 'entries'} ({formatCurrency(scheduledTotal)}) not included in totals.</p>}
       </section>
@@ -290,32 +298,32 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
       </section>
 
       {/* Growth bars + category donut */}
-      <div className="grid gap-3 xl:grid-cols-2">
-        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-          <CardContent className="p-4">
+      <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-2">
+        <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+          <CardContent className="min-w-0 p-3 sm:p-4">
             <h2 className="text-[17px] font-bold">Income growth</h2>
-            <p className="text-xs text-muted-foreground">Monthly total · last 6 months incl. this month so far · best month in gold</p>
-            <div className={`mt-4 flex items-end gap-2 ${totalIncome ? "h-36" : "h-16"}`}>
+            <p className="break-words text-xs leading-relaxed text-muted-foreground">Monthly total · last 6 months incl. this month so far · best month in gold</p>
+            <div className={`mt-4 grid w-full min-w-0 grid-cols-6 items-end gap-1.5 sm:gap-2 ${totalIncome ? "h-36" : "h-16"}`}>
               {monthlyData.map((m, i) => (
-                <div key={`${m.label}-${i}`} className="flex flex-1 flex-col items-center gap-1">
-                  <span className="text-[10px] font-bold tabular-nums">{m.amount ? formatCurrency(m.amount) : ''}</span>
+                <div key={`${m.label}-${i}`} className="flex min-w-0 flex-col items-center gap-1">
+                  <span className="w-full truncate text-center text-[10px] font-bold tabular-nums" title={m.amount ? formatCurrency(m.amount) : undefined}>{m.amount ? formatCompactCurrency(m.amount) : ''}</span>
                   <div className="w-full rounded-t-xl transition-all duration-700"
                     style={{ height: `${Math.max(4, (m.amount / maxMonth) * 96)}px`, transitionDelay: `${i * 70}ms`,
                       background: m === bestMonth ? 'linear-gradient(180deg,#fbbf24,#f59e0b)' : 'linear-gradient(180deg,#34d399,#059669)' }} />
-                  <span className="text-[11px] text-muted-foreground">{m.label}</span>
+                  <span className="w-full truncate text-center text-[11px] text-muted-foreground">{m.label}</span>
                 </div>
               ))}
             </div>
           </CardContent>
         </Card>
 
-        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-          <CardContent className="p-4">
+        <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+          <CardContent className="min-w-0 p-3 sm:p-4">
             <h2 className="text-[17px] font-bold">Income by category</h2>
-            <p className="text-xs text-muted-foreground">All-time · {categoryData.length} categories{categoryData.length > 6 ? ' · smaller ones grouped as Other' : ''} · shares sum to 100%</p>
+            <p className="break-words text-xs leading-relaxed text-muted-foreground">All-time · {categoryData.length} categories{categoryData.length > 6 ? ' · smaller ones grouped as Other' : ''} · shares sum to 100%</p>
             {categoryData.length ? (
-              <div className="mt-3 flex items-center gap-4">
-                <svg viewBox="0 0 120 120" className="h-32 w-32 shrink-0 -rotate-90" aria-hidden>
+              <div className="mt-3 flex min-w-0 flex-col items-center gap-3 min-[400px]:flex-row min-[400px]:gap-4">
+                <svg viewBox="0 0 120 120" className="h-28 w-28 shrink-0 -rotate-90 sm:h-32 sm:w-32" aria-hidden>
                   <circle cx="60" cy="60" r="46" fill="none" stroke="hsl(var(--muted))" strokeWidth="16" />
                   {donutData.map((entry, i) => {
                     const fraction = totalIncome ? entry.amount / totalIncome : 0;
@@ -328,14 +336,14 @@ export const Income = ({ onViewReport }: { onViewReport?: () => void }) => {
                       className="transition-all duration-700" />;
                   })}
                 </svg>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <p className="text-sm text-muted-foreground">All-time total <span className="font-extrabold text-foreground">{formatCurrency(totalIncome)}</span></p>
+                <div className="w-full min-w-0 flex-1 space-y-2">
+                  <p className="break-words text-sm text-muted-foreground">All-time total <span className="font-extrabold text-foreground">{formatCurrency(totalIncome)}</span></p>
                   {donutData.map((entry, i) => (
-                    <p key={entry.category} className="flex items-center gap-2 truncate text-sm">
+                    <p key={entry.category} className="grid min-w-0 grid-cols-[10px_minmax(0,1fr)_auto_36px] items-center gap-2 text-sm">
                       <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: donutColors[i % donutColors.length] }} />
-                      <span className="min-w-0 flex-1 truncate">{entry.category}</span>
-                      <b className="tabular-nums">{formatCurrency(entry.amount)}</b>
-                      <span className="text-muted-foreground">{donutPercentages[i] ?? 0}%</span>
+                      <span className="min-w-0 truncate" title={entry.category}>{entry.category}</span>
+                      <b className="whitespace-nowrap text-[13px] tabular-nums sm:text-sm">{formatCurrency(entry.amount)}</b>
+                      <span className="text-right tabular-nums text-muted-foreground">{donutPercentages[i] ?? 0}%</span>
                     </p>
                   ))}
                 </div>

@@ -354,7 +354,7 @@ export const Savings = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 animate-fade-in sm:p-4">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-2.5 overflow-x-clip p-3 pb-8 animate-fade-in sm:p-4">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -429,10 +429,10 @@ export const Savings = () => {
           <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
             🎯 {nearestGoals.length > 1 ? `${nearestGoals.length} nearest goals` : 'Nearest goal'}
           </p>
-          <div className={nearestGoals.length > 1 ? 'mt-2 grid gap-4 sm:grid-cols-2' : 'mt-1'}>
+          <div className={nearestGoals.length > 1 ? 'mt-2 grid min-w-0 gap-4 sm:grid-cols-2' : 'mt-1 min-w-0'}>
             {nearestGoals.map((entry) => (
-              <div key={entry.goal.id}>
-                <p className="text-lg font-extrabold">{entry.goal.name} {Math.round(entry.pct)}% done</p>
+              <div key={entry.goal.id} className="min-w-0">
+                <p className="break-words text-lg font-extrabold">{entry.goal.name} {Math.round(entry.pct)}% done</p>
                 <div className="my-2.5 h-2.5 overflow-hidden rounded-full bg-white/20">
                   <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-700" style={{ width: `${entry.pct}%` }} />
                 </div>
@@ -463,7 +463,7 @@ export const Savings = () => {
             <p className="mt-1 text-muted-foreground">{PAID_PLANS_NOT_OPEN} Close or delete an active goal to free a slot for a new one. Your existing goals stay fully editable.</p>
           </div>}
           {activeGoals.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
               {activeGoals.map((goal) => {
                 const canManageGoal = savingsLimitLoaded && (savingsGoalLimit === null || manageableGoalIds.has(goal.id));
                 const used = getGoalUsedAmount(goal.id);
