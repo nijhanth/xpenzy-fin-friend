@@ -104,6 +104,19 @@ export const Subscription = () => {
     return () => { window.removeEventListener('focus', onVisible); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
 
+  // Invoice email deep link: /app?screen=subscription&invoice=1 lands
+  // on Payment history (invoice download) once payments have loaded.
+  useEffect(() => {
+    if (payments.length === 0) return;
+    try {
+      if (new URLSearchParams(window.location.search).get('invoice') !== '1') return;
+    } catch { return; }
+    const timer = window.setTimeout(() => {
+      document.getElementById('payment-history')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [payments.length]);
+
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
       <header className="space-y-2">
@@ -193,7 +206,7 @@ export const Subscription = () => {
               </div>
 
               {payments.length > 0 && (
-                <div>
+                <div id="payment-history" className="scroll-mt-24">
                   <p className="text-sm font-medium text-foreground">Payment history</p>
                   <ul className="mt-2 divide-y divide-border/60">
                     {payments.map((payment) => (

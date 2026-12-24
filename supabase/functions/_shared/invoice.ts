@@ -95,7 +95,7 @@ export function invoiceEmailHtml(p){
   ${p.payment_method?`<tr><td style="color:#6b7280">Method</td><td align="right">${esc(String(p.payment_method).toUpperCase())}</td></tr>`:''}
   ${p.razorpay_payment_id?`<tr style="background:#f7faf8"><td style="color:#6b7280">Razorpay Payment ID</td><td align="right">${esc(p.razorpay_payment_id)}</td></tr>`:''}
   </table>
-  <p style="text-align:center;margin:26px 0"><a href="https://xpenzy.in/app" style="background:#047857;color:#fff;text-decoration:none;font-weight:700;border-radius:999px;padding:13px 26px">Open Xpenzy</a></p>
+  <p style="text-align:center;margin:26px 0"><a href="https://xpenzy.in/app?screen=subscription&invoice=1" style="background:#047857;color:#fff;text-decoration:none;font-weight:700;border-radius:999px;padding:13px 26px">View invoice</a></p>
   <p style="text-align:center;font-size:12px;color:#7a8b83">Same invoice PDF is attached and available in Subscription → Payment history.</p>
   <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:16px;font-size:13px;line-height:1.6;color:#6b5310"><b>Good to know</b><br>No autopay — money is never taken automatically. We remind you before expiry; renewal is your choice. No refunds; plan stays active until ${esc(fmtDate(p.period_end))}.</div>
   </td></tr>
@@ -104,6 +104,18 @@ export function invoiceEmailHtml(p){
   <a href="mailto:support@xpenzy.in" style="color:#fde68a">support@xpenzy.in</a> · <a href="https://xpenzy.in" style="color:#fde68a">xpenzy.in</a></td></tr>
   </table></td></tr></table></body></html>`;
 }
+
+// Chunked base64 for the PDF attachment. denomailer only treats a
+// Uint8Array as binary when encoding:'binary' is set; without it the
+// bytes go through text encoding and the PDF corrupts (Gmail then
+// cannot preview it). Base64 string + encoding:'base64' is explicit.
+const bytesToBase64=(bytes)=>{
+  let bin='';
+  for(let i=0;i<bytes.length;i+=0x8000){
+    bin+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  }
+  return btoa(bin);
+};
 
 // Claim-first idempotent send: verify + webhook + app retry can all call
 // this; only the claim winner sends, sent_at stops every later call.
@@ -139,7 +151,7 @@ export async function sendInvoiceEmail(admin, orderId, force=false){
       subject:`Your Xpenzy ${plan} invoice — ${money(p.amount_paise).replace('Rs. ','₹')}`,
       content:`Payment successful. ${plan} active till ${fmtDate(p.period_end)}. Invoice ${p.invoice_number} attached.`,
       html:invoiceEmailHtml(p),
-      attachments:[{filename:`xpenzy-invoice-${p.invoice_number}.pdf`,content:pdf,contentType:'application/pdf'}]});
+      attachments:[{filename:`xpenzy-invoice-${p.invoice_number}.pdf`,content:bytesToBase64(pdf),encoding:'base64',contentType:'application/pdf'}]});
     await client.close();
     await admin.from('payment_orders').update({invoice_email_sent_at:new Date().toISOString(),invoice_email_error:null}).eq('id',orderId);
     return {ok:true,sent:true};
