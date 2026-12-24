@@ -53,8 +53,8 @@ export async function invoicePdfBytes(p){
   setF('bold',25,255,255,255); doc.text('Xpenzy',45,21);
   setF('normal',10,209,250,229); doc.text('Your money, organised.',45,28);
   setF('normal',9,167,243,208); doc.text('xpenzy.in  ·  support@xpenzy.in',45,34);
-  setF('bold',11,245,197,66); doc.text('P A Y M E N T   R E C E I P T',196,15,{align:'right'});
-  setF('bold',10,255,255,255); doc.text(`Receipt No: ${p.invoice_number}`,196,21.5,{align:'right'});
+  setF('bold',11,245,197,66); doc.text('P A Y M E N T   I N V O I C E',196,15,{align:'right'});
+  setF('bold',10,255,255,255); doc.text(`Invoice No: ${p.invoice_number}`,196,21.5,{align:'right'});
   setF('normal',9.5,209,250,229);
   doc.text(new Date(p.paid_at||p.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'}),196,27.5,{align:'right'});
   // Gold PAID pill with check
@@ -139,7 +139,7 @@ export async function invoicePdfBytes(p){
   doc.setDrawColor(220,230,224); doc.setLineWidth(0.3); doc.line(14,y-4,196,y-4);
   setF('bold',11,6,78,59); doc.text('Thank you for choosing Xpenzy',105,y+2,{align:'center'});
   setF('normal',9,120,130,125);
-  doc.text('Keep this receipt for your records. Questions?  support@xpenzy.in  ·  xpenzy.in',105,y+8,{align:'center'});
+  doc.text('Keep this invoice for your records. Questions?  support@xpenzy.in  ·  xpenzy.in',105,y+8,{align:'center'});
   doc.setFillColor(6,60,45); doc.rect(0,290,210,7,'F');
   return new Uint8Array(doc.output('arraybuffer'));
 }
