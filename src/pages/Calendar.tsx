@@ -11,6 +11,52 @@ import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ACTUAL_CASH_LEFT_FORMULA, formatSavingsRate, moneyForRange, setAsideByDate } from '@/lib/moneySelectors';
+import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
+import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
+
+const ReminderBrandMark = ({ reminder, compact = false, overdue = false }: { reminder: any; compact?: boolean; overdue?: boolean }) => {
+  const brand = findSubscriptionBrand(reminder?.title);
+  const completed = Boolean(reminder?.is_completed);
+
+  if (compact) {
+    return (
+      <span className="relative mt-0.5 inline-flex shrink-0" aria-hidden="true">
+        {brand
+          ? <SubscriptionBrandIcon brand={brand} size="xs" />
+          : (
+            <span className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-amber-100 text-amber-700 shadow-sm ring-1 ring-amber-500/25 dark:bg-amber-500/20 dark:text-amber-300">
+              <Bell className="h-3 w-3" strokeWidth={2.5} />
+            </span>
+          )}
+        <span className="absolute -right-1.5 -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-white shadow-sm ring-1 ring-white dark:ring-zinc-900">
+          <Bell className="h-2 w-2" strokeWidth={3} />
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span className={`relative shrink-0 ${completed ? 'opacity-70 saturate-50' : ''}`} aria-hidden="true">
+      {brand
+        ? <SubscriptionBrandIcon brand={brand} size="md" />
+        : (
+          <span className={`flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm ring-1 ${completed ? 'bg-emerald-500/10 text-emerald-600 ring-emerald-500/20' : overdue ? 'bg-rose-500/10 text-rose-600 ring-rose-500/20' : 'bg-amber-500/10 text-amber-600 ring-amber-500/20'}`}>
+            {completed ? <CheckCircle2 className="h-5 w-5" /> : overdue ? <AlertTriangle className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
+          </span>
+        )}
+      <span className={`absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full text-white shadow-sm ring-2 ring-white dark:ring-zinc-900 ${completed ? 'bg-emerald-500' : 'bg-amber-500'}`}>
+        {completed
+          ? <CheckCircle2 className="h-3 w-3" strokeWidth={3} />
+          : <Bell className="h-3 w-3" strokeWidth={2.75} />}
+      </span>
+    </span>
+  );
+};
+
+const reminderPriorityLabel = (priority?: string) => {
+  const value = String(priority || 'medium').trim().toLowerCase();
+  return `${value.charAt(0).toUpperCase()}${value.slice(1)} Priority`;
+};
 
 export const Calendar = () => {
   const { data } = useFinancial();
@@ -123,7 +169,11 @@ export const Calendar = () => {
     const isToday = isSameDay(day, new Date());
     const isSelected = isSameDay(day, selectedDate);
     const isCurrentMonth = day.getMonth() === currentDate.getMonth();
-    
+    const dueReminders = (remindersByDate[dateKey] || []).filter(reminder => !reminder.is_completed);
+    // Prefer a recognisable brand for the tiny date-cell mark; the
+    // +count pill still represents every other reminder due that day.
+    const primaryReminder = dueReminders.find(reminder => findSubscriptionBrand(reminder.title)) || dueReminders[0];
+
     return {
       day,
       dateKey,
@@ -134,12 +184,14 @@ export const Calendar = () => {
       isSelected,
       isCurrentMonth,
       setAside: setAsideDates.get(dateKey) || 0,
-      reminderCount: remindersByDate[dateKey]?.filter(r => !r.is_completed).length || 0
+      dueReminders,
+      primaryReminder,
+      reminderCount: dueReminders.length
     };
   };
 
   const getDayStyle = (dayInfo: ReturnType<typeof getDayInfo>) => {
-    let baseStyle = "h-11 w-full rounded-xl sm:aspect-square sm:h-auto flex items-center justify-center transition-all relative text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ";
+    let baseStyle = "h-12 w-full rounded-xl sm:aspect-square sm:h-auto flex flex-col items-center justify-start px-0.5 pt-1 transition-all relative text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ";
     
     if (dayInfo.isSelected && !dayInfo.isToday) {
       baseStyle += "bg-emerald-600 text-white font-bold shadow-md ring-2 ring-emerald-600/30 ";
@@ -284,18 +336,32 @@ export const Calendar = () => {
                     setSelectedDate(day);
                     if (!dayInfo.isCurrentMonth) setCurrentDate(day);
                   }}
-                  aria-label={`${format(day, 'd MMMM yyyy')}${transactionCount ? `, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}` : ''}${dayInfo.setAside > 0 ? `, saved/invested ${money(dayInfo.setAside)}` : ''}`}
+                  aria-label={`${format(day, 'd MMMM yyyy')}${transactionCount ? `, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}` : ''}${dayInfo.setAside > 0 ? `, saved/invested ${money(dayInfo.setAside)}` : ''}${dayInfo.reminderCount > 0 ? `, ${dayInfo.reminderCount} reminder${dayInfo.reminderCount === 1 ? '' : 's'} due: ${dayInfo.dueReminders.map(reminder => reminder.title).filter(Boolean).join(', ')}` : ''}`}
                   aria-current={dayInfo.isToday ? 'date' : undefined}
                   aria-pressed={dayInfo.isSelected}
                   className={getDayStyle(dayInfo)}
                 >
-                  <span>{format(day, 'd')}</span>
-                  {(dayInfo.hasTransactions || dayInfo.reminderCount > 0 || dayInfo.setAside > 0) && (
-                    <span className="absolute bottom-1 left-1/2 flex -translate-x-1/2 gap-1" aria-hidden="true">
-                      {dayInfo.income > 0 && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
-                      {dayInfo.expenses > 0 && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
-                      {dayInfo.setAside > 0 && <span className="h-1.5 w-1.5 rounded-full bg-violet-500" />}
-                      {dayInfo.reminderCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 ring-1 ring-amber-200" />}
+                  <span className="leading-4">{format(day, 'd')}</span>
+                  {dayInfo.primaryReminder && (
+                    <span className={`flex items-center gap-0.5 ${dayInfo.isCurrentMonth ? '' : 'opacity-60'}`}>
+                      <ReminderBrandMark reminder={dayInfo.primaryReminder} compact />
+                      {dayInfo.reminderCount > 1 && (
+                        <span className="mt-0.5 rounded-full bg-amber-500 py-px pl-1.5 pr-1 text-[9px] font-extrabold leading-3 text-white shadow-sm ring-1 ring-white dark:ring-zinc-900" aria-hidden="true">
+                          +{dayInfo.reminderCount - 1}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {(dayInfo.income > 0 || dayInfo.expenses > 0 || dayInfo.setAside > 0) && (
+                    <span
+                      className={dayInfo.reminderCount > 0
+                        ? 'absolute bottom-1 left-1 flex gap-0.5'
+                        : 'absolute bottom-1.5 left-1/2 flex -translate-x-1/2 gap-1'}
+                      aria-hidden="true"
+                    >
+                      {dayInfo.income > 0 && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 ring-1 ring-white/70" />}
+                      {dayInfo.expenses > 0 && <span className="h-1.5 w-1.5 rounded-full bg-red-500 ring-1 ring-white/70" />}
+                      {dayInfo.setAside > 0 && <span className="h-1.5 w-1.5 rounded-full bg-violet-500 ring-1 ring-white/70" />}
                     </span>
                   )}
                 </button>
@@ -306,54 +372,66 @@ export const Calendar = () => {
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Income day</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-red-500" />Expense day</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-violet-500" />Saved/invested day</span>
-            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-500" />Reminder due</span><span>Darker pink = higher spending</span>
+            <span className="flex items-center gap-1.5"><span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-white"><Bell className="h-2 w-2" strokeWidth={3} /></span>Reminder due</span><span>Darker pink = higher spending</span>
           </div>
         </CardContent>
       </Card>
 
       {/* Selected Date Transactions */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+      <Card className="overflow-hidden rounded-[24px]">
+        <CardHeader className="p-4 pb-2 sm:p-5 sm:pb-3">
+          <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-xl tracking-tight sm:text-2xl">
             <span>{formatDisplayDate(selectedDate)}</span>
             <span className={`text-sm font-bold tabular-nums ${selectedDateTotals.income - selectedDateTotals.expenses < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
               {selectedDateTotals.income - selectedDateTotals.expenses < 0 ? '−' : '+'}{money(Math.abs(selectedDateTotals.income - selectedDateTotals.expenses))} net
             </span>
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="px-4 pb-4 pt-0 sm:px-5 sm:pb-5">
           {selectedReminders.length > 0 && (
-            <div className="mb-4 space-y-2">
-              <p className="flex items-center gap-2 text-sm font-bold"><Bell className="h-4 w-4 text-amber-600" />Reminders due</p>
+            <div className="mb-3 space-y-2">
+              <p className="flex items-center gap-2 text-sm font-bold">
+                <Bell className="h-4 w-4 text-amber-600" />
+                Reminders due
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-extrabold text-amber-700 dark:text-amber-300">{selectedReminders.length}</span>
+              </p>
               {selectedReminders.map(reminder => {
                 const overdue = !reminder.is_completed && selectedDateKey < format(new Date(), 'yyyy-MM-dd');
                 return (
-                  <div key={reminder.id} className={`flex items-center justify-between gap-3 rounded-2xl border p-3 ${reminder.is_completed ? 'border-emerald-500/20 bg-emerald-500/[0.06]' : overdue ? 'border-rose-500/25 bg-rose-500/[0.07]' : 'border-amber-500/25 bg-amber-500/[0.08]'}`}>
+                  <div key={reminder.id} className={`flex items-center justify-between gap-3 rounded-[20px] border px-3 py-2.5 ${reminder.is_completed ? 'border-emerald-500/20 bg-emerald-500/[0.06]' : overdue ? 'border-rose-500/25 bg-rose-500/[0.07]' : 'border-amber-500/25 bg-amber-500/[0.08]'}`}>
                     <div className="flex min-w-0 items-center gap-3">
-                      {reminder.is_completed ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : overdue ? <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" /> : <Bell className="h-5 w-5 shrink-0 text-amber-600" />}
+                      <ReminderBrandMark reminder={reminder} overdue={overdue} />
                       <div className="min-w-0">
-                        <p className={`truncate font-semibold ${reminder.is_completed ? 'line-through opacity-70' : ''}`}>{reminder.title}</p>
-                        <p className="text-xs capitalize text-muted-foreground">{reminder.category || 'Reminder'} · {reminder.is_completed ? 'Completed' : overdue ? 'Overdue' : `${reminder.priority || 'medium'} priority`}</p>
+                        <p className={`truncate text-[15px] font-bold leading-5 ${reminder.is_completed ? 'line-through opacity-70' : ''}`}>{reminder.title}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {reminder.category || 'Reminder'} · {reminder.is_completed ? 'Completed' : overdue ? `Overdue · ${reminderPriorityLabel(reminder.priority)}` : reminderPriorityLabel(reminder.priority)}
+                        </p>
                       </div>
                     </div>
-                    {Number(reminder.amount) > 0 && <p className="shrink-0 font-bold tabular-nums">{money(Number(reminder.amount))}</p>}
+                    {Number(reminder.amount) > 0 && <p className="shrink-0 text-base font-extrabold tabular-nums">{money(Number(reminder.amount))}</p>}
                   </div>
                 );
               })}
             </div>
           )}
           {selectedSetAside > 0 && (
-            <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-violet-500/25 bg-violet-500/[0.07] p-3">
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-violet-500/25 bg-violet-500/[0.07] px-3 py-2.5">
               <p className="text-sm font-semibold">Saved / invested this day</p>
               <p className="shrink-0 font-bold tabular-nums text-violet-700 dark:text-violet-300">{money(selectedSetAside)}</p>
             </div>
           )}
           {selectedDateTransactions.length === 0 ? (
-            <div className="text-center text-muted-foreground py-8">
-              <div className="text-4xl mb-2">📅</div>
-              <p>{selectedReminders.length || selectedSetAside > 0 ? 'No income/expense transactions on this date' : 'Nothing on this date'}</p>
-              <p className="text-sm">Select a date with indicators to view transactions</p>
-            </div>
+            selectedReminders.length || selectedSetAside > 0 ? (
+              <div className="rounded-2xl bg-muted/45 px-3 py-2.5 text-center text-sm text-muted-foreground">
+                No income/expense transactions on this date
+              </div>
+            ) : (
+              <div className="py-5 text-center text-muted-foreground">
+                <div className="mb-1 text-2xl" aria-hidden="true">📅</div>
+                <p className="font-medium">Nothing on this date</p>
+                <p className="text-sm">Select a date with indicators to view transactions</p>
+              </div>
+            )
           ) : (
             <div className="space-y-3">
               {selectedDateTransactions.map((transaction, index) => (
