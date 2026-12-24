@@ -44,6 +44,12 @@ export const Subscription = () => {
           () => undefined,
           () => undefined,
         );
+        // Money deducted but plan not active (lost verify / missed
+        // webhook)? Server checks Razorpay and activates. No charge.
+        await supabase.functions.invoke('razorpay-reconcile', { body: {} }).then(
+          () => undefined,
+          () => undefined,
+        );
         const { data, error: queryError } = await supabase
           .from('user_subscriptions')
           .select('plan, billing_interval, created_at, plan_started_at, plan_expires_at, last_paid_plan')

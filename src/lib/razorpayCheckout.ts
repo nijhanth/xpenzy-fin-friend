@@ -76,6 +76,17 @@ const functionError = async (error: unknown, fallback: string): Promise<Error> =
  * order for 30 minutes, so a double-tap never creates two charges).
  */
 export async function buyPlan(plan: PaidPlan): Promise<CheckoutResult> {
+  // Money already deducted but plan not active? Reconcile first so
+  // Try again can never charge twice for the same purchase.
+  try {
+    const { data: rec } = await supabase.functions.invoke<{
+      ok: boolean; activated: boolean; plan?: PaidPlan; period_end?: string | null;
+    }>('razorpay-reconcile', { body: {} });
+    if (rec?.activated && rec.plan) {
+      return { plan: rec.plan, periodEnd: rec.period_end ?? null, alreadyPaid: true };
+    }
+  } catch { /* reconcile is best-effort; normal checkout continues */ }
+
   const { data: order, error: orderError } = await supabase.functions.invoke<CreateOrderResponse>(
     'razorpay-create-order',
     { body: { plan } },

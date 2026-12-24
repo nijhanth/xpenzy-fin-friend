@@ -29,3 +29,6 @@ verify_jwt = false
 
 [functions.razorpay-invoice-email]
 verify_jwt = true
+
+[functions.razorpay-reconcile]
+verify_jwt = true

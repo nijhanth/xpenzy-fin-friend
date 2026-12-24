@@ -155,6 +155,25 @@ Deno.serve(async (req) => {
       || Number(remote.amount) !== amountPaise
       || remote.currency !== 'INR';
     if (remote?.status === 'paid') {
+      // Money received but our row never flipped (lost verify / missed
+      // webhook): activate now instead of a dead-end error, and never
+      // create a second order that could charge again.
+      const payments = await razorpayApi(`/orders/${existing.razorpay_order_id}/payments`);
+      const paid = (payments.data?.items || []).find((p: any) =>
+        ['captured', 'authorized'].includes(p.status)
+        && Number(p.amount) === Number(existing.amount_paise)
+        && p.currency === 'INR');
+      if (paid) {
+        const { error: actError } = await admin.rpc('activate_paid_plan', {
+          p_order_id: existing.id,
+          p_razorpay_payment_id: paid.id,
+          p_payment_method: paid.method || null,
+        });
+        if (!actError) {
+          return json({ error: 'Payment already received — your plan is now active. Reopen Subscription to see it.' }, 409);
+        }
+        console.error('create-order reconcile activate failed', actError.message);
+      }
       return json({ error: 'This payment is already received. Reopen the app to see your plan.' }, 409);
     }
     if (!modeMismatch && ['created', 'attempted'].includes(remote.status)) {
