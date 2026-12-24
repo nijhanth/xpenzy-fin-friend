@@ -93,6 +93,21 @@ export async function buyPlan(plan: PaidPlan): Promise<CheckoutResult> {
   const planName = plan === 'standard' ? 'Standard' : 'Premium';
   const periodLabel = order.billing_months === 3 ? '3 months' : '1 month';
 
+  // Prefill contact details we already have so Checkout opens straight
+  // on the payment methods instead of the contact-details step. Name /
+  // email come from the signed-in account; phone only if the account
+  // has one (email signups have none, so Razorpay asks once).
+  let prefillName: string | undefined;
+  let prefillContact: string | undefined;
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    const meta = (user?.user_metadata ?? {}) as Record<string, unknown>;
+    const rawName = meta.display_name || meta.full_name || meta.name;
+    if (typeof rawName === 'string' && rawName.trim()) prefillName = rawName.trim();
+    const rawContact = user?.phone || meta.phone || meta.mobile;
+    if (typeof rawContact === 'string' && rawContact.trim()) prefillContact = rawContact.trim();
+  } catch { /* prefill is best-effort; email below still applies */ }
+
   return new Promise<CheckoutResult>((resolve, reject) => {
     let settled = false;
     const fail = (message: string) => {
@@ -105,8 +120,15 @@ export async function buyPlan(plan: PaidPlan): Promise<CheckoutResult> {
       amount: order.amount_paise,
       currency: order.currency || 'INR',
       name: 'Xpenzy',
+      // Real Xpenzy logo (512x512 PNG on the live site). Absolute URL
+      // so it shows correctly on every domain / preview.
+      image: 'https://xpenzy.in/xpenzy-logo.png',
       description: `${planName} plan · ${periodLabel} · one-time payment, no autopay`,
-      prefill: { email: order.email || undefined },
+      prefill: {
+        name: prefillName,
+        email: order.email || undefined,
+        contact: prefillContact,
+      },
       theme: { color: '#14532d' },
       modal: {
         ondismiss: () => fail('Payment cancelled. No money was deducted.'),
