@@ -4,11 +4,12 @@
  * are converted to the IST calendar date, so a payment at
  * 25 Dec 00:18 IST shows 25-12, not the UTC date 24-12. */
 export const formatDisplayDate = (value: string | Date): string => {
-  const date = value instanceof Date
-    ? value
-    : /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? new Date(`${value}T12:00:00`)
-      : new Date(value);
+  // Date-only: rearrange directly, no timezone can shift it.
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-');
+    return `${day}-${month}-${year}`;
+  }
+  const date = value instanceof Date ? value : new Date(value);
 
   if (Number.isNaN(date.getTime())) return '';
 
