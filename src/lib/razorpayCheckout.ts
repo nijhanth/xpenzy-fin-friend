@@ -20,7 +20,7 @@ interface CreateOrderResponse {
   order_id: string;
   amount_paise: number;
   regular_amount_paise: number;
-  discount_source: 'regular' | 'festival' | 'price_lock';
+  discount_source: 'regular' | 'new_member' | 'festival' | 'price_lock';
   currency: string;
   plan: PaidPlan;
   billing_months: number;
@@ -154,7 +154,7 @@ export interface PaymentOrderRow {
   billing_months: number;
   amount_paise: number;
   regular_amount_paise: number;
-  discount_source: 'regular' | 'festival' | 'price_lock';
+  discount_source: 'regular' | 'new_member' | 'festival' | 'price_lock';
   status: 'created' | 'paid' | 'failed' | 'refunded';
   payment_method: string | null;
   paid_at: string | null;

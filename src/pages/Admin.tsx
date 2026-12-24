@@ -145,7 +145,7 @@ export default function Admin() {
                 <tbody>{payments.map(pay => (
                   <tr key={pay.id} className="border-b last:border-0">
                     <td className="py-3 pr-3">{pay.email || "—"}</td>
-                    <td className="py-3 pr-3 capitalize">{pay.plan} · {pay.billing_months === 3 ? "3 months" : "1 month"}{pay.discount_source !== "regular" ? ` · ${pay.discount_source === "price_lock" ? "locked price" : "festival"}` : ""}</td>
+                    <td className="py-3 pr-3 capitalize">{pay.plan} · {pay.billing_months === 3 ? "3 months" : "1 month"}{pay.discount_source !== "regular" ? ` · ${pay.discount_source === "price_lock" ? "Christmas price locked" : pay.discount_source === "new_member" ? "new-member offer" : "festival"}` : ""}</td>
                     <td className="py-3 pr-3">₹{pay.amount_paise / 100}{pay.regular_amount_paise !== pay.amount_paise ? <span className="text-muted-foreground line-through ml-1">₹{pay.regular_amount_paise / 100}</span> : null}</td>
                     <td className="py-3 pr-3"><Badge variant={pay.status === "paid" ? "default" : "secondary"} className="capitalize">{pay.status}</Badge></td>
                     <td className="py-3 pr-3 uppercase">{pay.payment_method || "—"}</td>

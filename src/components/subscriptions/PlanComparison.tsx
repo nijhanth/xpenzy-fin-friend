@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { fetchLiveFestivalOffer, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
-import { CHRISTMAS_LOCK_PREMIUM_INR, CHRISTMAS_LOCK_STANDARD_INR, fetchMyChristmasPriceLock, type PaidPlanPriceLock } from '@/lib/paidPlanInterest';
+import { fetchMyChristmasPriceLock, type PaidPlanPriceLock } from '@/lib/paidPlanInterest';
 import { buyPlan, type PaidPlan } from '@/lib/razorpayCheckout';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
@@ -29,7 +29,7 @@ const formatPercent = (value: number) =>
   new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(value);
 
 const formatFeatureLimit = (assignment: PlanFeature | undefined) => {
-  if (!assignment || assignment.counting_method === 'none') return 'Included';
+  if (!assignment || assignment.counting_method === 'none') return 'Available';
   if (assignment.is_unlimited) return 'Unlimited';
   if (assignment.counting_method === 'monthly') {
     return assignment.monthly_limit === null ? 'Unlimited / month' : `${assignment.monthly_limit.toLocaleString('en-IN')} / month`;
@@ -54,11 +54,12 @@ const isAssignmentIncluded = (assignment: PlanFeature | undefined) =>
 export const configurableFeatureGroups: Array<{ label: string; keys: string[] }> = [
   { label: 'Expense', keys: ['expenses', 'transaction-tracking'] },
   { label: 'Income', keys: ['income'] },
-  { label: 'Accounts', keys: ['account-tracking'] },
+  { label: 'Accounts', keys: ['account-tracking', 'accounts'] },
   { label: 'Budgets', keys: ['budgets'] },
   { label: 'Savings', keys: ['savings-goals', 'savings'] },
   { label: 'Investments', keys: ['investment-tracking', 'investments'] },
   { label: 'Recurring', keys: ['recurring-transactions'] },
+  { label: 'Lend & Borrow', keys: ['lend-borrow'] },
   { label: 'Calendar', keys: ['calendar-reminders', 'calendar'] },
   { label: 'Reminders', keys: ['financial-notes', 'notes'] },
   { label: 'Reports', keys: ['basic-reports', 'reports'] },
@@ -216,10 +217,10 @@ export const PlanComparison = ({
   const featureRows = managedFeatures.map(({ feature, label }) => {
     const freeAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'free');
     const standardAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'standard');
-    const configuredPremiumAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'premium');
-    const premiumAssignment = configuredPremiumAssignment && (configuredPremiumAssignment.is_included ?? configuredPremiumAssignment.is_enabled)
-      ? configuredPremiumAssignment
-      : freeAssignment;
+    // No fallback: a feature removed from Premium in Admin must not
+    // reappear here just because Free has it. Admin preview uses the
+    // same rule, so both lists always match.
+    const premiumAssignment = assignments.find((assignment) => assignment.feature_key === feature.feature_key && assignment.plan === 'premium');
     const includedInFree = isAssignmentIncluded(freeAssignment);
     const includedInStandard = isAssignmentIncluded(standardAssignment);
     const includedInPremium = isAssignmentIncluded(premiumAssignment);
@@ -229,9 +230,9 @@ export const PlanComparison = ({
       includedInFree,
       includedInStandard,
       includedInPremium,
-      freeLimitLabel: includedInFree ? formatFeatureLimit(freeAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not included',
-      standardLimitLabel: includedInStandard ? formatFeatureLimit(standardAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not included',
-      premiumLimitLabel: includedInPremium ? formatFeatureLimit(premiumAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not included',
+      freeLimitLabel: includedInFree ? formatFeatureLimit(freeAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not available',
+      standardLimitLabel: includedInStandard ? formatFeatureLimit(standardAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not available',
+      premiumLimitLabel: includedInPremium ? formatFeatureLimit(premiumAssignment) : feature.availability === 'coming_soon' ? 'Coming soon' : 'Not available',
     };
   }).filter((feature) => feature.includedInFree || feature.includedInStandard || feature.includedInPremium);
   const renderPlanFeatures = (plan: Plan) => {
@@ -287,35 +288,38 @@ export const PlanComparison = ({
   const premiumDiscountDurationLabel = `${premiumDiscountDurationDays} ${
     premiumDiscountDurationDays === 1 ? 'day' : 'days'
   }`;
-  // A live festival offer (admin-managed, auto-expires) beats the standing
-  // intro discount. Offer price is for this payment only; renewal is regular.
+  // ONE pricing rule everywhere (Admin preview, this page, server
+  // checkout in razorpay-create-order): the LOWEST of regular,
+  // new-member offer (exact paise, e.g. 90% off Rs.119 = Rs.11.90),
+  // live festival offer (whole rupees, e.g. 40% off = Rs.29/Rs.71)
+  // and the user's locked Notify-me price wins. Minimum Rs.1.
   const festivalPercent = festivalOffer ? Number(festivalOffer.discount_percent) : 0;
-  const effectiveStandardPercent = Math.max(standardDiscountPercent, festivalPercent);
-  const effectivePremiumPercent = Math.max(premiumDiscountPercent, festivalPercent);
-  const standardFestival = festivalPercent > 0 && festivalPercent >= standardDiscountPercent;
-  const premiumFestival = festivalPercent > 0 && festivalPercent >= premiumDiscountPercent;
+  const newMemberPrice = (regular: number, percent: number) =>
+    percent > 0 ? Math.max(1, Math.round(regular * (1 - percent / 100) * 100) / 100) : null;
+  const effectivePrice = (regular: number | null, introPercent: number, lockPrice: number | null) => {
+    if (regular === null) return { price: null as number | null, source: 'regular' as const };
+    let price = regular;
+    let source: 'regular' | 'new_member' | 'festival' | 'price_lock' = 'regular';
+    const intro = newMemberPrice(regular, introPercent);
+    if (intro !== null && intro < price) { price = intro; source = 'new_member'; }
+    if (festivalPercent > 0) {
+      const festival = festivalOfferPrice(regular, festivalPercent);
+      if (festival < price) { price = festival; source = 'festival'; }
+    }
+    if (lockPrice !== null && lockPrice > 0 && lockPrice < price) { price = lockPrice; source = 'price_lock'; }
+    return { price, source };
+  };
   const lockedStandardPrice = priceLock ? priceLock.standard_price_inr : null;
   const lockedPremiumPrice = priceLock ? priceLock.premium_price_inr : null;
-  const hasPremiumDiscount =
-    premiumMonthlyPrice !== null && (effectivePremiumPercent > 0 || (lockedPremiumPrice !== null && lockedPremiumPrice < premiumMonthlyPrice)) && currentPlan !== 'premium';
-  const hasStandardDiscount = standardPrice !== null && (effectiveStandardPercent > 0 || (lockedStandardPrice !== null && lockedStandardPrice < standardPrice)) && currentPlan !== 'standard';
-  // Christmas lock prices are exact whole rupees (Rs.29 / Rs.71), the
-  // same amounts the server lock stores — not Rs.29.40 / Rs.71.40.
+  const standardEffective = effectivePrice(standardPrice, standardDiscountPercent, lockedStandardPrice);
+  const premiumEffective = effectivePrice(premiumMonthlyPrice, premiumDiscountPercent, lockedPremiumPrice);
+  const standardFestival = standardEffective.source === 'festival';
+  const premiumFestival = premiumEffective.source === 'festival';
+  const hasStandardDiscount = standardPrice !== null && standardEffective.price !== null && standardEffective.price < standardPrice;
+  const hasPremiumDiscount = premiumMonthlyPrice !== null && premiumEffective.price !== null && premiumEffective.price < premiumMonthlyPrice;
+  const standardDiscountedPrice = standardEffective.price;
+  const discountedMonthlyPrice = premiumEffective.price;
   const isChristmasLock = festivalOffer?.festival_key === 'christmas-new-year';
-  const standardDiscountedPrice = lockedStandardPrice !== null && standardPrice !== null && lockedStandardPrice < standardPrice
-    ? lockedStandardPrice
-    : hasStandardDiscount
-      ? standardFestival && isChristmasLock
-        ? CHRISTMAS_LOCK_STANDARD_INR
-        : festivalOfferPrice(standardPrice!, effectiveStandardPercent)
-      : standardPrice;
-  const discountedMonthlyPrice = lockedPremiumPrice !== null && premiumMonthlyPrice !== null && lockedPremiumPrice < premiumMonthlyPrice
-    ? lockedPremiumPrice
-    : hasPremiumDiscount
-      ? premiumFestival && isChristmasLock
-        ? CHRISTMAS_LOCK_PREMIUM_INR
-        : festivalOfferPrice(premiumMonthlyPrice, effectivePremiumPercent)
-      : premiumMonthlyPrice;
   const festivalBadge = festivalOffer
     ? `${festivalOffer.icon} ${formatPercent(festivalPercent)}% OFF · till ${formatOfferEndDate(festivalOffer.ends_at)}`
     : '';
@@ -338,7 +342,9 @@ export const PlanComparison = ({
           ? isChristmasLock
             ? `Christmas & New Year price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
             : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
-          : `Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months after ${premiumDiscountDurationLabel}.`
+          : premiumEffective.source === 'price_lock'
+            ? `Your locked price. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
+            : `New-member offer. Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
         : ' ');
 
   return (
@@ -376,7 +382,7 @@ export const PlanComparison = ({
           )}
       </header>
 
-      {festivalOffer && (
+      {festivalOffer && (standardFestival || premiumFestival) && (
         <div className="mx-auto max-w-3xl">
           <FestivalOfferBanner offer={festivalOffer} />
         </div>
@@ -458,7 +464,7 @@ export const PlanComparison = ({
                   ? isChristmasLock
                     ? `Christmas & New Year price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
                     : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
-                  : `Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} after ${standardDiscountDurationLabel}.`
+                  : standardEffective.source === 'price_lock' ? `Your locked price. Renewal ${formatInr(standardPrice)} regular price.` : `New-member offer. Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
                 : ' '}
             </p>
             {renderPlanFeatures('standard')}

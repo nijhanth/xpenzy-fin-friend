@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
   // Regular price (admin-editable), fallback to Rs.49 / Rs.119.
   const { data: priceRow } = await admin
     .from('subscription_plan_prices')
-    .select('monthly_price_inr, billing_period_months')
+    .select('monthly_price_inr, billing_period_months, discount_percent')
     .eq('plan', plan)
     .maybeSingle();
   const regularInr = Number(priceRow?.monthly_price_inr) > 0
@@ -96,11 +96,23 @@ Deno.serve(async (req) => {
     .limit(1)
     .maybeSingle();
 
+  // ONE pricing rule (Admin preview + Subscription page + here):
+  // lowest of regular, new-member offer (exact paise: 90% off
+  // Rs.119 = Rs.11.90), festival (whole rupees: 40% = Rs.29/Rs.71)
+  // and locked Notify-me price. Minimum Rs.1 (Razorpay minimum).
   let amountInr = regularInr;
   let discountSource = 'regular';
   let festivalOfferId = null;
   let priceLockId = null;
 
+  const newMemberPercent = Number(priceRow?.discount_percent) || 0;
+  if (newMemberPercent > 0) {
+    const introInr = Math.max(1, Math.round(regularInr * (1 - newMemberPercent / 100) * 100) / 100);
+    if (introInr < amountInr) {
+      amountInr = introInr;
+      discountSource = 'new_member';
+    }
+  }
   if (festival && Number(festival.discount_percent) > 0) {
     const festivalInr = offerPriceInr(regularInr, Number(festival.discount_percent));
     if (festivalInr < amountInr) {
@@ -111,7 +123,9 @@ Deno.serve(async (req) => {
   }
   if (lock) {
     const lockInr = Number(plan === 'standard' ? lock.standard_price_inr : lock.premium_price_inr);
-    if (lockInr > 0 && lockInr <= amountInr) {
+    // Strictly lower only: an equal lock stays unused for a later
+    // payment instead of being redeemed at the same price.
+    if (lockInr > 0 && lockInr < amountInr) {
       amountInr = lockInr;
       discountSource = 'price_lock';
       priceLockId = lock.id;

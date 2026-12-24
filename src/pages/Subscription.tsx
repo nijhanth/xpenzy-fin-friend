@@ -179,7 +179,7 @@ export const Subscription = () => {
                         <span>
                           <span className="font-medium text-foreground">{payment.plan === 'standard' ? 'Standard' : 'Premium'}</span>
                           <span className="text-muted-foreground"> · {payment.billing_months === 3 ? '3 months' : '1 month'}
-                            {payment.discount_source !== 'regular' ? ` · ${payment.discount_source === 'price_lock' ? 'locked price' : 'festival offer'}` : ''}
+                            {payment.discount_source !== 'regular' ? ` · ${payment.discount_source === 'price_lock' ? 'Christmas price locked' : payment.discount_source === 'new_member' ? 'new-member offer' : 'festival offer'}` : ''}
                             {payment.payment_method ? ` · ${payment.payment_method.toUpperCase()}` : ''}
                           </span>
                           <span className="block text-xs text-muted-foreground">
