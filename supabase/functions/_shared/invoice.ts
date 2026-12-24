@@ -8,7 +8,9 @@ const money=(paise)=>'Rs. '+(Number(paise||0)/100).toLocaleString('en-IN',{minim
 const esc=(s)=>String(s??'').replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export async function invoicePdfBytes(p){
-  const {default:jsPDF}=await import('npm:jspdf@3.0.3');
+  const jspdfMod=await import('npm:jspdf@3.0.3');
+  const jsPDF=jspdfMod.jsPDF||jspdfMod.default?.jsPDF||jspdfMod.default;
+  if(typeof jsPDF!=='function') throw new Error('jspdf_constructor_missing');
   const doc=new jsPDF({unit:'mm',format:'a4'});
   const plan=p.plan==='premium'?'Premium':'Standard';
   const regular=p.regular_amount_paise&&Number(p.regular_amount_paise)!==Number(p.amount_paise)?money(p.regular_amount_paise):null;
@@ -105,10 +107,17 @@ export function invoiceEmailHtml(p){
 
 // Claim-first idempotent send: verify + webhook + app retry can all call
 // this; only the claim winner sends, sent_at stops every later call.
-export async function sendInvoiceEmail(admin, orderId){
+export async function sendInvoiceEmail(admin, orderId, force=false){
   try{
-    const {data:claimed,error:claimError}=await admin.rpc('claim_invoice_email',{p_order_id:orderId});
+    let {data:claimed,error:claimError}=await admin.rpc('claim_invoice_email',{p_order_id:orderId});
     if(claimError) return {ok:false,reason:'claim_failed'};
+    if(!claimed&&force){
+      // Resend after a recorded failure (e.g. PDF error): release the
+      // stale claim only when an error was recorded and nothing sent.
+      await admin.from('payment_orders').update({invoice_email_claimed_at:null})
+        .eq('id',orderId).is('invoice_email_sent_at',null).not('invoice_email_error','is',null);
+      ({data:claimed}=await admin.rpc('claim_invoice_email',{p_order_id:orderId}));
+    }
     if(!claimed) return {ok:true,skipped:true};
     const {data:p}=await admin.from('payment_orders').select('*').eq('id',orderId).maybeSingle();
     if(!p?.email) throw new Error('no_email');

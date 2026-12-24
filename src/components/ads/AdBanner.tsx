@@ -55,6 +55,17 @@ export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
   const viewPendingRef = useRef<Set<string>>(new Set());
   const sectionRef = useRef<HTMLElement>(null);
   const [isVisible, setIsVisible] = useState(false);
+  const [planRefreshKey, setPlanRefreshKey] = useState(0);
+  // Plan changed (payment/reconcile) or app refocused: re-check plan
+  // so a newly-paid user stops seeing ads without a full reload.
+  useEffect(() => {
+    const bump = () => setPlanRefreshKey((k) => k + 1);
+    const onVisible = () => { if (document.visibilityState === 'visible') bump(); };
+    window.addEventListener('xpenzy:plan-changed', bump);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.removeEventListener('xpenzy:plan-changed', bump); window.removeEventListener('focus', onVisible); document.removeEventListener('visibilitychange', onVisible); };
+  }, []);
 
   // Keep the current access token ready so a click can start its tracking
   // request synchronously, before the browser opens/backgrounds the link.
@@ -131,7 +142,7 @@ export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
       if (cancelled) return;
       const free = !sub || sub.plan === 'free';
       setIsFree(free);
-      if (onlyFree && !free) return;
+      if (onlyFree && !free) { setAds([]); return; }
       const nowIso = new Date().toISOString();
       const query = (columns: string) => supabase
         .from('ad_banners')
@@ -152,7 +163,7 @@ export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
       setAds(!error && data && data.length > 0 ? (data as unknown as Ad[]) : SAMPLE_ADS);
     })();
     return () => { cancelled = true; };
-  }, [user, placement]);
+  }, [user, placement, planRefreshKey]);
 
   // Only count a view when the banner is actually on screen (bottom-of-page
   // placements must not count unseen impressions).

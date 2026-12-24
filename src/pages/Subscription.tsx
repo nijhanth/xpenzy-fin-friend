@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CreditCard, Download, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,9 +57,9 @@ export const Subscription = () => {
           .maybeSingle();
         // Own rows only (RLS); invoice fields included for paid rows.
         supabase.from('payment_orders' as never)
-          .select('id, email, plan, billing_months, amount_paise, regular_amount_paise, discount_source, status, payment_method, razorpay_order_id, razorpay_payment_id, paid_at, period_start, period_end, invoice_number, created_at')
+          .select('id, email, plan, billing_months, amount_paise, regular_amount_paise, discount_source, status, payment_method, razorpay_order_id, razorpay_payment_id, paid_at, period_start, period_end, invoice_number, invoice_email_sent_at, created_at')
           .eq('user_id', user.id).order('created_at', { ascending: false }).limit(24)
-          .then(({ data: rows }) => { if (!active) return; const list = (rows ?? []) as unknown as InvoicePayment[]; setPayments(list); const unsent = list.find((x) => x.status === 'paid'); if (unsent) void supabase.functions.invoke('razorpay-invoice-email', { body: { order_id: unsent.id } }).catch(() => undefined); });
+          .then(({ data: rows }) => { if (!active) return; const list = (rows ?? []) as unknown as InvoicePayment[]; setPayments(list); const unsent = list.find((x) => x.status === 'paid' && !(x as unknown as { invoice_email_sent_at?: string | null }).invoice_email_sent_at); if (unsent) void supabase.functions.invoke('razorpay-invoice-email', { body: { order_id: unsent.id } }).catch(() => undefined); });
 
         if (!active) return;
         if (queryError) {
@@ -69,6 +69,9 @@ export const Subscription = () => {
           setError('Your plan record is missing. Please try again later or contact support.');
         } else {
           setSubscription(data);
+          // Tell ads/other mounted pages the plan may have changed
+          // (reconcile just activated it) so they re-check, not stale.
+          window.dispatchEvent(new CustomEvent('xpenzy:plan-changed', { detail: { plan: data.plan } }));
         }
       } catch (loadError) {
         if (!active) return;
@@ -87,6 +90,19 @@ export const Subscription = () => {
   }, [user, retryKey]);
 
   const retry = () => setRetryKey((key) => key + 1);
+  const lastFocusRefresh = useRef(0);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastFocusRefresh.current < 10000) return;
+      lastFocusRefresh.current = now;
+      setRetryKey((key) => key + 1);
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.removeEventListener('focus', onVisible); document.removeEventListener('visibilitychange', onVisible); };
+  }, []);
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">

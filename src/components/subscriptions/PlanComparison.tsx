@@ -105,6 +105,10 @@ export const PlanComparison = ({
     return () => { active = false; };
   }, [enableCheckout, user]);
 
+  useEffect(() => {
+    if (failedPlan && currentPlan === failedPlan) setFailedPlan(null);
+  }, [currentPlan, failedPlan]);
+
   const handleBuy = async (plan: PaidPlan) => {
     if (buyingPlan) return; // double-tap guard; server order reuse is the second lock
     setBuyingPlan(plan);
@@ -117,6 +121,9 @@ export const PlanComparison = ({
       onPlanActivated?.();
     } catch (buyError) {
       setFailedPlan(plan);
+      // Payment may have succeeded server-side even if verify failed;
+      // reload current plan so Buy/Try-again does not stay stale.
+      onPlanActivated?.();
       toast.error(buyError instanceof Error ? buyError.message : 'Payment failed. Please try again.');
     } finally {
       setBuyingPlan(null);

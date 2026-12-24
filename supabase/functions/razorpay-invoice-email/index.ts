@@ -18,6 +18,6 @@ Deno.serve(async (req) => {
   const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: row } = await admin.from('payment_orders').select('id,user_id,status').eq('id', String(body?.order_id || '')).maybeSingle();
   if (!row || row.user_id !== user.id || row.status !== 'paid') return json({ error: 'Paid payment not found.' }, 404);
-  const result = await sendInvoiceEmail(admin, row.id);
+  const result = await sendInvoiceEmail(admin, row.id, true);
   return json({ ok: result.ok, sent: Boolean(result.sent), skipped: Boolean(result.skipped) });
 });
