@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowLeft, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Download, RefreshCw, ShieldAlert } from "lucide-react";
+import { downloadPaymentInvoice } from "@/lib/paymentInvoice";
 import { toast } from "sonner";
 
 type AdminUser = {
@@ -23,7 +24,7 @@ type AdminUser = {
   billing_interval: "monthly" | "quarterly" | null;
 };
 type Overview = { users: AdminUser[] };
-type PaymentOrder = { id: string; email: string | null; plan: string; billing_months: number; amount_paise: number; regular_amount_paise: number; discount_source: string; status: string; payment_method: string | null; razorpay_payment_id: string | null; paid_at: string | null; period_end: string | null; created_at: string };
+type PaymentOrder = { id: string; email: string | null; plan: string; billing_months: number; amount_paise: number; regular_amount_paise: number; discount_source: string; status: string; payment_method: string | null; razorpay_payment_id: string | null; razorpay_order_id: string | null; paid_at: string | null; period_start: string | null; period_end: string | null; created_at: string };
 type PriceLock = { id: string; email: string | null; offer_name: string; standard_price_inr: number; premium_price_inr: number; status: string; locked_at: string };
 type PlanLimit = { plan: "free" | "standard" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
 const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Reminders", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens", "split-bills": "Split Bills", "backup-restore": "Backup & Restore", "google-drive-backup": "Google Drive Backup", "offline-mode": "Offline Mode", "push-notifications": "Push Notifications", "email-auto-add": "Email Auto-add", "lend-borrow": "Lend & Borrow", "no-ads": "No Ads" };
@@ -55,7 +56,7 @@ export default function Admin() {
       .order("locked_at", { ascending: false }).limit(200);
     setPriceLocks(((locks ?? []) as unknown as PriceLock[]).map(lock => ({ ...lock, standard_price_inr: Number(lock.standard_price_inr), premium_price_inr: Number(lock.premium_price_inr) })));
     const { data: paymentRows } = await supabase.from("payment_orders" as never)
-      .select("id, email, plan, billing_months, amount_paise, regular_amount_paise, discount_source, status, payment_method, razorpay_payment_id, paid_at, period_end, created_at")
+      .select("id, email, plan, billing_months, amount_paise, regular_amount_paise, discount_source, status, payment_method, razorpay_payment_id, razorpay_order_id, paid_at, period_start, period_end, invoice_number, created_at")
       .order("created_at", { ascending: false }).limit(200);
     setPayments((paymentRows ?? []) as unknown as PaymentOrder[]);
   };
@@ -140,7 +141,7 @@ export default function Admin() {
           <CardContent className="overflow-x-auto">
             {payments.length === 0 ? <p className="text-sm text-muted-foreground">No payments yet.</p> : (
               <table className="w-full text-sm">
-                <thead className="text-left text-muted-foreground"><tr className="border-b"><th className="py-2 pr-3 font-medium">User</th><th className="py-2 pr-3 font-medium">Plan</th><th className="py-2 pr-3 font-medium">Amount</th><th className="py-2 pr-3 font-medium">Status</th><th className="py-2 pr-3 font-medium">Method</th><th className="py-2 font-medium">Date / active till</th></tr></thead>
+                <thead className="text-left text-muted-foreground"><tr className="border-b"><th className="py-2 pr-3 font-medium">User</th><th className="py-2 pr-3 font-medium">Plan</th><th className="py-2 pr-3 font-medium">Amount</th><th className="py-2 pr-3 font-medium">Status</th><th className="py-2 pr-3 font-medium">Method</th><th className="py-2 pr-3 font-medium">Date / active till</th><th className="py-2 font-medium">Invoice</th></tr></thead>
                 <tbody>{payments.map(pay => (
                   <tr key={pay.id} className="border-b last:border-0">
                     <td className="py-3 pr-3">{pay.email || "—"}</td>
@@ -148,7 +149,8 @@ export default function Admin() {
                     <td className="py-3 pr-3">₹{pay.amount_paise / 100}{pay.regular_amount_paise !== pay.amount_paise ? <span className="text-muted-foreground line-through ml-1">₹{pay.regular_amount_paise / 100}</span> : null}</td>
                     <td className="py-3 pr-3"><Badge variant={pay.status === "paid" ? "default" : "secondary"} className="capitalize">{pay.status}</Badge></td>
                     <td className="py-3 pr-3 uppercase">{pay.payment_method || "—"}</td>
-                    <td className="py-3 whitespace-nowrap">{fmt(pay.paid_at ?? pay.created_at)}{pay.period_end ? ` · till ${fmt(pay.period_end)}` : ""}</td>
+                    <td className="py-3 pr-3 whitespace-nowrap">{fmt(pay.paid_at ?? pay.created_at)}{pay.period_end ? ` · till ${fmt(pay.period_end)}` : ""}</td>
+                    <td className="py-3">{pay.status === "paid" ? <Button size="sm" variant="outline" onClick={() => downloadPaymentInvoice(pay, pay.email).catch(() => toast.error("Could not make the invoice PDF."))}><Download className="mr-1.5 h-3.5 w-3.5" />Invoice</Button> : "—"}</td>
                   </tr>))}
                 </tbody>
               </table>

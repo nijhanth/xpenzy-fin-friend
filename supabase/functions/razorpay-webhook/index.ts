@@ -8,6 +8,7 @@
 // @ts-nocheck
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { json, razorpayKeys, hmacSha256Hex, timingSafeEqual } from '../_shared/razorpay.ts';
+import { sendInvoiceEmail } from '../_shared/invoice.ts';
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -76,6 +77,7 @@ Deno.serve(async (req) => {
       console.error('webhook activate failed', error.message);
       return json({ error: 'Retry' }, 500);
     }
+    await sendInvoiceEmail(admin, orderRow.id);
     return json({ ok: true, activated: true });
   }
 

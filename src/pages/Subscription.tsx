@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { CreditCard, FileText, Loader2, RefreshCw } from 'lucide-react';
+import { CreditCard, Download, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { planDaysLeft } from '@/components/subscriptions/PlanExpiryBanner';
-import { fetchMyPayments, type PaymentOrderRow } from '@/lib/razorpayCheckout';
+import { downloadPaymentInvoice, type InvoicePayment } from '@/lib/paymentInvoice';
+import { toast } from 'sonner';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import { PlanUsage } from '@/components/subscriptions/PlanUsage';
 import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
@@ -25,7 +26,7 @@ export const Subscription = () => {
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
-  const [payments, setPayments] = useState<PaymentOrderRow[]>([]);
+  const [payments, setPayments] = useState<InvoicePayment[]>([]);
 
   useEffect(() => {
     if (!user) return;
@@ -48,7 +49,11 @@ export const Subscription = () => {
           .select('plan, billing_interval, created_at, plan_started_at, plan_expires_at, last_paid_plan')
           .eq('user_id', user.id)
           .maybeSingle();
-        fetchMyPayments(user.id).then((rows) => { if (active) setPayments(rows); });
+        // Own rows only (RLS); invoice fields included for paid rows.
+        supabase.from('payment_orders' as never)
+          .select('id, email, plan, billing_months, amount_paise, regular_amount_paise, discount_source, status, payment_method, razorpay_order_id, razorpay_payment_id, paid_at, period_start, period_end, invoice_number, created_at')
+          .eq('user_id', user.id).order('created_at', { ascending: false }).limit(24)
+          .then(({ data: rows }) => { if (!active) return; const list = (rows ?? []) as unknown as InvoicePayment[]; setPayments(list); const unsent = list.find((x) => x.status === 'paid'); if (unsent) void supabase.functions.invoke('razorpay-invoice-email', { body: { order_id: unsent.id } }).catch(() => undefined); });
 
         if (!active) return;
         if (queryError) {
@@ -185,6 +190,12 @@ export const Subscription = () => {
                         <span className="flex items-center gap-2">
                           <span className="font-semibold text-foreground">₹{(payment.amount_paise / 100).toLocaleString('en-IN')}</span>
                           <Badge variant={payment.status === 'paid' ? 'default' : 'secondary'} className="capitalize">{payment.status}</Badge>
+                          {payment.status === 'paid' && (
+                            <Button type="button" size="sm" variant="outline" className="min-h-9"
+                              onClick={() => downloadPaymentInvoice(payment, user?.email).catch(() => toast.error('Could not make the invoice PDF. Please try again.'))}>
+                              <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden />Invoice
+                            </Button>
+                          )}
                         </span>
                       </li>
                     ))}

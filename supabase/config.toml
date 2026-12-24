@@ -26,3 +26,6 @@ verify_jwt = true
 
 [functions.razorpay-webhook]
 verify_jwt = false
+
+[functions.razorpay-invoice-email]
+verify_jwt = true

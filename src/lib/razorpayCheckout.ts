@@ -25,6 +25,7 @@ interface CreateOrderResponse {
   plan: PaidPlan;
   billing_months: number;
   email: string;
+  key_mode?: 'live' | 'test';
 }
 
 declare global {
@@ -83,6 +84,9 @@ export async function buyPlan(plan: PaidPlan): Promise<CheckoutResult> {
     throw await functionError(orderError, 'Could not start payment. Please try again.');
   }
 
+  if (order.key_mode === 'test' && /(^|\.)xpenzy\.in$/.test(window.location.hostname)) {
+    throw new Error('Payments are being switched to live mode. Please try again in a few minutes — no money was deducted.');
+  }
   await loadCheckoutScript();
   if (!window.Razorpay) throw new Error('Could not load the payment window. Please try again.');
 

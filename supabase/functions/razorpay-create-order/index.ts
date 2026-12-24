@@ -164,7 +164,7 @@ Deno.serve(async (req) => {
         plan,
         billing_months: months,
         email: user.email || '',
-        reused: true,
+        reused: true, key_mode: keyMode,
       });
     }
     // Stale order from the other mode (or wrong amount): retire it so
@@ -228,6 +228,6 @@ Deno.serve(async (req) => {
     currency: 'INR',
     plan,
     billing_months: months,
-    email: user.email || '',
+    email: user.email || '', key_mode: keyMode,
   });
 });

@@ -9,6 +9,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import {
   cors, json, razorpayKeys, razorpayApi, hmacSha256Hex, timingSafeEqual,
 } from '../_shared/razorpay.ts';
+import { sendInvoiceEmail } from '../_shared/invoice.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -55,6 +56,7 @@ Deno.serve(async (req) => {
     return json({ error: 'Payment order not found for this account.' }, 404);
   }
   if (orderRow.status === 'paid') {
+    await sendInvoiceEmail(admin, orderRow.id);
     return json({ ok: true, already_paid: true, plan: orderRow.plan, period_end: orderRow.period_end });
   }
 
@@ -77,5 +79,6 @@ Deno.serve(async (req) => {
     console.error('activate_paid_plan failed', activateError.message);
     return json({ error: 'Payment received but activation failed. It will retry automatically; contact support@xpenzy.in if the plan does not change.' }, 500);
   }
+  await sendInvoiceEmail(admin, orderRow.id);
   return json({ ok: true, ...activated });
 });
