@@ -14,16 +14,16 @@ export const CARD_COLORS = [
   { id: 'slate', label: 'Slate', hex: '#1f2937', gradient: 'linear-gradient(135deg,#111827,#1f2937 45%,#334155)' },
 ] as const;
 
-export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | 'investments' | 'reports' | 'notes' | 'calendar';
+export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | 'investments' | 'reports' | 'notes' | 'calendar' | 'lendborrow';
 
 export const CARD_PAGE_LABELS: Record<CardPage, string> = {
   home: 'Home', expenses: 'Expenses', income: 'Income', budget: 'Budgets',
-  savings: 'Savings', investments: 'Investments', reports: 'Reports', notes: 'Reminders', calendar: 'Calendar',
+  savings: 'Savings', investments: 'Investments', reports: 'Reports', notes: 'Reminders', calendar: 'Calendar', lendborrow: 'Lend & Borrow',
 };
 
 const DEFAULTS: Record<CardPage, string> = {
   home: 'green', expenses: 'red', income: 'green', budget: 'green',
-  savings: 'blue', investments: 'purple', reports: 'charcoal', notes: 'teal', calendar: 'green',
+  savings: 'blue', investments: 'purple', reports: 'charcoal', notes: 'teal', calendar: 'green', lendborrow: 'teal',
 };
 
 export interface CardStyleConfig {

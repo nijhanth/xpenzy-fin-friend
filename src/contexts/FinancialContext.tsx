@@ -1437,10 +1437,11 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const refreshLendBorrow = async () => {
+    // Mutation-triggered refresh: an empty result here is real (e.g. the
+    // last entry was just deleted), so accept it instead of keeping the
+    // deleted card on screen until reopen.
     const loaded = await lendBorrowService.getAll();
-    const lendBorrowEntries = acceptRefresh('lendBorrowEntries', loaded.entries);
-    const lendBorrowPayments = acceptRefresh('lendBorrowPayments', loaded.payments);
-    setData(prev => applyQueueToData({ ...prev, lendBorrowEntries, lendBorrowPayments }));
+    setData(prev => applyQueueToData({ ...prev, lendBorrowEntries: loaded.entries, lendBorrowPayments: loaded.payments }));
   };
 
   // Load all data on mount and whenever the signed-in account changes
