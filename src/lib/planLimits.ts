@@ -2,8 +2,10 @@
 //
 // Paid plans are NOT open yet (payments are paused), so no screen may
 // promise an upgrade the user cannot actually buy. The honest offer is
-// "Notify me" (interest saved on this device, per account) plus the
-// support email for anyone who wants an actual email when plans open.
+// "Notify me": interest saved on the server (paid_plan_interests), which
+// before 1 Jan 2027 also locks the Christmas price (Rs.29 / Rs.71) for
+// the account, plus the support email for anyone who wants an actual
+// email when plans open.
 //
 // Monthly limits count by the India (IST) calendar month: an entry
 // created at 12:30am IST on the 1st counts in the new month, even
@@ -107,11 +109,12 @@ export const pendingCreateCount = (
   }).length;
 };
 
-// --- Notify-me interest (device-local, per account) ---------------------
-// No server table exists for this and none is added here: interest is
-// saved on this device under the signed-in account's key (a shared
-// phone never mixes accounts), and the UI also offers the support
-// email for anyone who wants a real email when paid plans open.
+// --- Notify-me interest (device-local hint, per account) ----------------
+// The server record lives in paid_plan_interests (see
+// src/lib/paidPlanInterest.ts). This device flag is only an offline hint
+// under the signed-in account's key (a shared phone never mixes
+// accounts); the UI also offers the support email for anyone who wants
+// a real email when paid plans open.
 export const paidPlanInterestKey = (userId: string | null | undefined): string =>
   `xpenzy-paid-plan-notify:${userId ?? 'signed-out'}`;
 

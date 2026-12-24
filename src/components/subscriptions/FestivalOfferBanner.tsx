@@ -37,6 +37,9 @@ export const FestivalOfferBanner = ({
   if (!offer) return null;
 
   const discount = Number(offer.discount_percent);
+  // Christmas & New Year: payment opens later, so Notify me locks the
+  // price (Rs.29 / Rs.71) for the account instead of charging now.
+  const isChristmasLock = offer.festival_key === 'christmas-new-year';
   const content = (
     <>
       <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/15 text-[22px] leading-none shadow-inner" aria-hidden>
@@ -50,7 +53,9 @@ export const FestivalOfferBanner = ({
           {offer.banner_text || `${discount}% off Standard & Premium`}
         </span>
         <span className="block text-xs text-white/75">
-          Till {formatOfferEndDate(offer.ends_at)} · renewal at regular price
+          {isChristmasLock
+            ? `Tap Notify me before ${formatOfferEndDate(offer.ends_at)} to lock ₹29 / ₹71 — pay when payments open`
+            : `Till ${formatOfferEndDate(offer.ends_at)} · renewal at regular price`}
         </span>
       </span>
       {onOpenPlans && <ChevronRight className="relative h-5 w-5 shrink-0 text-white/80" aria-hidden />}

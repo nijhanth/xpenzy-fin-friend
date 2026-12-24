@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { fetchLiveFestivalOffer, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
+import { CHRISTMAS_LOCK_PREMIUM_INR, CHRISTMAS_LOCK_STANDARD_INR } from '@/lib/paidPlanInterest';
 import { supabase } from '@/integrations/supabase/client';
 import { PAID_PLANS_NOT_OPEN } from '@/lib/planLimits';
 import type { Tables } from '@/integrations/supabase/types';
@@ -255,11 +256,18 @@ export const PlanComparison = ({
   const hasPremiumDiscount =
     premiumMonthlyPrice !== null && effectivePremiumPercent > 0 && currentPlan !== 'premium';
   const hasStandardDiscount = standardPrice !== null && effectiveStandardPercent > 0 && currentPlan !== 'standard';
+  // Christmas lock prices are exact whole rupees (Rs.29 / Rs.71), the
+  // same amounts the server lock stores — not Rs.29.40 / Rs.71.40.
+  const isChristmasLock = festivalOffer?.festival_key === 'christmas-new-year';
   const standardDiscountedPrice = hasStandardDiscount
-    ? festivalOfferPrice(standardPrice!, effectiveStandardPercent)
+    ? standardFestival && isChristmasLock
+      ? CHRISTMAS_LOCK_STANDARD_INR
+      : festivalOfferPrice(standardPrice!, effectiveStandardPercent)
     : standardPrice;
   const discountedMonthlyPrice = hasPremiumDiscount
-    ? festivalOfferPrice(premiumMonthlyPrice, effectivePremiumPercent)
+    ? premiumFestival && isChristmasLock
+      ? CHRISTMAS_LOCK_PREMIUM_INR
+      : festivalOfferPrice(premiumMonthlyPrice, effectivePremiumPercent)
     : premiumMonthlyPrice;
   const festivalBadge = festivalOffer
     ? `${festivalOffer.icon} ${formatPercent(festivalPercent)}% OFF · till ${formatOfferEndDate(festivalOffer.ends_at)}`
@@ -280,7 +288,9 @@ export const PlanComparison = ({
       ? 'Quarterly billing in INR. Price will appear when configured.'
       : hasPremiumDiscount
         ? premiumFestival
-          ? `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
+          ? isChristmasLock
+            ? `Tap Notify me before ${formatOfferEndDate(festivalOffer!.ends_at)} to lock ₹${CHRISTMAS_LOCK_PREMIUM_INR} — pay when payments open. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
+            : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
           : `Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months after ${premiumDiscountDurationLabel}.`
         : ' ');
 
@@ -396,7 +406,9 @@ export const PlanComparison = ({
             <p className="min-h-4 text-xs text-muted-foreground">
               {hasStandardDiscount && standardPrice !== null
                 ? standardFestival
-                  ? `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
+                  ? isChristmasLock
+                    ? `Tap Notify me before ${formatOfferEndDate(festivalOffer!.ends_at)} to lock ₹${CHRISTMAS_LOCK_STANDARD_INR} — pay when payments open. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
+                    : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
                   : `Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} after ${standardDiscountDurationLabel}.`
                 : ' '}
             </p>
