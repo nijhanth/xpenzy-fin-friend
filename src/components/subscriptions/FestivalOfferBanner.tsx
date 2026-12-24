@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import {
   fetchLiveFestivalOffer,
+  festivalOfferPrice,
   formatOfferEndDate,
   type FestivalOffer,
 } from '@/lib/festivalOffer';
@@ -37,28 +38,32 @@ export const FestivalOfferBanner = ({
   if (!offer) return null;
 
   const discount = Number(offer.discount_percent);
-  // Christmas & New Year: payment opens later, so Notify me locks the
-  // price (Rs.29 / Rs.71) for the account instead of charging now.
-  const isChristmasLock = offer.festival_key === 'christmas-new-year';
+  const standardPrice = festivalOfferPrice(49, discount);
+  const premiumPrice = festivalOfferPrice(119, discount);
+  // Icon may hold several emoji; show one so it never overlaps text.
+  const icon = [...offer.icon.trim()][0] || '🎁';
   const content = (
     <>
-      <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/15 text-[22px] leading-none shadow-inner" aria-hidden>
-        {offer.icon}
+      <span className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white/15 text-[22px] leading-none shadow-inner ring-1 ring-white/20" aria-hidden>
+        {icon}
       </span>
       <span className="relative min-w-0 flex-1 text-left">
         <span className="block truncate text-[11px] font-extrabold uppercase tracking-[0.18em] text-amber-200">
           {offer.name} offer · {discount}% off
         </span>
-        <span className="block truncate text-sm font-bold text-white">
-          {offer.banner_text || `${discount}% off Standard & Premium`}
+        <span className="block truncate text-sm font-bold text-white sm:text-base">
+          Standard ₹{standardPrice} · Premium ₹{premiumPrice}
         </span>
-        <span className="block text-xs text-white/75">
-          {isChristmasLock
-            ? `Tap Notify me before ${formatOfferEndDate(offer.ends_at)} to lock ₹29 / ₹71 — pay when payments open`
-            : `Till ${formatOfferEndDate(offer.ends_at)} · renewal at regular price`}
+        <span className="block truncate text-xs text-white/75">
+          Till {formatOfferEndDate(offer.ends_at)} · renewal at regular price
         </span>
       </span>
-      {onOpenPlans && <ChevronRight className="relative h-5 w-5 shrink-0 text-white/80" aria-hidden />}
+      {onOpenPlans && (
+        <span className="relative flex shrink-0 items-center gap-0.5 rounded-full bg-amber-300 px-3 py-2 text-xs font-extrabold text-emerald-950 shadow">
+          Buy now
+          <ChevronRight className="h-4 w-4" aria-hidden />
+        </span>
+      )}
     </>
   );
 
