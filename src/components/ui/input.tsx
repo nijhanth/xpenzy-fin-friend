@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { AmountInput } from "@/components/ui/amount-input"
 
 // Native date/time/file controls carry a large intrinsic minimum width on
 // iOS/Android. `display:flex` on them breaks their internal layout and the
@@ -15,8 +16,21 @@ const SHRINK_TO_FIT_TYPES = new Set([
   "file",
 ])
 
-const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
-  ({ className, type, ...props }, ref) => {
+export type InputProps = React.ComponentProps<"input"> & {
+  /** For amount fields: calculator button + expression entry. Default on for type="number". */
+  calculator?: boolean
+}
+
+const Input = React.forwardRef<HTMLInputElement, InputProps>(
+  ({ className, type, calculator, ...props }, ref) => {
+    // Every numeric field in the app is an amount / quantity / rate, so
+    // type="number" (or an explicit calculator prop) gets the shared
+    // AmountInput: expression entry (500+250), live result, and a
+    // calculator keypad, while onChange still receives a plain numeric
+    // string exactly as before.
+    if (type === "number" || calculator) {
+      return <AmountInput ref={ref} className={className} calculator={calculator} {...props} />
+    }
     const shrinkToFit = type !== undefined && SHRINK_TO_FIT_TYPES.has(type)
     return (
       <input

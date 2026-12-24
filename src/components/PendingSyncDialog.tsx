@@ -259,6 +259,7 @@ export const PendingSyncDialog = ({
                             {config.amountLabel}
                             <Input
                               className="mt-1 h-11 text-base"
+                              calculator
                               inputMode="decimal"
                               value={editAmount}
                               onChange={(event) => setEditAmount(event.target.value)}

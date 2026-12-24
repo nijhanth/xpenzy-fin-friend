@@ -430,7 +430,7 @@ export const RecurringSplit: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor="recurring-amount">Amount ₹</Label>
-                <Input id="recurring-amount" placeholder="Amount ₹" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12 text-base" />
+                <Input id="recurring-amount" placeholder="Amount ₹" calculator inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12 text-base" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="recurring-category">Category</Label>
@@ -496,7 +496,7 @@ export const RecurringSplit: React.FC = () => {
           <DialogHeader><DialogTitle>Split bill</DialogTitle></DialogHeader>
           <Input placeholder="Bill name (e.g. Dinner)" value={splitName} onChange={(e) => setSplitName(e.target.value)} className="h-12 text-base" />
           <div className="grid grid-cols-2 gap-2">
-            <Input placeholder="Total ₹" inputMode="decimal" value={splitTotal} onChange={(e) => setSplitTotal(e.target.value)} className="h-12 text-base" />
+            <Input placeholder="Total ₹" calculator inputMode="decimal" value={splitTotal} onChange={(e) => setSplitTotal(e.target.value)} className="h-12 text-base" />
             <Input placeholder="People" inputMode="numeric" value={people} onChange={(e) => setPeople(e.target.value)} className="h-12 text-base" />
           </div>
           <AccountPicker id="split-account" accounts={data.accounts} value={accountId} onChange={setAccountId} required showWhenEmpty />
