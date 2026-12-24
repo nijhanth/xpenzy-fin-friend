@@ -37,8 +37,12 @@ export async function fetchLiveFestivalOffer(): Promise<FestivalOffer | null> {
   return (data as FestivalOffer | null) ?? null;
 }
 
+// Whole rupees, exactly like the server checkout (offerPriceInr in
+// supabase/functions/_shared/razorpay.ts): 40% off Rs.49 = Rs.29 and
+// 40% off Rs.119 = Rs.71 — never Rs.29.40 / Rs.71.40 in the banner
+// while checkout charges Rs.29 / Rs.71.
 export const festivalOfferPrice = (regularPrice: number, discountPercent: number) =>
-  Math.max(0, Math.round((regularPrice * (1 - discountPercent / 100) + Number.EPSILON) * 100) / 100);
+  Math.max(1, Math.round(regularPrice * (1 - discountPercent / 100)));
 
 export const formatOfferEndDate = (endsAt: string) =>
   new Date(endsAt).toLocaleDateString('en-IN', {
