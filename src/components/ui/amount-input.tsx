@@ -184,12 +184,37 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
 
     React.useEffect(() => {
       if (!keypadOpen) return
+      // Capture phase + stopPropagation: Escape closes only the
+      // calculator, never the form dialog underneath it.
       const onKey = (event: KeyboardEvent) => {
-        if (event.key === "Escape") setKeypadOpen(false)
+        if (event.key === "Escape") {
+          event.preventDefault()
+          event.stopPropagation()
+          setKeypadOpen(false)
+        }
       }
-      window.addEventListener("keydown", onKey)
-      return () => window.removeEventListener("keydown", onKey)
+      window.addEventListener("keydown", onKey, true)
+      return () => window.removeEventListener("keydown", onKey, true)
     }, [keypadOpen])
+
+    // The keypad is portalled to <body>, outside the form dialog.
+    // Radix modal dialogs set `pointer-events: none` on <body> and
+    // treat taps outside their content as "interact outside", so
+    // without pointer-events-auto + stopped propagation the keypad
+    // was visible but every tap fell through to the field behind it
+    // (e.g. Notes) and keys/close were unreachable. Stopping the
+    // events here also stops React-tree bubbling into the form.
+    const stopKeypadEvent = (event: React.SyntheticEvent) => {
+      event.stopPropagation()
+    }
+    // Prevent focus steal on tap: the parent dialog's focus trap
+    // would yank focus back and the phone keyboard could reopen.
+    const keypadButtonProps = {
+      onPointerDown: (event: React.PointerEvent) => {
+        event.preventDefault()
+        event.stopPropagation()
+      },
+    }
 
     // Margin / flex classes belong on the wrapper so the calculator
     // button stays aligned with the field itself.
@@ -255,8 +280,18 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
           </span>
         )}
         {keypadOpen && createPortal(
-          <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Calculator">
-            <button type="button" aria-label="Close calculator" className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={() => setKeypadOpen(false)} />
+          <div
+            data-calculator-keypad=""
+            className="pointer-events-auto fixed inset-0 z-[120] flex max-w-none items-end justify-center sm:items-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Calculator"
+            onPointerDown={stopKeypadEvent}
+            onMouseDown={stopKeypadEvent}
+            onTouchStart={stopKeypadEvent}
+            onClick={stopKeypadEvent}
+          >
+            <button type="button" aria-label="Close calculator" {...keypadButtonProps} className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={() => setKeypadOpen(false)} />
             <div className="relative w-full max-w-sm animate-in slide-in-from-bottom-8 fade-in-0 duration-200 rounded-t-[1.75rem] border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[1.75rem]">
               <div className="mb-1 flex items-center justify-between">
                 <p className="flex items-center gap-2 text-sm font-semibold">
@@ -265,7 +300,7 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
                   </span>
                   Calculator
                 </p>
-                <button type="button" aria-label="Close" onClick={() => setKeypadOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-muted text-muted-foreground transition active:scale-95">
+                <button type="button" aria-label="Close" {...keypadButtonProps} onClick={() => setKeypadOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-muted text-muted-foreground transition active:scale-95">
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -285,6 +320,7 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
                     key={key.label}
                     type="button"
                     aria-label={key.label === "C" ? "Clear" : key.label}
+                    {...keypadButtonProps}
                     onClick={() => pressKey(key.value)}
                     className={cn(
                       "h-14 rounded-2xl text-xl font-semibold tabular-nums transition active:scale-95",
@@ -303,6 +339,7 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
                 <button
                   type="button"
                   aria-label="Delete last digit"
+                  {...keypadButtonProps}
                   onClick={() => pressKey("⌫")}
                   className="flex h-12 w-16 items-center justify-center rounded-2xl bg-muted/70 text-foreground transition active:scale-95"
                 >
@@ -310,6 +347,7 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
                 </button>
                 <button
                   type="button"
+                  {...keypadButtonProps}
                   onClick={useKeypadAmount}
                   disabled={keypadResultText === null}
                   className="h-12 flex-1 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-base font-semibold text-white shadow-lg shadow-emerald-600/30 transition active:scale-[0.98] disabled:opacity-40"

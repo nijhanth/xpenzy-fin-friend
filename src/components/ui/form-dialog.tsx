@@ -2,6 +2,7 @@ import * as React from "react"
 import { Loader2, X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { ensureFieldVisible } from "@/lib/keyboardVisibility"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -258,9 +259,9 @@ export function FormDialog({
     }
     if (!window.matchMedia?.("(pointer: coarse)").matches) return
     window.clearTimeout(focusTimer.current)
-    focusTimer.current = window.setTimeout(() => {
-      target.scrollIntoView({ block: "nearest", behavior: "smooth" })
-    }, 320)
+    // Smallest move only, inside the visual viewport (the global
+    // installer in App does the same for non-FormDialog fields).
+    focusTimer.current = window.setTimeout(() => ensureFieldVisible(target), 320)
   }
 
   const saveVisible = showSave ?? Boolean(onSubmit || onSave)

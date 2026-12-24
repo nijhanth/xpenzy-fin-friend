@@ -24,6 +24,7 @@ import { useAppLock } from "./hooks/useAppLock";
 import { AppLockScreen } from "./components/ui/app-lock-screen";
 import { PendingSyncDialog } from "@/components/PendingSyncDialog";
 import { parsePasswordRecoveryLink } from "@/lib/passwordRecovery";
+import { installKeyboardFieldVisibility } from "@/lib/keyboardVisibility";
 
 const queryClient = new QueryClient();
 
@@ -192,7 +193,12 @@ const AppRoutes = () => {
   );
 };
 
-const App = () => (
+const App = () => {
+  // Keep the focused field visible above the phone keyboard on
+  // every page/dialog, and publish the visual viewport size for
+  // dialog sizing (see lib/keyboardVisibility).
+  useEffect(() => installKeyboardFieldVisibility(), []);
+  return (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
       <LanguageProvider>
@@ -214,6 +220,7 @@ const App = () => (
       </LanguageProvider>
     </AuthProvider>
   </QueryClientProvider>
-);
+  );
+};
 
 export default App;
