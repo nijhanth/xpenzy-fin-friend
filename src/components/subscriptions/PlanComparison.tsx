@@ -38,8 +38,8 @@ const isAssignmentIncluded = (assignment: PlanFeature | undefined) =>
 // Keep the public plan cards aligned with the features admins can configure.
 // Some legacy catalogs contain multiple keys for one feature (for example,
 // expenses and transaction-tracking), so resolve one catalog entry per group.
-// Plan limits (synced with migration 20261224210000 and Admin):
-// Free explores every feature — 3 accounts, 3 goals, 10 investments,
+// Plan limits (synced with migrations 20261224210000/20261224211000 and Admin):
+// Free explores every feature — 3 accounts, 5 goals, 10 investments,
 // 5 recurring, ads, 50,000 AI tokens/month. Standard Rs.49/month —
 // 10/15/50, unlimited recurring, no ads, Drive + email auto-add,
 // 100,000 AI tokens/month. Premium Rs.119/3 months — unlimited
