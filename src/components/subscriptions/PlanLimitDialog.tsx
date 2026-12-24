@@ -10,7 +10,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Progress } from '@/components/ui/progress';
-import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { supabase } from '@/integrations/supabase/client';
 import { loadQueueForUser } from '@/lib/offlineQueue';
 import {
@@ -219,7 +218,9 @@ export const PlanLimitDialogHost = () => {
         </div>
 
         <DialogFooter className="flex-col gap-2 pl-10 sm:flex-col sm:space-x-0">
-          <NotifyPaidPlansButton className="h-11 w-full bg-emerald-700 text-white hover:bg-emerald-800" />
+          <Button type="button" className="h-11 w-full bg-emerald-700 text-white hover:bg-emerald-800" onClick={() => { setDetail(null); window.dispatchEvent(new CustomEvent('xpenzy:navigate', { detail: 'subscription' })); }}>
+            Upgrade plan
+          </Button>
           {copy.monthly ? (
             <Button type="button" variant="outline" className="h-11 w-full" onClick={close}>
               Wait till {resetLabel}

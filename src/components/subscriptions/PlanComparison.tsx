@@ -6,7 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { fetchLiveFestivalOffer, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
-import { CHRISTMAS_LOCK_PREMIUM_INR, CHRISTMAS_LOCK_STANDARD_INR } from '@/lib/paidPlanInterest';
+import { CHRISTMAS_LOCK_PREMIUM_INR, CHRISTMAS_LOCK_STANDARD_INR, fetchMyChristmasPriceLock, type PaidPlanPriceLock } from '@/lib/paidPlanInterest';
+import { buyPlan, type PaidPlan } from '@/lib/razorpayCheckout';
+import { useAuth } from '@/contexts/AuthContext';
+import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { PAID_PLANS_NOT_OPEN } from '@/lib/planLimits';
 import type { Tables } from '@/integrations/supabase/types';
@@ -71,6 +74,9 @@ interface PlanComparisonProps {
   onChooseFree?: () => void;
   compact?: boolean;
   signupMode?: boolean;
+  /** Subscription page only: show Buy / Renew / Upgrade (Razorpay). */
+  enableCheckout?: boolean;
+  onPlanActivated?: () => void;
 }
 
 export const PlanComparison = ({
@@ -79,7 +85,42 @@ export const PlanComparison = ({
   onChooseFree,
   compact = false,
   signupMode = false,
+  enableCheckout = false,
+  onPlanActivated,
 }: PlanComparisonProps) => {
+  const { user } = useAuth();
+  const [buyingPlan, setBuyingPlan] = useState<PaidPlan | null>(null);
+  const [failedPlan, setFailedPlan] = useState<PaidPlan | null>(null);
+  const [priceLock, setPriceLock] = useState<PaidPlanPriceLock | null>(null);
+
+  // A locked Notify-me price stays valid for the first payment even
+  // after the festival ends -- show it on the cards.
+  useEffect(() => {
+    if (!enableCheckout || !user) return;
+    let active = true;
+    fetchMyChristmasPriceLock(user.id).then((lock) => {
+      if (active && lock?.status === 'locked') setPriceLock(lock);
+    });
+    return () => { active = false; };
+  }, [enableCheckout, user]);
+
+  const handleBuy = async (plan: PaidPlan) => {
+    if (buyingPlan) return; // double-tap guard; server order reuse is the second lock
+    setBuyingPlan(plan);
+    setFailedPlan(null);
+    try {
+      const result = await buyPlan(plan);
+      toast.success(
+        `${plan === 'standard' ? 'Standard' : 'Premium'} active${result.periodEnd ? ` till ${new Date(result.periodEnd).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}` : ''}. No autopay — renew manually before it ends.`,
+      );
+      onPlanActivated?.();
+    } catch (buyError) {
+      setFailedPlan(plan);
+      toast.error(buyError instanceof Error ? buyError.message : 'Payment failed. Please try again.');
+    } finally {
+      setBuyingPlan(null);
+    }
+  };
   const [features, setFeatures] = useState<Feature[]>([]);
   const [assignments, setAssignments] = useState<PlanFeature[]>([]);
   const [standardPrice, setStandardPrice] = useState<number | null>(49);
@@ -253,22 +294,28 @@ export const PlanComparison = ({
   const effectivePremiumPercent = Math.max(premiumDiscountPercent, festivalPercent);
   const standardFestival = festivalPercent > 0 && festivalPercent >= standardDiscountPercent;
   const premiumFestival = festivalPercent > 0 && festivalPercent >= premiumDiscountPercent;
+  const lockedStandardPrice = priceLock ? priceLock.standard_price_inr : null;
+  const lockedPremiumPrice = priceLock ? priceLock.premium_price_inr : null;
   const hasPremiumDiscount =
-    premiumMonthlyPrice !== null && effectivePremiumPercent > 0 && currentPlan !== 'premium';
-  const hasStandardDiscount = standardPrice !== null && effectiveStandardPercent > 0 && currentPlan !== 'standard';
+    premiumMonthlyPrice !== null && (effectivePremiumPercent > 0 || (lockedPremiumPrice !== null && lockedPremiumPrice < premiumMonthlyPrice)) && currentPlan !== 'premium';
+  const hasStandardDiscount = standardPrice !== null && (effectiveStandardPercent > 0 || (lockedStandardPrice !== null && lockedStandardPrice < standardPrice)) && currentPlan !== 'standard';
   // Christmas lock prices are exact whole rupees (Rs.29 / Rs.71), the
   // same amounts the server lock stores — not Rs.29.40 / Rs.71.40.
   const isChristmasLock = festivalOffer?.festival_key === 'christmas-new-year';
-  const standardDiscountedPrice = hasStandardDiscount
-    ? standardFestival && isChristmasLock
-      ? CHRISTMAS_LOCK_STANDARD_INR
-      : festivalOfferPrice(standardPrice!, effectiveStandardPercent)
-    : standardPrice;
-  const discountedMonthlyPrice = hasPremiumDiscount
-    ? premiumFestival && isChristmasLock
-      ? CHRISTMAS_LOCK_PREMIUM_INR
-      : festivalOfferPrice(premiumMonthlyPrice, effectivePremiumPercent)
-    : premiumMonthlyPrice;
+  const standardDiscountedPrice = lockedStandardPrice !== null && standardPrice !== null && lockedStandardPrice < standardPrice
+    ? lockedStandardPrice
+    : hasStandardDiscount
+      ? standardFestival && isChristmasLock
+        ? CHRISTMAS_LOCK_STANDARD_INR
+        : festivalOfferPrice(standardPrice!, effectiveStandardPercent)
+      : standardPrice;
+  const discountedMonthlyPrice = lockedPremiumPrice !== null && premiumMonthlyPrice !== null && lockedPremiumPrice < premiumMonthlyPrice
+    ? lockedPremiumPrice
+    : hasPremiumDiscount
+      ? premiumFestival && isChristmasLock
+        ? CHRISTMAS_LOCK_PREMIUM_INR
+        : festivalOfferPrice(premiumMonthlyPrice, effectivePremiumPercent)
+      : premiumMonthlyPrice;
   const festivalBadge = festivalOffer
     ? `${festivalOffer.icon} ${formatPercent(festivalPercent)}% OFF · till ${formatOfferEndDate(festivalOffer.ends_at)}`
     : '';
@@ -289,7 +336,7 @@ export const PlanComparison = ({
       : hasPremiumDiscount
         ? premiumFestival
           ? isChristmasLock
-            ? `Tap Notify me before ${formatOfferEndDate(festivalOffer!.ends_at)} to lock ₹${CHRISTMAS_LOCK_PREMIUM_INR} — pay when payments open. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
+            ? `Christmas & New Year price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
             : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
           : `Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months after ${premiumDiscountDurationLabel}.`
         : ' ');
@@ -315,12 +362,14 @@ export const PlanComparison = ({
             Plans
           </Badge>
           <h2 id="plan-comparison-title" className={compact ? 'text-2xl font-bold tracking-tight sm:text-3xl' : 'text-3xl font-bold tracking-tight sm:text-4xl'}>
-            Start on the Free plan. Paid plans aren’t open yet.
+            {enableCheckout ? 'Choose your plan. One payment, no autopay.' : 'Start on the Free plan.'}
           </h2>
           <p className="text-muted-foreground">
-            {PAID_PLANS_NOT_OPEN} Standard and Premium below are a preview only — you cannot buy them yet.
+            {enableCheckout
+              ? 'Pay once with UPI, card or netbanking. Renew manually before expiry — money is never taken automatically. Your data stays safe even after a plan ends.'
+              : `${PAID_PLANS_NOT_OPEN} Sign up free, then buy Standard or Premium inside the app.`}
           </p>
-          {!signupMode && (
+          {!signupMode && !enableCheckout && (
             <div className="flex flex-col items-center gap-1 pt-1">
               <NotifyPaidPlansButton />
             </div>
@@ -407,15 +456,34 @@ export const PlanComparison = ({
               {hasStandardDiscount && standardPrice !== null
                 ? standardFestival
                   ? isChristmasLock
-                    ? `Tap Notify me before ${formatOfferEndDate(festivalOffer!.ends_at)} to lock ₹${CHRISTMAS_LOCK_STANDARD_INR} — pay when payments open. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
+                    ? `Christmas & New Year price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
                     : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
                   : `Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} after ${standardDiscountDurationLabel}.`
                 : ' '}
             </p>
             {renderPlanFeatures('standard')}
-            <Button type="button" className="w-full border border-amber-600/20 bg-amber-500/10 text-amber-950 hover:bg-amber-500/10 dark:text-amber-100" disabled>
-              {currentPlan === 'standard' ? 'Active' : 'Not open yet'}
-            </Button>
+            {enableCheckout ? (
+              <Button
+                type="button"
+                className="h-11 w-full bg-amber-600 text-white hover:bg-amber-700"
+                disabled={buyingPlan !== null || currentPlan === 'premium'}
+                onClick={() => handleBuy('standard')}
+              >
+                {buyingPlan === 'standard'
+                  ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Opening payment…</>
+                  : currentPlan === 'premium'
+                    ? 'Premium active'
+                    : failedPlan === 'standard'
+                      ? 'Try again'
+                      : currentPlan === 'standard'
+                        ? `Renew Standard · ${formatInr(standardDiscountedPrice ?? standardPrice ?? 0)}`
+                        : `Buy Standard · ${formatInr(standardDiscountedPrice ?? standardPrice ?? 0)}`}
+              </Button>
+            ) : (
+              <Button type="button" className="w-full border border-amber-600/20 bg-amber-500/10 text-amber-950 hover:bg-amber-500/10 dark:text-amber-100" onClick={onGetStarted} disabled={!onGetStarted}>
+                Get started free
+              </Button>
+            )}
           </CardContent>
         </Card>
 
@@ -457,13 +525,33 @@ export const PlanComparison = ({
             </p>
             <p className="min-h-4 text-xs text-white/75">{premiumPriceDescription}</p>
             {renderPlanFeatures('premium')}
-            <Button
-              type="button"
-              className="w-full border border-amber-200/30 bg-amber-300/15 text-amber-50 hover:bg-amber-300/15"
-              disabled
-            >
-              {currentPlan === 'premium' ? 'Active' : 'Not open yet'}
-            </Button>
+            {enableCheckout ? (
+              <Button
+                type="button"
+                className="h-11 w-full bg-amber-300 font-semibold text-[#18352e] hover:bg-amber-200"
+                disabled={buyingPlan !== null}
+                onClick={() => handleBuy('premium')}
+              >
+                {buyingPlan === 'premium'
+                  ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> Opening payment…</>
+                  : failedPlan === 'premium'
+                    ? 'Try again'
+                    : currentPlan === 'premium'
+                      ? `Renew Premium · ${formatInr(discountedMonthlyPrice ?? premiumMonthlyPrice ?? 0)}`
+                      : currentPlan === 'standard'
+                        ? `Upgrade to Premium · ${formatInr(discountedMonthlyPrice ?? premiumMonthlyPrice ?? 0)}`
+                        : `Buy Premium · ${formatInr(discountedMonthlyPrice ?? premiumMonthlyPrice ?? 0)}`}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                className="w-full border border-amber-200/30 bg-amber-300/15 text-amber-50 hover:bg-amber-300/15"
+                onClick={onGetStarted}
+                disabled={!onGetStarted}
+              >
+                Get started free
+              </Button>
+            )}
           </CardContent>
         </Card>
       </div>

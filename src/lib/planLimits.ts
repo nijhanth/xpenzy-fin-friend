@@ -15,7 +15,10 @@
 // pre-checks, AI token meter) on the same month, and adds pending
 // offline creates that the server has not seen yet.
 
-export const PAID_PLANS_NOT_OPEN = "Paid plans aren't open yet.";
+// Razorpay payments are open (one-time, manual renewal, no autopay).
+// Export name kept from the pre-payment era to avoid churn; copy now
+// points at the upgrade path.
+export const PAID_PLANS_NOT_OPEN = "Upgrade in Subscription to raise this limit.";
 
 export const PAID_PLAN_NOTIFY_MAILTO =
   `mailto:support@xpenzy.in?subject=${encodeURIComponent('Notify me when Xpenzy paid plans open')}`;

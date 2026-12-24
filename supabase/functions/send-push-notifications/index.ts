@@ -46,6 +46,11 @@ Deno.serve(async (req) => {
   if (!vapidPublic || !vapidPrivate) return json({ error: 'VAPID keys not set' }, 500);
   webpush.setVapidDetails('mailto:support@xpenzy.in', vapidPublic, vapidPrivate);
   const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+  // Paid-plan expiry: flip expired Standard/Premium back to Free on
+  // every run, so limits/ads follow the real plan even if the user
+  // never opens the app. Data is untouched; renewal restores limits.
+  const { error: expireError } = await supabase.rpc('expire_due_subscriptions');
+  if (expireError) console.error('expire_due_subscriptions', expireError.message);
   const { data: prefsList, error } = await supabase.from('notification_preferences').select('*');
   if (error) return json({ error: error.message }, 500);
   let sent = 0; const failures: string[] = [];
@@ -189,6 +194,30 @@ Deno.serve(async (req) => {
           : `Income ${money(inc)} · spent ${money(exp)} · ${inc - exp >= 0 ? `kept ${money(inc - exp)}` : `overspent ${money(exp - inc)}`}${top ? ` · top ${top[0]} ${money(top[1])}` : ''}.`,
         url: '/app',
       });
+    }
+
+    // Plan renewal reminders at 09:00 local, 7 / 3 / 1 / 0 days before
+    // expiry (IST calendar days). Manual renewal, no autopay -- the
+    // message says so. Dedupe key includes the expiry date, so an
+    // early renewal (new expiry) gets its own fresh reminders.
+    if (prefs.reminders && inSendWindow(local.time, '09:00')) {
+      const { data: subRow } = await supabase.from('user_subscriptions')
+        .select('plan, plan_expires_at').eq('user_id', prefs.user_id).maybeSingle();
+      if (subRow && subRow.plan !== 'free' && subRow.plan_expires_at) {
+        const expiryDate = localParts('Asia/Kolkata').date === local.date
+          ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(subRow.plan_expires_at))
+          : new Intl.DateTimeFormat('en-CA', { timeZone: prefs.timezone || 'Asia/Kolkata' }).format(new Date(subRow.plan_expires_at));
+        const daysLeft = Math.round((Date.parse(`${expiryDate}T12:00:00Z`) - Date.parse(`${local.date}T12:00:00Z`)) / 86400000);
+        if ([7, 3, 1, 0].includes(daysLeft)) {
+          const planName = subRow.plan === 'standard' ? 'Standard' : 'Premium';
+          messages.push({
+            key: `plan-expiry-${daysLeft}-${expiryDate}`,
+            title: daysLeft === 0 ? `${planName} ends today` : `${planName} ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`,
+            body: 'Renew manually in Subscription — no autopay, money is never taken automatically. Your data stays safe either way.',
+            url: '/app?screen=subscription',
+          });
+        }
+      }
     }
 
     if (!messages.length) continue;

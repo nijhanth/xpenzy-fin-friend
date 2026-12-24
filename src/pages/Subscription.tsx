@@ -3,18 +3,19 @@ import { CreditCard, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
+import { planDaysLeft } from '@/components/subscriptions/PlanExpiryBanner';
+import { fetchMyPayments, type PaymentOrderRow } from '@/lib/razorpayCheckout';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import { PlanUsage } from '@/components/subscriptions/PlanUsage';
 import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { formatDisplayDate } from '@/lib/dateFormat';
-import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey } from '@/lib/planLimits';
+import { READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey } from '@/lib/planLimits';
 import { supabase } from '@/integrations/supabase/client';
 import type { Tables } from '@/integrations/supabase/types';
 
-type UserSubscription = Pick<Tables<'user_subscriptions'>, 'plan' | 'billing_interval' | 'created_at'>;
+type UserSubscription = Pick<Tables<'user_subscriptions'>, 'plan' | 'billing_interval' | 'created_at' | 'plan_started_at' | 'plan_expires_at' | 'last_paid_plan'>;
 
 export const Subscription = () => {
   const { user } = useAuth();
@@ -24,6 +25,7 @@ export const Subscription = () => {
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
+  const [payments, setPayments] = useState<PaymentOrderRow[]>([]);
 
   useEffect(() => {
     if (!user) return;
@@ -34,11 +36,19 @@ export const Subscription = () => {
 
     const loadSubscription = async () => {
       try {
+        // Flip an expired paid plan to Free first, so this page never
+        // shows Premium after its expiry date. Best-effort: the push
+        // cron does the same for everyone.
+        await supabase.rpc('refresh_my_subscription_expiry' as never).then(
+          () => undefined,
+          () => undefined,
+        );
         const { data, error: queryError } = await supabase
           .from('user_subscriptions')
-          .select('plan, billing_interval, created_at')
+          .select('plan, billing_interval, created_at, plan_started_at, plan_expires_at, last_paid_plan')
           .eq('user_id', user.id)
           .maybeSingle();
+        fetchMyPayments(user.id).then((rows) => { if (active) setPayments(rows); });
 
         if (!active) return;
         if (queryError) {
@@ -125,11 +135,13 @@ export const Subscription = () => {
                   <p className="mt-1 text-2xl font-bold text-foreground">{planName}</p>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {subscription.plan === 'free'
-                      ? 'No card needed, nothing to cancel.'
-                      : `Active${subscription.billing_interval ? ` · billed ${subscription.billing_interval}` : ''}. Paid access stays available until its expiry date, even if you cancel.`}
+                      ? subscription.plan_expires_at && subscription.last_paid_plan
+                        ? `${subscription.last_paid_plan === 'standard' ? 'Standard' : 'Premium'} expired on ${formatDisplayDate(subscription.plan_expires_at.slice(0, 10))}. Your data is safe — renew below to get paid features back.`
+                        : 'No card needed, nothing to cancel.'
+                      : `Active${subscription.plan_expires_at ? ` till ${formatDisplayDate(subscription.plan_expires_at.slice(0, 10))} (${Math.max(0, planDaysLeft(subscription.plan_expires_at))} days left)` : ''}. One-time payment, no autopay — renew manually before it ends. Early renewal adds days, nothing is lost.`}
                   </p>
-                  {subscription.created_at && (
-                    <p className="mt-1 text-xs text-muted-foreground">Plan since {formatDisplayDate(subscription.created_at.slice(0, 10))}</p>
+                  {subscription.plan !== 'free' && subscription.plan_started_at && (
+                    <p className="mt-1 text-xs text-muted-foreground">Plan since {formatDisplayDate(subscription.plan_started_at.slice(0, 10))}</p>
                   )}
                 </div>
                 <Badge variant="secondary">{planName}</Badge>
@@ -148,10 +160,35 @@ export const Subscription = () => {
                 <p className="mt-1">Nothing is deleted when a limit is reached — adding more only pauses until the 1st (monthly limits) or until you close/delete an item (goal and investment limits).</p>
               </div>
 
-              {subscription.plan === 'free' && (
-                <div className="flex flex-col gap-3 rounded-xl border border-border/70 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-sm text-muted-foreground">{PAID_PLANS_NOT_OPEN} Standard and Premium below are a preview only. Want us to tell you when they open?</p>
-                  <NotifyPaidPlansButton userId={user?.id} className="h-11 shrink-0 bg-emerald-700 text-white hover:bg-emerald-800" />
+              <div className="rounded-xl border border-border/70 p-4 text-sm text-muted-foreground">
+                <p className="font-medium text-foreground">How payment works</p>
+                <p className="mt-1">Pay once by UPI, card or netbanking. No autopay — money is never taken automatically. We remind you 7, 3, 1 and 0 days before expiry, in the app and by notification. If a plan ends, your data stays safe; only paid limits go back to Free until you renew.</p>
+              </div>
+
+              {payments.length > 0 && (
+                <div>
+                  <p className="text-sm font-medium text-foreground">Payment history</p>
+                  <ul className="mt-2 divide-y divide-border/60">
+                    {payments.map((payment) => (
+                      <li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+                        <span>
+                          <span className="font-medium text-foreground">{payment.plan === 'standard' ? 'Standard' : 'Premium'}</span>
+                          <span className="text-muted-foreground"> · {payment.billing_months === 3 ? '3 months' : '1 month'}
+                            {payment.discount_source !== 'regular' ? ` · ${payment.discount_source === 'price_lock' ? 'locked price' : 'festival offer'}` : ''}
+                            {payment.payment_method ? ` · ${payment.payment_method.toUpperCase()}` : ''}
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {formatDisplayDate((payment.paid_at ?? payment.created_at).slice(0, 10))}
+                            {payment.status === 'paid' && payment.period_end ? ` · active till ${formatDisplayDate(payment.period_end.slice(0, 10))}` : ''}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-2">
+                          <span className="font-semibold text-foreground">₹{(payment.amount_paise / 100).toLocaleString('en-IN')}</span>
+                          <Badge variant={payment.status === 'paid' ? 'default' : 'secondary'} className="capitalize">{payment.status}</Badge>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -167,7 +204,7 @@ export const Subscription = () => {
         );
       })()}
 
-      <PlanComparison currentPlan={subscription?.plan} compact />
+      <PlanComparison currentPlan={subscription?.plan} compact enableCheckout onPlanActivated={retry} />
       <LegalDialog type={legalDialog} onClose={() => setLegalDialog(null)} />
     </main>
   );
