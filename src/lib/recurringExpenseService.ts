@@ -35,6 +35,7 @@ const fromRow = (row: any): RecurringExpenseRule => ({
   paymentMode: row.payment_mode || 'UPI',
   reminderEnabled: row.reminder_enabled !== false,
   reminderId: row.reminder_id ?? null,
+  manualReminderMode: row.manual_reminder_mode === 'keep_both' ? 'keep_both' : 'merge',
   isActive: row.is_active !== false,
   lastRunDate: row.last_run_date ? String(row.last_run_date).slice(0, 10) : null,
   source: 'database',
@@ -54,6 +55,7 @@ const toRow = (rule: Omit<RecurringExpenseRule, 'id' | 'source'>, userId: string
   account_id: rule.accountId,
   payment_mode: rule.paymentMode,
   reminder_enabled: rule.reminderEnabled,
+  manual_reminder_mode: rule.manualReminderMode === 'keep_both' ? 'keep_both' : 'merge',
   is_active: rule.isActive,
   last_run_date: rule.lastRunDate ?? null,
   updated_at: new Date().toISOString(),
@@ -66,7 +68,7 @@ const currentUserId = async (): Promise<string | null> => {
 
 const isMissingSchema = (error: any) =>
   ['42P01', 'PGRST205', 'PGRST202'].includes(error?.code) ||
-  /recurring_expense|process_due_recurring|sync_recurring/i.test(String(error?.message || ''));
+  /recurring_expense|process_due_recurring|sync_recurring|save_recurring_rule|delete_recurring_rule|merge_all_recurring|manual_reminder_mode|recurring_merged|recurring_keep_both/i.test(String(error?.message || ''));
 
 const syncReminder = async (ruleId: string) => {
   const { error } = await (supabase as any).rpc('sync_recurring_reminder', { p_rule_id: ruleId });
@@ -99,75 +101,173 @@ export const loadRecurringRules = async (): Promise<RecurringLoadResult> => {
     throw error;
   }
   let rules = (data || []).map(fromRow);
+  // Migrate device rules that have an account, every load — not once.
+  // A rule saved locally during a network/schema hiccup (after the old
+  // one-time migration flag was set) used to disappear from the list
+  // here, which read as "recurring not saved properly".
   const local = loadLocal();
-  let migrated = false;
-  try { migrated = localStorage.getItem(MIGRATED_KEY) === userId; } catch { /* ignore */ }
-  if (!migrated && local.length) {
-    for (const rule of local) {
-      if (!rule.accountId) continue;
-      const duplicate = rules.some((db) =>
-        db.name.toLowerCase() === rule.name.toLowerCase() &&
-        db.amount === rule.amount && db.frequency === rule.frequency &&
-        db.nextDate === rule.nextDate);
-      if (duplicate) continue;
-      const { data: inserted, error: insertError } = await (supabase as any)
-        .from('recurring_expense_rules').insert(toRow(rule, userId)).select().single();
-      if (insertError) throw insertError;
-      const saved = fromRow(inserted);
-      await syncReminder(saved.id);
+  const stillLocal: RecurringExpenseRule[] = [];
+  for (const rule of local) {
+    if (!rule.accountId) { stillLocal.push(rule); continue; }
+    const duplicate = rules.some((db) => db.id === rule.id || (
+      db.name.toLowerCase() === rule.name.toLowerCase() &&
+      db.amount === rule.amount && db.frequency === rule.frequency &&
+      db.nextDate === rule.nextDate));
+    if (duplicate) continue;
+    try {
+      const saved = await saveRecurringRuleToDatabase(rule, userId);
       rules = [...rules, saved];
+    } catch {
+      stillLocal.push(rule); // keep visible locally; retry next load
     }
-    try { localStorage.setItem(MIGRATED_KEY, userId); } catch { /* ignore */ }
-    // Keep account-less legacy rules visible locally; migrated ones now
-    // live in the database and must not run twice from localStorage.
-    saveLocal(local.filter((rule) => !rule.accountId));
   }
-  const remainingLocal = loadLocal().filter((rule) => !rule.accountId);
-  return { rules: [...rules, ...remainingLocal], databaseReady: true };
+  saveLocal(stillLocal);
+  try { localStorage.setItem(MIGRATED_KEY, userId); } catch { /* ignore */ }
+  return { rules: [...rules, ...stillLocal], databaseReady: true };
+};
+
+/** Repair manual+auto duplicates already in the database (Netflix x2). */
+export const repairRecurringReminders = async (): Promise<void> => {
+  const userId = await currentUserId().catch(() => null);
+  if (!userId) return;
+  const { error } = await (supabase as any).rpc('merge_all_recurring_reminders');
+  if (error && !isMissingSchema(error)) throw error;
+};
+
+const saveRecurringRuleToDatabase = async (
+  rule: RecurringExpenseRule,
+  userId: string,
+): Promise<RecurringExpenseRule> => {
+  const id = rule.id || crypto.randomUUID();
+  // Atomic RPC first: rule upsert + reminder sync in one transaction.
+  // The client-supplied id makes a retry update the same row.
+  const { data, error } = await (supabase as any).rpc('save_recurring_rule', {
+    p_id: id,
+    p_name: rule.name.trim(),
+    p_amount: rule.amount,
+    p_category: rule.category,
+    p_subcategory: rule.subcategory || '',
+    p_frequency: rule.frequency,
+    p_start_date: rule.startDate,
+    p_next_date: rule.nextDate,
+    p_anchor_day: rule.anchorDay,
+    p_anchor_month: rule.anchorMonth,
+    p_account_id: rule.accountId,
+    p_payment_mode: rule.paymentMode,
+    p_reminder_enabled: rule.reminderEnabled,
+    p_is_active: rule.isActive,
+    p_last_run_date: rule.lastRunDate ?? null,
+    p_manual_reminder_mode: rule.manualReminderMode === 'keep_both' ? 'keep_both' : 'merge',
+  });
+  if (!error && data) {
+    const saved = fromRow(data);
+    window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
+    return saved;
+  }
+  if (error && !isMissingSchema(error)) throw error;
+  // Pre-migration fallback: upsert by id, then sync. If sync fails the
+  // rule is still saved; a retry with the same id updates it in place
+  // instead of inserting a duplicate rule.
+  const payload = { ...toRow(rule, userId), id };
+  let { data: row, error: upsertError } = await (supabase as any)
+    .from('recurring_expense_rules')
+    .upsert(payload, { onConflict: 'id' }).select().single();
+  if (upsertError && /manual_reminder_mode/i.test(String(upsertError.message || ''))) {
+    const { manual_reminder_mode: _mode, ...withoutMode } = payload as any;
+    ({ data: row, error: upsertError } = await (supabase as any)
+      .from('recurring_expense_rules')
+      .upsert(withoutMode, { onConflict: 'id' }).select().single());
+  }
+  if (upsertError) throw upsertError;
+  const saved = fromRow(row);
+  await syncReminder(saved.id);
+  const { data: verified } = await (supabase as any)
+    .from('recurring_expense_rules').select('*')
+    .eq('id', saved.id).eq('user_id', userId).maybeSingle();
+  if (!verified) throw new Error('Recurring expense could not be verified after saving. Please try again.');
+  return fromRow(verified);
 };
 
 export const saveRecurringRule = async (
   rule: RecurringExpenseRule,
-  databaseReady: boolean,
+  _databaseReady?: boolean,
 ): Promise<RecurringExpenseRule> => {
-  const userId = databaseReady ? await currentUserId() : null;
-  if (!databaseReady || !userId) {
-    const saved: RecurringExpenseRule = {
-      ...rule, id: rule.id || crypto.randomUUID(), source: 'local',
-    };
-    const local = loadLocal();
-    saveLocal(local.some((item) => item.id === saved.id)
-      ? local.map((item) => item.id === saved.id ? saved : item)
-      : [...local, saved]);
-    return saved;
+  const userId = await currentUserId().catch(() => null);
+  if (userId) {
+    try {
+      const saved = await saveRecurringRuleToDatabase(rule, userId);
+      if (rule.id) saveLocal(loadLocal().filter((item) => item.id !== rule.id));
+      return saved;
+    } catch (error: any) {
+      // Only a missing schema / offline device falls back to local;
+      // real validation or permission errors must surface, not save
+      // a phantom local rule the user thinks is in their account.
+      if (!isMissingSchema(error) && !/fetch|network|offline/i.test(String(error?.message || ''))) {
+        throw error;
+      }
+    }
   }
-  const payload = toRow(rule, userId);
-  const query = rule.id && rule.source === 'database'
-    ? (supabase as any).from('recurring_expense_rules').update(payload)
-        .eq('id', rule.id).eq('user_id', userId)
-    : (supabase as any).from('recurring_expense_rules').insert(payload);
-  const { data, error } = await query.select().single();
-  if (error) throw error;
-  const saved = fromRow(data);
-  await syncReminder(saved.id);
-  if (rule.source === 'local' && rule.id) {
-    saveLocal(loadLocal().filter((item) => item.id !== rule.id));
-  }
+  const saved: RecurringExpenseRule = {
+    ...rule, id: rule.id || crypto.randomUUID(), source: 'local',
+  };
+  const local = loadLocal();
+  saveLocal(local.some((item) => item.id === saved.id)
+    ? local.map((item) => item.id === saved.id ? saved : item)
+    : [...local, saved]);
   return saved;
 };
 
-export const deleteRecurringRule = async (rule: RecurringExpenseRule): Promise<void> => {
+/**
+ * Delete a recurring rule with an explicit reminder choice.
+ * keepManual=false deletes the rule and its linked auto reminder only;
+ * a separate manual reminder for the same bill is never touched.
+ * keepManual=true keeps the reminder as a Manual reminder.
+ */
+export const deleteRecurringRule = async (
+  rule: RecurringExpenseRule,
+  keepManual = false,
+): Promise<void> => {
   if (rule.source === 'local') {
     saveLocal(loadLocal().filter((item) => item.id !== rule.id));
     return;
   }
+  await deleteRecurringRuleById(rule.id, keepManual);
+};
+
+export const deleteRecurringRuleById = async (
+  ruleId: string,
+  keepManual = false,
+): Promise<void> => {
   const userId = await currentUserId();
   if (!userId) throw new Error('Not signed in');
-  // Notes FK cascades, so the linked reminder is removed with the rule;
-  // expenses already created stay (their rule link is set null).
-  const { error } = await (supabase as any).from('recurring_expense_rules')
-    .delete().eq('id', rule.id).eq('user_id', userId);
-  if (error) throw error;
+  const { data, error } = await (supabase as any).rpc('delete_recurring_rule', {
+    p_rule_id: ruleId, p_keep_manual: keepManual,
+  });
+  if (!error) {
+    if (data === false) throw new Error('Recurring expense was already deleted.');
+    window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
+    return;
+  }
+  if (!isMissingSchema(error)) throw error;
+  // Pre-migration fallback.
+  if (keepManual) {
+    const { data: rule } = await (supabase as any)
+      .from('recurring_expense_rules').select('*')
+      .eq('id', ruleId).eq('user_id', userId).maybeSingle();
+    if (rule?.reminder_id) {
+      const { error: unlinkError } = await (supabase as any).from('notes')
+        .update({ recurring_rule_id: null, is_completed: false })
+        .eq('id', rule.reminder_id).eq('user_id', userId);
+      if (unlinkError) throw unlinkError;
+      await (supabase as any).from('recurring_expense_rules')
+        .update({ reminder_id: null }).eq('id', ruleId).eq('user_id', userId);
+    }
+  }
+  const { data: deleted, error: deleteError } = await (supabase as any)
+    .from('recurring_expense_rules')
+    .delete().eq('id', ruleId).eq('user_id', userId).select('id');
+  if (deleteError) throw deleteError;
+  if (!deleted?.length) throw new Error('Recurring expense was already deleted.');
   window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
 };
 

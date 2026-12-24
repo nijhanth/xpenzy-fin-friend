@@ -66,6 +66,8 @@ export interface InvestmentAssetDetails {
   symbol?: string | null;
   exchange?: string | null;
   broker?: string | null;
+  portfolio_name?: string | null;
+  price_source?: 'live' | 'manual' | null;
   bank_name?: string | null;
   last_four?: string | null;
   monthly_amount?: number | null;

@@ -76,7 +76,12 @@ export async function readFirstWorksheet(file: File): Promise<string[][]> {
     for (const cell of row.getElementsByTagNameNS('*', 'c')) {
       const index = columnNumber(cell.getAttribute('r') || 'A1');
       const raw = cell.getElementsByTagNameNS('*', 'v').item(0)?.textContent || '';
-      cells[index] = cell.getAttribute('t') === 's' ? sharedStrings[Number(raw)] || '' : raw;
+      // Broker exports (e.g. Angel One) may use inline strings instead of
+      // shared strings: <c t="inlineStr"><is><t>…</t></is></c>.
+      const inline = [...cell.getElementsByTagNameNS('*', 't')].map(part => part.textContent || '').join('');
+      cells[index] = cell.getAttribute('t') === 's'
+        ? sharedStrings[Number(raw)] || ''
+        : cell.getAttribute('t') === 'inlineStr' ? inline : raw;
     }
     return cells;
   });

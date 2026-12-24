@@ -20,6 +20,7 @@ const SYMBOLS = {
 const TROY_OUNCE_GRAMS = 31.1034768;
 const CACHE_MS = 5 * 60 * 1000;
 let cache: { at: number; body: string } | null = null;
+const quoteCache = new Map<string, { at: number; body: string }>();
 
 async function fetchSeries(symbol: string, range: string) {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=15m&range=${range}`;
@@ -58,6 +59,41 @@ async function fetchQuote(symbol: string) {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+
+  // Equity/ETF Current Market Price (Live): delayed indicative quote for
+  // one NSE/BSE symbol, e.g. POST { symbol: "YESBANK", exchange: "NSE" }.
+  if (req.method === "POST") {
+    try {
+      const payload = await req.json().catch(() => null);
+      const symbol = String(payload?.symbol ?? "").trim().toUpperCase();
+      const exchange = String(payload?.exchange ?? "NSE").trim().toUpperCase();
+      if (!/^[A-Z0-9&.-]{1,20}$/.test(symbol) || /\d{6,}/.test(symbol)
+        || !["NSE", "BSE", "NSE/BSE"].includes(exchange)) {
+        return new Response(JSON.stringify({ error: "Enter a valid Stock Symbol and Exchange." }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const yahooSymbol = `${symbol}.${exchange === "BSE" ? "BO" : "NS"}`;
+      const cached = quoteCache.get(yahooSymbol);
+      if (cached && Date.now() - cached.at < CACHE_MS) {
+        return new Response(cached.body, { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+      const quote = await fetchQuote(yahooSymbol);
+      const body = JSON.stringify({
+        symbol, exchange, price: quote.price, change: quote.change,
+        changePercent: quote.changePercent, delayed: true,
+        asOf: new Date(quote.marketTime ?? Date.now()).toISOString(),
+        note: "Delayed indicative price. Not for trading.",
+      });
+      quoteCache.set(yahooSymbol, { at: Date.now(), body });
+      return new Response(body, { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    } catch (error) {
+      console.error("stock quote failed:", error);
+      return new Response(JSON.stringify({ error: "Live price is unavailable for this symbol. Use Manual." }), {
+        status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+  }
 
   if (cache && Date.now() - cache.at < CACHE_MS) {
     return new Response(cache.body, {

@@ -1,4 +1,5 @@
 import { database } from '@/lib/database';
+import { dedupeReminderCards } from '@/lib/recurringReminderMerge';
 import {
   currentStoredUserId, notificationPrefsKey, notificationReadKey, noSpendDatesKey,
 } from '@/lib/userIsolation';
@@ -98,7 +99,7 @@ export async function buildNotifications(data: any, prefs: NotificationPrefs): P
 
   if (prefs.reminders) {
     try {
-      const notes = await database.notes.getAll();
+      const notes = dedupeReminderCards(await database.notes.getAll());
       notes.filter((n:any)=>!n.is_completed).forEach((n:any)=>{
         const due = String(n.due_date||'').slice(0,10);
         if (due < today) { const late = daysBetween(due, today); out.push({id:`reminder-overdue-${n.id}-${today}`,icon:'⚠️',title:`${n.title} overdue${Number(n.amount)>0?amt(Number(n.amount)):''}`,body:`${late} day${late===1?'':'s'} late · was due ${due}. Tap to open this reminder.`,target:'notes',urgent:true,reminderId:n.id}); }

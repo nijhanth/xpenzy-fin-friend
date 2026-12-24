@@ -341,8 +341,8 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
       size="md"
     >
       <div className="space-y-4" onChangeCapture={clearFieldError}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-date">{isRealEstate ? eventType === 'sale' ? 'Sale date' : eventType === 'purchase' ? 'Purchase date' : 'Value date' : isValuation ? 'Valuation date' : eventType === 'sale' ? 'Sale / withdrawal date' : 'Purchase date'}</Label>
               <Input id="asset-event-date" type="date" min={investment.date} max={today()} value={date} onChange={event => {
                 const nextDate = event.target.value;
@@ -357,7 +357,7 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               }} />
               {fieldError('asset-event-date')}
             </div>
-            {!isValuation && <div className="space-y-2">
+            {!isValuation && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-quantity">{eventType === 'dividend' ? 'Dividend amount (₹)' : isRealEstate ? (eventType === 'sale' ? 'Area sold' : 'Area added') : isFd ? 'Deposit amount (₹)' : isMetal ? (eventType === 'sale' ? 'Weight sold (grams)' : 'Weight (grams)') : investment.type === 'Crypto' ? 'How many coins?' : ['Stocks','Equity','ETF'].includes(investment.type) ? 'How many shares?' : details?.unit_label ?? 'Quantity'}</Label>
               {isRealEstate && areaUnit ? (
                 <div className="grid grid-cols-[1fr_120px] gap-2">
@@ -387,27 +387,27 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
             </div>}
           </div>
           {isMetal && !isValuation ? <>
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="How do you want to enter the price?">
+            <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-2" role="group" aria-label="How do you want to enter the price?">
               <Button type="button" variant={priceMode === 'total' ? 'default' : 'outline'} className="h-11" aria-pressed={priceMode === 'total'} onClick={() => setPriceMode('total')}>{eventType === 'sale' ? 'Total received' : 'Total bill amount'}</Button>
               <Button type="button" variant={priceMode === 'perGram' ? 'default' : 'outline'} className="h-11" aria-pressed={priceMode === 'perGram'} onClick={() => setPriceMode('perGram')}>Price per gram</Button>
             </div>
-            {priceMode === 'total' ? <div className="space-y-2">
+            {priceMode === 'total' ? <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-total">{eventType === 'sale' ? 'Total amount received (₹)' : 'Total amount paid (₹)'}</Label>
               <Input id="asset-event-total" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 65000" value={totalAmount} onChange={event => setTotalAmount(event.target.value)} />
               {fieldError('asset-event-total')}
               <p className="text-xs text-muted-foreground">{eventType === 'sale' ? 'Full amount you got in hand. We calculate the per-gram rate for you.' : 'Full amount on your bill — including making charges and GST. We calculate the per-gram rate for you.'}</p>
-            </div> : <div className="space-y-2">
+            </div> : <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-price">{investment.type} rate per gram (₹/g)</Label>
               <Input id="asset-event-price" className="h-12 text-base" type="number" min="0" step="any" inputMode="decimal" placeholder={investment.type === 'Gold' ? 'e.g. 7500' : 'e.g. 95'} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
               {fieldError('asset-event-price')}
             </div>}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+              <div className="min-w-0 max-w-full space-y-2">
                 <Label htmlFor="asset-event-fees">Making charges (₹) — optional</Label>
                 <Input id="asset-event-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={fees} onChange={event => setFees(event.target.value)} />
                 {fieldError('asset-event-fees')}
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 max-w-full space-y-2">
                 <Label htmlFor="asset-event-taxes">GST / tax (₹) — optional</Label>
                 <Input id="asset-event-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={taxes} onChange={event => setTaxes(event.target.value)} />
                 {fieldError('asset-event-taxes')}
@@ -466,26 +466,26 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
               <p className="text-xs text-muted-foreground" role="status">Current value: ₹{((metrics?.remainingQuantity ?? 0) * Number(unitPrice)).toLocaleString('en-IN', { maximumFractionDigits: 2 })} for {metrics?.remainingQuantity} g</p>
             )}
           </div>
-          {!isValuation && eventType !== 'dividend' && <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          {!isValuation && eventType !== 'dividend' && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-fees">{isRealEstate ? eventType === 'sale' ? 'Sale charges (₹) — optional' : 'Registration / other charges (₹) — optional' : eventType === 'sale' ? 'Sale fees / charges (₹) — optional' : 'Purchase fees / charges (₹) — optional'}</Label>
               <Input id="asset-event-fees" type="number" inputMode="decimal" min="0" step="0.01" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
               {fieldError('asset-event-fees')}
             </div>
-            {!isRealEstate && <div className="space-y-2">
+            {!isRealEstate && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-taxes">{eventType === 'sale' ? 'Sale taxes (₹) — optional' : 'Purchase taxes (₹) — optional'}</Label>
               <Input id="asset-event-taxes" type="number" inputMode="decimal" min="0" step="0.01" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
               {fieldError('asset-event-taxes')}
             </div>}
           </div>}
           </>}
-          {isFd && (eventType === 'purchase' || eventType === 'opening') && <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          {isFd && (eventType === 'purchase' || eventType === 'opening') && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-rate">Annual interest rate (%)</Label>
               <Input id="asset-event-rate" type="number" inputMode="decimal" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} />
               {fieldError('asset-event-rate')}
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-event-frequency">Compounding frequency</Label>
               <Select value={frequency} onValueChange={value => setFrequency(value as InvestmentCompoundingFrequency)}>
                 <SelectTrigger id="asset-event-frequency"><SelectValue /></SelectTrigger>
@@ -499,14 +499,14 @@ export const InvestmentAssetEventForm: React.FC<InvestmentAssetEventFormProps> =
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2 sm:col-span-2">
+            <div className="min-w-0 max-w-full space-y-2 sm:col-span-2">
               <Label htmlFor="asset-event-maturity">Maturity date</Label>
               <Input id="asset-event-maturity" type="date" min={date} value={maturityDate} onChange={event => setMaturityDate(event.target.value)} />
               {fieldError('asset-event-maturity')}
             </div>
           </div>}
           {!isValuation && <AccountPicker id="asset-event-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label={eventType === 'sale' || eventType === 'dividend' ? 'Received in account (required)' : 'Paid from account (required)'} required showWhenEmpty />}
-          <div className="space-y-2">
+          <div className="min-w-0 max-w-full space-y-2">
             <Label htmlFor="asset-event-notes">Notes (optional)</Label>
             <Textarea id="asset-event-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />
           </div>

@@ -23,9 +23,9 @@ export const AccountPicker = ({ accounts: accountsProp, value, onChange, id, lab
   if (accounts.length === 0) {
     if (!showWhenEmpty) return null;
     return (
-      <div className="space-y-2">
+      <div className="min-w-0 max-w-full space-y-2">
         <label htmlFor={id} className="text-sm font-medium leading-none">{shownLabel}</label>
-        <select id={id} disabled value="none" className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-muted-foreground">
+        <select id={id} disabled value="none" className="box-border block h-10 w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background px-3 py-2 text-sm text-muted-foreground">
           <option value="none">No account yet — add one in Settings → Accounts</option>
         </select>
       </div>
@@ -36,14 +36,14 @@ export const AccountPicker = ({ accounts: accountsProp, value, onChange, id, lab
 
   const availableAccounts = accounts.filter(account => account.isActive || account.id === value);
   return (
-    <div className={cn('space-y-2', compact && 'space-y-1')}>
+    <div className={cn('min-w-0 max-w-full space-y-2', compact && 'space-y-1')}>
       <label htmlFor={id} className={cn('font-medium leading-none', compact ? 'text-xs' : 'text-sm')}>{shownLabel}</label>
       <select
         id={id}
         value={value || 'none'}
         aria-required={required}
         onChange={event => onChange(event.target.value === 'none' ? null : event.target.value)}
-        className={cn('flex w-full rounded-md border border-input bg-background ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', compact ? 'h-9 px-2.5 text-sm' : 'h-10 px-3 py-2 text-sm')}
+        className={cn('box-border block w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', compact ? 'h-9 px-2.5 text-sm' : 'h-10 px-3 py-2 text-sm')}
       >
         <option value="none">{required ? 'Select account' : 'Not specified'}</option>
         {availableAccounts.map(account => (

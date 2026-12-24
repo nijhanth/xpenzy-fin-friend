@@ -436,7 +436,7 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     >
       <div className="space-y-4" onChangeCapture={clearFieldError}>
           {!isLegacySetup && <>
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-type">Category</Label>
               <Select value={type} onValueChange={value => updateType(value as InvestmentEntry['type'])}>
                 <SelectTrigger id="asset-type"><SelectValue /></SelectTrigger>
@@ -452,14 +452,14 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-name">Investment name</Label>
               <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : category === 'Real Estate' ? 'e.g. Chennai flat or village land' : 'e.g. ACME shares'} maxLength={120} />
               {fieldError('asset-name')}
             </div>
             {type === 'Real Estate' && <>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-2">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+                <div className="min-w-0 max-w-full space-y-2">
                   <Label htmlFor="property-type">Property type</Label>
                   <Select value={propertyType} onValueChange={setPropertyType}>
                     <SelectTrigger id="property-type" className="h-12 text-base"><SelectValue /></SelectTrigger>
@@ -472,18 +472,18 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2">
+                <div className="min-w-0 max-w-full space-y-2">
                   <Label htmlFor="property-location">Location (optional)</Label>
                   <Input id="property-location" className="h-12 text-base" value={propertyLocation} onChange={event => setPropertyLocation(event.target.value)} placeholder="e.g. Madurai" maxLength={80} />
                 </div>
               </div>
               <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-3">
-                <div className="space-y-2">
+                <div className="min-w-0 max-w-full space-y-2">
                   <Label htmlFor="property-area">Area (optional)</Label>
                   <Input id="property-area" className="h-12 text-base" type="number" min="0.0001" step="any" inputMode="decimal" value={propertyArea} onChange={event => setPropertyArea(event.target.value)} placeholder="e.g. 2.5" />
                   {fieldError('property-area')}
                 </div>
-                <div className="space-y-2">
+                <div className="min-w-0 max-w-full space-y-2">
                   <Label htmlFor="property-area-unit">Unit</Label>
                   <Select value={propertyAreaUnit} onValueChange={setPropertyAreaUnit}>
                     <SelectTrigger id="property-area-unit" className="h-12 text-base"><SelectValue /></SelectTrigger>
@@ -499,27 +499,27 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
                 </div>
               </div>
             </>}
-            {type === 'Custom' && <div className="space-y-2">
+            {type === 'Custom' && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-custom-type">Custom category label</Label>
               <Input id="asset-custom-type" value={customType} onChange={event => setCustomType(event.target.value)} placeholder="e.g. Private equity" maxLength={60} />
               {fieldError('asset-custom-type')}
             </div>}
           </>}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-date">{isLegacySetup ? 'Opening balance date' : 'Purchase date'}</Label>
               <Input id="asset-date" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
               {fieldError('asset-date')}
             </div>
-            {category === 'Custom' && <div className="space-y-2">
+            {category === 'Custom' && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-unit">Quantity unit</Label>
               <Input id="asset-unit" value={unitLabel} onChange={event => setUnitLabel(event.target.value)} maxLength={40} />
               {fieldError('asset-unit')}
             </div>}
           </div>
 
-          {category === 'Gold' && <div className="space-y-2">
+          {category === 'Gold' && <div className="min-w-0 max-w-full space-y-2">
             <Label htmlFor="gold-purity">Gold purity</Label>
             <Select value={purity} onValueChange={setPurity}>
               <SelectTrigger id="gold-purity"><SelectValue placeholder="Select purity" /></SelectTrigger>
@@ -532,41 +532,41 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
             </Select>
             {fieldError('gold-purity')}
           </div>}
-          {category === 'Silver' && <div className="space-y-2">
+          {category === 'Silver' && <div className="min-w-0 max-w-full space-y-2">
             <Label htmlFor="silver-purity">Silver purity (optional)</Label>
             <Input id="silver-purity" value={purity} onChange={event => setPurity(event.target.value)} placeholder="999, 925, or another purity" inputMode="decimal" />
             {fieldError('silver-purity')}
           </div>}
 
           {(category === 'Gold' || category === 'Silver') && !isLegacySetup ? <>
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-quantity">Weight (grams)</Label>
               <Input id="asset-quantity" className="h-12 text-base" type="number" min="0.001" step="any" inputMode="decimal" placeholder={category === 'Gold' ? 'e.g. 8' : 'e.g. 100'} value={quantity} onChange={event => setQuantity(event.target.value)} />
               {fieldError('asset-quantity')}
               <p className="text-xs text-muted-foreground">Weight printed on your bill. 1 sovereign / 1 pavan = 8 grams.</p>
             </div>
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="How do you want to enter the price?">
+            <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-2" role="group" aria-label="How do you want to enter the price?">
               <Button type="button" variant={priceMode === 'total' ? 'default' : 'outline'} className="h-11" aria-pressed={priceMode === 'total'} onClick={() => setPriceMode('total')}>Total bill amount</Button>
               <Button type="button" variant={priceMode === 'perGram' ? 'default' : 'outline'} className="h-11" aria-pressed={priceMode === 'perGram'} onClick={() => setPriceMode('perGram')}>Price per gram</Button>
             </div>
-            {priceMode === 'total' ? <div className="space-y-2">
+            {priceMode === 'total' ? <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-total">Total amount paid (₹)</Label>
               <Input id="asset-total" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 65000" value={totalAmount} onChange={event => setTotalAmount(event.target.value)} />
               {fieldError('asset-total')}
               <p className="text-xs text-muted-foreground">Full amount on your bill — including making charges and GST. We calculate the per-gram rate for you.</p>
-            </div> : <div className="space-y-2">
+            </div> : <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-unit-price">{category} rate per gram (₹/g)</Label>
               <Input id="asset-unit-price" className="h-12 text-base" type="number" min="0.01" step="any" inputMode="decimal" placeholder={category === 'Gold' ? 'e.g. 7500' : 'e.g. 95'} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
               {fieldError('asset-unit-price')}
               <p className="text-xs text-muted-foreground">Rate for 1 gram on the day you bought it (shown on your bill).</p>
             </div>}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+              <div className="min-w-0 max-w-full space-y-2">
                 <Label htmlFor="asset-fees">Making charges (₹) — optional</Label>
                 <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={fees} onChange={event => setFees(event.target.value)} />
                 {fieldError('asset-fees')}
               </div>
-              <div className="space-y-2">
+              <div className="min-w-0 max-w-full space-y-2">
                 <Label htmlFor="asset-taxes">GST / tax (₹) — optional</Label>
                 <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if not known" value={taxes} onChange={event => setTaxes(event.target.value)} />
                 {fieldError('asset-taxes')}
@@ -583,35 +583,35 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
               </div>;
             })()}
           </> : <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {category !== 'Real Estate' && <div className="space-y-2">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            {category !== 'Real Estate' && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-quantity">{isLegacySetup ? 'Opening quantity' : category === 'FD' ? 'Deposit amount (₹)' : category === 'Crypto' ? 'How many coins?' : category === 'Stocks' ? 'How many shares?' : 'Quantity'}</Label>
               <Input id="asset-quantity" className="h-12 text-base" type="number" min="0.00000001" step="any" inputMode="decimal" placeholder={category === 'FD' ? 'e.g. 100000' : category === 'Crypto' ? 'e.g. 0.05' : category === 'Stocks' ? 'e.g. 10' : undefined} value={quantity} onChange={event => setQuantity(event.target.value)} />
               {fieldError('asset-quantity')}
               {category === 'Crypto' && <p className="text-xs text-muted-foreground">Fraction is fine — e.g. 0.05 Bitcoin.</p>}
             </div>}
-            {isLegacySetup ? <div className="space-y-2">
+            {isLegacySetup ? <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-basis">Opening cost basis (₹)</Label>
               <Input id="asset-basis" type="number" inputMode="decimal" min="0.01" step="0.01" value={basis} onChange={event => setBasis(event.target.value)} />
               {fieldError('asset-basis')}
-            </div> : category !== 'FD' && <div className="space-y-2">
+            </div> : category !== 'FD' && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-unit-price">{category === 'Real Estate' ? 'Property price (₹)' : category === 'Crypto' ? 'Price per coin when you bought (₹)' : category === 'Stocks' ? 'Price per share when you bought (₹)' : 'Price per unit (₹)'}</Label>
               <Input id="asset-unit-price" className="h-12 text-base" type="number" min="0.01" step="any" inputMode="decimal" placeholder={category === 'Real Estate' ? 'e.g. 5000000' : undefined} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
               {fieldError('asset-unit-price')}
               {category === 'Real Estate' && <p className="text-xs text-muted-foreground">Full price of the property. Registration charges can go below.</p>}
             </div>}
           </div>
-          {isLegacySetup ? <div className="space-y-2">
+          {isLegacySetup ? <div className="min-w-0 max-w-full space-y-2">
             <Label htmlFor="asset-current-value">Current value (₹)</Label>
             <Input id="asset-current-value" type="number" inputMode="decimal" min="0" step="0.01" value={currentValue} onChange={event => setCurrentValue(event.target.value)} />
             {fieldError('asset-current-value')}
-          </div> : category !== 'FD' && <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          </div> : category !== 'FD' && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-fees">{category === 'Real Estate' ? 'Registration / stamp duty (₹) — optional' : category === 'Crypto' ? 'Exchange fees (₹) — optional' : 'Brokerage / charges (₹) — optional'}</Label>
               <Input id="asset-fees" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={fees} onChange={event => setFees(event.target.value)} />
               {fieldError('asset-fees')}
             </div>
-            {category !== 'Real Estate' && <div className="space-y-2">
+            {category !== 'Real Estate' && <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="asset-taxes">Taxes paid (₹) — optional</Label>
               <Input id="asset-taxes" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Leave blank if none" value={taxes} onChange={event => setTaxes(event.target.value)} />
               {fieldError('asset-taxes')}
@@ -628,13 +628,13 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
           })()}
           </>}
 
-          {category === 'FD' && <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          {category === 'FD' && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="fd-rate">Interest rate per year (%)</Label>
               <Input id="fd-rate" type="number" inputMode="decimal" min="0" step="0.001" value={annualRate} onChange={event => setAnnualRate(event.target.value)} placeholder="e.g. 7.1" />
               {fieldError('fd-rate')}
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="fd-frequency">Interest calculated</Label>
               <Select value={frequency} onValueChange={value => setFrequency(value as InvestmentCompoundingFrequency)}>
                 <SelectTrigger id="fd-frequency"><SelectValue /></SelectTrigger>
@@ -648,14 +648,14 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2 sm:col-span-2">
+            <div className="min-w-0 max-w-full space-y-2 sm:col-span-2">
               <Label htmlFor="fd-maturity">Maturity date</Label>
               <Input id="fd-maturity" type="date" min={date} value={maturityDate} onChange={event => setMaturityDate(event.target.value)} />
               {fieldError('fd-maturity')}
             </div>
           </div>}
 
-          {!isLegacySetup && <div className="space-y-2">
+          {!isLegacySetup && <div className="min-w-0 max-w-full space-y-2">
             {!isLegacySetup && <AccountPicker id="asset-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (required)" required showWhenEmpty />}
             <Label htmlFor="asset-notes">Notes (optional)</Label>
             <Textarea id="asset-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} />

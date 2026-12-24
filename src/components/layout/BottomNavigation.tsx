@@ -13,6 +13,7 @@ import { loadCachedNotes } from '@/lib/notesCache';
 import { useLanguage } from '@/i18n/language';
 import { pendingCount as waitingPendingCount, WAITING_EVENT } from '@/lib/waitingApprovals';
 import { firstAttentionReminder, reminderAttention, requestReminderFocus } from '@/lib/reminderHighlight';
+import { dedupeReminderCards } from '@/lib/recurringReminderMerge';
 
 export type AddKind = 'expense' | 'income' | 'savings' | 'investment' | 'reminder' | 'budget';
 
@@ -90,7 +91,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
   const refreshBadges = useCallback(async () => {
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const cachedNotes = loadCachedNotes();
+    const cachedNotes = dedupeReminderCards(loadCachedNotes() as any[]);
     const cachedOverdue = cachedNotes.filter(
       (n) => reminderAttention(n, today) === 'overdue',
     ).length;
@@ -268,7 +269,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
                     if (id === 'notes' && badge.count > 0) {
                       const now = new Date();
                       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-                      requestReminderFocus(firstAttentionReminder(loadCachedNotes(), today)?.id ?? null);
+                      requestReminderFocus(firstAttentionReminder(dedupeReminderCards(loadCachedNotes() as any[]), today)?.id ?? null);
                     }
                     onTabChange(id); setMoreOpen(false);
                   }}

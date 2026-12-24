@@ -1473,8 +1473,8 @@ export const Investments = () => {
             {importError && <p id="import-statement-error" role="alert" className="text-sm text-destructive">{importError}</p>}
             {importPreview && importClassification && (
               <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-lg border p-3">
+                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+                  <div className="min-w-0 rounded-lg border p-3">
                     <p className="text-xs text-muted-foreground">Statement date</p>
                     {statementDateMissing ? (
                       <>
@@ -2046,6 +2046,33 @@ export const Investments = () => {
                   date: saleEvents[0]?.date || '',
                   accountId: saleEvents[0]?.account_id,
                 } : null;
+                const isEquityLike = ['Equity', 'ETF', 'Stocks'].includes(investment.type);
+                const equityAcquisitions = assetEvents.filter(event => event.event_type === 'opening' || event.event_type === 'purchase');
+                const equityBoughtQty = equityAcquisitions.reduce((sum, event) => sum + Number(event.quantity || 0), 0);
+                const equityGross = equityAcquisitions.reduce((sum, event) => sum + (event.event_type === 'opening'
+                  ? Math.max(0, Number(event.total_value || 0) - Number(event.fees || 0) - Number(event.taxes || 0))
+                  : Number(event.quantity || 0) * Number(event.unit_price || 0)), 0);
+                const equityTotalCharges = equityAcquisitions.reduce((sum, event) => sum + (event.event_type === 'opening'
+                  ? Math.max(0, Number(event.total_value || 0) - Number(event.quantity || 0) * Number(event.unit_price || 0))
+                  : Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+                const equityRemainingRatio = equityBoughtQty > 0 && assetMetrics
+                  ? Math.min(1, assetMetrics.remainingQuantity / equityBoughtQty) : 0;
+                const equityDetailRows: [string, string][] = isEquityLike && assetMetrics ? [
+                  [investment.type === 'ETF' ? 'ETF Name' : 'Stock Name', investment.name],
+                  [investment.type === 'ETF' ? 'ETF Symbol' : 'Stock Symbol', assetDetails?.symbol || '—'],
+                  ['Exchange', assetDetails?.exchange === 'NSE/BSE' ? 'NSE / BSE' : assetDetails?.exchange || '—'],
+                  ['Quantity', quantityText || '—'],
+                  ['Buy Price', equityBoughtQty > 0 ? formatCurrency(equityGross / equityBoughtQty) : '—'],
+                  ['Total Investment', formatCurrency(investment.invested)],
+                  ['Buy Date', equityAcquisitions[0]?.date ? formatDisplayDate(equityAcquisitions[0].date) : formatDisplayDate(investment.date)],
+                  ['Current Market Price', assetMetrics.currentUnitPrice !== null
+                    ? `${formatCurrency(assetMetrics.currentUnitPrice)} (${assetDetails?.price_source === 'live' ? 'Live delayed' : 'Manual'})` : '—'],
+                  ['Current Market Value', formatCurrency(investment.current)],
+                  ['Unrealized P&L', formatSignedCurrency(profitSummary.unrealizedProfitLoss)],
+                  ['Brokerage & Charges', formatCurrency(equityTotalCharges * equityRemainingRatio)],
+                  ['Demat Broker', assetDetails?.broker || '—'],
+                  ['Portfolio', assetDetails?.portfolio_name || (investment.type === 'ETF' ? 'Indian ETF' : 'Indian Equity')],
+                ] : [];
                 const mainMetrics: { label: string; value: string; tone?: string }[] =
                   endedSummary ? [
                     { label: endedSummary.amountLabel, value: formatCurrency(endedSummary.amount) },
@@ -2068,16 +2095,16 @@ export const Investments = () => {
                     { label: 'Monthly', value: assetDetails?.monthly_amount ? formatCurrency(assetDetails.monthly_amount) : '—' },
                     { label: 'Maturity', value: assetDetails?.maturity_amount ? formatCurrency(assetDetails.maturity_amount) : formatCurrency(investment.current) },
                   ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Equity', 'ETF', 'Custom'].includes(investment.type) ? [
-                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    { label: isEquityLike ? 'Total Investment' : 'Invested', value: formatCurrency(investment.invested) },
                     {
                       label: investment.type === 'Gold' || investment.type === 'Silver' ? 'Weight'
                         : investment.type === 'Crypto' ? 'Coins'
-                        : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? 'Shares' : 'Quantity',
+                        : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? 'Quantity' : 'Quantity',
                       value: investment.type === 'Gold' || investment.type === 'Silver' ? `${quantityText} grams`
                         : investment.type === 'Custom' ? `${quantityText} ${assetDetails?.unit_label || ''}`.trim()
                         : quantityText,
                     },
-                    { label: 'Current value', value: formatCurrency(investment.current) },
+                    { label: isEquityLike ? 'Current Market Value' : 'Current value', value: formatCurrency(investment.current) },
                   ] : [
                     { label: 'Invested still held', value: formatCurrency(investment.invested) },
                     { label: 'Current value', value: formatCurrency(investment.current) },
@@ -2115,7 +2142,7 @@ export const Investments = () => {
                         {!endedSummary && (
                           <div className="mt-2 text-[13px] leading-5">
                             <p className="tabular-nums text-muted-foreground">
-                              Unrealised{investment.type === 'FD' ? ' (interest earned)' : ''} <span className={profitSummary.unrealizedProfitLoss >= 0 ? 'font-semibold text-success' : 'font-semibold text-destructive'}>{formatSignedCurrency(profitSummary.unrealizedProfitLoss)}</span>
+                              {isEquityLike ? 'Unrealized P&L' : `Unrealised${investment.type === 'FD' ? ' (interest earned)' : ''}`} <span className={profitSummary.unrealizedProfitLoss >= 0 ? 'font-semibold text-success' : 'font-semibold text-destructive'}>{formatSignedCurrency(profitSummary.unrealizedProfitLoss)}</span>
                               {' · '}Realised <span className={profitSummary.realizedProfitLoss >= 0 ? 'font-semibold text-success' : 'font-semibold text-destructive'}>{formatSignedCurrency(profitSummary.realizedProfitLoss)}</span>
                             </p>
                             <p className="tabular-nums text-muted-foreground">
@@ -2157,10 +2184,6 @@ export const Investments = () => {
                               ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
                               ...profitChip,
                             ] : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? [
-                              ...(assetDetails.symbol ? [{ label: 'Symbol', value: assetDetails.symbol }] : []),
-                              ...(assetDetails.exchange ? [{ label: 'Exchange', value: assetDetails.exchange }] : []),
-                              ...(assetDetails.broker ? [{ label: 'Broker', value: assetDetails.broker }] : []),
-                              ...(price !== null ? [{ label: 'Current price', value: formatCurrency(price) }] : []),
                               ...profitChip,
                             ] : investment.type === 'RD' ? [
                               ...(assetDetails.bank_name ? [{ label: 'Bank', value: `${assetDetails.bank_name}${assetDetails.last_four ? ` ••${assetDetails.last_four}` : ''}` }] : []),
@@ -2192,6 +2215,18 @@ export const Investments = () => {
                               ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
                               ...profitChip,
                             ];
+                          if (isEquityLike && equityDetailRows.length > 0) {
+                            return (
+                              <div className="mt-2.5 overflow-hidden rounded-xl border" aria-label={`${investment.type} details`}>
+                                {equityDetailRows.map(([label, value]) => (
+                                  <div key={label} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b px-3 py-2 text-[13px] last:border-b-0">
+                                    <span className="text-muted-foreground">{label}</span>
+                                    <span className="min-w-0 break-words text-right font-medium tabular-nums">{value}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          }
                           if (chips.length === 0 && !assetMetrics.valuationDate) return null;
                           return (
                             <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label={`${investment.type} details`}>

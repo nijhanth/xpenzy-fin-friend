@@ -24,6 +24,8 @@ import {
 import {
   deleteRecurringRule, loadRecurringRules, processDueRecurring, saveRecurringRule,
 } from '@/lib/recurringExpenseService';
+import { database } from '@/lib/database';
+import { findManualDuplicate } from '@/lib/recurringReminderMerge';
 
 const FREQUENCIES: Array<{ value: RecurringFrequency; label: string }> = [
   { value: 'weekly', label: 'Weekly' },
@@ -55,6 +57,8 @@ export const RecurringSplit: React.FC = () => {
   const [ruleError, setRuleError] = useState<string | null>(null);
   const [splitError, setSplitError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RecurringExpenseRule | null>(null);
+  const [duplicateManual, setDuplicateManual] = useState<{ id: string; title: string } | null>(null);
+  const draftRuleIdRef = useRef<string>('');
   const [deletingRule, setDeletingRule] = useState(false);
   const [addingShare, setAddingShare] = useState(false);
   const addingShareRef = useRef(false);
@@ -103,6 +107,8 @@ export const RecurringSplit: React.FC = () => {
   }, []);
 
   const resetForm = () => {
+    draftRuleIdRef.current = '';
+    setDuplicateManual(null);
     setEditing(null); setName(''); setAmount(''); setCategory('Bills');
     setFrequency('monthly'); setStartDate(istTodayKey());
     setPaymentMode('UPI'); setReminderEnabled(true); setRuleError(null);
@@ -119,7 +125,7 @@ export const RecurringSplit: React.FC = () => {
     setRuleError(null);
   };
 
-  const saveRule = async () => {
+  const saveRule = async (manualReminderMode?: 'merge' | 'keep_both') => {
     if (savingRule) return;
     if (!name.trim()) return setRuleError('Enter a name, e.g. Rent.');
     if (!(Number(amount) > 0)) return setRuleError('Enter an amount greater than ₹0.');
@@ -127,13 +133,29 @@ export const RecurringSplit: React.FC = () => {
     if (!isDateKey(startDate)) return setRuleError('Choose the first / next date.');
     if (!accountId) return setRuleError('Select an account. Add a bank, cash or wallet account first.');
     setRuleError(null);
+    // Same bill already has a Manual reminder? Ask merge vs keep both
+    // instead of silently showing Netflix twice.
+    if (!manualReminderMode && reminderEnabled && editing?.manualReminderMode !== 'keep_both') {
+      try {
+        const notes = await database.notes.getAll();
+        const duplicate = findManualDuplicate(notes, {
+          title: name.trim(), amount: Number(amount), dueDate: startDate,
+        }, editing?.reminderId);
+        if (duplicate) {
+          setDuplicateManual({ id: duplicate.id, title: duplicate.title });
+          return;
+        }
+      } catch { /* offline: database sync merges on save */ }
+    }
+    setDuplicateManual(null);
     setSavingRule(true);
     try {
       const [, month, day] = startDate.split('-').map(Number);
       const scheduleChanged = !editing || editing.nextDate !== startDate ||
         editing.frequency !== frequency;
+      if (!editing && !draftRuleIdRef.current) draftRuleIdRef.current = crypto.randomUUID();
       const saved = await saveRecurringRule({
-        id: editing?.id || '',
+        id: editing?.id || draftRuleIdRef.current,
         name: name.trim(),
         amount: Math.round(Number(amount) * 100) / 100,
         category: category.trim(),
@@ -147,6 +169,7 @@ export const RecurringSplit: React.FC = () => {
         paymentMode,
         reminderEnabled,
         reminderId: editing?.reminderId ?? null,
+        manualReminderMode: manualReminderMode || editing?.manualReminderMode || 'merge',
         isActive: editing?.isActive ?? true,
         lastRunDate: editing?.lastRunDate ?? null,
         source: editing?.source || 'database',
@@ -160,11 +183,21 @@ export const RecurringSplit: React.FC = () => {
         description: `${recurringLabel(saved)} · auto-adds from the chosen account.`,
       });
       resetForm();
-      // A start date today / in the past is due now.
+      // Reload from the account so what shows is what actually saved.
+      await reloadRules().catch(() => undefined);
+      // A start date today / in the past is due now. Auto-add runs once
+      // (occurrence-unique); if it hiccups the rule is still saved.
       if (saved.isActive && saved.nextDate <= istTodayKey()) {
-        const result = await processDueRecurring(addExpense);
-        if (result.created.length) await refreshExpenses();
-        await reloadRules();
+        try {
+          const result = await processDueRecurring(addExpense);
+          if (result.created.length) await refreshExpenses();
+          await reloadRules();
+        } catch {
+          toast({
+            title: 'Recurring saved',
+            description: 'Auto-add will run when you reopen the app.',
+          });
+        }
       }
     } catch (error) {
       setRuleError(error instanceof Error ? error.message : 'Could not save. Please try again.');
@@ -192,15 +225,19 @@ export const RecurringSplit: React.FC = () => {
     }
   };
 
-  const removeRule = async (event: React.MouseEvent) => {
-    event.preventDefault();
+  const removeRule = async (keepManual: boolean) => {
     if (!deleteTarget || deletingRule) return;
     setDeletingRule(true);
     try {
-      await deleteRecurringRule(deleteTarget);
+      await deleteRecurringRule(deleteTarget, keepManual);
       setRules((current) => current.filter((rule) => rule.id !== deleteTarget.id));
       if (editing?.id === deleteTarget.id) resetForm();
-      toast({ title: 'Recurring expense deleted', description: `“${deleteTarget.name}” will no longer auto-add.` });
+      toast({
+        title: keepManual ? 'Recurring deleted, manual reminder kept' : 'Recurring and reminder deleted',
+        description: keepManual
+          ? `“${deleteTarget.name}” stays as a Manual reminder. It will no longer auto-add.`
+          : `“${deleteTarget.name}” will no longer auto-add. Expenses already added stay.`,
+      });
       setDeleteTarget(null);
     } catch (error) {
       toast({ variant: 'destructive', title: 'Could not delete', description: error instanceof Error ? error.message : 'Please try again.' });
@@ -252,7 +289,7 @@ export const RecurringSplit: React.FC = () => {
                   <p className="text-sm text-muted-foreground">
                     ₹{rule.amount.toLocaleString('en-IN')} · {rule.category} · {accountName(rule.accountId)}
                   </p>
-                  <p className="text-sm text-muted-foreground">{recurringLabel(rule)}</p>
+                  <p className="text-sm text-muted-foreground">{recurringLabel(rule)} · Auto recurring</p>
                 </div>
                 <div className="flex shrink-0">
                   <Button variant="ghost" size="icon" className="h-11 w-11" aria-label={`Edit ${rule.name}`} onClick={() => startEdit(rule)}><Pencil className="h-4 w-4" /></Button>
@@ -324,7 +361,7 @@ export const RecurringSplit: React.FC = () => {
                 onClick={() => { if (editing) resetForm(); else { setOpen(null); resetForm(); } }}>
                 Cancel
               </Button>
-              <Button className="h-12 flex-[1.4] rounded-full" disabled={savingRule} aria-busy={savingRule} onClick={saveRule}>
+              <Button className="h-12 flex-[1.4] rounded-full" disabled={savingRule} aria-busy={savingRule} onClick={() => saveRule()}>
                 {savingRule ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />Saving…</> : editing ? 'Save changes' : 'Save recurring'}
               </Button>
             </div>
@@ -350,20 +387,43 @@ export const RecurringSplit: React.FC = () => {
           </div>
         </DialogContent>
       </Dialog>
+      <AlertDialog open={Boolean(duplicateManual)} onOpenChange={(next) => { if (!next) setDuplicateManual(null); }}>
+        <AlertDialogContent className="max-w-sm rounded-3xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Same bill already has a Manual reminder</AlertDialogTitle>
+            <AlertDialogDescription>
+              {duplicateManual ? `“${duplicateManual.title}” · ₹${Number(amount).toLocaleString('en-IN')} · due ${startDate} is already a Manual reminder. Merge it into this Auto recurring reminder so it shows as one card, or keep both cards?` : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">
+            <AlertDialogAction className="h-11 w-full" onClick={() => saveRule('merge')}>
+              Merge — one card
+            </AlertDialogAction>
+            <Button variant="outline" className="h-11 w-full" onClick={() => saveRule('keep_both')}>
+              Keep both reminders
+            </Button>
+            <AlertDialogCancel className="mt-0 h-11 w-full">Cancel</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(next) => { if (!next && !deletingRule) setDeleteTarget(null); }}>
         <AlertDialogContent className="max-w-sm rounded-3xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this recurring expense?</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteTarget ? `“${deleteTarget.name}” · ₹${deleteTarget.amount.toLocaleString('en-IN')} · ${recurringLabel(deleteTarget)}. It will stop auto-adding and its reminder will be removed. Expenses already added stay. This cannot be undone.` : ''}
+              {deleteTarget ? `“${deleteTarget.name}” · ₹${deleteTarget.amount.toLocaleString('en-IN')} · ${recurringLabel(deleteTarget)}. Expenses already added stay. This cannot be undone.` : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex-row gap-2 sm:space-x-0">
-            <AlertDialogCancel className="mt-0 h-11 flex-1" disabled={deletingRule}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={removeRule} disabled={deletingRule} aria-busy={deletingRule}
-              className="h-11 flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              {deletingRule ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />Deleting…</> : 'Delete'}
+          <AlertDialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">
+            <Button variant="outline" className="h-11 w-full" disabled={deletingRule} aria-busy={deletingRule}
+              onClick={() => removeRule(true)}>
+              {deletingRule ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />Deleting…</> : 'Delete recurring, keep Manual reminder'}
+            </Button>
+            <AlertDialogAction onClick={(event) => { event.preventDefault(); void removeRule(false); }} disabled={deletingRule} aria-busy={deletingRule}
+              className="h-11 w-full bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              {deletingRule ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />Deleting…</> : 'Delete recurring + reminder'}
             </AlertDialogAction>
+            <AlertDialogCancel className="mt-0 h-11 w-full" disabled={deletingRule}>Cancel</AlertDialogCancel>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

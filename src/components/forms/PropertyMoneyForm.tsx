@@ -192,7 +192,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
     >
       <div className="space-y-4" onChangeCapture={clearFieldError}>
           {mode === 'spending' && (
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="property-spending-type">Spent for</Label>
               <Select value={spendingType} onValueChange={setSpendingType}>
                 <SelectTrigger id="property-spending-type" className="h-12"><SelectValue /></SelectTrigger>
@@ -202,13 +202,13 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
               </Select>
             </div>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="property-money-date">{mode === 'rent' ? 'Rent received date' : 'Date spent'}</Label>
               <Input id="property-money-date" className="h-12 text-base" type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} />
               {fieldError('property-money-date')}
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 max-w-full space-y-2">
               <Label htmlFor="property-money-amount">{mode === 'rent' ? 'Rent amount (₹)' : 'Amount spent (₹)'}</Label>
               <Input id="property-money-amount" className="h-12 text-base" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="e.g. 25000" value={amount} onChange={event => setAmount(event.target.value)} />
               {fieldError('property-money-amount')}
@@ -216,7 +216,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
           </div>
           {mode === 'rent' && (
             <>
-              <div className="space-y-2">
+              <div className="min-w-0 max-w-full space-y-2">
                 <Label htmlFor="property-rent-mode">Received by</Label>
                 <Select value={paymentMode} onValueChange={value => setPaymentMode(value as typeof paymentMode)}>
                   <SelectTrigger id="property-rent-mode" className="h-12"><SelectValue /></SelectTrigger>
@@ -233,7 +233,7 @@ export const PropertyMoneyForm: React.FC<PropertyMoneyFormProps> = ({ open, onCl
             </>
           )}
           {mode === 'spending' && <AccountPicker id="property-spending-account" accounts={data.accounts} value={accountId} onChange={setAccountId} label="Paid from account (required)" required showWhenEmpty />}
-          <div className="space-y-2">
+          <div className="min-w-0 max-w-full space-y-2">
             <Label htmlFor="property-money-notes">Notes (optional)</Label>
             <Textarea id="property-money-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={400} />
           </div>

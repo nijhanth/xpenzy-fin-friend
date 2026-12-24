@@ -19,6 +19,7 @@ export type EquityImageDraft = {
   /** 'NSE' | 'BSE' | '' when the screenshot does not say. */
   exchange: string;
   broker: string;
+  portfolio: string;
   /** YYYY-MM-DD, or '' when no buy/purchase date is stated. Never guessed. */
   buyDate: string;
   quantity: number;
@@ -33,6 +34,7 @@ const emptyDraft = (): EquityImageDraft => ({
   symbol: '',
   exchange: '',
   broker: '',
+  portfolio: '',
   buyDate: '',
   quantity: 0,
   buyPrice: 0,
@@ -50,7 +52,7 @@ const emptyDraft = (): EquityImageDraft => ({
  * inside another line is cut off.
  */
 const SENSITIVE_LABEL =
-  /\b(?:demat(?:\s*(?:account|a\/c|id|no\.?|number))?|client\s*(?:id|code|no\.?|number)|account\s*(?:id|no\.?|number)|a\/c\s*(?:no\.?|number)|dp\s*id|bo\s*id|beneficiary(?:\s*(?:id|account))?|pan(?:\s*(?:no\.?|number|card))?|aadha?ar(?:\s*(?:no\.?|number))?|folio\s*(?:no\.?|number)|uan|crn|customer\s*(?:id|no\.?|number|name)|client\s*name|account\s*holder|holder\s*name|user\s*id|login\s*id|mobile(?:\s*(?:no\.?|number))?|phone(?:\s*(?:no\.?|number))?|e-?mail(?:\s*(?:id|address))?|isin)\b/i;
+  /\b(?:demat(?!\s+broker\b)(?:\s*(?:account|a\/c|id|no\.?|number))?|client\s*(?:id|code|no\.?|number)|account\s*(?:id|no\.?|number)|a\/c\s*(?:no\.?|number)|dp\s*id|bo\s*id|beneficiary(?:\s*(?:id|account))?|pan(?:\s*(?:no\.?|number|card))?|aadha?ar(?:\s*(?:no\.?|number))?|folio\s*(?:no\.?|number)|uan|crn|customer\s*(?:id|no\.?|number|name)|client\s*name|account\s*holder|holder\s*name|user\s*id|login\s*id|mobile(?:\s*(?:no\.?|number))?|phone(?:\s*(?:no\.?|number))?|e-?mail(?:\s*(?:id|address))?|isin)\b/i;
 
 /** Long digit runs and grouped digit blocks look like account numbers. */
 const LONG_DIGITS = /\b\d{7,}\b/g;
@@ -117,7 +119,9 @@ function cleanSymbol(value: unknown): string {
 
 function cleanExchange(value: unknown): string {
   if (typeof value !== 'string') return '';
-  const match = value.toUpperCase().match(/\b(NSE|BSE)\b/);
+  const upper = value.toUpperCase();
+  if (/\bNSE\b/.test(upper) && /\bBSE\b/.test(upper)) return 'NSE/BSE';
+  const match = upper.match(/\b(NSE|BSE)\b/);
   return match ? match[1] : '';
 }
 
@@ -256,6 +260,7 @@ const ALIASES: Record<string, string[]> = {
   symbol: ['symbol', 'ticker', 'tradingSymbol', 'trading_symbol', 'stockSymbol', 'stock_symbol'],
   exchange: ['exchange', 'market'],
   broker: ['broker', 'brokerName', 'broker_name', 'platform', 'source'],
+  portfolio: ['portfolio', 'portfolioName', 'portfolio_name', 'portfolioType', 'portfolio_type'],
   buyDate: ['buyDate', 'buy_date', 'purchaseDate', 'purchase_date', 'tradeDate', 'trade_date', 'boughtOn', 'bought_on', 'investedOn', 'invested_on', 'date'],
   quantity: ['quantity', 'qty', 'units', 'shares', 'holdingQty', 'holding_qty', 'holdingQuantity'],
   buyPrice: ['buyPrice', 'buy_price', 'averagePrice', 'average_price', 'avgPrice', 'avg_price', 'avgCost', 'avg_cost', 'purchasePrice', 'purchase_price', 'costPrice', 'cost_price'],
@@ -308,6 +313,7 @@ export function sanitizeEquityDraft(input: unknown): EquityImageDraft {
     symbol,
     exchange: cleanExchange(pick(source, 'exchange')),
     broker: cleanBroker(pick(source, 'broker')),
+    portfolio: /[{}"]/.test(String(pick(source, 'portfolio') ?? '')) ? '' : cleanText(pick(source, 'portfolio'), 80),
     buyDate: cleanDate(pick(source, 'buyDate')),
     quantity,
     buyPrice,
@@ -542,6 +548,7 @@ function parseLabelledText(text: string): EquityImageDraft {
     symbol: labelledSymbol || heuristic.symbol,
     exchange: labelledValue(lines, [/\bexchange\b/i]) || text,
     broker,
+    portfolio: labelledValue(lines, [/\bportfolio\b/i]),
     // Only a labelled buy/purchase/trade date counts — a statement or
     // screenshot date must not become the buy date.
     buyDate: labelledValue(lines, [
@@ -592,6 +599,7 @@ export function parseEquityImageText(text: string): EquityImageDraft {
     symbol: fromJson.symbol || fromText.symbol,
     exchange: fromJson.exchange || fromText.exchange,
     broker: fromJson.broker || fromText.broker,
+    portfolio: fromJson.portfolio || fromText.portfolio,
     buyDate: fromJson.buyDate || fromText.buyDate,
     quantity: fromJson.quantity || fromText.quantity,
     buyPrice: fromJson.buyPrice || fromText.buyPrice,

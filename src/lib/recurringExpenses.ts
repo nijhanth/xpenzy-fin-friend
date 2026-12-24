@@ -24,6 +24,8 @@ export interface RecurringExpenseRule {
   paymentMode: RecurringPaymentMode;
   reminderEnabled: boolean;
   reminderId?: string | null;
+  /** Same-bill manual reminder: merge into one card, or keep both. */
+  manualReminderMode?: 'merge' | 'keep_both';
   isActive: boolean;
   lastRunDate?: string | null;
   source: 'database' | 'local';
@@ -166,6 +168,7 @@ export const normalizeLocalRule = (value: any, today = istTodayKey()): Recurring
     paymentMode: value.paymentMode || 'UPI',
     reminderEnabled: value.reminderEnabled !== false,
     reminderId: value.reminderId ?? null,
+    manualReminderMode: value.manualReminderMode === 'keep_both' ? 'keep_both' : 'merge',
     isActive: value.isActive !== false,
     lastRunDate: value.lastRunDate ?? null,
     source: 'local',

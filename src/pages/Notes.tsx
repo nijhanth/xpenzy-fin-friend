@@ -27,6 +27,10 @@ import {
   reminderIdFromSearch, sortRemindersForAttention,
   type PendingReminderFocus,
 } from '@/lib/reminderHighlight';
+import {
+  dedupeReminderCards, findAutoDuplicate, visibleReminderId, type DisplayReminder,
+} from '@/lib/recurringReminderMerge';
+import { deleteRecurringRuleById, repairRecurringReminders } from '@/lib/recurringExpenseService';
 
 type Note = {
   id: string;
@@ -41,6 +45,8 @@ type Note = {
   repeat_monthly?: boolean | null;
   repeat_anchor_day?: number | null;
   recurring_rule_id?: string | null;
+  recurring_merged_manual?: boolean | null;
+  recurring_keep_both?: boolean | null;
   updated_at?: string;
 };
 
@@ -122,6 +128,10 @@ export const Notes = () => {
   const [focusFromAlert, setFocusFromAlert] = useState<boolean>(() =>
     Boolean(reminderIdFromSearch(window.location.search) || readPendingReminderFocus()?.fromAlert));
   const [pulseReminderId, setPulseReminderId] = useState<string | null>(null);
+  const [deleteAutoNote, setDeleteAutoNote] = useState<DisplayReminder<Note> | null>(null);
+  const [deletingAuto, setDeletingAuto] = useState(false);
+  const [pendingManualDuplicate, setPendingManualDuplicate] = useState<{ data: any; auto: Note } | null>(null);
+  const repairRanRef = useRef(false);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const scrolledFocusRef = useRef<string | null>(null);
   const plainPulseDoneRef = useRef(false);
@@ -135,6 +145,11 @@ export const Notes = () => {
     }
     try {
       if (showLoading) setLoading(true);
+      if (!repairRanRef.current) {
+        repairRanRef.current = true;
+        // Merge manual+auto duplicates already saved (Netflix x2).
+        await repairRecurringReminders().catch(() => undefined);
+      }
       const data = await database.notes.getAll();
       const merged = applyNoteQueue(data as any) as Note[];
       setNotes(merged);
@@ -189,6 +204,17 @@ export const Notes = () => {
   }, []);
 
   const handleAddNote = async (noteData: any) => {
+    const auto = findAutoDuplicate(notes, {
+      title: noteData.title, amount: noteData.amount, dueDate: noteData.due_date,
+    });
+    if (auto && !noteData.recurring_keep_both) {
+      setPendingManualDuplicate({ data: noteData, auto });
+      return;
+    }
+    await saveManualNote(noteData);
+  };
+
+  const saveManualNote = async (noteData: any) => {
     const queueLocal = () => {
       const clientId = newClientId(); const tempId = tempIdFor(clientId);
       enqueueOp({ entity: 'note', action: 'create', tempId, clientId, payload: noteData });
@@ -198,7 +224,13 @@ export const Notes = () => {
     };
     if (!getOnline()) { queueLocal(); return; }
     try {
-      await database.notes.create(noteData);
+      try {
+        await database.notes.create(noteData);
+      } catch (createError: any) {
+        if (!noteData.recurring_keep_both || !/recurring_keep_both/i.test(String(createError?.message || ''))) throw createError;
+        const { recurring_keep_both: _flag, ...withoutFlag } = noteData;
+        await database.notes.create(withoutFlag);
+      }
       toast.success('Reminder added');
       setShowAddDialog(false);
       await loadNotes();
@@ -242,6 +274,25 @@ export const Notes = () => {
     } catch (error: any) {
       if (isNetworkError(error)) queueLocal();
       else toast.error('Could not delete reminder', { description: error.message });
+    }
+  };
+
+  const handleDeleteAutoRecurring = async (keepManual: boolean) => {
+    if (!deleteAutoNote?.recurring_rule_id || deletingAuto) return;
+    setDeletingAuto(true);
+    try {
+      await deleteRecurringRuleById(deleteAutoNote.recurring_rule_id, keepManual);
+      toast.success(keepManual ? 'Recurring deleted, manual reminder kept' : 'Recurring and reminder deleted', {
+        description: keepManual
+          ? `“${deleteAutoNote.title}” stays as a Manual reminder. It will no longer auto-add.`
+          : `“${deleteAutoNote.title}” will no longer auto-add. Expenses already added stay.`,
+      });
+      setDeleteAutoNote(null);
+      await loadNotes();
+    } catch (error: any) {
+      toast.error('Could not delete recurring expense', { description: error.message });
+    } finally {
+      setDeletingAuto(false);
     }
   };
 
@@ -518,7 +569,11 @@ export const Notes = () => {
   };
 
   const today = startOfToday();
-  const notesByDueDate = useMemo(() => [...notes].sort((a, b) => a.due_date.localeCompare(b.due_date)), [notes]);
+  // One card per bill: a manual duplicate hides behind its auto card
+  // until the database merge removes it, so counts never double.
+  const displayNotes = useMemo(() => dedupeReminderCards(notes), [notes]);
+  const visibleFocusId = visibleReminderId(notes, focusReminderId);
+  const notesByDueDate = useMemo(() => [...displayNotes].sort((a, b) => a.due_date.localeCompare(b.due_date)), [displayNotes]);
   const activeNotes = notesByDueDate.filter((note) => !note.is_completed);
   const overdueNotes = activeNotes.filter((note) => localDate(note.due_date) < today);
   const dueSoonNotes = activeNotes.filter((note) => {
@@ -526,14 +581,14 @@ export const Notes = () => {
     const daysAway = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
     return daysAway >= 0 && daysAway <= 7;
   });
-  const completedNotes = notes.filter((note) => note.is_completed);
+  const completedNotes = displayNotes.filter((note) => note.is_completed);
   const todayKey = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
   const next7DaysEnd = new Date(today);
   next7DaysEnd.setDate(next7DaysEnd.getDate() + 7);
   const next7DaysEndKey = [next7DaysEnd.getFullYear(), String(next7DaysEnd.getMonth() + 1).padStart(2, '0'), String(next7DaysEnd.getDate()).padStart(2, '0')].join('-');
   // Still to pay = overdue + upcoming (due today counts as upcoming).
-  const stillToPay = summarizeStillToPay(notes, todayKey);
-  const categories = useMemo(() => [...new Set(notes.map((note) => note.category).filter(Boolean))].sort(), [notes]);
+  const stillToPay = summarizeStillToPay(displayNotes, todayKey);
+  const categories = useMemo(() => [...new Set(displayNotes.map((note) => note.category).filter(Boolean))].sort(), [displayNotes]);
 
   const filteredNotes = sortRemindersForAttention(notesByDueDate.filter((note) => {
     const dueDate = localDate(note.due_date);
@@ -554,7 +609,7 @@ export const Notes = () => {
     const query = searchQuery.trim().toLowerCase();
     const matchesSearch = !query || [note.title, note.category, note.notes || ''].some((value) => value.toLowerCase().includes(query));
     return matchesStatus && matchesCategory && matchesDate && matchesSearch;
-  }), todayKey, focusReminderId);
+  }), todayKey, visibleFocusId);
   const hasActiveFilters = activeFilter !== 'all'
     || selectedCategory !== 'all'
     || dateFilter !== 'all'
@@ -585,10 +640,10 @@ export const Notes = () => {
   };
 
   const attentionNotes = sortRemindersForAttention(
-    notes.filter((note) => reminderAttention(note, todayKey) !== null), todayKey, focusReminderId);
+    displayNotes.filter((note) => reminderAttention(note, todayKey) !== null), todayKey, visibleFocusId);
   const attentionFiltered = filteredNotes.filter((note) => reminderAttention(note, todayKey) !== null);
   const otherFiltered = filteredNotes.filter((note) => reminderAttention(note, todayKey) === null);
-  const focusNote = focusReminderId ? notes.find((note) => note.id === focusReminderId) : undefined;
+  const focusNote = visibleFocusId ? displayNotes.find((note) => note.id === visibleFocusId) : undefined;
   const scrollTarget = focusNote && !focusNote.is_completed
     ? focusNote
     : focusFromAlert ? attentionNotes[0] : undefined;
@@ -647,7 +702,7 @@ export const Notes = () => {
     return <div className="flex min-h-[60vh] items-center justify-center text-primary"><span className="h-8 w-8 animate-spin rounded-full border-2 border-current border-r-transparent" aria-label="Loading reminders" /></div>;
   }
 
-  const renderNoteCard = (note: Note) => {
+  const renderNoteCard = (note: DisplayReminder<Note>) => {
               const due = getDueLabel(note);
               const DueIcon = due.icon;
               const noteLinkedExpenses = financialData.expenses.filter((expense) => expense.linkedNoteId === note.id);
@@ -656,7 +711,7 @@ export const Notes = () => {
               const noteLinkedInvestmentEntries = financialData.investments.filter((investment) => investment.linked_note_id === note.id);
               const hasLinkedTransactions = noteLinkedExpenses.length + noteLinkedSavings.length + noteLinkedInvestments.length + noteLinkedInvestmentEntries.length > 0;
               const attention = reminderAttention(note, todayKey);
-              const isFocus = focusReminderId === note.id && !note.is_completed;
+              const isFocus = visibleFocusId === note.id && !note.is_completed;
               return (
                 <Card
                   key={note.id}
@@ -703,8 +758,10 @@ export const Notes = () => {
                               {isMonthlyRepeat(note) && (
                                 <Badge variant="outline" className="gap-1 text-[10px]"><Repeat className="h-3 w-3" />Repeats monthly</Badge>
                               )}
-                              {note.recurring_rule_id && (
-                                <Badge variant="outline" className="gap-1 text-[10px]"><Repeat className="h-3 w-3" />Auto recurring expense</Badge>
+                              {note.recurring_rule_id ? (
+                                <Badge variant="outline" className="gap-1 border-primary/40 bg-primary/10 text-[10px] font-bold text-primary"><Repeat className="h-3 w-3" />Auto recurring{(note.recurring_merged_manual || note.duplicateManualIds?.length) ? ' · merged' : ''}</Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px]">Manual reminder</Badge>
                               )}
                             </div>
                           </div>
@@ -713,7 +770,7 @@ export const Notes = () => {
                             {!note.recurring_rule_id && (
                               <EditDeleteMenu onEdit={() => setEditingNote(note)} onDelete={() => handleDeleteNote(note.id)} itemName="reminder"
                                 deleteTitle="Delete this reminder?"
-                                deleteDescription={`“${note.title}” · ${currency(note.amount)} · due ${formatDisplayDate(note.due_date)} · ${note.category}. This cannot be undone.`} />
+                                deleteDescription={`“${note.title}” · ${currency(note.amount)} · due ${formatDisplayDate(note.due_date)} · ${note.category}. Only this Manual reminder is deleted — any recurring expense stays. This cannot be undone.`} />
                             )}
                           </div>
                         </div>
@@ -774,7 +831,12 @@ export const Notes = () => {
                             {note.reminder && <span className="inline-flex items-center gap-1.5 text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />{note.reminder}</span>}
                           </div>
                           {note.recurring_rule_id ? (
-                            <p className="text-xs text-muted-foreground">Auto-adds on due date. Edit or pause in Expenses → Recurring.</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="min-w-0 flex-1 text-xs text-muted-foreground">Auto-adds on due date. Edit or pause in Expenses → Recurring.</p>
+                              <Button variant="outline" onClick={() => setDeleteAutoNote(note)} className="min-h-11 px-3 text-xs sm:min-h-9 sm:text-sm">
+                                Delete recurring…
+                              </Button>
+                            </div>
                           ) : (
                             <div className="grid grid-cols-2 gap-2 sm:flex">
                               <Button variant="outline" onClick={() => openExpenseLinker(note)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
@@ -841,7 +903,7 @@ export const Notes = () => {
           <div className="scrollbar-hide flex max-w-full snap-x gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1" role="tablist" aria-label="Filter reminders">
             {filterOptions.map(({ id, label }) => (
               <button key={id} type="button" role="tab" aria-selected={activeFilter === id} onClick={() => setActiveFilter(id)} className={`min-h-11 shrink-0 snap-start rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${activeFilter === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? notes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length}</span>
+                {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? displayNotes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length}</span>
               </button>
             ))}
           </div>
@@ -920,10 +982,10 @@ export const Notes = () => {
           <Card className="border-dashed border-border/80 bg-muted/20 shadow-none">
             <CardContent className="flex min-h-64 flex-col items-center justify-center px-5 py-10 text-center">
               <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bell className="h-7 w-7" /></span>
-              <h2 className="font-semibold text-foreground">{notes.length ? 'No reminders match these filters' : 'Nothing on your list yet'}</h2>
-              <p className="mt-1 max-w-sm text-sm text-muted-foreground">{notes.length ? 'Try another search or category, or switch the reminder status.' : 'Add a bill, renewal, or payment date and keep it visible here.'}</p>
-              {!notes.length && <Button onClick={() => setShowAddDialog(true)} className="mt-4 rounded-xl"><Plus className="mr-2 h-4 w-4" />Add your first reminder</Button>}
-              {notes.length > 0 && hasActiveFilters && <Button variant="outline" onClick={clearFilters} className="mt-4 min-h-11 rounded-xl">Clear filters</Button>}
+              <h2 className="font-semibold text-foreground">{displayNotes.length ? 'No reminders match these filters' : 'Nothing on your list yet'}</h2>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">{displayNotes.length ? 'Try another search or category, or switch the reminder status.' : 'Add a bill, renewal, or payment date and keep it visible here.'}</p>
+              {!displayNotes.length && <Button onClick={() => setShowAddDialog(true)} className="mt-4 rounded-xl"><Plus className="mr-2 h-4 w-4" />Add your first reminder</Button>}
+              {displayNotes.length > 0 && hasActiveFilters && <Button variant="outline" onClick={clearFilters} className="mt-4 min-h-11 rounded-xl">Clear filters</Button>}
             </CardContent>
           </Card>
         )}
@@ -934,7 +996,7 @@ export const Notes = () => {
         focus="notes"
         autoGenerate
         isDataLoading={loading}
-        reminders={notes}
+        reminders={displayNotes}
       />
 
       <Dialog open={!!linkingNote} onOpenChange={(open) => !open && !linkingExpense && setLinkingNote(null)}>
@@ -1041,6 +1103,50 @@ export const Notes = () => {
         <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4"><DialogTitle>Edit reminder</DialogTitle></DialogHeader>
           <NoteForm onSubmit={handleUpdateNote} onCancel={() => setEditingNote(null)} initialData={editingNote} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!pendingManualDuplicate} onOpenChange={(open) => !open && setPendingManualDuplicate(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Already covered by Auto recurring</DialogTitle>
+            <DialogDescription>
+              {pendingManualDuplicate ? <>“{pendingManualDuplicate.auto.title}” · {currency(pendingManualDuplicate.auto.amount)} · due {formatDisplayDate(pendingManualDuplicate.auto.due_date)} already auto-adds from Recurring. Adding this Manual reminder would show the same bill twice.</> : null}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">
+            <Button className="h-11 w-full" onClick={() => {
+              setPendingManualDuplicate(null);
+              setShowAddDialog(false);
+              toast.success('Merged into one card', { description: 'The Auto recurring reminder already covers this bill.' });
+            }}>Merge — keep one card</Button>
+            <Button variant="outline" className="h-11 w-full" onClick={async () => {
+              const pending = pendingManualDuplicate;
+              setPendingManualDuplicate(null);
+              if (pending) await saveManualNote({ ...pending.data, recurring_keep_both: true });
+            }}>Keep both reminders</Button>
+            <Button variant="ghost" className="h-11 w-full" onClick={() => setPendingManualDuplicate(null)}>Cancel</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteAutoNote} onOpenChange={(open) => !open && !deletingAuto && setDeleteAutoNote(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete this recurring expense?</DialogTitle>
+            <DialogDescription>
+              {deleteAutoNote ? <>“{deleteAutoNote.title}” · {currency(deleteAutoNote.amount)} · due {formatDisplayDate(deleteAutoNote.due_date)}. Expenses already added stay.</> : null}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">
+            <Button variant="outline" className="h-11 w-full" disabled={deletingAuto} onClick={() => handleDeleteAutoRecurring(true)}>
+              {deletingAuto ? 'Deleting…' : 'Delete recurring, keep Manual reminder'}
+            </Button>
+            <Button variant="destructive" className="h-11 w-full" disabled={deletingAuto} onClick={() => handleDeleteAutoRecurring(false)}>
+              {deletingAuto ? 'Deleting…' : 'Delete recurring + reminder'}
+            </Button>
+            <Button variant="ghost" className="h-11 w-full" disabled={deletingAuto} onClick={() => setDeleteAutoNote(null)}>Cancel</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

@@ -416,7 +416,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
             )}
             {isEditing && form.watch('type') === 'FD' && (
               <>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
                   <FormField control={form.control} name="fdRate" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Interest rate (% / year)</FormLabel>
@@ -467,7 +467,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
 
             {isEditing && form.watch('type') === 'Real Estate' && (
               <>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
                   <FormField control={form.control} name="propertyType" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Property type</FormLabel>
@@ -548,7 +548,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
             />
 
             {isEditing && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
                 <FormField control={form.control} name="invested" render={({ field }) => (
                   <FormItem>
                     <FormLabel>Invested amount (₹)</FormLabel>
