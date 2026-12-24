@@ -41,7 +41,7 @@ export async function invoicePdfBytes(p){
   // ---- Header: emerald gradient + decorative circles + gold rule ----
   for(let x=0;x<210;x+=1){
     const t=x/210;
-    doc.setFillColor(Math.round(4+2*t),Math.round(120-42*t),Math.round(87-28*t));
+    doc.setFillColor(Math.round(6-4*t),Math.round(95-51*t),Math.round(70-36*t));
     doc.rect(x,0,1.05,46,'F');
   }
   try{
@@ -67,7 +67,7 @@ export async function invoicePdfBytes(p){
   doc.text(new Date(p.paid_at||p.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'}),196,27.5,{align:'right'});
   // Gold PAID pill with check
   doc.setFillColor(212,175,55); doc.roundedRect(168,31,28,8,4,4,'F');
-  setF('bold',10,60,45,0); doc.text('✓ PAID',182,36.6,{align:'center'});
+  setF('bold',10,255,255,255); doc.text('✓ PAID',182,36.6,{align:'center'});
   // ---- Mint amount hero + offer badge ----
   doc.setFillColor(236,253,245); doc.roundedRect(14,54,182,34,5,5,'F');
   doc.setDrawColor(167,243,208); doc.roundedRect(14,54,182,34,5,5,'S');

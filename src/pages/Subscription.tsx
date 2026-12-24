@@ -224,7 +224,7 @@ export const Subscription = () => {
                         </span>
                         <span className="flex items-center gap-2">
                           <span className="font-semibold text-foreground">₹{(payment.amount_paise / 100).toLocaleString('en-IN')}</span>
-                          <Badge variant="secondary" className={payment.status === 'paid' ? 'border-amber-300 bg-amber-400 font-bold capitalize text-amber-950 hover:bg-amber-400 dark:border-amber-300 dark:bg-amber-400 dark:text-amber-950' : 'capitalize'}>{payment.status}</Badge>
+                          <Badge variant="secondary" className={payment.status === 'paid' ? 'border-[#d4af37] bg-[#d4af37] font-bold capitalize text-white hover:bg-[#d4af37] dark:border-[#d4af37] dark:bg-[#d4af37] dark:text-white' : 'capitalize'}>{payment.status}</Badge>
                           {payment.status === 'paid' && (
                             <>
                               <Button type="button" size="sm" variant="outline" className="min-h-9"

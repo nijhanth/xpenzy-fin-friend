@@ -33,7 +33,7 @@ export async function invoicePdfBytes(p){
   // ---- Header: emerald gradient + decorative circles + gold rule ----
   for(let x=0;x<210;x+=1){
     const t=x/210;
-    doc.setFillColor(Math.round(4+2*t),Math.round(120-42*t),Math.round(87-28*t));
+    doc.setFillColor(Math.round(6-4*t),Math.round(95-51*t),Math.round(70-36*t));
     doc.rect(x,0,1.05,46,'F');
   }
   try{
@@ -59,7 +59,7 @@ export async function invoicePdfBytes(p){
   doc.text(new Date(p.paid_at||p.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'}),196,27.5,{align:'right'});
   // Gold PAID pill with check
   doc.setFillColor(212,175,55); doc.roundedRect(168,31,28,8,4,4,'F');
-  setF('bold',10,60,45,0); doc.text('✓ PAID',182,36.6,{align:'center'});
+  setF('bold',10,255,255,255); doc.text('✓ PAID',182,36.6,{align:'center'});
   // ---- Mint amount hero + offer badge ----
   doc.setFillColor(236,253,245); doc.roundedRect(14,54,182,34,5,5,'F');
   doc.setDrawColor(167,243,208); doc.roundedRect(14,54,182,34,5,5,'S');
@@ -182,13 +182,13 @@ export function invoiceEmailHtml(p){
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">Payment successful. ${plan} is active till ${esc(fmtDate(p.period_end))}. Invoice attached.</div>
 <table role="presentation" class="wrap" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eef3f0" style="background:#eef3f0;padding:28px 12px"><tr><td align="center">
 <table role="presentation" class="card" width="640" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width:640px;max-width:100%;background:#ffffff;border-radius:24px;overflow:hidden">
-<tr><td class="hdr" bgcolor="#064e3b" style="background:#064e3b;background-image:linear-gradient(135deg,#064e3b 0%,#047857 58%,#059669 100%);padding:34px 40px 30px;color:#ffffff">
+<tr><td class="hdr" bgcolor="#064e3b" style="background:#064e3b;background-image:linear-gradient(135deg,#065f46 0%,#064e3b 55%,#022c22 100%);padding:34px 40px 30px;color:#ffffff">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td width="58"><img src="https://xpenzy.in/xpenzy-logo.png" width="58" height="58" alt="Xpenzy" style="display:block;border-radius:16px;background:#ffffff"></td>
 <td style="padding-left:14px;color:#ffffff"><div style="font-size:28px;font-weight:800;letter-spacing:-.02em;color:#ffffff">Xpenzy</div><div class="hdr-sub" style="font-size:13px;color:#d1fae5">Your money, organised.</div></td>
-<td width="110" align="right"><span style="display:inline-block;background:#f5c542;background-image:linear-gradient(#f5c542,#f5c542);color:#3f2d00;font-weight:800;font-size:12px;letter-spacing:.12em;padding:8px 14px;border-radius:999px">✓ PAID</span></td>
+<td width="110" align="right"><span style="display:inline-block;background:#d4af37;background-image:linear-gradient(#d4af37,#d4af37);color:#ffffff;font-weight:800;font-size:12px;letter-spacing:.12em;padding:8px 14px;border-radius:999px">✓ PAID</span></td>
 </tr></table>
-<div style="height:3px;background:#f5c542;background-image:linear-gradient(90deg,#f5c542,rgba(245,197,66,0));margin:26px 0 22px;border-radius:99px"></div>
+<div style="height:3px;background:#d4af37;background-image:linear-gradient(90deg,#d4af37,rgba(212,175,55,0));margin:26px 0 22px;border-radius:99px"></div>
 <div style="font-size:13px;font-weight:700;letter-spacing:.16em;color:#a7f3d0">PAYMENT SUCCESSFUL</div>
 <h1 style="margin:8px 0;font-size:34px;line-height:1.15;letter-spacing:-.025em;color:#ffffff">Welcome to ${plan} 🎉</h1>
 <p class="hdr-sub" style="margin:0;font-size:16px;line-height:1.6;color:#d1fae5">Thank you for choosing Xpenzy. Your ${plan} plan is now active till <b style="color:#ffffff">${esc(fmtDate(p.period_end))}</b> — invoice <b style="color:#ffffff">${esc(p.invoice_number)}</b> is attached.</p>
@@ -203,7 +203,7 @@ ${hasOffer?`<td align="right" valign="top"><span style="display:inline-block;bac
 </tr></table></td></tr></table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:22px"><tr>
 <td width="42%"><div class="mut" style="font-size:11px;font-weight:800;letter-spacing:.14em;color:#7a8b83">STARTS</div><div class="txt" style="font-size:17px;font-weight:700;margin-top:5px;color:#17352a">${esc(fmtDate(p.period_start))}</div></td>
-<td align="center"><div style="height:4px;background:#10b981;background-image:linear-gradient(90deg,#10b981,#f5c542);border-radius:99px"></div>${days?`<div class="mut" style="font-size:12px;color:#6b7f76;margin-top:7px">${days} days of ${plan}</div>`:''}</td>
+<td align="center"><div style="height:4px;background:#065f46;background-image:linear-gradient(90deg,#065f46,#d4af37);border-radius:99px"></div>${days?`<div class="mut" style="font-size:12px;color:#6b7f76;margin-top:7px">${days} days of ${plan}</div>`:''}</td>
 <td width="42%" align="right"><div class="mut" style="font-size:11px;font-weight:800;letter-spacing:.14em;color:#7a8b83">EXPIRES</div><div class="txt" style="font-size:17px;font-weight:700;margin-top:5px;color:#17352a">${esc(fmtDate(p.period_end))}</div></td>
 </tr></table>
 <h2 class="txt" style="font-size:18px;margin:30px 0 8px;color:#17352a">Payment details</h2>
@@ -216,13 +216,13 @@ ${p.razorpay_payment_id?row('Razorpay Payment ID',esc(p.razorpay_payment_id),tru
 <tr><td class="txt" style="padding:13px 0;color:#17352a;font-weight:700">Total paid</td><td class="amt" align="right" style="padding:13px 0;font-size:19px;font-weight:800;color:#047857">${esc(money(p.amount_paise))}</td></tr>
 </table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px"><tr>
-<td align="center" style="padding-right:6px"><a href="https://xpenzy.in/app?screen=subscription&amp;invoice=1" style="display:block;background:#047857;background-image:linear-gradient(#047857,#047857);color:#ffffff;text-decoration:none;font-weight:800;font-size:15px;padding:15px 18px;border-radius:14px">⬇ View invoice</a></td>
+<td align="center" style="padding-right:6px"><a href="https://xpenzy.in/app?screen=subscription&amp;invoice=1" style="display:block;background:#065f46;background-image:linear-gradient(135deg,#065f46,#022c22);color:#ffffff;text-decoration:none;font-weight:800;font-size:15px;padding:15px 18px;border-radius:14px">⬇ View invoice</a></td>
 <td align="center" style="padding-left:6px"><a class="btn2" href="https://xpenzy.in/app" style="display:block;background:#ffffff;color:#047857;border:1.5px solid #047857;text-decoration:none;font-weight:800;font-size:15px;padding:13px 18px;border-radius:14px">Open Xpenzy</a></td>
 </tr></table>
 <p class="mut" style="text-align:center;font-size:12.5px;color:#7a8b83;margin:11px 0 0">The same invoice PDF is attached and also available in Subscription → Payment history.</p>
 <div class="note" style="background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:17px 18px;margin:26px 0 30px;font-size:13.5px;line-height:1.65;color:#6b5310"><b>Good to know</b><br>No autopay — money is never taken automatically. We will remind you before expiry, and renewal is always your choice. No refunds; ${plan} stays active until ${esc(fmtDate(p.period_end))}.</div>
 </td></tr>
-<tr><td class="hdr" bgcolor="#064e3b" style="background:#064e3b;background-image:linear-gradient(#064e3b,#064e3b);padding:26px 40px;text-align:center;color:#d1fae5">
+<tr><td class="hdr" bgcolor="#022c22" style="background:#022c22;background-image:linear-gradient(135deg,#064e3b,#022c22);padding:26px 40px;text-align:center;color:#d1fae5">
 <div style="font-size:17px;font-weight:800;color:#ffffff">Thank you for choosing Xpenzy 💚</div>
 <p class="hdr-sub" style="font-size:13px;line-height:1.65;margin:8px 0 0;color:#d1fae5">Questions about this payment?<br><a href="mailto:support@xpenzy.in" style="color:#fde68a;font-weight:700;text-decoration:none">support@xpenzy.in</a> · <a href="https://xpenzy.in" style="color:#fde68a;font-weight:700;text-decoration:none">xpenzy.in</a></p>
 </td></tr>
