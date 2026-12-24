@@ -48,7 +48,7 @@ interface FinancialContextType {
   addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => Promise<boolean>;
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
   addInvestmentAssetDetails: (details: Omit<InvestmentAssetDetails, 'user_id'>) => Promise<boolean>;
-  updateInvestmentAssetDetails: (investmentId: string, fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>) => Promise<boolean>;
+  updateInvestmentAssetDetails: (investmentId: string, fields: Partial<Omit<InvestmentAssetDetails, 'investment_id' | 'user_id'>>) => Promise<boolean>;
   addInvestmentAssetEvent: (event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>, operationId?: string) => Promise<boolean>;
   updateInvestmentAssetEvent: (eventId: string, event: Omit<InvestmentAssetEvent, 'id' | 'user_id' | 'created_at'>) => Promise<boolean>;
   deleteInvestmentAssetEvent: (eventId: string) => Promise<boolean>;
@@ -2331,7 +2331,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const updateInvestmentAssetDetails = async (
     investmentId: string,
-    fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>,
+    fields: Partial<Omit<InvestmentAssetDetails, 'investment_id' | 'user_id'>>,
   ): Promise<boolean> => {
     if (!getOnline() || isTempId(investmentId)) {
       enqueueOp({ entity: 'investmentAssetDetails', action: 'update', targetId: investmentId, payload: { investment_id: investmentId, fields }, before: dataRef.current.investmentAssetDetails.find((d) => d.investment_id === investmentId) as any });

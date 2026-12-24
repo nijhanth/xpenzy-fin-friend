@@ -145,6 +145,13 @@ export function calculateInvestmentAssetMetrics(
   const fdLots: InvestmentLot[] = [];
 
   for (const event of orderedEvents) {
+    if (event.event_type === 'dividend') {
+      const amount = Number(event.total_value);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid dividend amount.');
+      realizedProfitLoss += amount;
+      netContributions -= amount;
+      continue;
+    }
     if (event.event_type === 'valuation') {
       if (event.unit_price === null || !Number.isFinite(event.unit_price) || event.unit_price < 0) {
         throw new Error('A valuation must include a valid non-negative unit price.');
@@ -194,11 +201,11 @@ export function calculateInvestmentAssetMetrics(
       netContributions += acquisitionCost;
       if (event.unit_price !== null) latestUnitPrice = event.unit_price;
 
-      if (investment.type === 'FD' && event.annual_interest_rate !== null
+      if ((investment.type === 'FD' || investment.type === 'RD') && event.annual_interest_rate !== null
         && event.compounding_frequency && event.maturity_date) {
         const rate = Number(event.annual_interest_rate);
         if (!Number.isFinite(rate) || rate < 0 || event.maturity_date < event.date) {
-          throw new Error('Enter a valid FD interest rate and maturity date.');
+          throw new Error('Enter a valid interest rate and maturity date.');
         }
         fdLots.push({
           quantity,
@@ -228,14 +235,14 @@ export function calculateInvestmentAssetMetrics(
     remainingQuantity -= quantity;
     latestUnitPrice = unitPrice;
 
-    if (investment.type === 'FD') {
+    if (investment.type === 'FD' || investment.type === 'RD') {
       const quantityRatio = remainingQuantity / (remainingQuantity + quantity);
       for (const lot of fdLots) lot.quantity *= quantityRatio;
     }
   }
 
   let currentValue = latestUnitPrice === null ? 0 : remainingQuantity * latestUnitPrice;
-  if (investment.type === 'FD') {
+  if (investment.type === 'FD' || investment.type === 'RD') {
     const activeFds = fdLots.filter(lot => lot.quantity > 1e-8);
     const projectedValue = activeFds.reduce((sum, lot) => sum + compoundValue(lot.quantity, lot, asOfDate), 0);
     const tradeEvents = orderedEvents.filter(event => event.event_type === 'purchase' || event.event_type === 'sale' || event.event_type === 'opening');
@@ -252,6 +259,10 @@ export function calculateInvestmentAssetMetrics(
     }
   }
 
+  if (investment.type === 'RD' && details.maturity_amount && details.maturity_date
+    && asOfDate >= details.maturity_date && remainingQuantity > 0) {
+    currentValue = Math.max(currentValue, Number(details.maturity_amount));
+  }
   const invested = roundMoney(remainingBasis);
   currentValue = roundMoney(currentValue);
   const summary = summarizeInvestmentProfit({

@@ -643,11 +643,11 @@ export const investmentAssetDetailsService = {
     return data || [];
   },
 
-  async update(investmentId: string, fields: Partial<Pick<InvestmentAssetDetails, 'unit_label' | 'purity'>>): Promise<void> {
-    const { error } = await supabase
-      .from('investment_asset_details')
-      .update(fields)
-      .eq('investment_id', investmentId);
+  async update(investmentId: string, fields: Partial<Omit<InvestmentAssetDetails, 'investment_id' | 'user_id'>>): Promise<void> {
+    const { error } = await supabase.rpc('update_investment_asset_metadata', {
+      target_investment_id: investmentId,
+      target_metadata: fields,
+    } as any);
     if (error) throw error;
   },
 
@@ -659,6 +659,10 @@ export const investmentAssetDetailsService = {
       target_is_legacy_tracking: details.is_legacy_tracking,
     });
     if (error) throw error;
+    const { investment_id, unit_label, purity, is_legacy_tracking, ...metadata } = details as InvestmentAssetDetails;
+    if (Object.values(metadata).some(value => value !== undefined && value !== null)) {
+      await investmentAssetDetailsService.update(investment_id, metadata);
+    }
   },
 };
 

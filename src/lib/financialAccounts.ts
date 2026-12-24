@@ -31,11 +31,11 @@ export const getAccountBalances = (
   });
   (data.investmentAssetEvents || []).forEach(entry => {
     if (!entry.account_id || entry.event_type === 'valuation') return;
-    const amount = entry.event_type === 'opening'
+    const amount = entry.event_type === 'opening' || entry.event_type === 'dividend'
       ? Number(entry.total_value || 0)
       : (Number(entry.quantity || 0) * Number(entry.unit_price || 0))
         + (entry.event_type === 'purchase' ? Number(entry.fees || 0) + Number(entry.taxes || 0) : -Number(entry.fees || 0) - Number(entry.taxes || 0));
-    applyTransaction(entry.account_id, entry.event_type === 'sale' ? amount : -amount, entry.date);
+    applyTransaction(entry.account_id, entry.event_type === 'sale' || entry.event_type === 'dividend' ? amount : -amount, entry.date);
   });
   data.transfers.forEach(transfer => {
     applyTransaction(transfer.from_account_id, -Number(transfer.amount || 0), transfer.date);

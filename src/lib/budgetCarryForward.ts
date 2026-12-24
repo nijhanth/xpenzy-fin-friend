@@ -99,11 +99,12 @@ export function returnedCashInRange(data: CarryData, start: string, end: string)
       return sum + (proceeds ? Number(proceeds) : Math.abs(Number(entry.amount || 0)));
     }, 0);
   total += (data.investmentAssetEvents || [])
-    .filter((event) => inRange(event.date) && event.event_type === 'sale'
+    .filter((event) => inRange(event.date) && (event.event_type === 'sale' || event.event_type === 'dividend')
       && !isPreOpeningHistory(data.accounts, event.account_id, event.date))
-    .reduce((sum, event) => sum + Math.max(0,
-      Number(event.quantity || 0) * Number(event.unit_price || 0)
-      - Number(event.fees || 0) - Number(event.taxes || 0)), 0);
+    .reduce((sum, event) => sum + (event.event_type === 'dividend'
+      ? Math.max(0, Number(event.total_value || 0))
+      : Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
+        - Number(event.fees || 0) - Number(event.taxes || 0))), 0);
   return total;
 }
 

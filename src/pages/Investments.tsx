@@ -18,6 +18,7 @@ import { InvestmentTransactionForm } from '@/components/forms/InvestmentTransact
 import { InvestmentAssetSetupForm } from '@/components/forms/InvestmentAssetSetupForm';
 import { InvestmentAssetEventForm } from '@/components/forms/InvestmentAssetEventForm';
 import { PropertyMoneyForm } from '@/components/forms/PropertyMoneyForm';
+import { RdEquityInvestmentForm, RdEquityActionForm, type RdEquityKind } from '@/components/forms/RdEquityInvestmentForm';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { MarketRatesStrip } from '@/components/investments/MarketRatesStrip';
@@ -123,6 +124,9 @@ function readStatementSnapshot(transaction: { date: string; amount: number; prof
 // Investment type colors
 const INVESTMENT_COLORS: Record<string, string> = {
   'Stocks': 'hsl(142, 76%, 36%)',
+  'Equity': 'hsl(142, 76%, 36%)',
+  'ETF': 'hsl(160, 84%, 39%)',
+  'RD': 'hsl(340, 82%, 52%)',
   'Mutual Funds': 'hsl(199, 89%, 48%)',
   'Mutual Fund': 'hsl(199, 89%, 48%)',
   'Bonds': 'hsl(262, 83%, 58%)',
@@ -291,6 +295,10 @@ export const Investments = () => {
   } | null>(null);
   
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
+  const [rdEquityOpen, setRdEquityOpen] = useState(false);
+  const [rdEquityKind, setRdEquityKind] = useState<RdEquityKind>('equity');
+  const [rdEquityEditing, setRdEquityEditing] = useState<InvestmentEntry | null>(null);
+  const [rdEquityAction, setRdEquityAction] = useState<{ investment: InvestmentEntry; mode: 'installment' | 'close' | 'dividend' } | null>(null);
   const [importPreview, setImportPreview] = useState<ImportedSummary | null>(null);
   
   const { toast } = useToast();
@@ -772,6 +780,13 @@ export const Investments = () => {
   }, [selectedMonthTransactions, data.investmentAssetDetails, data.investments, data.investmentAssetEvents, data.investmentTransactions, previousPeriodEnd, effectivePeriodEnd]);
 
   const handleEdit = (entryId: string) => {
+    const entry = data.investments.find(item => item.id === entryId);
+    if (entry && ['RD', 'Equity', 'ETF'].includes(entry.type)) {
+      setRdEquityEditing(entry);
+      setRdEquityKind(entry.type === 'RD' ? 'rd' : entry.type === 'ETF' ? 'etf' : 'equity');
+      setRdEquityOpen(true);
+      return;
+    }
     setEditingEntry(entryId);
     setIsFormOpen(true);
   };
@@ -786,6 +801,12 @@ export const Investments = () => {
     setSelectedAddInvestmentType(investmentType);
     if (investmentType === 'Mutual Fund') return;
     setAddInvestmentDialogOpen(false);
+    if (['RD', 'Equity', 'ETF'].includes(investmentType)) {
+      setRdEquityEditing(null);
+      setRdEquityKind(investmentType === 'RD' ? 'rd' : investmentType === 'ETF' ? 'etf' : 'equity');
+      setRdEquityOpen(true);
+      return;
+    }
     setAssetSetupTarget(null);
     setAssetSetupInitialType(investmentType);
     setAssetSetupOpen(true);
@@ -811,7 +832,11 @@ export const Investments = () => {
   };
 
   const handleDelete = async (entryId: string) => {
+    const entry = data.investments.find(item => item.id === entryId);
     const deleted = await deleteInvestment(entryId);
+    if (deleted && entry?.linked_note_id) {
+      await database.notes.delete(entry.linked_note_id).catch(() => undefined);
+    }
     if (deleted) {
       toast({
         title: "Investment Deleted",
@@ -1340,7 +1365,10 @@ export const Investments = () => {
                 <SelectTrigger id="new-investment-type"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="Mutual Fund">Mutual Fund</SelectItem>
-                  <SelectItem value="Stocks">Stocks</SelectItem>
+                  <SelectItem value="Equity">Equity</SelectItem>
+                  <SelectItem value="ETF">ETF</SelectItem>
+                  <SelectItem value="RD">Recurring Deposit (RD)</SelectItem>
+                  <SelectItem value="Stocks">Stocks (old)</SelectItem>
                   <SelectItem value="Gold">Gold</SelectItem>
                   <SelectItem value="Silver">Silver</SelectItem>
                   <SelectItem value="Crypto">Cryptocurrency</SelectItem>
@@ -1610,7 +1638,7 @@ export const Investments = () => {
                 const unitPrice = Number(assetEvent.unit_price || 0);
                 const eventLabel = assetEvent.event_type === 'opening' ? 'Opening balance'
                   : assetEvent.event_type === 'purchase' ? 'Purchase'
-                    : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
+                    : assetEvent.event_type === 'sale' ? (investment?.type === 'RD' ? 'RD closed / maturity' : 'Sale / withdrawal') : assetEvent.event_type === 'dividend' ? 'Dividend' : 'Manual valuation';
                 const eventAmount = assetEvent.event_type === 'opening'
                   ? Number(assetEvent.total_value || 0)
                   : assetEvent.event_type === 'purchase'
@@ -1986,12 +2014,16 @@ export const Investments = () => {
                     { label: 'Invested', value: formatCurrency(investment.invested) },
                     { label: 'Area remaining', value: (() => { const prop = parseRealEstateDetails(investment.notes); const unit = prop.areaUnit || assetDetails.unit_label; const original = assetEvents.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0; const area = prop.area && original > 0 ? prop.area * assetMetrics.remainingQuantity / original : assetMetrics.remainingQuantity; return `${area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${unit === 'Cent' && area !== 1 ? 'cents' : unit === 'Acre' && area !== 1 ? 'acres' : unit}`; })() },
                     { label: 'Current value', value: formatCurrency(investment.current) },
-                  ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Custom'].includes(investment.type) ? [
+                  ] : investment.type === 'RD' && assetMetrics ? [
+                    { label: 'Paid principal', value: formatCurrency(investment.invested) },
+                    { label: 'Monthly', value: assetDetails?.monthly_amount ? formatCurrency(assetDetails.monthly_amount) : '—' },
+                    { label: 'Maturity', value: assetDetails?.maturity_amount ? formatCurrency(assetDetails.maturity_amount) : formatCurrency(investment.current) },
+                  ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Equity', 'ETF', 'Custom'].includes(investment.type) ? [
                     { label: 'Invested', value: formatCurrency(investment.invested) },
                     {
                       label: investment.type === 'Gold' || investment.type === 'Silver' ? 'Weight'
                         : investment.type === 'Crypto' ? 'Coins'
-                        : investment.type === 'Stocks' ? 'Shares' : 'Quantity',
+                        : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? 'Shares' : 'Quantity',
                       value: investment.type === 'Gold' || investment.type === 'Silver' ? `${quantityText} grams`
                         : investment.type === 'Custom' ? `${quantityText} ${assetDetails?.unit_label || ''}`.trim()
                         : quantityText,
@@ -2075,9 +2107,18 @@ export const Investments = () => {
                             ] : investment.type === 'Crypto' ? [
                               ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
                               ...profitChip,
-                            ] : investment.type === 'Stocks' ? [
-                              ...(price !== null ? [{ label: 'Price per share', value: formatCurrency(price) }] : []),
+                            ] : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? [
+                              ...(assetDetails.symbol ? [{ label: 'Symbol', value: assetDetails.symbol }] : []),
+                              ...(assetDetails.exchange ? [{ label: 'Exchange', value: assetDetails.exchange }] : []),
+                              ...(assetDetails.broker ? [{ label: 'Broker', value: assetDetails.broker }] : []),
+                              ...(price !== null ? [{ label: 'Current price', value: formatCurrency(price) }] : []),
                               ...profitChip,
+                            ] : investment.type === 'RD' ? [
+                              ...(assetDetails.bank_name ? [{ label: 'Bank', value: `${assetDetails.bank_name}${assetDetails.last_four ? ` ••${assetDetails.last_four}` : ''}` }] : []),
+                              ...(assetDetails.annual_rate != null ? [{ label: 'Interest', value: `${assetDetails.annual_rate}% / year` }] : []),
+                              ...(assetDetails.maturity_date ? [{ label: 'Matures', value: formatDisplayDate(assetDetails.maturity_date) }] : []),
+                              ...(assetDetails.monthly_amount && assetDetails.tenure_months ? [{ label: 'Balance to pay', value: formatCurrency(Math.max(0, assetDetails.monthly_amount * assetDetails.tenure_months - investment.invested)) }] : []),
+                              { label: 'Interest earned', value: formatCurrency(Math.max(0, investment.current - investment.invested)) },
                             ] : investment.type === 'FD' ? [
                               ...(fdEvent?.maturity_date ? [{ label: 'Maturity', value: formatDisplayDate(fdEvent.maturity_date) }] : []),
                               ...profitChip,
@@ -2116,7 +2157,14 @@ export const Investments = () => {
                         })()}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-                        {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
+                        {assetDetails && canManageInvestment && investment.type === 'RD' && assetDetails.status !== 'closed' && !soldOut && <>
+                          <Button className="h-11" variant="outline" onClick={() => setRdEquityAction({ investment, mode: 'installment' })}>Mark installment paid</Button>
+                          <Button className="h-11" variant="outline" onClick={() => setRdEquityAction({ investment, mode: 'close' })}>Close / maturity</Button>
+                        </>}
+                        {assetDetails && canManageInvestment && ['Equity', 'ETF', 'Stocks'].includes(investment.type) && !soldOut && (
+                          <Button className="h-11" variant="outline" onClick={() => setRdEquityAction({ investment, mode: 'dividend' })}>Add dividend</Button>
+                        )}
+                        {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && investment.type !== 'RD' && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
                             <Wallet className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Add area' : 'Add purchase'}
                           </Button>
@@ -2132,7 +2180,7 @@ export const Investments = () => {
                             </Button>
                           </>}
                         </>}
-                        {assetDetails && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
+                        {assetDetails && investment.type !== 'RD' && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
                           className="h-11"
                           variant="outline"
                           onClick={() => setAssetEventDialog({ investment, eventType: 'sale' })}
@@ -2257,6 +2305,8 @@ export const Investments = () => {
                                       : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
                                 const eventTotal = propertySpendingKind(assetEvent.notes)
                                   ? assetEvent.fees
+                                  : assetEvent.event_type === 'dividend'
+                                  ? assetEvent.total_value ?? 0
                                   : assetEvent.event_type === 'valuation'
                                   ? assetEvent.unit_price ?? 0
                                   : assetEvent.event_type === 'opening'
@@ -2282,7 +2332,7 @@ export const Investments = () => {
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
                                       {!propertySpendingKind(assetEvent.notes) && (assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
                                       {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
-                                      {assetEvent.account_id && <p className="text-muted-foreground">{assetEvent.event_type === 'sale' ? 'Received in' : 'Paid from'}: {data.accounts.find(account => account.id === assetEvent.account_id)?.name || 'Archived account'}</p>}
+                                      {assetEvent.account_id && <p className="text-muted-foreground">{assetEvent.event_type === 'sale' || assetEvent.event_type === 'dividend' ? 'Received in' : 'Paid from'}: {data.accounts.find(account => account.id === assetEvent.account_id)?.name || 'Archived account'}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
                                     <div className="flex shrink-0 items-start gap-1">
@@ -2329,6 +2379,10 @@ export const Investments = () => {
       </Card>
       
       <AIInsightsCard title="AI investment tips" focus="investments" autoGenerate isDataLoading={isFinancialLoading} />
+      <RdEquityInvestmentForm open={rdEquityOpen} onClose={() => { setRdEquityOpen(false); setRdEquityEditing(null); }}
+        initialKind={rdEquityKind} editing={rdEquityEditing} />
+      {rdEquityAction && <RdEquityActionForm open onClose={() => setRdEquityAction(null)}
+        investment={rdEquityAction.investment} mode={rdEquityAction.mode} />}
       <InvestmentForm
         open={isFormOpen} 
         onClose={() => {

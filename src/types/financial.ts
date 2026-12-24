@@ -41,7 +41,7 @@ export interface SavingsGoal {
 
 export interface InvestmentEntry {
   id: string;
-  type: 'Mutual Fund' | 'Stocks' | 'FD' | 'Crypto' | 'Gold' | 'Silver' | 'Real Estate' | 'Custom';
+  type: 'Mutual Fund' | 'Stocks' | 'Equity' | 'ETF' | 'RD' | 'FD' | 'Crypto' | 'Gold' | 'Silver' | 'Real Estate' | 'Custom';
   name: string;
   initial_invested: number;
   invested: number;
@@ -53,7 +53,7 @@ export interface InvestmentEntry {
   created_at?: string | null;
 }
 
-export type InvestmentAssetEventType = 'opening' | 'purchase' | 'sale' | 'valuation';
+export type InvestmentAssetEventType = 'opening' | 'purchase' | 'sale' | 'valuation' | 'dividend';
 export type InvestmentCompoundingFrequency = 'daily' | 'monthly' | 'quarterly' | 'semiannual' | 'annual' | 'at_maturity';
 
 export interface InvestmentAssetDetails {
@@ -62,6 +62,19 @@ export interface InvestmentAssetDetails {
   unit_label: string;
   purity: string | null;
   is_legacy_tracking: boolean;
+  asset_kind?: 'equity' | 'etf' | 'rd' | null;
+  symbol?: string | null;
+  exchange?: string | null;
+  broker?: string | null;
+  bank_name?: string | null;
+  last_four?: string | null;
+  monthly_amount?: number | null;
+  tenure_months?: number | null;
+  annual_rate?: number | null;
+  maturity_date?: string | null;
+  maturity_amount?: number | null;
+  status?: 'active' | 'closed' | null;
+  default_account_id?: string | null;
 }
 
 export interface InvestmentAssetEvent {
