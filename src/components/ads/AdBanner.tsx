@@ -9,7 +9,22 @@ type Ad = {
   image_zoom?: number | null;
   image_pos_x?: number | null;
   image_pos_y?: number | null;
+  banner_size?: 'square' | 'wide' | 'tall' | 'custom' | null;
+  banner_width?: number | null;
+  banner_height?: number | null;
 };
+
+// Banner shape chosen per ad in Admin. Custom is a width:height ratio
+// (e.g. 1200 x 628), clamped so an extreme value cannot break the page.
+export function adAspectRatio(ad: Pick<Ad, 'banner_size' | 'banner_width' | 'banner_height'>): number {
+  if (ad.banner_size === 'wide') return 16 / 9;
+  if (ad.banner_size === 'tall') return 3 / 4;
+  if (ad.banner_size === 'custom') {
+    const w = Number(ad.banner_width); const h = Number(ad.banner_height);
+    if (w > 0 && h > 0) return Math.min(4, Math.max(0.4, w / h));
+  }
+  return 1;
+}
 
 // Design samples shown until the first real ad is added from Admin.
 // Remove this fallback when ads go live if an empty slot is preferred.
@@ -19,7 +34,7 @@ const SAMPLE_ADS: Ad[] = [
 ];
 
 /**
- * Square sponsored banner for Free users (Home, Expenses bottom,
+ * Sponsored banner (Square / Wide / Tall / Custom size per ad) for Free users (Home, Expenses bottom,
  * Reports bottom; each page can be switched off separately in Admin). Ads come from Admin → Ad banners (ad_banners).
  * Swipe left/right, auto-rotates every 5s, dots, close hides for the session.
  * Admin controls global on/off and Free-only; views/clicks are tracked.
@@ -130,7 +145,8 @@ export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
       // Fit columns arrive with the image-fit migration; fall back before it runs.
-      let { data, error } = await query('id,title,image_url,link_url,image_fit,image_zoom,image_pos_x,image_pos_y');
+      let { data, error } = await query('id,title,image_url,link_url,image_fit,image_zoom,image_pos_x,image_pos_y,banner_size,banner_width,banner_height');
+      if (error) ({ data, error } = await query('id,title,image_url,link_url,image_fit,image_zoom,image_pos_x,image_pos_y'));
       if (error) ({ data, error } = await query('id,title,image_url,link_url'));
       if (cancelled) return;
       setAds(!error && data && data.length > 0 ? (data as unknown as Ad[]) : SAMPLE_ADS);
@@ -228,16 +244,17 @@ export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
           const el = event.currentTarget;
           if (el.clientWidth > 0) setIndex(Math.round(el.scrollLeft / el.clientWidth));
         }}
+        style={{ aspectRatio: String(adAspectRatio(ads[Math.min(index, ads.length - 1)] ?? {})), transition: 'aspect-ratio 0.35s ease' }}
         className="relative z-[1] mt-2 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {ads.map((ad) => (
-          <div key={ad.id} className="w-full shrink-0 snap-center">
+          <div key={ad.id} className="h-full w-full shrink-0 snap-center">
             <a
               href={ad.link_url || undefined}
               target={ad.link_url ? '_blank' : undefined}
               rel={ad.link_url ? 'noopener noreferrer sponsored' : undefined}
               onClick={(event) => { if (!ad.link_url) event.preventDefault(); else trackClick(ad); }}
-              className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl bg-[#fff8e1] text-center dark:bg-[#1a1710]"
+              className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl bg-[#fff8e1] text-center dark:bg-[#1a1710]"
               aria-label={ad.title || 'Sponsored banner'}
             >
               {ad.image_url && !brokenIds[ad.id] ? (
@@ -264,7 +281,7 @@ export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
               ) : (
                 <span>
                   <span className="block text-[32px] font-black leading-tight text-neutral-800 dark:text-neutral-100">{ad.title || 'Premium Ad'}</span>
-                  <span className="mt-1 block text-sm text-neutral-500">Square banner</span>
+                  <span className="mt-1 block text-sm text-neutral-500">Sponsored banner</span>
                 </span>
               )}
             </a>
