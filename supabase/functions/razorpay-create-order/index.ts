@@ -19,7 +19,10 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
   const { keyId, keySecret } = razorpayKeys();
-  if (!keyId || !keySecret) {
+  // Mode from the current key prefix: rzp_live_... or rzp_test_...
+  const keyMode = keyId.startsWith('rzp_live_') ? 'live'
+    : keyId.startsWith('rzp_test_') ? 'test' : '';
+  if (!keyId || !keySecret || !keyMode) {
     return json({ error: 'Payments are not switched on yet. Please try again later.' }, 503);
   }
 
@@ -133,18 +136,47 @@ Deno.serve(async (req) => {
     .limit(1)
     .maybeSingle();
   if (existing) {
-    return json({
-      key_id: keyId,
-      order_id: existing.razorpay_order_id,
-      amount_paise: existing.amount_paise,
-      regular_amount_paise: existing.regular_amount_paise,
-      discount_source: existing.discount_source,
-      currency: 'INR',
-      plan,
-      billing_months: months,
-      email: user.email || '',
-      reused: true,
-    });
+    // Reuse only if the old order belongs to the CURRENT key mode.
+    // An order created with test keys does not exist under live keys
+    // (and vice versa), so fetching it with the current keys is the
+    // mode check -- returning the current key_id with an old test
+    // order is what kept Checkout in Test Mode after the live keys
+    // were saved. Orders created from now on also carry key_mode in
+    // their Razorpay notes, checked first when present.
+    const fetched = await razorpayApi(`/orders/${existing.razorpay_order_id}`);
+    const remote = fetched.ok ? fetched.data : null;
+    const remoteMode = remote?.notes?.key_mode;
+    const modeMismatch = !remote
+      || (remoteMode && remoteMode !== keyMode)
+      || Number(remote.amount) !== amountPaise
+      || remote.currency !== 'INR';
+    if (remote?.status === 'paid') {
+      return json({ error: 'This payment is already received. Reopen the app to see your plan.' }, 409);
+    }
+    if (!modeMismatch && ['created', 'attempted'].includes(remote.status)) {
+      return json({
+        key_id: keyId,
+        order_id: existing.razorpay_order_id,
+        amount_paise: existing.amount_paise,
+        regular_amount_paise: existing.regular_amount_paise,
+        discount_source: existing.discount_source,
+        currency: 'INR',
+        plan,
+        billing_months: months,
+        email: user.email || '',
+        reused: true,
+      });
+    }
+    // Stale order from the other mode (or wrong amount): retire it so
+    // it is never reused again, then fall through and create a fresh
+    // order with the current keys. A transient Razorpay error (5xx)
+    // does not retire it -- the fresh order below is simply newer.
+    if ((!fetched.ok && [400, 401, 403, 404].includes(fetched.status)) || remote) {
+      await admin.from('payment_orders')
+        .update({ status: 'failed', failure_reason: 'key_mode_changed', updated_at: new Date().toISOString() })
+        .eq('id', existing.id)
+        .eq('status', 'created');
+    }
   }
 
   const receipt = `xp_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
@@ -172,7 +204,7 @@ Deno.serve(async (req) => {
       amount: amountPaise,
       currency: 'INR',
       receipt,
-      notes: { user_id: user.id, plan, payment_order_id: orderRow.id, app: 'xpenzy' },
+      notes: { user_id: user.id, plan, payment_order_id: orderRow.id, app: 'xpenzy', key_mode: keyMode },
     }),
   });
   if (!created.ok || !created.data?.id) {
