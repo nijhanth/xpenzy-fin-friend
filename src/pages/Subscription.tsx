@@ -176,12 +176,12 @@ export const Subscription = () => {
                   <p className="mt-1 text-sm text-muted-foreground">
                     {subscription.plan === 'free'
                       ? subscription.plan_expires_at && subscription.last_paid_plan
-                        ? `${subscription.last_paid_plan === 'standard' ? 'Standard' : 'Premium'} expired on ${formatDisplayDate(subscription.plan_expires_at.slice(0, 10))}. Your data is safe — renew below to get paid features back.`
+                        ? `${subscription.last_paid_plan === 'standard' ? 'Standard' : 'Premium'} expired on ${formatDisplayDate(subscription.plan_expires_at)}. Your data is safe — renew below to get paid features back.`
                         : 'No card needed, nothing to cancel.'
-                      : `Active${subscription.plan_expires_at ? ` till ${formatDisplayDate(subscription.plan_expires_at.slice(0, 10))} (${Math.max(0, planDaysLeft(subscription.plan_expires_at))} days left)` : ''}. One-time payment, no autopay — renew manually before it ends. Early renewal adds days, nothing is lost.`}
+                      : `Active${subscription.plan_expires_at ? ` till ${formatDisplayDate(subscription.plan_expires_at)} (${Math.max(0, planDaysLeft(subscription.plan_expires_at))} days left)` : ''}. One-time payment, no autopay — renew manually before it ends. Early renewal adds days, nothing is lost.`}
                   </p>
                   {subscription.plan !== 'free' && subscription.plan_started_at && (
-                    <p className="mt-1 text-xs text-muted-foreground">Plan since {formatDisplayDate(subscription.plan_started_at.slice(0, 10))}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Plan since {formatDisplayDate(subscription.plan_started_at)}</p>
                   )}
                 </div>
                 <Badge variant="secondary">{planName}</Badge>
@@ -218,8 +218,8 @@ export const Subscription = () => {
                             {payment.payment_method ? ` · ${payment.payment_method.toUpperCase()}` : ''}
                           </span>
                           <span className="block text-xs text-muted-foreground">
-                            {formatDisplayDate((payment.paid_at ?? payment.created_at).slice(0, 10))}
-                            {payment.status === 'paid' && payment.period_end ? ` · active till ${formatDisplayDate(payment.period_end.slice(0, 10))}` : ''}
+                            {formatDisplayDate(payment.paid_at ?? payment.created_at)}
+                            {payment.status === 'paid' && payment.period_end ? ` · active till ${formatDisplayDate(payment.period_end)}` : ''}
                           </span>
                         </span>
                         <span className="flex items-center gap-2">

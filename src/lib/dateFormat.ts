@@ -1,4 +1,8 @@
-/** Format a date for display as DD-MM-YYYY without shifting date-only values. */
+/** Format a date for display as DD-MM-YYYY in IST (Asia/Kolkata).
+ * Date-only values (YYYY-MM-DD) are shown as-is, never shifted;
+ * timestamps (e.g. plan start/expiry, payment paid_at stored in UTC)
+ * are converted to the IST calendar date, so a payment at
+ * 25 Dec 00:18 IST shows 25-12, not the UTC date 24-12. */
 export const formatDisplayDate = (value: string | Date): string => {
   const date = value instanceof Date
     ? value
@@ -8,9 +12,11 @@ export const formatDisplayDate = (value: string | Date): string => {
 
   if (Number.isNaN(date.getTime())) return '';
 
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${day}-${month}-${date.getFullYear()}`;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('day')}-${get('month')}-${get('year')}`;
 };
 
 /** Format a date for compact chart labels as DD-MM. */
