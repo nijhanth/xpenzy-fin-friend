@@ -430,13 +430,17 @@ export const PlanComparison = ({
 
         <Card className={`relative rounded-md overflow-hidden border-amber-400/40 bg-gradient-to-br from-amber-300/[0.14] to-card shadow-sm ${currentPlan === 'standard' ? 'ring-2 ring-amber-500/20' : ''}`}>
           <div className="h-1 bg-gradient-to-r from-yellow-400 to-amber-300" />
-          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{standardFestival ? festivalBadge : 'Locked price'}</div>}
-          <CardHeader className="flex-row items-start justify-between gap-4 px-3 pb-0 pr-32 pt-3 sm:px-4 sm:pb-0 sm:pr-32 sm:pt-4">
-            <div className="space-y-1">
+          <CardHeader className="flex-row items-start justify-between gap-3 px-3 pb-0 pt-3 sm:px-4 sm:pb-0 sm:pt-4">
+            <div className="min-w-0 space-y-1">
               <Badge className="border-amber-600/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">Standard plan</Badge>
               <CardTitle className={compact ? 'text-lg' : 'text-xl'}>Standard</CardTitle>
             </div>
-            {currentPlan === 'standard' && <Badge className="shrink-0 bg-amber-600 text-white hover:bg-amber-600">Current plan</Badge>}
+            {/* Badges stack in flow (never absolute) so festival +
+                Current plan cannot overlap on mobile. */}
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
+              {hasStandardDiscount && <div className="whitespace-nowrap rounded-full border border-amber-500/25 bg-amber-300/30 px-2.5 py-1 text-[11px] font-semibold text-amber-950 shadow-sm">{standardFestival ? festivalBadge : 'Locked price'}</div>}
+              {currentPlan === 'standard' && <Badge className="shrink-0 bg-amber-600 text-white hover:bg-amber-600">Current plan</Badge>}
+            </div>
           </CardHeader>
           <CardContent className={compact ? 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0' : 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0'}>
             <p className={`font-bold tracking-tight text-amber-950 dark:text-amber-100 ${compact ? 'text-2xl' : 'text-3xl'}`}>
@@ -485,17 +489,10 @@ export const PlanComparison = ({
           }`}
         >
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-300 via-amber-500 to-yellow-200" />
-          <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-100/30 bg-amber-200/20 px-3 py-1 text-xs font-semibold text-amber-50 shadow-sm backdrop-blur-md">
-              {hasPremiumDiscount
-                ? premiumFestival
-                  ? festivalBadge
-                  : 'Locked price'
-                : 'More insights'}
-          </div>
           <CardHeader
-            className="flex-row items-start justify-between gap-4 px-3 pb-0 pr-32 pt-3 sm:px-4 sm:pb-0 sm:pr-32 sm:pt-4"
+            className="flex-row items-start justify-between gap-3 px-3 pb-0 pt-4 sm:px-4 sm:pb-0 sm:pt-4"
           >
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1">
               <Badge className="border border-amber-200/30 bg-amber-300/15 text-amber-100">
                 Premium plan
               </Badge>
@@ -503,9 +500,18 @@ export const PlanComparison = ({
                 Premium
               </CardTitle>
             </div>
-            {currentPlan === 'premium' && (
-              <Badge className="shrink-0 bg-amber-300 text-[#18352e] hover:bg-amber-300">Current plan</Badge>
-            )}
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
+              <div className="whitespace-nowrap rounded-full border border-amber-100/30 bg-amber-200/20 px-2.5 py-1 text-[11px] font-semibold text-amber-50 shadow-sm">
+                {hasPremiumDiscount
+                  ? premiumFestival
+                    ? festivalBadge
+                    : 'Locked price'
+                  : 'More insights'}
+              </div>
+              {currentPlan === 'premium' && (
+                <Badge className="shrink-0 bg-amber-300 text-[#18352e] hover:bg-amber-300">Current plan</Badge>
+              )}
+            </div>
           </CardHeader>
           <CardContent className={compact ? 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0' : 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0'}>
             <p className={`font-bold tracking-tight text-white ${compact ? 'text-2xl' : 'text-3xl'}`}>
