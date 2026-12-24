@@ -212,6 +212,15 @@ export interface BudgetCategory {
   linked_id?: string;
 }
 
+export interface LendBorrowEntry {
+  id:string; direction:'lend'|'borrow'; person_name:string; principal:number;
+  account_id:string; entry_date:string; due_date:string|null; note:string|null;
+  reminder_enabled:boolean; reminder_id:string|null; created_at?:string; updated_at?:string;
+}
+export interface LendBorrowPayment {
+  id:string; entry_id:string; amount:number; account_id:string;
+  payment_date:string; note:string|null; operation_id?:string|null; created_at?:string;
+}
 export interface FinancialData {
   income: IncomeEntry[];
   expenses: ExpenseEntry[];
@@ -224,4 +233,6 @@ export interface FinancialData {
   budgets: BudgetCategory[];
   accounts: FinancialAccount[];
   transfers: AccountTransfer[];
+  lendBorrowEntries?: LendBorrowEntry[];
+  lendBorrowPayments?: LendBorrowPayment[];
 }

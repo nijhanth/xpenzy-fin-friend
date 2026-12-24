@@ -18,6 +18,7 @@ import { Subscription } from './Subscription';
 import { Dashboard } from './Dashboard';
 import { News } from './News';
 import { WaitingApprovals } from './WaitingApprovals';
+import { LendBorrow } from './LendBorrow';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
@@ -26,7 +27,7 @@ import { OPEN_REMINDER_EVENT, reminderIdFromSearch, requestReminderFocus } from 
 
 const KNOWN_SCREENS = new Set([
   'dashboard', 'home', 'income', 'expenses', 'savings', 'investments',
-  'calendar', 'budget', 'news', 'waiting', 'reports', 'subscription',
+  'calendar', 'budget', 'news', 'waiting', 'lend-borrow', 'reports', 'subscription',
   'notes', 'security', 'settings',
 ]);
 
@@ -74,6 +75,8 @@ const Index = () => {
       investment: { screen: 'investments', selector: '[data-tour="add-investment"]' },
       reminder: { screen: 'notes', selector: '[data-tour="add-reminder"]' },
       budget: { screen: 'budget', selector: '[data-tour="add-budget"]' },
+      lend: { screen: 'lend-borrow', selector: '[data-tour="add-lend"]' },
+      borrow: { screen: 'lend-borrow', selector: '[data-tour="add-borrow"]' },
     };
     const target = targets[kind];
     setPendingAdd(target);
@@ -176,6 +179,8 @@ const Index = () => {
         return <Budget />;
       case 'news':
         return <News />;
+      case 'lend-borrow':
+        return <LendBorrow />;
       case 'waiting':
         return <WaitingApprovals />;
       case 'reports':

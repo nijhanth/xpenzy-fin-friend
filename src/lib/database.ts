@@ -1,7 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import { callIdempotentRpc, type IdempotentRpcOptions } from '@/lib/idempotentRpc';
 import { assertExportComplete, getBackupCounts, linksThatWouldBeStripped } from '@/lib/backupIntegrity';
-import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer, AccountHistoryEvent } from '@/types/financial';
+import { IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, InvestmentTransaction, SavingsTransaction, FinancialAccount, AccountTransfer, AccountHistoryEvent, LendBorrowEntry, LendBorrowPayment } from '@/types/financial';
 import { isMissingHistorySchemaError } from '@/lib/accountHistory';
 
 // Local session first: auth.getUser() is a network call that hangs/fails
@@ -1022,6 +1022,33 @@ export const accountTransferService = {
   },
 };
 
+
+export const lendBorrowService = {
+  async getAll(): Promise<{entries:LendBorrowEntry[];payments:LendBorrowPayment[]}> {
+    const userId=await currentUserId(); if(!userId) throw new Error('Not authenticated');
+    const [entries,payments]=await Promise.all([
+      (supabase.from as any)('lend_borrow_entries').select('*').eq('user_id',userId).order('due_date',{ascending:true,nullsFirst:false}),
+      (supabase.from as any)('lend_borrow_payments').select('*').eq('user_id',userId).order('payment_date',{ascending:false}),
+    ]);
+    if(entries.error||payments.error){
+      const e=entries.error||payments.error;
+      if(isMissingAccountSchemaError(e)) return {entries:[],payments:[]};
+      throw e;
+    }
+    return {entries:(entries.data||[]).map((r:any)=>({...r,principal:Number(r.principal)})),payments:(payments.data||[]).map((r:any)=>({...r,amount:Number(r.amount)}))};
+  },
+  async save(operationId:string,entryId:string|null,v:any):Promise<string>{
+    const {data,error}=await (supabase.rpc as any)('save_lend_borrow',{p_operation_id:operationId,p_entry_id:entryId,p_direction:v.direction,p_person_name:v.person_name,p_principal:v.principal,p_account_id:v.account_id,p_entry_date:v.entry_date,p_due_date:v.due_date||null,p_note:v.note||null,p_reminder_enabled:v.reminder_enabled});
+    if(error) throw error; return data;
+  },
+  async recordPayment(operationId:string,entryId:string,v:any):Promise<string>{
+    const {data,error}=await (supabase.rpc as any)('record_lend_borrow_payment',{p_operation_id:operationId,p_entry_id:entryId,p_amount:v.amount,p_account_id:v.account_id,p_payment_date:v.payment_date,p_note:v.note||null});
+    if(error) throw error; return data;
+  },
+  async remove(operationId:string,entryId:string){const {error}=await (supabase.rpc as any)('delete_lend_borrow',{p_operation_id:operationId,p_entry_id:entryId});if(error)throw error;},
+  async removePayment(operationId:string,paymentId:string){const {error}=await (supabase.rpc as any)('delete_lend_borrow_payment',{p_operation_id:operationId,p_payment_id:paymentId});if(error)throw error;},
+};
+
 // Notes Service
 const notesService = {
   async getAll(): Promise<any[]> {
@@ -1172,7 +1199,7 @@ const dataExportService = {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
-    const [expenses, income, investments, investmentTransactions, investmentAssetDetails, investmentAssetEvents, savings, savingsTransactions, budgets, notes, preferences, profile, aiChatHistory, aiMemories, accounts, transfers] = await Promise.all([
+    const [expenses, income, investments, investmentTransactions, investmentAssetDetails, investmentAssetEvents, savings, savingsTransactions, budgets, notes, preferences, profile, aiChatHistory, aiMemories, accounts, transfers, lendBorrowEntries, lendBorrowPayments] = await Promise.all([
       supabase.from('expense_entries').select('*').eq('user_id', user.id),
       supabase.from('income_entries').select('*').eq('user_id', user.id),
       supabase.from('investment_entries').select('*').eq('user_id', user.id),
@@ -1189,6 +1216,8 @@ const dataExportService = {
       supabase.from('ai_user_memories').select('memory, created_at').eq('user_id', user.id).order('created_at', { ascending: true }),
       supabase.from('financial_accounts').select('*').eq('user_id', user.id),
       supabase.from('account_transfers').select('*').eq('user_id', user.id),
+      (supabase.from as any)('lend_borrow_entries').select('*').eq('user_id', user.id),
+      (supabase.from as any)('lend_borrow_payments').select('*').eq('user_id', user.id),
     ]);
     // Any failed read fails the whole backup. The only exception is a
     // single-record section (profile/settings) that simply does not
@@ -1211,6 +1240,8 @@ const dataExportService = {
       { label: 'AI memories', error: aiMemories.error, data: aiMemories.data, isList: true },
       { label: 'Accounts', error: accounts.error, data: accounts.data, isList: true },
       { label: 'Account transfers', error: transfers.error, data: transfers.data, isList: true },
+      { label: 'Lend & Borrow', error: lendBorrowEntries.error, data: lendBorrowEntries.data, isList: true },
+      { label: 'Lend & Borrow history', error: lendBorrowPayments.error, data: lendBorrowPayments.data, isList: true },
     ]);
 
     const backup: any = {
@@ -1232,6 +1263,8 @@ const dataExportService = {
       notes: notes.data,
       accounts: accounts.data,
       transfers: transfers.data,
+      lendBorrowEntries: lendBorrowEntries.data,
+      lendBorrowPayments: lendBorrowPayments.data,
       // Changes that were still only on the phone when this file was
       // made. Restore preview warns about them; they are NOT in here.
       excludedPendingOfflineCount: Math.max(0, pendingOfflineCount || 0),
@@ -1316,6 +1349,8 @@ const dataExportService = {
     await insertRows('investment_asset_details', backup.investmentAssetDetails);
     await insertRows('investment_asset_events', backup.investmentAssetEvents);
     await insertRows('account_transfers', backup.transfers);
+    await insertRows('lend_borrow_entries', backup.lendBorrowEntries, true);
+    await insertRows('lend_borrow_payments', backup.lendBorrowPayments);
 
     // Profile name: replace the signed-in account's display name only.
     // The login email is never overwritten from a backup file.
@@ -1413,6 +1448,7 @@ const dataExportService = {
     await deleteOwnedRows(supabase.from('investment_entries').delete().eq('user_id', user.id));
     await deleteOwnedRows(supabase.from('savings_goals').delete().eq('user_id', user.id));
     await deleteOwnedRows(supabase.from('budget_categories').delete().eq('user_id', user.id));
+    await deleteOwnedRows((supabase.from as any)('lend_borrow_entries').delete().eq('user_id', user.id));
     await deleteOwnedRows(supabase.from('notes').delete().eq('user_id', user.id));
     await deleteOwnedRows(supabase.from('ai_chat_messages').delete().eq('user_id', user.id));
     await deleteOwnedRows(supabase.from('ai_user_memories').delete().eq('user_id', user.id));

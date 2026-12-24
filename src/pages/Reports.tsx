@@ -322,6 +322,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     freeBalance: snapshot.freeBalance,
     unmappedGoalMoney: snapshot.unmappedGoalMoney,
     goalsExceedAccounts: snapshot.goalsExceedAccounts,
+    receivable: snapshot.receivable,
+    payable: snapshot.payable,
     netWorth: snapshot.netWorth,
   }), [periodMoney, snapshot]);
 
@@ -859,7 +861,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             <p className="break-words text-xs font-medium tabular-nums text-white">{hero.detail}</p>
             {reportType === 'overview' && (
               <>
-                <p className="break-words text-xs font-medium tabular-nums text-white">Net worth <b className="text-amber-300">{currencyExact(totals.netWorth)}</b> · Accounts {currencyExact(totals.accountsBalance)} + Investments {currencyExact(totals.investments)}</p>
+                <p className="break-words text-xs font-medium tabular-nums text-white">Net worth <b className="text-amber-300">{currencyExact(totals.netWorth)}</b> · Accounts {currencyExact(totals.accountsBalance)} + Investments {currencyExact(totals.investments)} + To receive {currencyExact(totals.receivable)} − To pay {currencyExact(totals.payable)}</p>
                 <p className="break-words text-[11px] font-medium tabular-nums text-white/90">Goals {currencyExact(totals.savings)} inside accounts · Free {currencyExact(totals.freeBalance)}</p>
               </>
             )}

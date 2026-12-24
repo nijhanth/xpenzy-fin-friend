@@ -4,7 +4,7 @@ export const getDefaultAccountId = (accounts: FinancialAccount[] | null | undefi
   (Array.isArray(accounts) ? accounts : []).find(account => account?.isActive && account?.isDefault)?.id ?? null;
 
 export const getAccountBalances = (
-  data: Pick<FinancialData, 'accounts' | 'income' | 'expenses' | 'savingsTransactions' | 'investmentTransactions' | 'investmentAssetEvents' | 'transfers'>,
+  data: Pick<FinancialData, 'accounts' | 'income' | 'expenses' | 'savingsTransactions' | 'investmentTransactions' | 'investmentAssetEvents' | 'transfers' | 'lendBorrowEntries' | 'lendBorrowPayments'>,
 ) => {
   const balances = new Map(data.accounts.map(account => [account.id, Number(account.openingBalance || 0)]));
   const accountsById = new Map(data.accounts.map(account => [account.id, account]));
@@ -36,6 +36,14 @@ export const getAccountBalances = (
       : (Number(entry.quantity || 0) * Number(entry.unit_price || 0))
         + (entry.event_type === 'purchase' ? Number(entry.fees || 0) + Number(entry.taxes || 0) : -Number(entry.fees || 0) - Number(entry.taxes || 0));
     applyTransaction(entry.account_id, entry.event_type === 'sale' || entry.event_type === 'dividend' ? amount : -amount, entry.date);
+  });
+  (data.lendBorrowEntries || []).forEach(entry => {
+    applyTransaction(entry.account_id, entry.direction === 'lend' ? -Number(entry.principal || 0) : Number(entry.principal || 0), entry.entry_date);
+  });
+  const lendDirection = new Map((data.lendBorrowEntries || []).map(e => [e.id, e.direction]));
+  (data.lendBorrowPayments || []).forEach(payment => {
+    const direction = lendDirection.get(payment.entry_id);
+    if (direction) applyTransaction(payment.account_id, direction === 'lend' ? Number(payment.amount || 0) : -Number(payment.amount || 0), payment.payment_date);
   });
   data.transfers.forEach(transfer => {
     applyTransaction(transfer.from_account_id, -Number(transfer.amount || 0), transfer.date);

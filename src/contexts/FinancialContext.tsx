@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
-import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, database, currentUserId } from '@/lib/database';
+import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, lendBorrowService, database, currentUserId } from '@/lib/database';
 import { getOnline, getConnectivityState, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
 import { enqueueOp, loadQueue, loadQueueForUser, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, discardOp, editOpPayload, clearOpError, runOfflineSyncPass, describeOfflineOp, plainSyncError, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
 import { loadCachedNotes, saveCachedNotes } from '@/lib/notesCache';
@@ -26,6 +26,7 @@ interface FinancialContextType {
   accountFeaturesAvailable: boolean;
   resetFinancialData: () => void;
   refreshAccounts: () => Promise<void>;
+  refreshLendBorrow: () => Promise<void>;
   addAccount: (account: Omit<FinancialAccount, 'id'>) => Promise<void>;
   updateAccount: (id: string, account: Omit<FinancialAccount, 'id'>, options?: { reason?: string | null }) => Promise<void>;
   /** Archive when entries are linked; hard-delete only when none are. */
@@ -364,7 +365,7 @@ export const useFinancial = () => {
 const EMPTY_FINANCIAL_DATA: FinancialData = {
   income: [], expenses: [], savings: [], investments: [],
   investmentTransactions: [], investmentAssetDetails: [], investmentAssetEvents: [],
-  savingsTransactions: [], budgets: [], accounts: [], transfers: [],
+  savingsTransactions: [], budgets: [], accounts: [], transfers: [], lendBorrowEntries: [], lendBorrowPayments: [],
 };
 // Shape-checked: a corrupt/old cache (non-array fields) must fall back to
 // empty lists, never crash a page render into a white screen.
@@ -388,6 +389,8 @@ const loadOfflineCache = (
       savingsTransactions: list(parsed.savingsTransactions),
       budgets: list(parsed.budgets), accounts: list(parsed.accounts),
       transfers: list(parsed.transfers),
+      lendBorrowEntries: list(parsed.lendBorrowEntries),
+      lendBorrowPayments: list(parsed.lendBorrowPayments),
     } as FinancialData;
   } catch { return null; }
 };
@@ -1308,6 +1311,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       budgets: [],
       accounts: [],
       transfers: [],
+      lendBorrowEntries: [],
+      lendBorrowPayments: [],
     });
   };
 
@@ -1429,6 +1434,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     const transfers = acceptRefresh('transfers', fetchedTransfers);
     setData(prev => applyQueueToData({ ...prev, accounts, transfers }));
     setAccountFeaturesAvailable(true);
+  };
+
+  const refreshLendBorrow = async () => {
+    const loaded = await lendBorrowService.getAll();
+    const lendBorrowEntries = acceptRefresh('lendBorrowEntries', loaded.entries);
+    const lendBorrowPayments = acceptRefresh('lendBorrowPayments', loaded.payments);
+    setData(prev => applyQueueToData({ ...prev, lendBorrowEntries, lendBorrowPayments }));
   };
 
   // Load all data on mount and whenever the signed-in account changes
@@ -1562,6 +1574,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           ['savingsTransactions', () => savingsTransactionService.getAll()],
           ['accounts', () => financialAccountService.getAll()],
           ['transfers', () => accountTransferService.getAll()],
+          ['lendBorrowEntries', async () => (await lendBorrowService.getAll()).entries],
+          ['lendBorrowPayments', async () => (await lendBorrowService.getAll()).payments],
         ];
         const loaded: Partial<Record<CollectionKey, any[]>> = {};
         let failures: LoadFailure[] = [];
@@ -3540,6 +3554,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       accountFeaturesAvailable,
       resetFinancialData,
       refreshAccounts,
+      refreshLendBorrow,
       addAccount,
       updateAccount,
       deleteAccount,

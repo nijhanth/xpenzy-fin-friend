@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Home, List, Target, MoreHorizontal, Wallet, PiggyBank, TrendingUp,
-  BarChart3, Calendar, BellRing, Settings, CreditCard, Plus, ReceiptText, Newspaper, Inbox,
+  BarChart3, Calendar, BellRing, Settings, CreditCard, Plus, ReceiptText, Newspaper, Inbox, HandCoins, ArrowUpRight, ArrowDownLeft,
   type LucideIcon,
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -15,7 +15,7 @@ import { pendingCount as waitingPendingCount, WAITING_EVENT } from '@/lib/waitin
 import { firstAttentionReminder, reminderAttention, requestReminderFocus } from '@/lib/reminderHighlight';
 import { dedupeReminderCards } from '@/lib/recurringReminderMerge';
 
-export type AddKind = 'expense' | 'income' | 'savings' | 'investment' | 'reminder' | 'budget';
+export type AddKind = 'expense' | 'income' | 'savings' | 'investment' | 'reminder' | 'budget' | 'lend' | 'borrow';
 
 const leftItems = [
   { id: 'dashboard', label: 'home', icon: Home },
@@ -34,6 +34,7 @@ const moreItems = [
   { id: 'notes', label: 'reminders', icon: BellRing },
   { id: 'reports', label: 'reports', icon: BarChart3 },
   { id: 'news', label: 'news', icon: Newspaper },
+  { id: 'lend-borrow', label: 'lendBorrow', icon: HandCoins },
   { id: 'waiting', label: 'waitingApprovals', icon: Inbox },
   { id: 'subscription', label: 'subscription', icon: CreditCard },
   { id: 'settings', label: 'settings', icon: Settings },
@@ -45,6 +46,8 @@ const addItems: { kind: AddKind; label: string; hint: string; icon: LucideIcon; 
   { kind: 'savings', label: 'savings', hint: 'newGoal', icon: PiggyBank, iconClass: 'text-sky-600 dark:text-sky-400' },
   { kind: 'investment', label: 'investment', hint: 'addHolding', icon: TrendingUp, iconClass: 'text-violet-600 dark:text-violet-400' },
   { kind: 'reminder', label: 'reminder', hint: 'billDue', icon: BellRing, iconClass: 'text-amber-600 dark:text-amber-400' },
+  { kind: 'lend', label: 'lendMoney', hint: 'toReceive', icon: ArrowUpRight, iconClass: 'text-emerald-600 dark:text-emerald-400' },
+  { kind: 'borrow', label: 'borrowMoney', hint: 'toPay', icon: ArrowDownLeft, iconClass: 'text-amber-600 dark:text-amber-400' },
   { kind: 'budget', label: 'budget', hint: 'categoryLimit', icon: Target, iconClass: 'text-teal-600 dark:text-teal-400' },
 ];
 
@@ -202,7 +205,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
               type="button"
               onClick={() => setAddOpen(true)}
               data-tour="add"
-              aria-label="Add expense, income, savings, investment, reminder or budget"
+              aria-label="Add expense, income, savings, investment, reminder, lend, borrow or budget"
               aria-haspopup="dialog"
               aria-expanded={addOpen}
               className="-mt-5 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -230,7 +233,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
       <Sheet open={addOpen} onOpenChange={setAddOpen}>
         <SheetContent side="bottom" className={sheetClass}>
           <SheetHeader><SheetTitle>{t('add')}</SheetTitle></SheetHeader>
-          {/* 6 options: full 2x3 grid on phones, 3x2 on wider screens. */}
+          {/* Add options grid. */}
           <div className="grid grid-cols-2 gap-3 py-4 sm:grid-cols-3">
             {addItems.map(({ kind, label, hint, icon: Icon, iconClass }) => (
               <button
@@ -256,7 +259,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
               {currentMore ? <>{t('youAreIn')} <span className="font-semibold text-primary">{t(currentMore.label)}</span></> : t('allSections')}
             </p>
           </SheetHeader>
-          {/* 9 sections in a compact, full 3x3 grid at every width. */}
+          {/* More sections grid. */}
           <div className="grid grid-cols-3 gap-2 py-4">
             {moreItems.map(({ id, label, icon: Icon }) => {
               const badge = badgeFor(id);

@@ -34,7 +34,7 @@ export const ACTUAL_CASH_LEFT_FORMULA =
 export const SAVINGS_RATE_FORMULA =
   '(Savings added + Investments added) ÷ Income';
 export const NET_WORTH_FORMULA =
-  'Accounts balance + Investments value (savings goals are inside accounts)';
+  'Accounts + Investments + To receive − To pay (savings goals are inside accounts)';
 
 export interface MoneyTotalsInput {
   income: number;
@@ -251,7 +251,9 @@ export interface NetWorthSnapshot {
   investmentsInvested: number;
   /** investmentsValue - investmentsInvested */
   investmentsProfit: number;
-  /** accountsBalance + investmentsValue (goals inside accounts) */
+  receivable: number;
+  payable: number;
+  /** accounts + investments + receivable - payable */
   netWorth: number;
 }
 
@@ -262,7 +264,7 @@ export interface NetWorthSnapshot {
 export function netWorthSnapshot(
   data: Pick<FinancialData, 'accounts' | 'income' | 'expenses'
     | 'savings' | 'investments' | 'savingsTransactions'
-    | 'investmentTransactions' | 'investmentAssetEvents' | 'transfers'>,
+    | 'investmentTransactions' | 'investmentAssetEvents' | 'transfers' | 'lendBorrowEntries' | 'lendBorrowPayments'>,
 ): NetWorthSnapshot {
   const balances = getAccountBalances(data);
   const accountsBalance = (data.accounts || [])
@@ -273,6 +275,13 @@ export function netWorthSnapshot(
     .reduce((total, allocation) => total + allocation.unmapped, 0);
   const freeBalance = accountsBalance - savingsInGoals;
   const investmentsValue = currentInvestmentsValue(data.investments);
+  const paidByEntry = new Map<string, number>();
+  (data.lendBorrowPayments || []).forEach(p => paidByEntry.set(p.entry_id, (paidByEntry.get(p.entry_id) || 0) + num(p.amount)));
+  let receivable = 0; let payable = 0;
+  (data.lendBorrowEntries || []).forEach(e => {
+    const outstanding = Math.max(0, num(e.principal) - (paidByEntry.get(e.id) || 0));
+    if (e.direction === 'lend') receivable += outstanding; else payable += outstanding;
+  });
   const investmentsInvested = (data.investments || [])
     .reduce((total, item) => total + num(item.invested), 0);
   return {
@@ -284,7 +293,9 @@ export function netWorthSnapshot(
     investmentsValue,
     investmentsInvested,
     investmentsProfit: investmentsValue - investmentsInvested,
-    netWorth: accountsBalance + investmentsValue,
+    receivable,
+    payable,
+    netWorth: accountsBalance + investmentsValue + receivable - payable,
   };
 }
 

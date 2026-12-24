@@ -720,6 +720,10 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </section>
 
+      {(snapshot.receivable>0||snapshot.payable>0)&&<button type="button" onClick={()=>onNavigate('lend-borrow')} className="grid w-full grid-cols-2 gap-2 rounded-2xl border bg-card p-3 text-left shadow-sm">
+        <span><span className="block text-xs text-muted-foreground">{t('toReceive')}</span><b>{inr(snapshot.receivable)}</b></span>
+        <span><span className="block text-xs text-muted-foreground">{t('toPay')}</span><b>{inr(snapshot.payable)}</b></span>
+      </button>}
       <AdBanner />
 
       <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">

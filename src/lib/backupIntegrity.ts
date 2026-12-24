@@ -22,6 +22,8 @@ export const BACKUP_SECTIONS: BackupSection[] = [
   { key: 'investmentAssetDetails', label: 'Investment details' },
   { key: 'investmentAssetEvents', label: 'Investment history' },
   { key: 'notes', label: 'Reminders' },
+  { key: 'lendBorrowEntries', label: 'Lend & Borrow' },
+  { key: 'lendBorrowPayments', label: 'Lend & Borrow history' },
   { key: 'aiChatHistory', label: 'AI chat history' },
   { key: 'aiMemories', label: 'AI memories' },
 ];
