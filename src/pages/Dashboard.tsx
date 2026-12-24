@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { NotificationCenter } from '@/components/ui/notification-center';
 import {
+  ArrowDownLeft,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
+  ChevronRight,
+  HandCoins,
   ChartNoAxesColumn,
   CircleDollarSign,
   Info,
@@ -506,6 +509,19 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
   const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
   const snapshot = netWorthSnapshot(data);
+  const lendBorrowPending = (() => {
+    const paid = new Map<string, number>();
+    (data.lendBorrowPayments || []).forEach((p) => paid.set(p.entry_id, (paid.get(p.entry_id) || 0) + Number(p.amount || 0)));
+    const todayKey = toDateKey(new Date());
+    let count = 0; let overdue = 0;
+    (data.lendBorrowEntries || []).forEach((e) => {
+      if (Number(e.principal || 0) - (paid.get(e.id) || 0) > 0) {
+        count += 1;
+        if (e.due_date && e.due_date < todayKey) overdue += 1;
+      }
+    });
+    return { count, overdue };
+  })();
   const hasActiveAccount = data.accounts.some(a => a.isActive);
   // Account-first: cash left is money actually in accounts, free of
   // goal allocation. Opening balance (existing money) counts here,
@@ -720,10 +736,47 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         </div>
       </section>
 
-      {(snapshot.receivable>0||snapshot.payable>0)&&<button type="button" onClick={()=>onNavigate('lend-borrow')} className="grid w-full grid-cols-2 gap-2 rounded-2xl border bg-card p-3 text-left shadow-sm">
-        <span><span className="block text-xs text-muted-foreground">{t('toReceive')}</span><b>{inr(snapshot.receivable)}</b></span>
-        <span><span className="block text-xs text-muted-foreground">{t('toPay')}</span><b>{inr(snapshot.payable)}</b></span>
-      </button>}
+      {(snapshot.receivable > 0 || snapshot.payable > 0) && (
+        <button
+          type="button"
+          onClick={() => onNavigate('lend-borrow')}
+          aria-label={`${t('lendBorrow')}: ${t('toReceive')} ${inr(snapshot.receivable)}, ${t('toPay')} ${inr(snapshot.payable)}`}
+          className="group relative flex w-full items-center gap-3 overflow-hidden rounded-[20px] border border-emerald-500/25 bg-[linear-gradient(120deg,#ecfdf5_0%,#ffffff_52%,#fff7ed_100%)] px-3 py-2.5 text-left shadow-[0_14px_34px_-18px_rgba(5,150,105,0.55)] transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 dark:border-emerald-400/20 dark:bg-[linear-gradient(120deg,#052e22_0%,#0a0a0a_55%,#2a1a05_100%)] dark:shadow-[0_14px_34px_-18px_rgba(0,0,0,0.9)]"
+        >
+          <span className="pointer-events-none absolute -left-8 -top-12 h-28 w-28 rounded-full bg-emerald-400/20 blur-2xl dark:bg-emerald-400/10" aria-hidden />
+          <span className="pointer-events-none absolute -bottom-14 -right-6 h-28 w-28 rounded-full bg-amber-400/20 blur-2xl dark:bg-amber-400/10" aria-hidden />
+          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-[0_8px_18px_-6px_rgba(5,150,105,0.8)]">
+            <HandCoins className="h-5 w-5" aria-hidden />
+          </span>
+          <span className="relative min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-[11px] font-extrabold uppercase tracking-[0.14em] text-foreground/70">{t('lendBorrow')}</span>
+              {lendBorrowPending.overdue > 0 ? (
+                <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-px text-[10px] font-bold leading-4 text-red-600 dark:text-red-400">{lendBorrowPending.overdue} overdue</span>
+              ) : lendBorrowPending.count > 0 ? (
+                <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-px text-[10px] font-bold leading-4 text-emerald-700 dark:text-emerald-300">{lendBorrowPending.count} pending</span>
+              ) : null}
+            </span>
+            <span className="mt-1 flex min-w-0 items-center gap-2">
+              {snapshot.receivable > 0 && (
+                <span className="flex min-w-0 items-center gap-1.5 rounded-xl bg-emerald-500/[0.08] px-2 py-1 dark:bg-emerald-400/10">
+                  <ArrowDownLeft className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                  <span className="truncate text-[11px] font-medium text-muted-foreground">{t('toReceive')}</span>
+                  <span className="shrink-0 text-sm font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300">{inr(snapshot.receivable)}</span>
+                </span>
+              )}
+              {snapshot.payable > 0 && (
+                <span className="flex min-w-0 items-center gap-1.5 rounded-xl bg-amber-500/[0.10] px-2 py-1 dark:bg-amber-400/10">
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+                  <span className="truncate text-[11px] font-medium text-muted-foreground">{t('toPay')}</span>
+                  <span className="shrink-0 text-sm font-extrabold tabular-nums text-amber-700 dark:text-amber-300">{inr(snapshot.payable)}</span>
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronRight className="relative h-5 w-5 shrink-0 text-muted-foreground transition group-hover:translate-x-0.5" aria-hidden />
+        </button>
+      )}
       <AdBanner />
 
       <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">
