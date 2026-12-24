@@ -100,15 +100,61 @@ export const RecurringSplit: React.FC = () => {
     }
   }, []);
 
+  /**
+   * Repair due rules and surface the outcome. A rule due today must
+   * become an expense immediately — on save/edit/resume, on Expenses
+   * open, and on opening Existing recurring (an existing due rule
+   * whose earlier auto-add hiccuped repairs here instead of sitting
+   * at "Next date: today" with no expense in the list).
+   */
+  const runDueRepair = useCallback(async () => {
+    const result = await processDueRecurring(addExpense);
+    const added = [...result.created, ...result.existing];
+    if (added.length) {
+      await refreshExpenses();
+      toast({
+        title: 'Recurring expense added',
+        description: added.map((item) =>
+          `${item.name}${item.amount ? ` ₹${item.amount.toLocaleString('en-IN')}` : ''} · ${formatDisplayDate(item.occurrenceDate)}`,
+        ).join(', '),
+      });
+    }
+    if (result.failed.length) {
+      toast({
+        variant: 'destructive',
+        title: 'Recurring expense could not be added',
+        description: result.failed.map((item) =>
+          `${item.name} is still due${item.error ? `: ${item.error}` : '.'}`).join(' '),
+      });
+    } else if (result.deferred) {
+      toast({
+        title: 'Recurring auto-add pending',
+        description: 'Connection issue — due expenses will auto-add when the connection returns.',
+      });
+    }
+    return result;
+  }, [addExpense, refreshExpenses, toast]);
+
   const openRecurring = useCallback((ruleId?: string | null) => {
     setRecurringView('list');
     setFocusRuleId(ruleId || null);
     setOpen('recurring');
     setLoadingRules(true);
-    // Reload on every open: rules created/merged elsewhere (or a
-    // failed first load) must show here, not a stale empty list.
-    reloadRules().catch(() => undefined).finally(() => setLoadingRules(false));
-  }, [reloadRules]);
+    // Repair due rules first, then reload: the list must show the
+    // advanced next date, not a stale "due today" with no expense.
+    (async () => {
+      try {
+        await runDueRepair();
+      } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not auto-add due recurring',
+          description: error instanceof Error ? error.message : 'Please try again.',
+        });
+      }
+      await reloadRules().catch(() => undefined);
+    })().finally(() => setLoadingRules(false));
+  }, [reloadRules, runDueRepair, toast]);
 
   // "View recurring" on a reminder card lands on the exact rule.
   useEffect(() => {
@@ -139,14 +185,7 @@ export const RecurringSplit: React.FC = () => {
     ranDueRef.current = true;
     (async () => {
       try {
-        const result = await processDueRecurring(addExpense);
-        if (result.created.length) {
-          await refreshExpenses();
-          toast({
-            title: 'Recurring expense added',
-            description: result.created.map((item) => `${item.name} · ${item.occurrenceDate}`).join(', '),
-          });
-        }
+        await runDueRepair();
       } catch (error) {
         console.error('Recurring expenses could not run', error);
       } finally {
@@ -251,8 +290,10 @@ export const RecurringSplit: React.FC = () => {
       // (occurrence-unique); if it hiccups the rule is still saved.
       if (saved.isActive && saved.nextDate <= istTodayKey()) {
         try {
-          const result = await processDueRecurring(addExpense);
-          if (result.created.length) await refreshExpenses();
+          await runDueRepair();
+          // Refresh even when the occurrence already existed in the
+          // database, so the expense is visible in the list now.
+          await refreshExpenses();
           await reloadRules();
         } catch {
           toast({
@@ -276,8 +317,8 @@ export const RecurringSplit: React.FC = () => {
       setRules((current) => current.map((item) => item.id === saved.id ? saved : item));
       toast({ title: saved.isActive ? 'Recurring resumed' : 'Recurring paused', description: saved.name });
       if (saved.isActive && saved.nextDate <= istTodayKey()) {
-        const result = await processDueRecurring(addExpense);
-        if (result.created.length) await refreshExpenses();
+        await runDueRepair();
+        await refreshExpenses();
         await reloadRules();
       }
     } catch (error) {

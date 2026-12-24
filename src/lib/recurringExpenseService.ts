@@ -1,7 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import {
-  advanceAfterOccurrences, dueOccurrences, istTodayKey, nextRecurringDate, normalizeLocalRule,
-  type RecurringExpenseRule,
+  advanceAfterOccurrences, createCoalescingRunner, dueOccurrences, istTodayKey,
+  nextRecurringDate, normalizeLocalRule, type RecurringExpenseRule,
 } from '@/lib/recurringExpenses';
 import { REMINDERS_CHANGED_EVENT } from '@/lib/reminderCompletion';
 
@@ -271,51 +271,60 @@ export const deleteRecurringRuleById = async (
   window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
 };
 
+export interface RecurringRunItem {
+  ruleId: string;
+  name: string;
+  occurrenceDate: string;
+  amount?: number;
+  expenseId?: string | null;
+  nextDate?: string | null;
+  error?: string | null;
+}
+
 export interface RecurringRunResult {
-  created: Array<{ ruleId: string; name: string; occurrenceDate: string }>;
+  /** Expenses inserted by this run. */
+  created: RecurringRunItem[];
+  /**
+   * Occurrences whose expense already existed (another device/run
+   * created it) while this rule still showed due. The rule advanced;
+   * callers must refresh the expense list or it looks missing.
+   */
+  existing: RecurringRunItem[];
+  /** Occurrences that could not be created; the rule stays due. */
+  failed: RecurringRunItem[];
+  /** Database unreachable: due rules remain pending and must retry. */
+  deferred: boolean;
   databaseReady: boolean;
 }
 
+const emptyRun = (databaseReady: boolean, deferred = false): RecurringRunResult => ({
+  created: [], existing: [], failed: [], deferred, databaseReady,
+});
+
+const isNetworkError = (error: any) =>
+  /fetch|network|offline|failed to fetch/i.test(String(error?.message || error || ''));
+
 /**
  * Auto-create due expenses. Database path is one atomic RPC with unique
- * occurrence guards. Local fallback (migration not run / offline schema)
- * claims occurrences in localStorage before creating, and only advances
- * a rule after every occurrence for it was created successfully.
+ * occurrence guards. Local fallback (migration not run) claims
+ * occurrences in localStorage before creating, and only advances a
+ * rule after every occurrence for it was created successfully.
+ *
+ * Calls made while a run is in flight queue one follow-up run instead
+ * of sharing the in-flight result: an app-open run that queried before
+ * a rule due today was saved must not swallow that rule's expense.
  */
-let dueRunInFlight: Promise<RecurringRunResult> | null = null;
+export const processDueRecurring = createCoalescingRunner(
+  (addExpense: (expense: any) => Promise<any>, today = istTodayKey()) =>
+    processDueRecurringOnce(addExpense, today),
+);
 
-export const processDueRecurring = (
-  addExpense: (expense: any) => Promise<any>,
-  today = istTodayKey(),
-): Promise<RecurringRunResult> => {
-  // AppLayout and the Expenses button can mount together; share one run.
-  if (dueRunInFlight) return dueRunInFlight;
-  dueRunInFlight = processDueRecurringOnce(addExpense, today)
-    .finally(() => { dueRunInFlight = null; });
-  return dueRunInFlight;
-};
-
-const processDueRecurringOnce = async (
+const processLocalDueRecurring = async (
   addExpense: (expense: any) => Promise<any>,
   today: string,
 ): Promise<RecurringRunResult> => {
-  const userId = await currentUserId().catch(() => null);
-  if (userId) {
-    const { data, error } = await (supabase as any)
-      .rpc('process_due_recurring_expenses', { p_today: today });
-    if (!error) {
-      const created = (data || []).map((row: any) => ({
-        ruleId: row.rule_id, name: row.rule_name,
-        occurrenceDate: String(row.occurrence_date).slice(0, 10),
-      }));
-      if (created.length) window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
-      return { created, databaseReady: true };
-    }
-    if (!isMissingSchema(error) && !/fetch|network|offline/i.test(String(error.message || ''))) throw error;
-  }
-
   const rules = loadLocal();
-  const created: RecurringRunResult['created'] = [];
+  const result = emptyRun(false);
   let changed = false;
   const nextRules = [...rules];
   for (let index = 0; index < nextRules.length; index += 1) {
@@ -331,20 +340,84 @@ const processDueRecurringOnce = async (
         date: occurrenceDate, paymentMode: rule.paymentMode,
         accountId: rule.accountId,
       });
-      if (!expense) { allCreated = false; break; }
-      created.push({ ruleId: rule.id, name: rule.name, occurrenceDate });
+      if (!expense) {
+        allCreated = false;
+        result.failed.push({
+          ruleId: rule.id, name: rule.name, occurrenceDate,
+          amount: rule.amount, error: 'Expense could not be saved.',
+        });
+        break;
+      }
+      result.created.push({
+        ruleId: rule.id, name: rule.name, occurrenceDate,
+        amount: rule.amount, expenseId: expense.id ?? null,
+      });
     }
     if (allCreated) {
+      const nextDate = advanceAfterOccurrences(rule, due);
       nextRules[index] = {
-        ...rule,
-        lastRunDate: due[due.length - 1],
-        nextDate: advanceAfterOccurrences(rule, due),
+        ...rule, lastRunDate: due[due.length - 1], nextDate,
       };
+      result.created = result.created.map((item) =>
+        item.ruleId === rule.id ? { ...item, nextDate } : item);
       changed = true;
     }
   }
   if (changed) saveLocal(nextRules);
-  return { created, databaseReady: false };
+  return result;
+};
+
+const processDueRecurringOnce = async (
+  addExpense: (expense: any) => Promise<any>,
+  today: string,
+): Promise<RecurringRunResult> => {
+  const userId = await currentUserId().catch(() => null);
+  if (!userId) return processLocalDueRecurring(addExpense, today);
+
+  // One retry on a dropped fetch: a transient network failure must not
+  // read as "nothing due" while a rule due today sits unprocessed.
+  let data: any = null;
+  let error: any = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    ({ data, error } = await (supabase as any)
+      .rpc('process_due_recurring_expenses', { p_today: today }));
+    if (!error || !isNetworkError(error) || attempt === 1) break;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+
+  if (!error) {
+    const result = emptyRun(true);
+    for (const row of data || []) {
+      const item: RecurringRunItem = {
+        ruleId: row.rule_id,
+        name: row.rule_name,
+        occurrenceDate: String(row.occurrence_date).slice(0, 10),
+        amount: row.amount == null ? undefined : Number(row.amount),
+        expenseId: row.expense_id ?? null,
+        nextDate: row.next_date ? String(row.next_date).slice(0, 10) : null,
+        error: row.error_message ?? null,
+      };
+      // Older RPC shape has no status: every returned row was created.
+      if (row.status === 'existing') result.existing.push(item);
+      else if (row.status === 'failed') result.failed.push(item);
+      else result.created.push(item);
+    }
+    if (result.created.length || result.existing.length) {
+      window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
+    }
+    return result;
+  }
+
+  if (isMissingSchema(error)) return processLocalDueRecurring(addExpense, today);
+  if (isNetworkError(error)) {
+    // Database rules cannot be checked right now. Process any genuinely
+    // local rules, but report deferred so callers surface "pending"
+    // instead of silently leaving a due database rule unadded; the
+    // app retries on reconnect/focus and when Existing recurring opens.
+    const local = await processLocalDueRecurring(addExpense, today);
+    return { ...local, deferred: true };
+  }
+  throw error;
 };
 
 /**

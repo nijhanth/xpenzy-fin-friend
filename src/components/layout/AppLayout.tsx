@@ -2,7 +2,7 @@ import { BottomNavigation, type AddKind } from './BottomNavigation';
 import { FloatingAIAssistant } from '@/components/ui/floating-ai-assistant';
 import { DriveBackupReminderBanner } from '@/components/settings/DriveBackupReminderBanner';
 import { cn } from '@/lib/utils';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { unmappedMoneySummary } from '@/lib/moneySelectors';
 import { AccountManagement } from '@/components/settings/AccountManagement';
@@ -30,23 +30,47 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     window.addEventListener('xpenzy-bg-glow', handler);
     return () => window.removeEventListener('xpenzy-bg-glow', handler);
   }, []);
-  // Recurring expenses auto-add on app open, whichever page opens first.
-  // The DB runner is occurrence-unique; the service shares one in-flight
-  // run with the Expenses-page button so nothing duplicates.
+  // Recurring expenses auto-add on app open, whichever page opens first,
+  // and retry when the connection returns or the app regains focus: a
+  // rule due today whose first run hit a dropped fetch must repair
+  // itself instead of waiting for a full reopen. The DB runner is
+  // occurrence-unique and the service queues one follow-up run for
+  // calls made mid-run, so nothing duplicates.
+  const lastRecurringRunRef = useRef(0);
   useEffect(() => {
     if (!hasCompleteSnapshot) return;
     let cancelled = false;
-    processDueRecurring(addExpense)
-      .then(async (result) => {
-        if (cancelled || !result.created.length) return;
-        await refreshExpenses();
-        toast({
-          title: 'Recurring expense added',
-          description: result.created.map((item) => `${item.name} · ${item.occurrenceDate}`).join(', '),
-        });
-      })
-      .catch((error) => console.error('Recurring expenses could not run', error));
-    return () => { cancelled = true; };
+    const run = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRecurringRunRef.current < 20_000) return;
+      lastRecurringRunRef.current = now;
+      processDueRecurring(addExpense)
+        .then(async (result) => {
+          const added = [...result.created, ...result.existing];
+          if (cancelled || !added.length) return;
+          await refreshExpenses();
+          toast({
+            title: 'Recurring expense added',
+            description: added.map((item) =>
+              `${item.name}${item.amount ? ` ₹${item.amount.toLocaleString('en-IN')}` : ''} · ${item.occurrenceDate}`,
+            ).join(', '),
+          });
+        })
+        .catch((error) => console.error('Recurring expenses could not run', error));
+    };
+    run(true);
+    const onOnline = () => run(true);
+    const onFocus = () => run();
+    const onVisibility = () => { if (document.visibilityState === 'visible') run(); };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasCompleteSnapshot]);
   return (

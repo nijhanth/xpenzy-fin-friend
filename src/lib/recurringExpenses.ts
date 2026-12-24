@@ -106,6 +106,57 @@ export const advanceAfterOccurrences = (
   ? nextRecurringDate(occurrences[occurrences.length - 1], rule.frequency, rule.anchorDay, rule.anchorMonth)
   : rule.nextDate;
 
+/**
+ * Coalescing runner for due-recurring processing.
+ *
+ * A call made while a run is already in flight must NOT share that
+ * run's result: the in-flight run may have queried the database
+ * before a just-saved rule existed (app-open run racing a save of a
+ * rule due today), so sharing it silently drops the new rule's
+ * expense. Instead, queue exactly one follow-up run after the
+ * current one settles; further calls while queued coalesce into
+ * that follow-up with the latest arguments. The database occurrence
+ * guard makes the follow-up a no-op when nothing new is due.
+ */
+export const createCoalescingRunner = <TArgs extends unknown[], TResult>(
+  run: (...args: TArgs) => Promise<TResult>,
+): ((...args: TArgs) => Promise<TResult>) => {
+  let inFlight: Promise<TResult> | null = null;
+  let queued: {
+    args: TArgs;
+    promise: Promise<TResult>;
+    resolve: (value: TResult) => void;
+    reject: (error: unknown) => void;
+  } | null = null;
+
+  const start = (args: TArgs): Promise<TResult> => {
+    let promise: Promise<TResult>;
+    promise = run(...args).finally(() => {
+      if (inFlight === promise) inFlight = null;
+      if (queued) {
+        const next = queued;
+        queued = null;
+        start(next.args).then(next.resolve, next.reject);
+      }
+    });
+    inFlight = promise;
+    return promise;
+  };
+
+  return (...args: TArgs): Promise<TResult> => {
+    if (!inFlight) return start(args);
+    if (queued) {
+      queued.args = args;
+      return queued.promise;
+    }
+    let resolve!: (value: TResult) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<TResult>((res, rej) => { resolve = res; reject = rej; });
+    queued = { args, promise, resolve, reject };
+    return promise;
+  };
+};
+
 export const recurringLabel = (rule: Pick<RecurringExpenseRule, 'frequency' | 'nextDate' | 'isActive'>): string => {
   const every = rule.frequency === 'weekly' ? 'Every week' : rule.frequency === 'yearly' ? 'Every year' : 'Every month';
   return `${every} · ${rule.isActive ? 'next' : 'paused, next'} ${rule.nextDate}`;
