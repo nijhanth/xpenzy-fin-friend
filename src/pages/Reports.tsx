@@ -12,6 +12,7 @@ import { formatDisplayDate } from '@/lib/dateFormat';
 import { ACTUAL_CASH_LEFT_FORMULA, NET_WORTH_FORMULA, formatSavingsRate, moneyForRange, netWorthSnapshot } from '@/lib/moneySelectors';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import jsPDF from 'jspdf';
+import { AdBanner } from '@/components/ads/AdBanner';
 import autoTable from 'jspdf-autotable';
 
 type DateRange = 'thisMonth' | 'lastMonth' | 'last7Days' | 'last30Days' | 'last90Days' | 'thisYear' | 'custom';
@@ -1185,6 +1186,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             />
           )}
 
+          <AdBanner placement="reports" />
         </>
       )}
     </div>

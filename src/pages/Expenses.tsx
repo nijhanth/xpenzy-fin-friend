@@ -39,6 +39,7 @@ import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
+import { AdBanner } from '@/components/ads/AdBanner';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { EntryDetailsDialog } from '@/components/ui/entry-details-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -881,6 +882,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
       />
 
       <AIInsightsCard title="AI tips to reduce expenses" focus="expenses" autoGenerate isDataLoading={isFinancialLoading} />
+      <AdBanner placement="expenses" />
       
       <Dialog open={!!moveEntries} onOpenChange={(open) => { if (!open && !moveBusyRef.current) setMoveEntries(null); }}>
         <DialogContent className="bg-background border-border">

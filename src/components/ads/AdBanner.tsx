@@ -19,12 +19,14 @@ const SAMPLE_ADS: Ad[] = [
 ];
 
 /**
- * Square sponsored banner for Free users, between the Home money card and
- * the Monthly budget card. Ads come from Admin → Ad banners (ad_banners).
+ * Square sponsored banner for Free users (Home, Expenses bottom,
+ * Reports bottom; each page can be switched off separately in Admin). Ads come from Admin → Ad banners (ad_banners).
  * Swipe left/right, auto-rotates every 5s, dots, close hides for the session.
  * Admin controls global on/off and Free-only; views/clicks are tracked.
  */
-export function AdBanner() {
+export type AdPlacement = 'home' | 'expenses' | 'reports';
+
+export function AdBanner({ placement = 'home' }: { placement?: AdPlacement }) {
   const { user } = useAuth();
   const [ads, setAds] = useState<Ad[]>([]);
   const [isFree, setIsFree] = useState<boolean | null>(null);
@@ -36,6 +38,8 @@ export function AdBanner() {
   const pausedRef = useRef(false);
   const accessTokenRef = useRef<string | null>(null);
   const viewPendingRef = useRef<Set<string>>(new Set());
+  const sectionRef = useRef<HTMLElement>(null);
+  const [isVisible, setIsVisible] = useState(false);
 
   // Keep the current access token ready so a click can start its tracking
   // request synchronously, before the browser opens/backgrounds the link.
@@ -95,11 +99,17 @@ export function AdBanner() {
     (async () => {
       // Admin global controls: banner on/off + Free-only toggle.
       // Pre-migration (no ad_settings yet) defaults to on + Free only.
-      const { data: settings } = await supabase
-        .from('ad_settings').select('banner_enabled,free_only').eq('id', 1).maybeSingle();
+      let { data: settings, error: settingsError } = await supabase
+        .from('ad_settings').select('banner_enabled,free_only,home_enabled,expenses_enabled,reports_enabled').eq('id', 1).maybeSingle();
+      if (settingsError) {
+        // Per-page columns arrive with their migration; before it runs all pages default on.
+        ({ data: settings } = await supabase
+          .from('ad_settings').select('banner_enabled,free_only').eq('id', 1).maybeSingle());
+      }
       if (cancelled) return;
-      if (settings && settings.banner_enabled === false) { setIsFree(false); return; }
-      const onlyFree = settings ? settings.free_only !== false : true;
+      const pageEnabled = !settings || (settings as Record<string, unknown>)[`${placement}_enabled`] !== false;
+      if (settings && (settings.banner_enabled === false || !pageEnabled)) { setIsFree(false); return; }
+      const onlyFree = true; // Ads are Free-only; paid plans never see them.
       setFreeOnly(onlyFree);
       const { data: sub } = await supabase
         .from('user_subscriptions').select('plan').eq('user_id', user.id).maybeSingle();
@@ -126,14 +136,27 @@ export function AdBanner() {
       setAds(!error && data && data.length > 0 ? (data as unknown as Ad[]) : SAMPLE_ADS);
     })();
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, placement]);
+
+  // Only count a view when the banner is actually on screen (bottom-of-page
+  // placements must not count unseen impressions).
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') { setIsVisible(true); return; }
+    const observer = new IntersectionObserver(
+      (entries) => setIsVisible(entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)),
+      { threshold: [0, 0.5] },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ads.length, closed]);
 
   // Track one view per real ad per user session (samples are not counted).
   // Mark as viewed only after the counter succeeds, so a failed request can
   // retry instead of being lost for the whole session.
   useEffect(() => {
     const ad = ads[index];
-    if (!ad || closed || !user || ad.id.startsWith('sample-')) return;
+    if (!ad || closed || !user || !isVisible || ad.id.startsWith('sample-')) return;
     const key = `xpenzy-ad-viewed-${user.id}-${ad.id}`;
     if (sessionStorage.getItem(key) || viewPendingRef.current.has(key)) return;
     let cancelled = false;
@@ -151,7 +174,7 @@ export function AdBanner() {
     return () => { cancelled = true; if (retryTimer) window.clearTimeout(retryTimer); };
     // track is stable enough for this effect; ads/index/user drive it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ads, index, closed, user]);
+  }, [ads, index, closed, user, isVisible]);
 
   // Every click counts. The keepalive request starts inside the click
   // handler, before the link opens, and navigation is never blocked.
@@ -183,7 +206,7 @@ export function AdBanner() {
   };
 
   return (
-    <section aria-label="Sponsored" className="ad-premium relative overflow-hidden rounded-[28px] p-4">
+    <section ref={sectionRef} aria-label="Sponsored" className="ad-premium relative overflow-hidden rounded-[28px] p-4">
       <span className="ad-premium-shine" aria-hidden />
       <div className="relative z-[3] flex items-center justify-between">
         <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#b8860b] dark:text-[#d4af37]">Sponsored</span>
