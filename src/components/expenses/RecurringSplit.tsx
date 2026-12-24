@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Repeat, Users, Trash2, Loader2, Pencil, Pause, Play } from 'lucide-react';
+import { Repeat, Users, Trash2, Loader2, Pencil, Pause, Play, Plus, ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,6 +26,10 @@ import {
 } from '@/lib/recurringExpenseService';
 import { database } from '@/lib/database';
 import { findManualDuplicate } from '@/lib/recurringReminderMerge';
+import { formatDisplayDate } from '@/lib/dateFormat';
+import {
+  clearPendingRecurringRule, OPEN_RECURRING_EVENT, readPendingRecurringRule,
+} from '@/lib/recurringNavigation';
 
 const FREQUENCIES: Array<{ value: RecurringFrequency; label: string }> = [
   { value: 'weekly', label: 'Weekly' },
@@ -37,6 +41,11 @@ export const RecurringSplit: React.FC = () => {
   const { addExpense, data, refreshExpenses } = useFinancial();
   const { toast } = useToast();
   const [open, setOpen] = useState<'recurring' | 'split' | null>(null);
+  // Existing list first; the Add/Edit form is a separate view reached
+  // only from "Add new" or Edit, never shown under the list.
+  const [recurringView, setRecurringView] = useState<'list' | 'form'>('list');
+  const [focusRuleId, setFocusRuleId] = useState<string | null>(null);
+  const [rulesError, setRulesError] = useState<string | null>(null);
   const [rules, setRules] = useState<RecurringExpenseRule[]>([]);
   const [databaseReady, setDatabaseReady] = useState(false);
   const [loadingRules, setLoadingRules] = useState(true);
@@ -75,11 +84,51 @@ export const RecurringSplit: React.FC = () => {
   }, [data.accounts, accountId]);
 
   const reloadRules = useCallback(async () => {
-    const result = await loadRecurringRules();
-    setRules(result.rules);
-    setDatabaseReady(result.databaseReady);
-    return result;
+    try {
+      const result = await loadRecurringRules();
+      setRules(result.rules);
+      setDatabaseReady(result.databaseReady);
+      setRulesError(null);
+      return result;
+    } catch (error) {
+      // Never read a load failure as "no recurring yet" — that is how
+      // an existing Netflix rule looked missing behind the Add form.
+      setRulesError(error instanceof Error ? error.message : 'Could not load recurring expenses.');
+      throw error;
+    }
   }, []);
+
+  const openRecurring = useCallback((ruleId?: string | null) => {
+    setRecurringView('list');
+    setFocusRuleId(ruleId || null);
+    setOpen('recurring');
+    setLoadingRules(true);
+    // Reload on every open: rules created/merged elsewhere (or a
+    // failed first load) must show here, not a stale empty list.
+    reloadRules().catch(() => undefined).finally(() => setLoadingRules(false));
+  }, [reloadRules]);
+
+  // "View recurring" on a reminder card lands on the exact rule.
+  useEffect(() => {
+    const pending = readPendingRecurringRule();
+    if (pending) {
+      clearPendingRecurringRule();
+      openRecurring(pending);
+    }
+    const onOpenRecurring = (event: Event) => {
+      const ruleId = (event as CustomEvent<{ ruleId?: string | null }>).detail?.ruleId;
+      clearPendingRecurringRule();
+      openRecurring(ruleId || null);
+    };
+    window.addEventListener(OPEN_RECURRING_EVENT, onOpenRecurring);
+    return () => window.removeEventListener(OPEN_RECURRING_EVENT, onOpenRecurring);
+  }, [openRecurring]);
+
+  useEffect(() => {
+    if (open !== 'recurring' || recurringView !== 'list' || !focusRuleId || loadingRules) return;
+    document.querySelector(`[data-recurring-rule="${CSS.escape(focusRuleId)}"]`)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [open, recurringView, focusRuleId, loadingRules, rules]);
 
   // Auto-create due occurrences when Expenses opens. The database RPC is
   // atomic and occurrence-unique, so another device cannot duplicate.
@@ -96,10 +145,12 @@ export const RecurringSplit: React.FC = () => {
             description: result.created.map((item) => `${item.name} · ${item.occurrenceDate}`).join(', '),
           });
         }
-        await reloadRules();
       } catch (error) {
         console.error('Recurring expenses could not run', error);
       } finally {
+        // Load the list even when auto-add hiccuped, so existing
+        // rules still show instead of an empty Add form.
+        await reloadRules().catch(() => undefined);
         setLoadingRules(false);
       }
     })();
@@ -115,7 +166,14 @@ export const RecurringSplit: React.FC = () => {
     setAccountId(getDefaultAccountId(data.accounts));
   };
 
+  const startAdd = () => {
+    resetForm();
+    setFocusRuleId(null);
+    setRecurringView('form');
+  };
+
   const startEdit = (rule: RecurringExpenseRule) => {
+    setRecurringView('form');
     setEditing(rule); setName(rule.name); setAmount(String(rule.amount));
     setCategory(rule.category); setFrequency(rule.frequency);
     // Editing shows the next occurrence date: changing it reschedules
@@ -183,6 +241,8 @@ export const RecurringSplit: React.FC = () => {
         description: `${recurringLabel(saved)} · auto-adds from the chosen account.`,
       });
       resetForm();
+      setRecurringView('list');
+      setFocusRuleId(saved.id);
       // Reload from the account so what shows is what actually saved.
       await reloadRules().catch(() => undefined);
       // A start date today / in the past is due now. Auto-add runs once
@@ -270,40 +330,56 @@ export const RecurringSplit: React.FC = () => {
   return (
     <>
       <div className="flex gap-2">
-        <Button variant="outline" className="h-11 flex-1 rounded-full" onClick={() => setOpen('recurring')}><Repeat className="mr-2 h-4 w-4" />Recurring{rules.length ? ` (${rules.length})` : ''}</Button>
+        <Button variant="outline" className="h-11 flex-1 rounded-full" onClick={() => openRecurring()}><Repeat className="mr-2 h-4 w-4" />Recurring{rules.length ? ` (${rules.length})` : ''}</Button>
         <Button variant="outline" className="h-11 flex-1 rounded-full" onClick={() => setOpen('split')}><Users className="mr-2 h-4 w-4" />Split bill</Button>
       </div>
-      <Dialog open={open === 'recurring'} onOpenChange={(next) => { if (!next && !deleteTarget && !savingRule) { setOpen(null); resetForm(); } }}>
+      <Dialog open={open === 'recurring'} onOpenChange={(next) => { if (!next && !deleteTarget && !savingRule) { setOpen(null); resetForm(); setRecurringView('list'); setFocusRuleId(null); } }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Recurring expenses</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">Rent, subscription, EMI — choose weekly, monthly or yearly and any start date. It auto-adds on that date from the chosen account.</p>
-          {loadingRules && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading…</p>}
-          {!loadingRules && rules.length === 0 && (
-            <p className="rounded-2xl bg-muted p-3 text-sm text-muted-foreground">No recurring expenses yet. Add your first below.</p>
-          )}
-          {rules.map((rule) => (
-            <div key={`${rule.source}-${rule.id}`} className="rounded-2xl border p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{rule.name}{rule.isActive ? '' : ' · Paused'}</p>
-                  <p className="text-sm text-muted-foreground">
-                    ₹{rule.amount.toLocaleString('en-IN')} · {rule.category} · {accountName(rule.accountId)}
-                  </p>
-                  <p className="text-sm text-muted-foreground">{recurringLabel(rule)} · Auto recurring</p>
+          <DialogHeader><DialogTitle>{recurringView === 'list' ? 'Existing recurring' : editing ? 'Edit recurring' : 'Add new recurring'}</DialogTitle></DialogHeader>
+          {recurringView === 'list' ? (
+            <>
+              <p className="text-sm text-muted-foreground">These auto-add on their next date from the chosen account, and show in Reminders. Tap Edit, Pause or Delete on any one.</p>
+              {loadingRules && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading your recurring…</p>}
+              {!loadingRules && rulesError && (
+                <div role="alert" className="space-y-2 rounded-2xl border border-destructive/40 bg-destructive/5 p-3">
+                  <p className="text-sm text-destructive">Could not load your recurring expenses. They are not deleted — please retry.</p>
+                  <Button variant="outline" className="h-11 rounded-full" onClick={() => openRecurring(focusRuleId)}>Retry</Button>
                 </div>
-                <div className="flex shrink-0">
-                  <Button variant="ghost" size="icon" className="h-11 w-11" aria-label={`Edit ${rule.name}`} onClick={() => startEdit(rule)}><Pencil className="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="icon" className="h-11 w-11" disabled={busyRuleId === rule.id}
-                    aria-label={`${rule.isActive ? 'Pause' : 'Resume'} ${rule.name}`} onClick={() => togglePause(rule)}>
-                    {busyRuleId === rule.id ? <Loader2 className="h-4 w-4 animate-spin" /> : rule.isActive ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                  </Button>
-                  <Button variant="ghost" size="icon" className="h-11 w-11" aria-label={`Delete ${rule.name}`} onClick={() => setDeleteTarget(rule)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+              )}
+              {!loadingRules && !rulesError && rules.length === 0 && (
+                <p className="rounded-2xl bg-muted p-3 text-sm text-muted-foreground">No recurring expenses yet.</p>
+              )}
+              {rules.map((rule) => (
+                <div key={`${rule.source}-${rule.id}`} data-recurring-rule={rule.id}
+                  className={`rounded-2xl border p-3 ${focusRuleId === rule.id ? 'border-primary ring-2 ring-primary/30' : ''}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{rule.name}{rule.isActive ? '' : ' · Paused'}</p>
+                      <p className="text-sm text-muted-foreground">
+                        ₹{rule.amount.toLocaleString('en-IN')} · {rule.category} · {accountName(rule.accountId)}
+                      </p>
+                      <p className="text-sm font-medium text-foreground">
+                        Next date: {formatDisplayDate(rule.nextDate)} · {rule.frequency === 'weekly' ? 'Every week' : rule.frequency === 'yearly' ? 'Every year' : 'Every month'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    <Button variant="outline" className="h-11 rounded-full px-2 text-xs" aria-label={`Edit ${rule.name}`} onClick={() => startEdit(rule)}><Pencil className="mr-1 h-4 w-4" />Edit</Button>
+                    <Button variant="outline" className="h-11 rounded-full px-2 text-xs" disabled={busyRuleId === rule.id}
+                      aria-label={`${rule.isActive ? 'Pause' : 'Resume'} ${rule.name}`} onClick={() => togglePause(rule)}>
+                      {busyRuleId === rule.id ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : rule.isActive ? <Pause className="mr-1 h-4 w-4" /> : <Play className="mr-1 h-4 w-4" />}
+                      {rule.isActive ? 'Pause' : 'Resume'}
+                    </Button>
+                    <Button variant="outline" className="h-11 rounded-full px-2 text-xs text-destructive" aria-label={`Delete ${rule.name}`} onClick={() => setDeleteTarget(rule)}><Trash2 className="mr-1 h-4 w-4" />Delete</Button>
+                  </div>
                 </div>
-              </div>
-            </div>
-          ))}
-          <div className="space-y-3 border-t pt-3">
-            <p className="font-medium">{editing ? `Edit “${editing.name}”` : 'Add recurring expense'}</p>
+              ))}
+              <Button className="h-12 w-full rounded-full" onClick={startAdd}><Plus className="mr-1 h-4 w-4" />Add new recurring</Button>
+            </>
+          ) : (
+          <div className="space-y-3">
+            <Button variant="ghost" className="h-11 px-2" disabled={savingRule} onClick={() => { resetForm(); setRecurringView('list'); }}><ArrowLeft className="mr-1 h-4 w-4" />Existing recurring</Button>
+            <p className="font-medium">{editing ? `Edit “${editing.name}”` : 'Add new recurring expense'}</p>
             <Input placeholder="Name (e.g. Rent)" value={name} onChange={(e) => setName(e.target.value)} className="h-12 text-base" />
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
@@ -358,7 +434,7 @@ export const RecurringSplit: React.FC = () => {
             {ruleError && <p role="alert" className="text-sm text-destructive">{ruleError}</p>}
             <div className="flex gap-2">
               <Button variant="outline" className="h-12 flex-1 rounded-full" disabled={savingRule}
-                onClick={() => { if (editing) resetForm(); else { setOpen(null); resetForm(); } }}>
+                onClick={() => { resetForm(); setRecurringView('list'); }}>
                 Cancel
               </Button>
               <Button className="h-12 flex-[1.4] rounded-full" disabled={savingRule} aria-busy={savingRule} onClick={() => saveRule()}>
@@ -366,6 +442,7 @@ export const RecurringSplit: React.FC = () => {
               </Button>
             </div>
           </div>
+          )}
         </DialogContent>
       </Dialog>
       <Dialog open={open === 'split'} onOpenChange={(next) => { if (!next && !addingShareRef.current) { setOpen(null); setSplitError(null); } }}>

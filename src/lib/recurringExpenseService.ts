@@ -1,6 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import {
-  advanceAfterOccurrences, dueOccurrences, istTodayKey, normalizeLocalRule,
+  advanceAfterOccurrences, dueOccurrences, istTodayKey, nextRecurringDate, normalizeLocalRule,
   type RecurringExpenseRule,
 } from '@/lib/recurringExpenses';
 import { REMINDERS_CHANGED_EVENT } from '@/lib/reminderCompletion';
@@ -345,4 +345,29 @@ const processDueRecurringOnce = async (
   }
   if (changed) saveLocal(nextRules);
   return { created, databaseReady: false };
+};
+
+/**
+ * Close the current occurrence without auto-adding its expense
+ * ("Close this month" on the reminder card). The rule advances one
+ * period and its reminder moves to the new next date; future
+ * occurrences keep running. expectedNextDate guards against closing
+ * a different occurrence than the one the user saw.
+ */
+export const skipRecurringOccurrenceById = async (
+  ruleId: string,
+  expectedNextDate?: string | null,
+): Promise<RecurringExpenseRule> => {
+  const { rules } = await loadRecurringRules();
+  const rule = rules.find((item) => item.id === ruleId);
+  if (!rule) throw new Error('This recurring expense was not found. It may have been deleted.');
+  if (expectedNextDate && rule.nextDate !== expectedNextDate) {
+    throw new Error('This recurring date already changed. Please check the new date and try again.');
+  }
+  const saved = await saveRecurringRule({
+    ...rule,
+    nextDate: nextRecurringDate(rule.nextDate, rule.frequency, rule.anchorDay, rule.anchorMonth),
+  });
+  window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
+  return saved;
 };

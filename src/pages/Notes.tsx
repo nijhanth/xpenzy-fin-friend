@@ -30,7 +30,8 @@ import {
 import {
   dedupeReminderCards, findAutoDuplicate, visibleReminderId, type DisplayReminder,
 } from '@/lib/recurringReminderMerge';
-import { deleteRecurringRuleById, repairRecurringReminders } from '@/lib/recurringExpenseService';
+import { deleteRecurringRuleById, repairRecurringReminders, skipRecurringOccurrenceById } from '@/lib/recurringExpenseService';
+import { requestOpenRecurring } from '@/lib/recurringNavigation';
 
 type Note = {
   id: string;
@@ -130,6 +131,8 @@ export const Notes = () => {
   const [pulseReminderId, setPulseReminderId] = useState<string | null>(null);
   const [deleteAutoNote, setDeleteAutoNote] = useState<DisplayReminder<Note> | null>(null);
   const [deletingAuto, setDeletingAuto] = useState(false);
+  const [closeAutoNote, setCloseAutoNote] = useState<DisplayReminder<Note> | null>(null);
+  const [closingAuto, setClosingAuto] = useState(false);
   const [pendingManualDuplicate, setPendingManualDuplicate] = useState<{ data: any; auto: Note } | null>(null);
   const repairRanRef = useRef(false);
   const cardRefs = useRef(new Map<string, HTMLElement>());
@@ -293,6 +296,26 @@ export const Notes = () => {
       toast.error('Could not delete recurring expense', { description: error.message });
     } finally {
       setDeletingAuto(false);
+    }
+  };
+
+  const handleCloseAutoThisMonth = async () => {
+    if (!closeAutoNote?.recurring_rule_id || closingAuto) return;
+    setClosingAuto(true);
+    try {
+      const saved = await skipRecurringOccurrenceById(
+        closeAutoNote.recurring_rule_id,
+        closeAutoNote.due_date?.slice(0, 10),
+      );
+      toast.success(`“${saved.name}” closed for this time`, {
+        description: `No expense auto-added for ${formatDisplayDate(closeAutoNote.due_date)}. Next date: ${formatDisplayDate(saved.nextDate)}.`,
+      });
+      setCloseAutoNote(null);
+      await loadNotes();
+    } catch (error: any) {
+      toast.error('Could not close this month', { description: error.message });
+    } finally {
+      setClosingAuto(false);
     }
   };
 
@@ -831,11 +854,18 @@ export const Notes = () => {
                             {note.reminder && <span className="inline-flex items-center gap-1.5 text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />{note.reminder}</span>}
                           </div>
                           {note.recurring_rule_id ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="min-w-0 flex-1 text-xs text-muted-foreground">Auto-adds on due date. Edit or pause in Expenses → Recurring.</p>
-                              <Button variant="outline" onClick={() => setDeleteAutoNote(note)} className="min-h-11 px-3 text-xs sm:min-h-9 sm:text-sm">
-                                Delete recurring…
-                              </Button>
+                            <div className="space-y-2">
+                              <p className="text-xs text-muted-foreground">Auto-adds on {formatDisplayDate(note.due_date)}, then moves to the next date by itself. No need to mark it paid.</p>
+                              <div className="grid grid-cols-2 gap-2 sm:flex">
+                                <Button variant="outline" onClick={() => requestOpenRecurring(note.recurring_rule_id)} className="min-h-11 w-full px-2 text-xs sm:w-auto sm:px-3 sm:text-sm">
+                                  View recurring
+                                </Button>
+                                {!note.is_completed && (
+                                  <Button variant="secondary" onClick={() => setCloseAutoNote(note)} className="min-h-11 w-full px-2 text-xs sm:w-auto sm:px-3 sm:text-sm">
+                                    Close this month
+                                  </Button>
+                                )}
+                              </div>
                             </div>
                           ) : (
                             <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -1146,6 +1176,29 @@ export const Notes = () => {
               {deletingAuto ? 'Deleting…' : 'Delete recurring + reminder'}
             </Button>
             <Button variant="ghost" className="h-11 w-full" disabled={deletingAuto} onClick={() => setDeleteAutoNote(null)}>Cancel</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!closeAutoNote} onOpenChange={(open) => !open && !closingAuto && setCloseAutoNote(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Close this month?</DialogTitle>
+            <DialogDescription>
+              {closeAutoNote ? <>“{closeAutoNote.title}” · {currency(closeAutoNote.amount)} · due {formatDisplayDate(closeAutoNote.due_date)}. </> : null}
+              This skips only this one date — no expense will auto-add for it. The recurring expense continues from its next date. Use this only if you already paid it another way or do not want this month added.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">
+            <Button className="h-11 w-full" disabled={closingAuto} aria-busy={closingAuto} onClick={handleCloseAutoThisMonth}>
+              {closingAuto ? 'Closing…' : 'Close this month — skip this date'}
+            </Button>
+            <Button variant="outline" className="h-11 w-full" disabled={closingAuto} onClick={() => {
+              const ruleId = closeAutoNote?.recurring_rule_id;
+              setCloseAutoNote(null);
+              requestOpenRecurring(ruleId || null);
+            }}>View recurring instead</Button>
+            <Button variant="ghost" className="h-11 w-full" disabled={closingAuto} onClick={() => setCloseAutoNote(null)}>Keep it</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
