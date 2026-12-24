@@ -11,13 +11,13 @@
  * is excluded from added but included in the saved-in-goals total.
  * Investments added = positive investment transactions (statement
  * snapshots excluded — they are valuations, not cash added) + detailed
- * asset-event purchases/openings + a holding's starting invested amount
+ * asset-event purchases (opening/old holdings excluded — no cash moved) + a holding's starting invested amount
  * in its start month when it has no transactions/events (e.g. Digi Gold
  * added as a simple holding). Counting the starting amount everywhere
  * is what makes Added-in-month match Monthly Flow Saved.
  */
 
-import { isPreOpeningHistory, type OpeningCutoffAccount } from './financialAccounts';
+import { isPreOpeningHistory, type OpeningCutoffAccount } from './financialAccounts.ts';
 
 export interface AddedMoneyData {
   accounts?: OpeningCutoffAccount[];
@@ -42,10 +42,9 @@ const isExistingBalanceNote = (notes?: string) =>
   isExistingBalanceAdjustment(notes) || isExistingBalanceAllocation(notes);
 
 export function assetEventAddedAmount(event: NonNullable<AddedMoneyData['investmentAssetEvents']>[number]): number {
-  if (event.event_type === 'opening') {
-    return Math.max(0, Number(event.total_value || 0)
-      + Number(event.fees || 0) + Number(event.taxes || 0));
-  }
+  // Opening = old/existing holding already owned; no cash left the
+  // account in this period, so it is never "added" / budget flow.
+  if (event.event_type === 'opening') return 0;
   if (event.event_type !== 'purchase') return 0;
   // Amount-only property spending records the amount in fees.
   if (Number(event.quantity || 0) === 0

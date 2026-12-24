@@ -184,7 +184,7 @@ export function RdEquityInvestmentForm({ open, onClose, initialKind, editing }: 
         if (details && !await updateInvestmentAssetDetails(editing.id, metadata)) throw new Error('Could not update details.');
         toast({ title: 'Investment updated' }); onClose(); return;
       }
-      const key = JSON.stringify([kind, name, date, bank, monthly, paid, symbol, quantity, buyPrice, accountId, oldHolding]);
+      const key = JSON.stringify([kind, name, date, bank, monthly, paid, symbol, quantity, buyPrice, currentPrice, charges, accountId, oldHolding]);
       if (attemptRef.current.key !== key) {
         if (attemptRef.current.investment) await deleteInvestment(attemptRef.current.investment.id);
         attemptRef.current = { key };
@@ -225,7 +225,7 @@ export function RdEquityInvestmentForm({ open, onClose, initialKind, editing }: 
       if (!isRd && !attempt.valuationDone && current !== buy) {
         if (!await addInvestmentAssetEvent({ investment_id: investment.id, event_type: 'valuation', date: today() >= date ? today() : date,
           quantity: null, unit_price: current, total_value: null, fees: 0, taxes: 0,
-          annual_interest_rate: null, compounding_frequency: null, maturity_date: null, notes: null, account_id: null }, attempt.eventOperationId ??= newClientId())) {
+          annual_interest_rate: null, compounding_frequency: null, maturity_date: null, notes: null, account_id: null }, attempt.valuationOperationId ??= newClientId())) {
           throw new Error('Current price could not be saved. Tap Save to retry.');
         }
         attempt.valuationDone = true;

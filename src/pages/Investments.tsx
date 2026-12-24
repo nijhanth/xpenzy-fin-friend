@@ -142,7 +142,10 @@ const INVESTMENT_COLORS: Record<string, string> = {
 };
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', maximumFractionDigits: 0,
+  style: 'currency', currency: 'INR',
+  // Whole rupees stay clean; paise (e.g. share price ₹18.47) must show.
+  minimumFractionDigits: Number.isInteger(Math.round(amount * 100) / 100) ? 0 : 2,
+  maximumFractionDigits: 2,
 }).format(amount);
 const formatSignedCurrency = (amount: number) =>
   `${amount > 0 ? '+' : amount < 0 ? '−' : ''}${formatCurrency(Math.abs(amount))}`;

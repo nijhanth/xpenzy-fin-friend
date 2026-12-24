@@ -198,7 +198,8 @@ export function calculateInvestmentAssetMetrics(
       remainingQuantity += quantity;
       remainingBasis += acquisitionCost;
       totalAcquisitionCost += acquisitionCost;
-      netContributions += acquisitionCost;
+      // Opening cost basis is an old holding, not cash added now.
+      if (event.event_type === 'purchase') netContributions += acquisitionCost;
       if (event.unit_price !== null) latestUnitPrice = event.unit_price;
 
       if ((investment.type === 'FD' || investment.type === 'RD') && event.annual_interest_rate !== null
