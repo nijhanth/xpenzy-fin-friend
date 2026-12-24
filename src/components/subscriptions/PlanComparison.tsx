@@ -4,6 +4,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
+import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
+import { fetchLiveFestivalOffer, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
 import { supabase } from '@/integrations/supabase/client';
 import { PAID_PLANS_NOT_OPEN } from '@/lib/planLimits';
 import type { Tables } from '@/integrations/supabase/types';
@@ -91,6 +93,7 @@ export const PlanComparison = ({
   const [error, setError] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [festivalOffer, setFestivalOffer] = useState<FestivalOffer | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -100,7 +103,8 @@ export const PlanComparison = ({
 
     const loadPlans = async () => {
       try {
-        const [featuresResult, assignmentsResult, priceResult] = await Promise.all([
+        const [liveFestivalOffer, featuresResult, assignmentsResult, priceResult] = await Promise.all([
+          fetchLiveFestivalOffer(),
           supabase
             .from('subscription_features')
             .select('*')
@@ -120,6 +124,7 @@ export const PlanComparison = ({
         if (featuresResult.error) throw featuresResult.error;
         if (assignmentsResult.error) throw assignmentsResult.error;
 
+        setFestivalOffer(liveFestivalOffer);
         setFeatures(featuresResult.data ?? []);
         setAssignments(assignmentsResult.data ?? []);
         if (priceResult.error) {
@@ -240,18 +245,25 @@ export const PlanComparison = ({
   const premiumDiscountDurationLabel = `${premiumDiscountDurationDays} ${
     premiumDiscountDurationDays === 1 ? 'day' : 'days'
   }`;
+  // A live festival offer (admin-managed, auto-expires) beats the standing
+  // intro discount. Offer price is for this payment only; renewal is regular.
+  const festivalPercent = festivalOffer ? Number(festivalOffer.discount_percent) : 0;
+  const effectiveStandardPercent = Math.max(standardDiscountPercent, festivalPercent);
+  const effectivePremiumPercent = Math.max(premiumDiscountPercent, festivalPercent);
+  const standardFestival = festivalPercent > 0 && festivalPercent >= standardDiscountPercent;
+  const premiumFestival = festivalPercent > 0 && festivalPercent >= premiumDiscountPercent;
   const hasPremiumDiscount =
-    premiumMonthlyPrice !== null && premiumDiscountPercent > 0 && currentPlan !== 'premium';
-  const hasStandardDiscount = standardPrice !== null && standardDiscountPercent > 0 && currentPlan !== 'standard';
+    premiumMonthlyPrice !== null && effectivePremiumPercent > 0 && currentPlan !== 'premium';
+  const hasStandardDiscount = standardPrice !== null && effectiveStandardPercent > 0 && currentPlan !== 'standard';
   const standardDiscountedPrice = hasStandardDiscount
-    ? Math.max(0, Math.round((standardPrice! * (1 - standardDiscountPercent / 100) + Number.EPSILON) * 100) / 100)
+    ? festivalOfferPrice(standardPrice!, effectiveStandardPercent)
     : standardPrice;
-  const discountAmount = hasPremiumDiscount
-    ? Math.round((premiumMonthlyPrice * premiumDiscountPercent / 100 + Number.EPSILON) * 100) / 100
-    : 0;
   const discountedMonthlyPrice = hasPremiumDiscount
-    ? Math.max(0, Math.round((premiumMonthlyPrice - discountAmount + Number.EPSILON) * 100) / 100)
+    ? festivalOfferPrice(premiumMonthlyPrice, effectivePremiumPercent)
     : premiumMonthlyPrice;
+  const festivalBadge = festivalOffer
+    ? `${festivalOffer.icon} ${formatPercent(festivalPercent)}% OFF · till ${formatOfferEndDate(festivalOffer.ends_at)}`
+    : '';
   const premiumPriceLabel = pricingError
     ? 'Price unavailable'
     : premiumMonthlyPrice === null
@@ -267,7 +279,9 @@ export const PlanComparison = ({
     (premiumMonthlyPrice === null
       ? 'Quarterly billing in INR. Price will appear when configured.'
       : hasPremiumDiscount
-        ? `Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months after ${premiumDiscountDurationLabel}.`
+        ? premiumFestival
+          ? `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
+          : `Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months after ${premiumDiscountDurationLabel}.`
         : ' ');
 
   return (
@@ -302,6 +316,12 @@ export const PlanComparison = ({
             </div>
           )}
       </header>
+
+      {festivalOffer && (
+        <div className="mx-auto max-w-3xl">
+          <FestivalOfferBanner offer={festivalOffer} />
+        </div>
+      )}
 
       <div className={`grid gap-4 sm:gap-5 ${signupMode ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3' : 'md:grid-cols-2 xl:grid-cols-3'}`}>
         <Card
@@ -359,7 +379,7 @@ export const PlanComparison = ({
 
         <Card className={`relative rounded-md overflow-hidden border-amber-400/40 bg-gradient-to-br from-amber-300/[0.14] to-card shadow-sm ${currentPlan === 'standard' ? 'ring-2 ring-amber-500/20' : ''}`}>
           <div className="h-1 bg-gradient-to-r from-yellow-400 to-amber-300" />
-          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{`${formatPercent(standardDiscountPercent)}% OFF · first ${standardDiscountDurationLabel}`}</div>}
+          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{standardFestival ? festivalBadge : `${formatPercent(standardDiscountPercent)}% OFF · first ${standardDiscountDurationLabel}`}</div>}
           <CardHeader className="flex-row items-start justify-between gap-4 px-3 pb-0 pr-32 pt-3 sm:px-4 sm:pb-0 sm:pr-32 sm:pt-4">
             <div className="space-y-1">
               <Badge className="border-amber-600/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">Standard plan</Badge>
@@ -370,10 +390,15 @@ export const PlanComparison = ({
           <CardContent className={compact ? 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0' : 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0'}>
             <p className={`font-bold tracking-tight text-amber-950 dark:text-amber-100 ${compact ? 'text-2xl' : 'text-3xl'}`}>
               {hasStandardDiscount ? formatInr(standardDiscountedPrice ?? standardPrice ?? 0) : standardPriceLabel}
+              {hasStandardDiscount && standardPrice !== null && <span className="ml-2 align-middle text-base font-semibold text-muted-foreground line-through">{formatInr(standardPrice)}</span>}
               {standardPrice !== null && !pricingError && <span className="ml-2 text-sm font-normal text-muted-foreground">/ {standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`}</span>}
             </p>
             <p className="min-h-4 text-xs text-muted-foreground">
-              {hasStandardDiscount && standardPrice !== null ? `Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} after ${standardDiscountDurationLabel}.` : ' '}
+              {hasStandardDiscount && standardPrice !== null
+                ? standardFestival
+                  ? `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
+                  : `Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} after ${standardDiscountDurationLabel}.`
+                : ' '}
             </p>
             {renderPlanFeatures('standard')}
             <Button type="button" className="w-full border border-amber-600/20 bg-amber-500/10 text-amber-950 hover:bg-amber-500/10 dark:text-amber-100" disabled>
@@ -390,7 +415,9 @@ export const PlanComparison = ({
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-300 via-amber-500 to-yellow-200" />
           <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-100/30 bg-amber-200/20 px-3 py-1 text-xs font-semibold text-amber-50 shadow-sm backdrop-blur-md">
               {hasPremiumDiscount
-                ? `${formatPercent(premiumDiscountPercent)}% OFF · first ${premiumDiscountDurationLabel}`
+                ? premiumFestival
+                  ? festivalBadge
+                  : `${formatPercent(premiumDiscountPercent)}% OFF · first ${premiumDiscountDurationLabel}`
                 : 'More insights'}
           </div>
           <CardHeader
@@ -411,6 +438,7 @@ export const PlanComparison = ({
           <CardContent className={compact ? 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0' : 'space-y-1.5 p-3 pt-0 sm:p-4 sm:pt-0'}>
             <p className={`font-bold tracking-tight text-white ${compact ? 'text-2xl' : 'text-3xl'}`}>
               {premiumPriceLabel}
+              {hasPremiumDiscount && premiumMonthlyPrice !== null && <span className="ml-2 align-middle text-base font-semibold text-white/60 line-through">{formatInr(premiumMonthlyPrice)}</span>}
               {premiumMonthlyPrice !== null && !pricingError && (
                 <span className="ml-2 text-sm font-normal text-white/75">/ {premiumBillingMonths === 1 ? 'month' : `${premiumBillingMonths} months`}</span>
               )}

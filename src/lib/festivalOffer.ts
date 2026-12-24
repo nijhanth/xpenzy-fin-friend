@@ -1,0 +1,46 @@
+import { supabase } from '@/integrations/supabase/client';
+
+export interface FestivalOffer {
+  id: string;
+  festival_key: string;
+  name: string;
+  icon: string;
+  festival_date: string;
+  discount_percent: number;
+  starts_at: string;
+  ends_at: string;
+  banner_text: string;
+  banner_color: string;
+  is_active: boolean;
+}
+
+/**
+ * The live festival offer (active + inside its window), or null.
+ * RLS already restricts reads to live offers; the window filter is repeated
+ * here so a stale cached row can never keep an expired banner on screen.
+ * Returns null before the festival_offers migration has run.
+ */
+export async function fetchLiveFestivalOffer(): Promise<FestivalOffer | null> {
+  const now = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('festival_offers' as never)
+    .select('id, festival_key, name, icon, festival_date, discount_percent, starts_at, ends_at, banner_text, banner_color, is_active')
+    .eq('is_active', true)
+    .lte('starts_at', now)
+    .gte('ends_at', now)
+    .order('discount_percent', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) return null;
+  return (data as FestivalOffer | null) ?? null;
+}
+
+export const festivalOfferPrice = (regularPrice: number, discountPercent: number) =>
+  Math.max(0, Math.round((regularPrice * (1 - discountPercent / 100) + Number.EPSILON) * 100) / 100);
+
+export const formatOfferEndDate = (endsAt: string) =>
+  new Date(endsAt).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'Asia/Kolkata',
+  });

@@ -32,6 +32,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
 import { AdBanner } from '@/components/ads/AdBanner';
+import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, roundToPaise, safeSpendCap } from '@/lib/budgetTotals';
@@ -777,6 +778,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
           <ChevronRight className="relative h-5 w-5 shrink-0 text-muted-foreground transition group-hover:translate-x-0.5" aria-hidden />
         </button>
       )}
+      <FestivalOfferBanner onOpenPlans={() => onNavigate('subscription')} />
       <AdBanner />
 
       <section className="grid min-w-0 gap-4 lg:grid-cols-2" aria-label="Spending charts">
