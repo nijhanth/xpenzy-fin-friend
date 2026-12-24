@@ -34,6 +34,8 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { useLanguage } from '@/i18n/language';
 import { BulkAccountMap } from '@/components/ui/bulk-account-map';
 import { RecurringSplit } from '@/components/expenses/RecurringSplit';
+import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
+import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
@@ -746,17 +748,28 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 // Queued offline create/update (temp id or queued target):
                 // clock until sync removes the op / replaces the temp id.
                 const isPendingSync = isTempId(entry.id) || pendingExpenseIds.has(entry.id);
+                // Recurring auto-expenses carry the rule name in notes
+                // (e.g. Netflix), so show its brand instead of the
+                // generic category emoji. Linked reminder title is a
+                // fallback when notes were edited.
+                const expenseBrand = findSubscriptionBrand(title)
+                  || findSubscriptionBrand(entry.subcategory)
+                  || (entry.linkedNoteId ? findSubscriptionBrand(reminderTitles[entry.linkedNoteId]) : undefined);
                 return (
                   <li
                     key={entry.id}
                     className="grid grid-cols-[44px_minmax(0,1fr)_92px_44px] items-center gap-2.5 px-3 py-3 transition-colors hover:bg-muted/40 sm:grid-cols-[48px_minmax(0,1fr)_112px_44px] sm:gap-3 sm:px-5"
                   >
-                    <span
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${categoryTone(entry.category)}`}
-                      aria-hidden
-                    >
-                      {categoryEmoji(entry.category)}
-                    </span>
+                    {expenseBrand ? (
+                      <SubscriptionBrandIcon brand={expenseBrand} className="h-11 w-11 rounded-2xl sm:h-12 sm:w-12" />
+                    ) : (
+                      <span
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${categoryTone(entry.category)}`}
+                        aria-hidden
+                      >
+                        {categoryEmoji(entry.category)}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="min-w-0 text-left"

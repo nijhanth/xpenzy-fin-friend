@@ -15,6 +15,8 @@ import {
 import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
 import { AccountPicker } from '@/components/forms/AccountPicker';
+import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
+import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { mergeExpenseCategories, PAYMENT_MODES } from '@/lib/expenseCategories';
 import {
@@ -352,8 +354,11 @@ export const RecurringSplit: React.FC = () => {
               {rules.map((rule) => (
                 <div key={`${rule.source}-${rule.id}`} data-recurring-rule={rule.id}
                   className={`rounded-2xl border p-3 ${focusRuleId === rule.id ? 'border-primary ring-2 ring-primary/30' : ''}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  <div className="flex items-start gap-3">
+                    {findSubscriptionBrand(rule.name)
+                      ? <span className={rule.isActive ? '' : 'opacity-60 saturate-50'}><SubscriptionBrandIcon title={rule.name} /></span>
+                      : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${rule.isActive ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`} aria-hidden><Repeat className="h-5 w-5" /></span>}
+                    <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{rule.name}{rule.isActive ? '' : ' · Paused'}</p>
                       <p className="text-sm text-muted-foreground">
                         ₹{rule.amount.toLocaleString('en-IN')} · {rule.category} · {accountName(rule.accountId)}

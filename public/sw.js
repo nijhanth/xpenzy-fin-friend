@@ -1,7 +1,7 @@
 /* eslint-disable no-undef */
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst, NetworkFirst, NetworkOnly } from 'workbox-strategies';
+import { CacheFirst, NetworkOnly } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 
@@ -110,20 +110,18 @@ registerRoute(
   })
 );
 
-// Network-first for Supabase API calls
-registerRoute(
-  /^https:\/\/.*\.supabase\.co\/.*/i,
-  new NetworkFirst({
-    cacheName: 'supabase-cache',
-    networkTimeoutSeconds: 10,
-    plugins: [
-      new ExpirationPlugin({
-        maxEntries: 50,
-        maxAgeSeconds: 60 * 5, // 5 minutes
-      }),
-    ],
-  })
-);
+// Supabase API/auth calls are never cached and never served from cache:
+// auth (sign-in, refresh, user) and finance data must always hit the
+// real network. A cached or cache-fallback response here can break
+// sign-in or show stale money data; offline data comes from the app's
+// own verified local snapshot instead.
+for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+  registerRoute(
+    /^https:\/\/.*\.supabase\.co\/.*/i,
+    new NetworkOnly(),
+    method,
+  );
+}
 
 // Handle push notifications, honouring the sound choice saved for
 // this phone: app/coin/bell/pop = original Xpenzy tones while the

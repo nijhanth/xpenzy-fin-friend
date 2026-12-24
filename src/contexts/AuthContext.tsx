@@ -7,6 +7,7 @@ import { markDeviceSignedInNow, registerCurrentDevice, revokeCurrentDevice } fro
 import { clearUserLocalData, reconcileDriveOwner } from '@/lib/userIsolation';
 import { disablePushForSignOut } from '@/lib/pushNotifications';
 import { parsePasswordRecoveryLink } from '@/lib/passwordRecovery';
+import { isAuthNetworkError } from '@/lib/authErrors';
 
 interface AuthContextType {
   user: User | null;
@@ -219,10 +220,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signIn = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password
-    });
+    // A single dropped fetch (common on iOS PWA network transitions)
+    // surfaces as "Failed to fetch" even with the correct password and
+    // a healthy server. Retry once on a network-class failure only —
+    // a real invalid-credentials answer is never retried — and cap
+    // each attempt so sign-in cannot spin forever on a dead network.
+    let error: any = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        ({ error } = await withAuthTimeout(
+          supabase.auth.signInWithPassword({ email, password }),
+          15000,
+        ));
+      } catch (timeoutError) {
+        error = timeoutError;
+      }
+      if (!error || !isAuthNetworkError(error) || attempt === 1) break;
+      await new Promise((resolve) => { setTimeout(resolve, 800); });
+    }
     if (!error) markDeviceSignedInNow();
     return { error };
   };

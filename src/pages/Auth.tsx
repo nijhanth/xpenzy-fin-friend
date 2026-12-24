@@ -28,6 +28,7 @@ import {
   isExpiredRecoveryError,
   parsePasswordRecoveryLink,
 } from '@/lib/passwordRecovery';
+import { friendlySignInError } from '@/lib/authErrors';
 
 // Validation schemas
 const emailSchema = z.string().trim().email('Invalid email format').max(255);
@@ -343,23 +344,16 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
         return;
       }
       if (error) {
-        const message = typeof error.message === 'string' ? error.message : '';
-        const normalizedMessage = message.toLowerCase();
-        const errorCode = typeof error.code === 'string' ? error.code : '';
-        const friendly = errorCode === 'invalid_credentials' || normalizedMessage.includes('invalid login credentials')
-          ? 'Invalid email or password. Please check your details or use Forgot password to reset it.'
-          : normalizedMessage.includes('email not confirmed')
-            ? 'Please confirm your email address before signing in. Check your inbox for the verification code.'
-            : normalizedMessage.includes('invalid api key')
-              ? 'Sign in is temporarily unavailable. Please try again later.'
-              : message || 'Sign in failed. Please try again.';
+        // Never show raw "Failed to fetch": a network failure means the
+        // password was not checked, not that it was wrong.
+        const friendly = friendlySignInError(error);
         setErrors({ form: friendly });
         toast({ variant: 'destructive', title: 'Sign In Failed', description: friendly });
       } else {
         toast({ title: 'Welcome back!', description: 'You have successfully signed in.' });
       }
     } catch (error) {
-      const friendly = error instanceof Error ? error.message : 'Check your connection and try again.';
+      const friendly = friendlySignInError(error);
       setErrors({ form: friendly });
       toast({ variant: 'destructive', title: 'Sign In Failed', description: friendly });
     } finally {

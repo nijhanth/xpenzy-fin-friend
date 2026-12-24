@@ -754,8 +754,11 @@ export const Notes = () => {
                 >
                   <CardContent className="p-3.5 sm:p-5">
                     <div className="flex items-start gap-3">
-                      {findSubscriptionBrand(note.title) && !note.is_completed
-                        ? <SubscriptionBrandIcon title={note.title} />
+                      {findSubscriptionBrand(note.title)
+                        ? <span className={`relative shrink-0 ${note.is_completed ? 'opacity-70 saturate-50' : ''}`}>
+                            <SubscriptionBrandIcon title={note.title} />
+                            {note.is_completed && <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm ring-2 ring-white dark:ring-zinc-900"><Check className="h-3 w-3" strokeWidth={3} /></span>}
+                          </span>
                         : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${note.is_completed ? 'bg-muted text-muted-foreground' : attention === 'overdue' ? 'bg-rose-500/10 text-rose-600' : attention ? 'bg-amber-500/10 text-amber-600' : 'bg-primary/10 text-primary'}`}>
                             {note.is_completed ? <Check className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
                           </span>}
