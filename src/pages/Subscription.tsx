@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CreditCard, Download, FileText, Loader2, RefreshCw } from 'lucide-react';
+import { CreditCard, Download, Eye, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { planDaysLeft } from '@/components/subscriptions/PlanExpiryBanner';
-import { downloadPaymentInvoice, type InvoicePayment } from '@/lib/paymentInvoice';
+import { downloadPaymentInvoice, viewPaymentInvoice, type InvoicePayment } from '@/lib/paymentInvoice';
 import { toast } from 'sonner';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import { PlanUsage } from '@/components/subscriptions/PlanUsage';
@@ -226,10 +226,16 @@ export const Subscription = () => {
                           <span className="font-semibold text-foreground">₹{(payment.amount_paise / 100).toLocaleString('en-IN')}</span>
                           <Badge variant={payment.status === 'paid' ? 'default' : 'secondary'} className="capitalize">{payment.status}</Badge>
                           {payment.status === 'paid' && (
-                            <Button type="button" size="sm" variant="outline" className="min-h-9"
-                              onClick={() => downloadPaymentInvoice(payment, user?.email).catch(() => toast.error('Could not make the invoice PDF. Please try again.'))}>
-                              <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden />Invoice
-                            </Button>
+                            <>
+                              <Button type="button" size="sm" variant="outline" className="min-h-9"
+                                onClick={() => viewPaymentInvoice(payment, user?.email).catch(() => toast.error('Could not make the invoice PDF. Please try again.'))}>
+                                <Eye className="mr-1.5 h-3.5 w-3.5" aria-hidden />View invoice
+                              </Button>
+                              <Button type="button" size="sm" variant="outline" className="min-h-9"
+                                onClick={() => downloadPaymentInvoice(payment, user?.email).catch(() => toast.error('Could not make the invoice PDF. Please try again.'))}>
+                                <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden />Download invoice
+                              </Button>
+                            </>
                           )}
                         </span>
                       </li>

@@ -74,11 +74,11 @@ export async function invoicePdfBytes(p){
   doc.text(doc.splitTextToSize('No autopay — money is never taken automatically. No refunds; your plan stays active until its expiry date. Questions: support@xpenzy.in',170),20,y+15);
   doc.setTextColor(6,78,59);doc.setFont('helvetica','bold');doc.setFontSize(12);
   doc.text('Thank you for choosing Xpenzy',105,282,{align:'center'});
-  doc.save(`xpenzy-invoice-${p.invoice_number}.pdf`);
+  return doc.output('blob') as Blob;
 }
 
 
-export async function downloadPaymentInvoice(p: InvoicePayment, email?: string | null) {
+async function invoiceBlob(p: InvoicePayment, email?: string | null) {
   if (p.status !== 'paid') throw new Error('Invoice is available after payment succeeds.');
   let invoiceNumber = p.invoice_number || null;
   if (!invoiceNumber) {
@@ -86,5 +86,31 @@ export async function downloadPaymentInvoice(p: InvoicePayment, email?: string |
     if (error || !data) throw new Error('Could not assign invoice number. Please try again.');
     invoiceNumber = String(data);
   }
-  await invoicePdfBytes({ ...p, email: email || p.email, invoice_number: invoiceNumber });
+  const blob = await invoicePdfBytes({ ...p, email: email || p.email, invoice_number: invoiceNumber });
+  return { blob, filename: `xpenzy-invoice-${invoiceNumber}.pdf` };
+}
+
+export async function downloadPaymentInvoice(p: InvoicePayment, email?: string | null) {
+  const { blob, filename } = await invoiceBlob(p, email);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export async function viewPaymentInvoice(p: InvoicePayment, email?: string | null) {
+  // Open the tab first (user tap) so popup blockers allow it, then
+  // point it at the generated PDF.
+  const tab = window.open('', '_blank');
+  try {
+    const { blob } = await invoiceBlob(p, email);
+    const url = URL.createObjectURL(blob);
+    if (tab) tab.location.href = url;
+    else window.location.href = url;
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
 }
