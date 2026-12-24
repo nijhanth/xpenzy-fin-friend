@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FileUp, ImagePlus, Loader2, ShieldCheck } from 'lucide-react';
+import { Loader2, ShieldCheck } from 'lucide-react';
 import { FormDialog } from '@/components/ui/form-dialog';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -119,12 +118,14 @@ export function RdEquityInvestmentForm({ open, onClose, initialKind, editing }: 
   };
   const fillEquity = (draft: EquityImageDraft) => {
     const clean = sanitizeEquityDraft(draft);
-    setKind(clean.assetKind === 'etf' ? 'etf' : 'equity'); setName(clean.name || ''); setSymbol(clean.symbol || '');
+    // The button the user tapped owns this form. Screenshot text must never
+    // switch an Equity form to ETF (or the other way around).
+    setName(clean.name || ''); setSymbol(clean.symbol || '');
     setExchange(clean.exchange || 'NSE'); setBroker(clean.broker || ''); setDate(clean.buyDate || today());
     setQuantity(clean.quantity ? String(clean.quantity) : ''); setBuyPrice(clean.buyPrice ? String(clean.buyPrice) : '');
     setCurrentPrice(clean.currentPrice ? String(clean.currentPrice) : ''); setCharges(clean.charges ? String(clean.charges) : '');
     setOldHolding(true);
-    setImportNote('Preview ready. Correct anything wrong, then Save. Image and demat/client/account IDs are not stored.');
+    setImportNote(`Preview ready for ${kind === 'etf' ? 'ETF' : 'Equity'}. Correct anything wrong, then Save. Image and demat/client/account IDs are not stored.`);
   };
   const readEquityImage = async (file?: File) => {
     if (!file) return; setError('');
@@ -141,7 +142,7 @@ export function RdEquityInvestmentForm({ open, onClose, initialKind, editing }: 
       const response = await fetch(`${SUPABASE_URL}/functions/v1/ai-assistant`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${session.session.access_token}` },
-        body: JSON.stringify({ action: 'extract_equity', image: { mimeType, data: imageData }, input: 'Extract Equity or ETF holding details only.' }),
+        body: JSON.stringify({ action: 'extract_equity', image: { mimeType, data: imageData }, input: `Extract ${kind === 'etf' ? 'ETF' : 'Equity'} holding details only.` }),
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.draft) throw new Error(result?.error || 'AI could not read this screenshot. Enter manually.');
@@ -254,22 +255,21 @@ export function RdEquityInvestmentForm({ open, onClose, initialKind, editing }: 
     <div className="space-y-2"><Label htmlFor={id}>{label}</Label>
       <Input id={id} className="h-12 text-base" value={value} onChange={e => set(e.target.value)} {...props} /></div>
   );
+  const kindLabel = kind === 'rd' ? 'RD' : kind === 'etf' ? 'ETF' : 'Equity';
   return <FormDialog open={open} onClose={onClose} onSave={submit}
-    title={editing ? `Edit ${kind === 'rd' ? 'RD' : kind.toUpperCase()}` : `Add ${kind === 'rd' ? 'RD' : kind === 'etf' ? 'ETF' : 'Equity'}`}
-    description="Preview and correct import details before saving. Sensitive IDs are never stored."
-    saveLabel={editing ? 'Save changes' : 'Save investment'}>
+    title={editing ? `Edit ${kindLabel}` : `Add ${kindLabel}`}
+    description={kind === 'rd'
+      ? 'RD details only. Preview and correct import details before saving. Sensitive IDs are never stored.'
+      : `${kindLabel} details only. Preview and correct import details before saving. Sensitive IDs are never stored.`}
+    saveLabel={editing ? 'Save changes' : `Save ${kindLabel}`}>
     <div className="space-y-4">
-      {!editing && <div className="grid grid-cols-3 gap-2" role="group" aria-label="Investment kind">
-        {(['equity', 'etf', 'rd'] as const).map(item => <Button key={item} type="button" className="h-11"
-          variant={kind === item ? 'default' : 'outline'} onClick={() => setKind(item)}>{item === 'rd' ? 'RD' : item.toUpperCase()}</Button>)}
-      </div>}
       {!editing && kind === 'rd' && <div className="rounded-xl border p-3 space-y-2">
         <Label htmlFor="rd-import">Import RD Excel / CSV (max 2 MB)</Label>
         <Input id="rd-import" type="file" accept=".xlsx,.csv" onChange={e => void readRdFile(e.target.files?.[0])} />
         <p className="flex gap-1 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 shrink-0" />Read on this device. File, full account, name and address are not stored.</p>
       </div>}
       {!editing && kind !== 'rd' && <div className="rounded-xl border p-3 space-y-2">
-        <Label htmlFor="equity-image">Import from screenshot</Label>
+        <Label htmlFor="equity-image">Import {kindLabel} from screenshot</Label>
         <Input id="equity-image" type="file" accept="image/*" onChange={e => void readEquityImage(e.target.files?.[0])} />
         <label className="flex items-start gap-2 text-xs text-muted-foreground">
           <Checkbox checked={aiConsent} onCheckedChange={v => setAiConsent(v === true)} />
