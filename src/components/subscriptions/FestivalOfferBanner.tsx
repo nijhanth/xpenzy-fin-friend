@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import {
+  autoBannerText,
   fetchLiveFestivalOffer,
-  festivalOfferPrice,
+  fetchRegularPlanPrices,
   formatOfferEndDate,
   type FestivalOffer,
 } from '@/lib/festivalOffer';
@@ -15,31 +16,40 @@ export const FestivalOfferBanner = ({
   offer: offerProp,
   onOpenPlans,
   compact = false,
+  regularPrices: regularPricesProp,
 }: {
   offer?: FestivalOffer | null;
   onOpenPlans?: () => void;
   compact?: boolean;
+  /** Plan page passes its loaded prices; Home banner fetches them. */
+  regularPrices?: { standard: number; premium: number };
 }) => {
   const [fetched, setFetched] = useState<FestivalOffer | null>(null);
+  const [fetchedPrices, setFetchedPrices] = useState<{ standard: number; premium: number } | null>(null);
   const controlled = offerProp !== undefined;
 
   useEffect(() => {
-    if (controlled) return;
     let active = true;
-    void fetchLiveFestivalOffer().then((offer) => {
-      if (active) setFetched(offer);
-    });
+    if (!controlled) {
+      void fetchLiveFestivalOffer().then((offer) => {
+        if (active) setFetched(offer);
+      });
+    }
+    if (!regularPricesProp) {
+      void fetchRegularPlanPrices().then((prices) => {
+        if (active) setFetchedPrices(prices);
+      });
+    }
     return () => {
       active = false;
     };
-  }, [controlled]);
+  }, [controlled, regularPricesProp]);
 
   const offer = controlled ? offerProp : fetched;
   if (!offer) return null;
 
   const discount = Number(offer.discount_percent);
-  const standardPrice = festivalOfferPrice(49, discount);
-  const premiumPrice = festivalOfferPrice(119, discount);
+  const regularPrices = regularPricesProp ?? fetchedPrices ?? { standard: 49, premium: 119 };
   // Icon may hold several emoji; show one so it never overlaps text.
   const icon = [...offer.icon.trim()][0] || '🎁';
   const content = (
@@ -52,7 +62,7 @@ export const FestivalOfferBanner = ({
           {offer.name} offer · {discount}% off
         </span>
         <span className="block truncate text-sm font-bold text-white sm:text-base">
-          Standard ₹{standardPrice} · Premium ₹{premiumPrice}
+          {autoBannerText(discount, regularPrices.standard, regularPrices.premium)}
         </span>
         <span className="block truncate text-xs text-white/75">
           Till {formatOfferEndDate(offer.ends_at)} · renewal at regular price

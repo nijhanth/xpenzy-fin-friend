@@ -50,3 +50,24 @@ export const formatOfferEndDate = (endsAt: string) =>
     month: 'short',
     timeZone: 'Asia/Kolkata',
   });
+
+/** Regular plan prices from Admin (subscription_plan_prices). */
+export async function fetchRegularPlanPrices(): Promise<{ standard: number; premium: number }> {
+  const { data } = await supabase
+    .from('subscription_plan_prices')
+    .select('plan, monthly_price_inr')
+    .in('plan', ['standard', 'premium']);
+  return {
+    standard: Number(data?.find((r) => r.plan === 'standard')?.monthly_price_inr) || 49,
+    premium: Number(data?.find((r) => r.plan === 'premium')?.monthly_price_inr) || 119,
+  };
+}
+
+/**
+ * Banner price text is automatic — regular prices x festival discount,
+ * whole rupees, exactly what plan page and checkout charge. Changing
+ * discount in Admin or regular price updates it everywhere; the stored
+ * banner_text is never shown stale.
+ */
+export const autoBannerText = (discountPercent: number, standardRegular = 49, premiumRegular = 119) =>
+  `Standard ₹${festivalOfferPrice(standardRegular, discountPercent)} · Premium ₹${festivalOfferPrice(premiumRegular, discountPercent)}`;

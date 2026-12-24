@@ -128,10 +128,6 @@ export const PlanComparison = ({
   const [premiumMonthlyPrice, setPremiumMonthlyPrice] = useState<number | null>(119);
   const [premiumBillingMonths, setPremiumBillingMonths] = useState(3);
   const [standardBillingMonths, setStandardBillingMonths] = useState(1);
-  const [standardDiscountPercent, setStandardDiscountPercent] = useState(0);
-  const [premiumDiscountPercent, setPremiumDiscountPercent] = useState(0);
-  const [standardDiscountDurationDays, setStandardDiscountDurationDays] = useState(90);
-  const [premiumDiscountDurationDays, setPremiumDiscountDurationDays] = useState(90);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
@@ -159,7 +155,7 @@ export const PlanComparison = ({
             .select('plan, feature_key, is_included, is_enabled, counting_method, monthly_limit, record_limit, is_unlimited'),
           supabase
             .from('subscription_plan_prices')
-            .select('plan, monthly_price_inr, billing_period_months, discount_percent, discount_duration_days')
+            .select('plan, monthly_price_inr, billing_period_months')
             .in('plan', ['standard', 'premium']),
         ]);
 
@@ -174,21 +170,15 @@ export const PlanComparison = ({
           console.error('Could not load plan prices:', priceResult.error);
           setPricingError('Monthly pricing is temporarily unavailable.');
           setPremiumMonthlyPrice(null);
-          setPremiumDiscountPercent(0);
-          setPremiumDiscountDurationDays(90);
         } else {
           for (const price of priceResult.data ?? []) {
             if (price.plan === 'standard') {
               setStandardPrice(price.monthly_price_inr);
               setStandardBillingMonths(price.billing_period_months ?? 1);
-              setStandardDiscountPercent(price.discount_percent ?? 0);
-              setStandardDiscountDurationDays(price.discount_duration_days ?? 90);
             }
             if (price.plan === 'premium') {
               setPremiumMonthlyPrice(price.monthly_price_inr);
               setPremiumBillingMonths(price.billing_period_months ?? 3);
-              setPremiumDiscountPercent(price.discount_percent ?? 0);
-              setPremiumDiscountDurationDays(price.discount_duration_days ?? 90);
             }
           }
         }
@@ -282,26 +272,15 @@ export const PlanComparison = ({
       </div>
     );
   };
-  const standardDiscountDurationLabel = `${standardDiscountDurationDays} ${
-    standardDiscountDurationDays === 1 ? 'day' : 'days'
-  }`;
-  const premiumDiscountDurationLabel = `${premiumDiscountDurationDays} ${
-    premiumDiscountDurationDays === 1 ? 'day' : 'days'
-  }`;
-  // ONE pricing rule everywhere (Admin preview, this page, server
-  // checkout in razorpay-create-order): the LOWEST of regular,
-  // new-member offer (exact paise, e.g. 90% off Rs.119 = Rs.11.90),
-  // live festival offer (whole rupees, e.g. 40% off = Rs.29/Rs.71)
-  // and the user's locked Notify-me price wins. Minimum Rs.1.
+  // Festival-only offers: price = live festival discount (whole
+  // rupees, e.g. 40% off = Rs.29/Rs.71) or the user's locked
+  // Notify-me price if lower. Same rule in Admin preview and server
+  // checkout (razorpay-create-order).
   const festivalPercent = festivalOffer ? Number(festivalOffer.discount_percent) : 0;
-  const newMemberPrice = (regular: number, percent: number) =>
-    percent > 0 ? Math.max(1, Math.round(regular * (1 - percent / 100) * 100) / 100) : null;
-  const effectivePrice = (regular: number | null, introPercent: number, lockPrice: number | null) => {
+  const effectivePrice = (regular: number | null, lockPrice: number | null) => {
     if (regular === null) return { price: null as number | null, source: 'regular' as const };
     let price = regular;
-    let source: 'regular' | 'new_member' | 'festival' | 'price_lock' = 'regular';
-    const intro = newMemberPrice(regular, introPercent);
-    if (intro !== null && intro < price) { price = intro; source = 'new_member'; }
+    let source: 'regular' | 'festival' | 'price_lock' = 'regular';
     if (festivalPercent > 0) {
       const festival = festivalOfferPrice(regular, festivalPercent);
       if (festival < price) { price = festival; source = 'festival'; }
@@ -311,8 +290,8 @@ export const PlanComparison = ({
   };
   const lockedStandardPrice = priceLock ? priceLock.standard_price_inr : null;
   const lockedPremiumPrice = priceLock ? priceLock.premium_price_inr : null;
-  const standardEffective = effectivePrice(standardPrice, standardDiscountPercent, lockedStandardPrice);
-  const premiumEffective = effectivePrice(premiumMonthlyPrice, premiumDiscountPercent, lockedPremiumPrice);
+  const standardEffective = effectivePrice(standardPrice, lockedStandardPrice);
+  const premiumEffective = effectivePrice(premiumMonthlyPrice, lockedPremiumPrice);
   const standardFestival = standardEffective.source === 'festival';
   const premiumFestival = premiumEffective.source === 'festival';
   const hasStandardDiscount = standardPrice !== null && standardEffective.price !== null && standardEffective.price < standardPrice;
@@ -344,7 +323,7 @@ export const PlanComparison = ({
             : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
           : premiumEffective.source === 'price_lock'
             ? `Your locked price. Renewal ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
-            : `New-member offer. Then ${formatInr(premiumMonthlyPrice)} / ${premiumBillingMonths} months regular price.`
+            : ' '
         : ' ');
 
   return (
@@ -384,7 +363,7 @@ export const PlanComparison = ({
 
       {festivalOffer && (standardFestival || premiumFestival) && (
         <div className="mx-auto max-w-3xl">
-          <FestivalOfferBanner offer={festivalOffer} />
+          <FestivalOfferBanner offer={festivalOffer} regularPrices={{ standard: standardPrice ?? 49, premium: premiumMonthlyPrice ?? 119 }} />
         </div>
       )}
 
@@ -444,7 +423,7 @@ export const PlanComparison = ({
 
         <Card className={`relative rounded-md overflow-hidden border-amber-400/40 bg-gradient-to-br from-amber-300/[0.14] to-card shadow-sm ${currentPlan === 'standard' ? 'ring-2 ring-amber-500/20' : ''}`}>
           <div className="h-1 bg-gradient-to-r from-yellow-400 to-amber-300" />
-          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{standardFestival ? festivalBadge : `${formatPercent(standardDiscountPercent)}% OFF · first ${standardDiscountDurationLabel}`}</div>}
+          {hasStandardDiscount && <div className="absolute right-0 top-1 rounded-bl-lg border border-amber-500/25 bg-amber-300/30 px-3 py-1 text-xs font-semibold text-amber-950 shadow-sm backdrop-blur-md">{standardFestival ? festivalBadge : 'Locked price'}</div>}
           <CardHeader className="flex-row items-start justify-between gap-4 px-3 pb-0 pr-32 pt-3 sm:px-4 sm:pb-0 sm:pr-32 sm:pt-4">
             <div className="space-y-1">
               <Badge className="border-amber-600/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">Standard plan</Badge>
@@ -464,7 +443,7 @@ export const PlanComparison = ({
                   ? isChristmasLock
                     ? `Christmas & New Year price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
                     : `Offer price till ${formatOfferEndDate(festivalOffer!.ends_at)}. Renewal ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
-                  : standardEffective.source === 'price_lock' ? `Your locked price. Renewal ${formatInr(standardPrice)} regular price.` : `New-member offer. Then ${formatInr(standardPrice)} / ${standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`} regular price.`
+                  : standardEffective.source === 'price_lock' ? `Your locked price. Renewal ${formatInr(standardPrice)} regular price.` : ' '
                 : ' '}
             </p>
             {renderPlanFeatures('standard')}
@@ -503,7 +482,7 @@ export const PlanComparison = ({
               {hasPremiumDiscount
                 ? premiumFestival
                   ? festivalBadge
-                  : `${formatPercent(premiumDiscountPercent)}% OFF · first ${premiumDiscountDurationLabel}`
+                  : 'Locked price'
                 : 'More insights'}
           </div>
           <CardHeader
