@@ -111,6 +111,7 @@ export const Subscription = () => {
         const localCounts = {
           Expense: data.expenses.filter((e) => e.date?.startsWith(monthKey)).length,
           Income: data.income.filter((e) => e.date?.startsWith(monthKey)).length,
+          Accounts: data.accounts.filter((account) => account.isActive).length,
           Budgets: data.budgets.length,
           Savings: data.savings.filter((goal) => (goal.status ?? 'active') === 'active').length,
           Investments: data.investments.length,

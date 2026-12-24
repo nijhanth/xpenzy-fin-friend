@@ -26,10 +26,10 @@ const formatFeatureLimit = (assignment: PlanFeature | undefined) => {
   if (!assignment || assignment.counting_method === 'none') return 'Included';
   if (assignment.is_unlimited) return 'Unlimited';
   if (assignment.counting_method === 'monthly') {
-    return assignment.monthly_limit === null ? 'Unlimited / month' : `${assignment.monthly_limit} / month`;
+    return assignment.monthly_limit === null ? 'Unlimited / month' : `${assignment.monthly_limit.toLocaleString('en-IN')} / month`;
   }
   const recordLabel = assignment.counting_method === 'active' ? 'active' : 'total';
-  return assignment.record_limit === null ? `Unlimited ${recordLabel}` : `${assignment.record_limit} ${recordLabel}`;
+  return assignment.record_limit === null ? `Unlimited ${recordLabel}` : `${assignment.record_limit.toLocaleString('en-IN')} ${recordLabel}`;
 };
 
 const isAssignmentIncluded = (assignment: PlanFeature | undefined) =>
@@ -38,15 +38,27 @@ const isAssignmentIncluded = (assignment: PlanFeature | undefined) =>
 // Keep the public plan cards aligned with the features admins can configure.
 // Some legacy catalogs contain multiple keys for one feature (for example,
 // expenses and transaction-tracking), so resolve one catalog entry per group.
+// Plan limits (synced with migration 20261224210000 and Admin):
+// Free explores every feature — 3 accounts, 3 goals, 10 investments,
+// 5 recurring, ads, 50,000 AI tokens/month. Standard Rs.49/month —
+// 10/15/50, unlimited recurring, no ads, Drive + email auto-add,
+// 100,000 AI tokens/month. Premium Rs.119/3 months — unlimited
+// records, no ads, 500,000 AI tokens/month. Values shown come from
+// the database catalog, so Admin edits appear here automatically.
 export const configurableFeatureGroups: Array<{ label: string; keys: string[] }> = [
   { label: 'Expense', keys: ['expenses', 'transaction-tracking'] },
   { label: 'Income', keys: ['income'] },
+  { label: 'Accounts', keys: ['account-tracking'] },
   { label: 'Budgets', keys: ['budgets'] },
   { label: 'Savings', keys: ['savings-goals', 'savings'] },
   { label: 'Investments', keys: ['investment-tracking', 'investments'] },
+  { label: 'Recurring', keys: ['recurring-transactions'] },
   { label: 'Calendar', keys: ['calendar-reminders', 'calendar'] },
   { label: 'Reminders', keys: ['financial-notes', 'notes'] },
   { label: 'Reports', keys: ['basic-reports', 'reports'] },
+  { label: 'Google Drive backup', keys: ['google-drive-backup'] },
+  { label: 'Email auto-add', keys: ['email-auto-add'] },
+  { label: 'No ads', keys: ['no-ads'] },
   { label: 'AI Tokens', keys: ['ai-tokens', 'ai_tokens', 'ai-tokens-usage', 'ai-token', 'ai-insights', 'ai-assistant'] },
 ];
 

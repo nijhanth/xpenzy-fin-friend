@@ -809,9 +809,11 @@ export const FloatingAIAssistant = () => {
     let cancelled = false;
     const refreshTokenUsage = async () => {
       const { startIso: monthStart, endIso: monthEnd } = istMonthRange();
-      const [{ data: rows }, { data: subscription }] = await Promise.all([
+      const [{ data: rows }, { data: subscription }, { data: override }] = await Promise.all([
         supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
         supabase.from('user_subscriptions').select('plan').eq('user_id', userId).maybeSingle(),
+        supabase.from('user_feature_overrides').select('is_enabled,monthly_limit,is_unlimited')
+          .eq('user_id', userId).eq('feature_key', 'ai-insights').maybeSingle(),
       ]);
       const plan = subscription?.plan || 'free';
       const { data: feature } = await supabase.from('subscription_plan_features')
@@ -819,8 +821,12 @@ export const FloatingAIAssistant = () => {
         .eq('plan', plan).eq('feature_key', 'ai-insights').maybeSingle();
       if (cancelled) return;
       const used = (rows || []).reduce((sum, row) => sum + Math.max(0, row.total_tokens || 0), 0);
-      const limit = feature?.is_enabled && !feature.is_unlimited && feature.counting_method === 'monthly'
-        ? feature.monthly_limit
+      // Per-user override first (owner/admin is unlimited), then plan limit:
+      // Free 50,000 / Standard 100,000 / Premium 500,000 tokens per month.
+      const enabled = override?.is_enabled ?? feature?.is_enabled ?? feature?.is_included ?? false;
+      const unlimited = override?.is_unlimited ?? feature?.is_unlimited ?? false;
+      const limit = enabled && !unlimited && feature?.counting_method === 'monthly'
+        ? override?.monthly_limit ?? feature.monthly_limit
         : null;
       setTokenUsage({ used, limit: limit ?? null });
     };
