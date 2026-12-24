@@ -330,10 +330,10 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
     <FormDialog
       open={open}
       onClose={onClose}
-      title={isEditing ? 'Edit Investment' : 'Add Investment Holding'}
-      description={!isEditing ? 'Add amount and Paid from account if money is leaving your bank now. Leave amount blank for an existing holding.' : undefined}
+      title={isEditing ? 'Edit Investment' : 'Add Mutual Fund'}
+      description={!isEditing ? 'Mutual Fund details only. Add amount and Paid from account if money is leaving your bank now. Leave amount blank for an existing holding.' : undefined}
       onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
-      saveLabel={isEditing ? 'Update Investment' : 'Add Investment'}
+      saveLabel={isEditing ? 'Update Investment' : 'Add Mutual Fund'}
       saveClassName="bg-investment text-white"
       saving={isSaving}
       dirty={form.formState.isDirty || relatedReminderId !== initialReminderIdRef.current || paidFromAccountId !== initialPaidFromAccountId || initialAmount !== ''}
@@ -341,6 +341,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
     >
       <Form {...form}>
         <div className="space-y-4">
+            {isEditing && (
             <FormField
               control={form.control}
               name="type"
@@ -372,6 +373,7 @@ export const InvestmentForm: React.FC<InvestmentFormProps> = ({ open, onClose, e
                 </FormItem>
               )}
             />
+            )}
 
             {form.watch('type') === 'Custom' && (
               <FormField

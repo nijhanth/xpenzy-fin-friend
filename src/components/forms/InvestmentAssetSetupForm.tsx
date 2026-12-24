@@ -17,10 +17,16 @@ import { plainSaveError } from '@/lib/plainError';
 interface InvestmentAssetSetupFormProps {
   open: boolean;
   onClose: () => void;
-  onSelectMutualFund: () => void;
   existingInvestment?: InvestmentEntry | null;
   initialType?: InvestmentEntry['type'];
 }
+
+const investmentTypeLabel = (type: InvestmentEntry['type']) => {
+  if (type === 'Crypto') return 'Crypto';
+  if (type === 'FD') return 'FD';
+  if (type === 'Custom') return 'Custom';
+  return type;
+};
 
 // India-only app: "today" is the IST calendar day, never the UTC day
 // (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
@@ -46,7 +52,6 @@ const unitForType = (type: string) => {
 export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> = ({
   open,
   onClose,
-  onSelectMutualFund,
   existingInvestment = null,
   initialType = 'Stocks',
 }) => {
@@ -127,17 +132,6 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     setPropertyAreaUnit('Sq.ft');
     setErrorMessage('');
   }, [open, initialType, existingId, existingType, existingName, existingDate, existingInvested, existingCurrent, hasExistingDetails, existingUnitLabel, existingPurity, hasOpeningBalance, existingQuantity]);
-
-  const updateType = (newType: InvestmentEntry['type']) => {
-    if (newType === 'Mutual Fund') {
-      onSelectMutualFund();
-      return;
-    }
-    setType(newType);
-    setUnitLabel(unitForType(newType));
-    setPurity('');
-  };
-
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const savingLockRef = useRef(false);
@@ -423,12 +417,12 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
     <FormDialog
       open={open}
       onClose={onClose}
-      title={isLegacySetup ? `Set up tracking · ${existingInvestment.name}` : 'Add detailed investment'}
+      title={isLegacySetup ? `Set up tracking · ${existingInvestment.name}` : `Add ${investmentTypeLabel(category)}`}
       description={isLegacySetup
         ? 'Enter the actual opening quantity, cost basis, and current value from your records. Existing history is not removed.'
-        : 'Record the actual purchase terms. Market prices are never fetched or estimated.'}
+        : `${investmentTypeLabel(category)} details only. Record the actual purchase terms. Market prices are never fetched or estimated.`}
       onSubmit={submit}
-      saveLabel={isLegacySetup ? 'Save opening balance' : 'Add investment'}
+      saveLabel={isLegacySetup ? 'Save opening balance' : `Add ${investmentTypeLabel(category)}`}
       saveClassName="bg-investment text-white"
       saving={saving}
       dirty={isDirty}
@@ -437,24 +431,8 @@ export const InvestmentAssetSetupForm: React.FC<InvestmentAssetSetupFormProps> =
       <div className="space-y-4" onChangeCapture={clearFieldError}>
           {!isLegacySetup && <>
             <div className="min-w-0 max-w-full space-y-2">
-              <Label htmlFor="asset-type">Category</Label>
-              <Select value={type} onValueChange={value => updateType(value as InvestmentEntry['type'])}>
-                <SelectTrigger id="asset-type"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Mutual Fund">Mutual Fund</SelectItem>
-                  <SelectItem value="Stocks">Stocks</SelectItem>
-                  <SelectItem value="Gold">Gold</SelectItem>
-                  <SelectItem value="Silver">Silver</SelectItem>
-                  <SelectItem value="Crypto">Cryptocurrency</SelectItem>
-                  <SelectItem value="Real Estate">Real Estate</SelectItem>
-                  <SelectItem value="FD">Fixed Deposit</SelectItem>
-                  <SelectItem value="Custom">Custom Investment</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="min-w-0 max-w-full space-y-2">
-              <Label htmlFor="asset-name">Investment name</Label>
-              <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : category === 'Real Estate' ? 'e.g. Chennai flat or village land' : 'e.g. ACME shares'} maxLength={120} />
+              <Label htmlFor="asset-name">{investmentTypeLabel(category)} name</Label>
+              <Input id="asset-name" value={name} onChange={event => setName(event.target.value)} placeholder={category === 'Gold' ? 'e.g. Gold chain, Gold coin' : category === 'Silver' ? 'e.g. Silver coin, Silver anklet' : category === 'Real Estate' ? 'e.g. Chennai flat or village land' : category === 'Crypto' ? 'e.g. Bitcoin' : category === 'FD' ? 'e.g. HDFC Bank FD' : category === 'Custom' ? 'e.g. Private investment' : 'e.g. ACME shares'} maxLength={120} />
               {fieldError('asset-name')}
             </div>
             {type === 'Real Estate' && <>

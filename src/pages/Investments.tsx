@@ -121,6 +121,23 @@ function readStatementSnapshot(transaction: { date: string; amount: number; prof
   };
 }
 
+const ADD_INVESTMENT_TYPES: ReadonlyArray<{
+  type: InvestmentEntry['type'];
+  label: string;
+}> = [
+  { type: 'Equity', label: 'Equity' },
+  { type: 'ETF', label: 'ETF' },
+  { type: 'RD', label: 'RD' },
+  { type: 'Mutual Fund', label: 'Mutual Fund' },
+  { type: 'Gold', label: 'Gold' },
+  { type: 'Silver', label: 'Silver' },
+  { type: 'Crypto', label: 'Crypto' },
+  { type: 'Real Estate', label: 'Real Estate' },
+  { type: 'FD', label: 'FD' },
+  { type: 'Custom', label: 'Custom' },
+  { type: 'Stocks', label: 'Stocks' },
+];
+
 // Investment type colors
 const INVESTMENT_COLORS: Record<string, string> = {
   'Stocks': 'hsl(142, 76%, 36%)',
@@ -806,8 +823,7 @@ export const Investments = () => {
     setRdEquityOpen(true);
   };
 
-  const selectInvestmentType = (value: string) => {
-    const investmentType = value as InvestmentEntry['type'];
+  const selectInvestmentType = (investmentType: InvestmentEntry['type']) => {
     setSelectedAddInvestmentType(investmentType);
     if (investmentType === 'Mutual Fund') return;
     setAddInvestmentDialogOpen(false);
@@ -818,13 +834,6 @@ export const Investments = () => {
     setAssetSetupTarget(null);
     setAssetSetupInitialType(investmentType);
     setAssetSetupOpen(true);
-  };
-
-  const selectMutualFundFromAssetForm = () => {
-    setAssetSetupOpen(false);
-    setAssetSetupTarget(null);
-    setSelectedAddInvestmentType('Mutual Fund');
-    setAddInvestmentDialogOpen(true);
   };
 
   const importMutualFundStatement = () => {
@@ -1357,74 +1366,29 @@ export const Investments = () => {
         {scheduledHoldings.length > 0 && <p className="mt-1 text-[12px] text-white/70">{scheduledHoldings.length} scheduled holding{scheduledHoldings.length === 1 ? '' : 's'} not included in these totals.</p>}
       </section>
 
-      <div className="grid grid-cols-4 gap-2" role="group" aria-label="Add Equity, ETF, RD or other investment">
-        <Button type="button" className="h-11 min-w-0 px-1 text-sm" onClick={() => openRdEquityForm('equity')}
-          disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
-          Equity
-        </Button>
-        <Button type="button" className="h-11 min-w-0 px-1 text-sm" onClick={() => openRdEquityForm('etf')}
-          disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
-          ETF
-        </Button>
-        <Button type="button" className="h-11 min-w-0 px-1 text-sm" onClick={() => openRdEquityForm('rd')}
-          disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
-          RD
-        </Button>
-        <Button type="button" variant="outline" className="h-11 min-w-0 px-1 text-sm" onClick={openAddInvestmentDialog}
-          disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
-          Other
-        </Button>
-      </div>
-
       <MarketRatesStrip />
 
       <FormDialog
         open={addInvestmentDialogOpen}
         onClose={() => setAddInvestmentDialogOpen(false)}
         title="Add Investment"
-        description="Tap a type. Equity, ETF and RD each open only their own form."
+        description="Choose one type. Each opens its own form."
         size="sm"
       >
         <div className="space-y-4">
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Equity, ETF or RD</p>
-            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Add Equity, ETF or RD">
-              <Button type="button" className="h-12 min-w-0 px-2" onClick={() => selectInvestmentType('Equity')}>
-                Equity
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Choose investment type">
+            {ADD_INVESTMENT_TYPES.map(({ type, label }) => (
+              <Button
+                key={type}
+                type="button"
+                variant={selectedAddInvestmentType === type ? 'default' : 'outline'}
+                className="h-auto min-h-12 min-w-0 whitespace-normal px-2 text-sm"
+                aria-pressed={selectedAddInvestmentType === type}
+                onClick={() => selectInvestmentType(type)}
+              >
+                {label}
               </Button>
-              <Button type="button" className="h-12 min-w-0 px-2" onClick={() => selectInvestmentType('ETF')}>
-                ETF
-              </Button>
-              <Button type="button" className="h-12 min-w-0 px-2" onClick={() => selectInvestmentType('RD')}>
-                RD
-              </Button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Other investments</p>
-            <div className="grid grid-cols-2 gap-2">
-              {([
-                ['Mutual Fund', 'Mutual Fund'],
-                ['Gold', 'Gold'],
-                ['Silver', 'Silver'],
-                ['Crypto', 'Cryptocurrency'],
-                ['Real Estate', 'Real Estate'],
-                ['FD', 'Fixed Deposit'],
-                ['Custom', 'Custom Investment'],
-                ['Stocks', 'Stocks (old)'],
-              ] as const).map(([type, label]) => (
-                <Button
-                  key={type}
-                  type="button"
-                  variant={selectedAddInvestmentType === type ? 'default' : 'outline'}
-                  className="h-auto min-h-12 min-w-0 whitespace-normal px-2"
-                  onClick={() => selectInvestmentType(type)}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
+            ))}
           </div>
 
           {selectedAddInvestmentType === 'Mutual Fund' && (
@@ -2481,7 +2445,6 @@ export const Investments = () => {
           setAssetSetupOpen(false);
           setAssetSetupTarget(null);
         }}
-        onSelectMutualFund={selectMutualFundFromAssetForm}
         existingInvestment={assetSetupTarget}
         initialType={assetSetupInitialType}
       />
