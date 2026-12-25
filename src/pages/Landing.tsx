@@ -30,7 +30,6 @@ import {
   MailCheck,
   ShieldCheck,
   Instagram,
-  Facebook,
   Youtube,
   Sparkle
 } from 'lucide-react';
@@ -151,7 +150,6 @@ const Landing = () => {
   const premiumNow = offerDiscount > 0 ? festivalOfferPrice(regularPrices.premium, offerDiscount) : regularPrices.premium;
   const socials = [
     { label: 'Instagram', href: 'https://www.instagram.com/xpenzy.in/', icon: Instagram },
-    { label: 'Facebook', href: 'https://www.facebook.com/p/Xpenzy-61598227791880/', icon: Facebook },
     { label: 'YouTube', href: 'https://www.youtube.com/@xpenzyin', icon: Youtube },
   ];
   const [showStickyBar, setShowStickyBar] = useState(false);

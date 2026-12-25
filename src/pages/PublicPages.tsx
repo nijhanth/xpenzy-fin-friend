@@ -1195,12 +1195,6 @@ export const ContactPage = () => {
               @xpenzyin
             </a>
           </li>
-          <li>
-            Facebook:{' '}
-            <a className="font-medium text-primary hover:underline" href="https://www.facebook.com/p/Xpenzy-61598227791880/" target="_blank" rel="noreferrer">
-              Xpenzy on Facebook
-            </a>
-          </li>
         </ul>
         <p className="mt-4 leading-relaxed text-muted-foreground">
           You may also find these pages useful:{' '}
