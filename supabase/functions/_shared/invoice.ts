@@ -186,8 +186,8 @@ export function invoiceEmailHtml(p){
  .pad{padding-left:20px!important;padding-right:20px!important}
  .hdr-pad{padding:26px 20px 22px!important}
  .hdr-r{display:block!important;width:100%!important;text-align:left!important;padding-top:18px!important}
- .offer{display:block!important;width:100%!important;padding:14px 0 0!important}
- .amt{font-size:38px!important}
+ .offer{display:block!important;width:100%!important;padding:12px 0 0!important}
+ .amt{font-size:34px!important}
 }
 @media (prefers-color-scheme:dark){
  body,.wrap{background:#0b1712!important}
@@ -228,12 +228,12 @@ export function invoiceEmailHtml(p){
 <div style="font-size:11px;font-weight:800;letter-spacing:.22em;color:#047857">PAYMENT SUCCESSFUL</div>
 <h1 class="txt" style="margin:7px 0 6px;font-size:27px;line-height:1.2;letter-spacing:-.02em;color:#063c2d">Welcome to ${plan} 🎉</h1>
 <p class="mut" style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#5a6e64">Thank you for choosing Xpenzy. Your ${plan} plan is now active till <b class="txt" style="color:#192d26">${esc(fmtDate(p.period_end))}</b> — invoice <b class="txt" style="color:#192d26">${esc(p.invoice_number)}</b> is attached.</p>
-<table role="presentation" class="mint" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ecfdf5" style="background:#ecfdf5;border:1px solid #a7f3d0;border-left:6px solid #d4af37;border-radius:16px"><tr><td style="padding:22px 24px">
+<table role="presentation" class="mint" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ecfdf5" style="background:#ecfdf5;border:1px solid #a7f3d0;border-left:6px solid #d4af37;border-radius:16px"><tr><td style="padding:16px 18px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td valign="top"><div style="font-size:11px;font-weight:800;letter-spacing:.28em;color:#6b7280">AMOUNT PAID</div>
-<div style="margin-top:7px"><span class="amt" style="font-size:44px;font-weight:800;letter-spacing:-.03em;color:#063c2d">${esc(money(p.amount_paise))}</span>${hasOffer?` <span class="mut" style="font-size:18px;color:#787878;text-decoration:line-through;text-decoration-color:#b91c1c">${esc(money(regularPaise))}</span>`:''}</div>
-<div class="mut" style="font-size:12.5px;margin-top:6px;color:#5a6e64;white-space:nowrap">${plan} plan · ${months} · one-time payment, no autopay</div></td>
-${hasOffer?`<td class="offer" width="205" valign="middle" align="right" style="padding-left:18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#064e3b" style="background:#064e3b;background-image:linear-gradient(#064e3b,#064e3b);border-radius:14px"><tr><td align="center" style="padding:16px 12px"><div style="font-size:25px;font-weight:800;color:#f5c542">${offPct}% OFF</div><div style="font-size:12.5px;margin-top:4px;color:#ffffff">${offerLabel}</div><div style="font-size:12.5px;margin-top:4px;color:#a7f3d0">You saved ${esc(money(regularPaise-Number(p.amount_paise)))}</div></td></tr></table></td>`:''}
+<td valign="middle"><div style="font-size:11px;font-weight:800;letter-spacing:.28em;color:#6b7280">AMOUNT PAID</div>
+<div style="margin-top:5px"><span class="amt" style="font-size:38px;font-weight:800;letter-spacing:-.03em;color:#063c2d">${esc(money(p.amount_paise))}</span>${hasOffer?` <span class="mut" style="font-size:16px;color:#787878;text-decoration:line-through;text-decoration-color:#b91c1c">${esc(money(regularPaise))}</span>`:''}</div>
+<div class="mut" style="font-size:12.5px;margin-top:5px;color:#5a6e64">${plan} · ${months} · no autopay</div></td>
+${hasOffer?`<td class="offer" width="185" valign="middle" align="right" style="padding-left:16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#064e3b" style="background:#064e3b;background-image:linear-gradient(#064e3b,#064e3b);border-radius:14px"><tr><td align="center" style="padding:12px 10px"><div style="font-size:23px;font-weight:800;color:#f5c542">${offPct}% OFF</div><div style="font-size:12px;margin-top:3px;color:#ffffff">${offerLabel}</div><div style="font-size:12px;margin-top:3px;color:#a7f3d0">You saved ${esc(money(regularPaise-Number(p.amount_paise)))}</div></td></tr></table></td>`:''}
 </tr></table></td></tr></table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:28px"><tr>
 <td width="52%" valign="top"><div style="font-size:11px;font-weight:800;letter-spacing:.28em;color:#b48c14">BILLED TO</div><div style="width:34px;height:3px;background:#d4af37;margin-top:6px;border-radius:99px"></div>
