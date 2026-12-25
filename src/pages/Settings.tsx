@@ -175,7 +175,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     };
     img.src = cropSrc;
   }, [cropSrc, cropZoom, cropX, cropY]);
-  const { status: updateStatus, history, historyError, checkForUpdates, applyUpdate } = appUpdate;
+  const { status: updateStatus, history, historyError, whatsNew, lastCheckedAt, checkForUpdates, applyUpdate } = appUpdate;
 
   // Load user preferences: cache first (fully usable offline), then a
   // verified-connectivity background refresh. A network failure offline
@@ -1241,23 +1241,68 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 </p>
               </div>
             </div>
-            {updateStatus === 'available' ? (
-              <Button onClick={applyUpdate} className="shrink-0">
-                <Download className="mr-2 h-4 w-4" aria-hidden />
-                Update now
-              </Button>
-            ) : updateStatus === 'updating' ? (
-              <Button disabled className="shrink-0">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-                Restarting…
-              </Button>
-            ) : updateStatus === 'current' || updateStatus === 'error' ? (
-              <Button variant="outline" onClick={() => { void checkForUpdates(); }} className="shrink-0">
-                <RefreshCw className="mr-2 h-4 w-4" aria-hidden />
+            <div className="flex shrink-0 gap-2">
+              <Button
+                variant="outline"
+                onClick={() => { void checkForUpdates(); }}
+                disabled={!online || updateStatus === 'checking' || updateStatus === 'updating'}
+                className="h-11 flex-1 sm:flex-none"
+              >
+                {updateStatus === 'checking'
+                  ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+                  : <RefreshCw className="mr-2 h-4 w-4" aria-hidden />}
                 {updateStatus === 'error' ? 'Try again' : 'Check for updates'}
               </Button>
-            ) : null}
+              {updateStatus === 'available' ? (
+                <Button onClick={applyUpdate} className="h-11 flex-1 sm:flex-none">
+                  <Download className="mr-2 h-4 w-4" aria-hidden />
+                  Refresh &amp; update
+                </Button>
+              ) : updateStatus === 'updating' ? (
+                <Button disabled className="h-11 flex-1 sm:flex-none">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+                  Restarting…
+                </Button>
+              ) : null}
+            </div>
           </div>
+          <div className="rounded-2xl bg-muted/50 px-4 py-3 text-sm">
+            <p className="font-semibold text-foreground">
+              Current version {__APP_VERSION__}
+              <span className="font-normal text-muted-foreground"> · build {__APP_BUILD_ID__}</span>
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Updated {new Date(__APP_BUILD_DATE__).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}
+              {lastCheckedAt
+                ? ` · Last checked ${new Date(lastCheckedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}`
+                : ' · Updates are checked automatically when the app opens'}
+            </p>
+          </div>
+          <div>
+            <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+              What&apos;s new{updateStatus === 'available' ? ' in the update' : ''}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Version {whatsNew.version} · {whatsNew.date} — {whatsNew.title}
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {whatsNew.items.map((item) => (
+                <li key={item} className="flex gap-2 text-sm text-muted-foreground">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {history.length > 1 && (
+            <p className="text-xs text-muted-foreground">
+              Previous versions on this phone: {history.slice(1, 4).map((entry) => `${entry.version} (${new Date(entry.installedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })})`).join(' · ')}
+            </p>
+          )}
+          {historyError && (
+            <p className="text-xs text-muted-foreground">Update history could not be saved on this phone.</p>
+          )}
           {(() => {
             const diagnostic = readLoadDiagnostic();
             if (!diagnostic) return null;

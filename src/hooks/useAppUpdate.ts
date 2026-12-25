@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CURRENT_WHATS_NEW, fetchWhatsNew, type WhatsNew } from '@/lib/whatsNew';
 
 type UpdateStatus = 'checking' | 'current' | 'available' | 'updating' | 'error' | 'unsupported';
 const UPDATE_HISTORY_KEY = 'xpenzy-app-update-history-v1';
@@ -65,6 +66,8 @@ export const useAppUpdate = () => {
   const [status, setStatus] = useState<UpdateStatus>('checking');
   const [history, setHistory] = useState<AppUpdateHistoryEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [whatsNew, setWhatsNew] = useState<WhatsNew>(CURRENT_WHATS_NEW);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
@@ -128,6 +131,9 @@ export const useAppUpdate = () => {
       } else {
         setStatus('current');
       }
+      setLastCheckedAt(new Date().toISOString());
+      // Release notes for the waiting version (bundled copy after update).
+      void fetchWhatsNew().then(setWhatsNew);
     } catch (error) {
       console.error('Failed to check for app updates:', error);
       setStatus('error');
@@ -268,5 +274,5 @@ export const useAppUpdate = () => {
     }
   }, [checkForUpdates]);
 
-  return { status, history, historyError, checkForUpdates, applyUpdate };
+  return { status, history, historyError, whatsNew, lastCheckedAt, checkForUpdates, applyUpdate };
 };
