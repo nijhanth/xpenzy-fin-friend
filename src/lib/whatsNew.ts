@@ -10,18 +10,15 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.1',
+  version: '1.0.2',
   date: '25 Dec 2026',
-  title: 'Better Windows desktop layout',
+  title: 'Waiting & Settings desktop layout',
   items: [
-    'Windows/desktop now has a left sidebar and proper screen width — no stretched mobile layout.',
-    'Reports filters now fit on desktop: This year and Custom are visible.',
+    'Waiting Approvals and Settings now use proper Windows/desktop width with two-column layout.',
+    'Windows/desktop has a left sidebar and proper screen width — no stretched mobile layout.',
+    'Reports filters fit on desktop: This year and Custom are visible.',
     'Settings shows your app version, checks for updates, and updates with one tap.',
     'When a new app update is ready, one notification (if allowed) opens Settings → App updates.',
-    'Premium invoice PDF and payment email with the same design.',
-    'Christmas festival offer: Standard ₹29 and Premium ₹71 till 1 Jan.',
-    'Ad banners on Home, Expenses and Reports with size options.',
-    'Lend & Borrow page and a calculator inside amount fields.',
   ],
 };
 

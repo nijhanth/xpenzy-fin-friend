@@ -793,9 +793,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const closeRestoreDialog = () => { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); };
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6 lg:grid lg:max-w-6xl lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0 lg:pb-10 [&>*]:min-w-0">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
+      <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] lg:col-span-2 bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('settings')}</h1>
           
@@ -803,13 +803,13 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       </div>
 
       {!online && (
-        <p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+        <p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm lg:col-span-2">
           Offline — showing settings saved on this device. Changes here save on this phone and sync when internet returns.
         </p>
       )}
 
       {/* Profile Section */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm lg:col-span-2">
         <CardContent className="p-4">
           <div className="flex items-center gap-4">
             <div className="relative shrink-0">
@@ -871,7 +871,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setAccountsOpen(!accountsOpen)} aria-expanded={accountsOpen}
           className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
           <div><p className="font-medium">{t('accounts')}</p>
@@ -881,7 +881,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         {accountsOpen && <div className="mt-2"><AccountManagement /></div>}
       </div>
 
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setSecurityOpen(!securityOpen)} aria-expanded={securityOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-5 w-5" /></span>
@@ -936,7 +936,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </div>
         <span className="text-lg text-muted-foreground">›</span>
       </button>
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setColorsOpen(!colorsOpen)} aria-expanded={colorsOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm">
           <div><p className="font-medium">Card colours</p><p className="text-sm text-muted-foreground">Choose top card colour for each page</p></div>
           <span className="text-lg text-muted-foreground">{colorsOpen ? '⌃' : '›'}</span>
@@ -1043,7 +1043,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           {['UPI', 'Cash', 'Card', 'Bank Transfer', 'Net Banking'].map((mode) => <option key={mode} value={mode}>{mode}</option>)}
         </select>
       </div>
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setNotificationsOpen(!notificationsOpen)} aria-expanded={notificationsOpen}
           className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
           <div><p className="font-medium">Notifications</p>
@@ -1054,7 +1054,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       </div>
 
       {/* AI Personalization */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm lg:col-span-2">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Sparkles className="w-5 h-5" />
@@ -1095,7 +1095,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
 
       {/* Privacy & Data */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm lg:col-span-2">
         <button type="button" onClick={() => setDataOpen(!dataOpen)} aria-expanded={dataOpen} className="flex w-full items-center justify-between gap-3 p-4 text-left">
           <span className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Shield className="h-5 w-5" /></span>
@@ -1220,7 +1220,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>)}
       </Card>
 
-      <Card id="app-updates" className="min-w-0 scroll-mt-24 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card id="app-updates" className="min-w-0 scroll-mt-24 lg:col-span-2 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <RefreshCw className="w-5 h-5" />
@@ -1346,7 +1346,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <p className="pt-2 text-center text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
+      <p className="pt-2 text-center lg:col-span-2 text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
 
       <AlertDialog open={Boolean(pendingExportWarning)} onOpenChange={(open) => { if (!open) setPendingExportWarning(null); }}>
         <AlertDialogContent>
@@ -1685,7 +1685,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <p className="pb-2 pt-1 text-center text-xs text-muted-foreground">Xpenzy Version 1.0 · © 2027 Xpenzy</p>
+      <p className="pb-2 pt-1 text-center lg:col-span-2 text-xs text-muted-foreground">Xpenzy Version 1.0 · © 2027 Xpenzy</p>
     </div>
   );
 };

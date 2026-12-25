@@ -189,7 +189,7 @@ export const WaitingApprovals = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pb-28 pt-4">
+    <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pb-28 pt-4 lg:max-w-6xl lg:px-6 lg:pb-10 lg:pt-6">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold">📩 Waiting Approvals</h1>
@@ -213,7 +213,8 @@ export const WaitingApprovals = () => {
         </p>
       )}
 
-      <section className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+      <section className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm lg:p-5">
         <p className="flex items-center gap-2 font-medium"><Mail className="h-4 w-4" /> Email auto-add</p>
         {connections.length === 0 ? (
           <p className="mt-1 text-sm text-muted-foreground">
@@ -241,7 +242,7 @@ export const WaitingApprovals = () => {
         )}
       </section>
 
-      <section className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
+      <section className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm lg:p-5">
         <p className="font-medium">Paste bank SMS or email</p>
         <p className="mt-1 text-sm text-muted-foreground">
           No email setup yet? Copy the bank SMS/email and paste here — amount, shop,
@@ -258,6 +259,7 @@ export const WaitingApprovals = () => {
           <ClipboardPaste className="mr-2 h-4 w-4" /> Add to waiting list
         </Button>
       </section>
+      </div>
 
       {pending.length === 0 ? (
         <div className="rounded-[24px] border border-border/70 bg-card p-8 text-center shadow-sm">
@@ -267,7 +269,7 @@ export const WaitingApprovals = () => {
         </div>
       ) : (
         <>
-          <div className="space-y-3">
+          <div className="grid gap-3 lg:grid-cols-2 lg:items-start">
             {pending.map((item) => {
               const duplicate = isDuplicate(item);
               const account = accounts.find((a) => a.id === item.accountId);
@@ -420,7 +422,7 @@ export const WaitingApprovals = () => {
           </div>
 
           <Button
-            className="h-12 w-full rounded-full bg-gradient-to-r from-emerald-600 to-amber-500 text-base font-bold text-white"
+            className="mx-auto block h-12 w-full rounded-full bg-gradient-to-r lg:w-96 from-emerald-600 to-amber-500 text-base font-bold text-white"
             disabled={busy}
             onClick={handleApproveAll}
           >
