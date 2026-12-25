@@ -58,6 +58,8 @@ begin
   -- one row per visitor per day per source (keeps counts = visitors, not pageviews)
   if exists (select 1 from public.visitor_events
              where visitor_id = p_visitor_id
+               and source = case when p_source in ('instagram','youtube','facebook','google','direct')
+                                 then p_source else 'other' end
                and created_at >= date_trunc('day', now() at time zone 'Asia/Kolkata')
                                     at time zone 'Asia/Kolkata') then return; end if;
   insert into public.visitor_events(visitor_id, source, utm_source, utm_medium,
