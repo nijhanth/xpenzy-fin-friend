@@ -10,10 +10,11 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.2',
+  version: '1.0.3',
   date: '25 Dec 2026',
-  title: 'Waiting & Settings desktop layout',
+  title: 'Update popup + desktop layout',
   items: [
+    'New update popup shows once with Refresh & update / Later.',
     'Waiting Approvals and Settings now use proper Windows/desktop width with two-column layout.',
     'Windows/desktop has a left sidebar and proper screen width — no stretched mobile layout.',
     'Reports filters fit on desktop: This year and Custom are visible.',

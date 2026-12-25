@@ -22,6 +22,7 @@ import { LendBorrow } from './LendBorrow';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
+import { AppUpdatePopup } from '@/components/AppUpdatePopup';
 import { NewUserTour } from '@/components/onboarding/NewUserTour';
 import { OPEN_REMINDER_EVENT, reminderIdFromSearch, requestReminderFocus } from '@/lib/reminderHighlight';
 import { requestAppUpdatesFocus } from '@/lib/appUpdateNotification';
@@ -212,6 +213,7 @@ const Index = () => {
       {renderScreen()}
       <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />
       <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />
+      <AppUpdatePopup appUpdate={appUpdate} />
       <NewUserTour currentScreen={currentScreen} />
     </AppLayout>
   );
