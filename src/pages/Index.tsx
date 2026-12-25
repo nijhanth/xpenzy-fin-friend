@@ -24,6 +24,7 @@ import { IncomeForm } from '@/components/forms/IncomeForm';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { NewUserTour } from '@/components/onboarding/NewUserTour';
 import { OPEN_REMINDER_EVENT, reminderIdFromSearch, requestReminderFocus } from '@/lib/reminderHighlight';
+import { requestAppUpdatesFocus } from '@/lib/appUpdateNotification';
 
 const KNOWN_SCREENS = new Set([
   'dashboard', 'home', 'income', 'expenses', 'savings', 'investments',
@@ -126,6 +127,14 @@ const Index = () => {
     // In-app taps already stored the focus via requestReminderFocus.
     const onOpenReminder = () => showReminders();
     const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'xpenzy:open-app-updates') {
+        // App-update notification tap: Settings, scrolled to the
+        // App updates card (flag + event handled in Settings).
+        requestAppUpdatesFocus();
+        setPendingAdd(null);
+        setCurrentScreen('settings');
+        return;
+      }
       if (event.data?.type !== 'xpenzy:open-reminder') return;
       requestReminderFocus(event.data.reminderId || null);
       showReminders();

@@ -15,6 +15,7 @@ export const CURRENT_WHATS_NEW: WhatsNew = {
   title: 'Payments, invoices and app updates',
   items: [
     'Settings now shows your app version, checks for updates, and updates with one tap.',
+    'When a new app update is ready, one notification (if allowed) opens Settings → App updates.',
     'Premium invoice PDF and payment email with the same design.',
     'Christmas festival offer: Standard ₹29 and Premium ₹71 till 1 Jan.',
     'Ad banners on Home, Expenses and Reports with size options.',

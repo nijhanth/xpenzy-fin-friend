@@ -42,6 +42,7 @@ import { Label } from '@/components/ui/label';
 import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
+import { OPEN_APP_UPDATES_EVENT, consumeAppUpdatesFocus } from '@/lib/appUpdateNotification';
 import { Security } from './Security';
 import { EmailAutoAdd } from '@/components/settings/EmailAutoAdd';
 import { CARD_COLORS, CARD_PAGE_LABELS, cardStyleFromConfig, getCardConfig, resetCardConfig, setCardConfig, type CardPage } from '@/lib/cardColors';
@@ -102,6 +103,30 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     const openAccounts = () => setAccountsOpen(true);
     window.addEventListener('xpenzy:tour-open-accounts', openAccounts);
     return () => window.removeEventListener('xpenzy:tour-open-accounts', openAccounts);
+  }, []);
+  // App-update notification tap / deep link
+  // (/app?screen=settings&section=app-updates): land on the App
+  // updates card, not the top of Settings. Retries cover the page
+  // still settling (screen-change scroll-to-top runs first).
+  useEffect(() => {
+    let timers: number[] = [];
+    const scrollToAppUpdates = () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers = [350, 900].map((delay) => window.setTimeout(() => {
+        document.getElementById('app-updates')
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, delay));
+    };
+    if (consumeAppUpdatesFocus()) scrollToAppUpdates();
+    const onOpenAppUpdates = () => {
+      consumeAppUpdatesFocus();
+      scrollToAppUpdates();
+    };
+    window.addEventListener(OPEN_APP_UPDATES_EVENT, onOpenAppUpdates);
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      window.removeEventListener(OPEN_APP_UPDATES_EVENT, onOpenAppUpdates);
+    };
   }, []);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
@@ -1195,7 +1220,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>)}
       </Card>
 
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card id="app-updates" className="min-w-0 scroll-mt-24 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <RefreshCw className="w-5 h-5" />
@@ -1278,6 +1303,10 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 : ' · Updates are checked automatically when the app opens'}
             </p>
           </div>
+          <p className="text-xs text-muted-foreground">
+            When a new update is ready, Xpenzy sends one notification if
+            notifications are allowed on this phone. Tap it to come here.
+          </p>
           <div>
             <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <Sparkles className="h-4 w-4 text-primary" aria-hidden />

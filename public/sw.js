@@ -172,6 +172,8 @@ self.addEventListener('notificationclick', (event) => {
   const rawUrl = typeof data.url === 'string' ? data.url : '/app';
   const targetUrl = rawUrl.startsWith('/app') ? rawUrl : '/app';
   const reminderId = typeof data.reminderId === 'string' ? data.reminderId : null;
+  const isAppUpdate = data.type === 'app-update'
+    || targetUrl.includes('section=app-updates');
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
@@ -180,7 +182,8 @@ self.addEventListener('notificationclick', (event) => {
       }) || clientList[0];
       if (appClient) {
         // Already-open app: tell it which reminder to highlight, then focus.
-        if (reminderId) appClient.postMessage({ type: 'xpenzy:open-reminder', reminderId });
+        if (isAppUpdate) appClient.postMessage({ type: 'xpenzy:open-app-updates' });
+        else if (reminderId) appClient.postMessage({ type: 'xpenzy:open-reminder', reminderId });
         else if (targetUrl !== '/app' && 'navigate' in appClient) {
           try { await appClient.navigate(targetUrl); } catch { /* focus below still helps */ }
         }
