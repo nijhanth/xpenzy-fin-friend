@@ -846,7 +846,7 @@ export const FloatingAIAssistant = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, isLoading]);
 
   // The Review card renders after the message that announces it; scroll
   // again once it exists so Confirm is never hidden below the fold.
@@ -1433,11 +1433,33 @@ export const FloatingAIAssistant = () => {
     // A clear text expense must never be blocked by a stuck loading/history
     // state from an earlier AI call; it is handled locally below.
     const localChange = parseLocalExpenseStatement(outgoingText) ?? parseLocalIncomeStatement(outgoingText);
+    // The sent message must ALWAYS appear in the chat first — typed or
+    // spoken. Previously every guard below returned before the message was
+    // appended, so a second "spent ..." after a save looked like it was
+    // never sent and nothing was loading.
+    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
+    const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
+      .slice(-MAX_HISTORY_MESSAGES);
+    let userMsgShown = false;
+    const showUserMsg = () => {
+      if (userMsgShown) return;
+      userMsgShown = true;
+      setMessages((previous) => (previous.some((message) => message.id === userMsg.id)
+        ? previous
+        : [...previous.filter((message) => message.id !== '1'), userMsg].slice(-MAX_HISTORY_MESSAGES)));
+      setInputValue('');
+    };
+    const showBlockedReply = (content: string) => {
+      showUserMsg();
+      setMessages((previous) => [...previous,
+        { id: crypto.randomUUID(), role: 'assistant' as const, content }].slice(-MAX_HISTORY_MESSAGES));
+      // Put the text back so one tap on Send retries it.
+      setInputValue(outgoingText);
+    };
     if ((isLoading || isHistoryLoading) && !localChange && !pendingRecordChangeRef.current) {
-      // Never fail silently with the text stuck in the box.
-      toast.error(isHistoryLoading
-        ? 'Chat history is still loading. Wait a second and tap Send again.'
-        : 'AI is still replying to the previous message. Wait a second and tap Send again.');
+      showBlockedReply(isHistoryLoading
+        ? 'Chat history is still loading. Your message is above — wait a second and tap Send again.'
+        : 'AI is still replying to the previous message. Your message is above — wait a second and tap Send again.');
       return;
     }
     if (localChange && (isLoading || isHistoryLoading)) {
@@ -1452,10 +1474,10 @@ export const FloatingAIAssistant = () => {
     if (pendingRecordChangeRef.current) {
       // "Confirm and save" spoken aloud must confirm the card, not go to the AI
       // as a new request (that created the same entry again and looped).
-      if (isCancelPhrase) { setInputValue(''); void cancelPendingRecordChange(); return; }
+      if (isCancelPhrase) { showUserMsg(); void cancelPendingRecordChange(); return; }
       const modified = parseVoiceModify(outgoingText, pendingRecordChangeRef.current);
       if (modified === 'unparsed') {
-        setInputValue('');
+        showUserMsg();
         toast.error('I could not understand that change. Try: change amount to 300.');
         if (voiceReplyRef.current || conversationModeRef.current) {
           void speakReply('I could not understand that change. Say, for example, change amount to 300, or change date to yesterday.');
@@ -1463,14 +1485,14 @@ export const FloatingAIAssistant = () => {
         return;
       }
       if (modified) {
-        setInputValue('');
+        showUserMsg();
         setPendingRecordChange(modified);
         pendingRecordChangeRef.current = modified;
         toast.success('Updated. Please confirm.');
         if (voiceReplyRef.current || conversationModeRef.current) void speakReply(buildConfirmationSpeech(modified, true));
         return;
       }
-      if (isConfirmPhrase) { setInputValue(''); void confirmPendingRecordChange(); return; }
+      if (isConfirmPhrase) { showUserMsg(); void confirmPendingRecordChange(); return; }
       if (localChange && !confirmSavingRef.current) {
         // A new clear expense replaces the old unconfirmed card instead of
         // being blocked by it (the old card may be scrolled out of view,
@@ -1480,6 +1502,9 @@ export const FloatingAIAssistant = () => {
         pendingRecordChangeRef.current = null;
         toast.success('Previous unconfirmed entry replaced with the new one.');
       } else {
+        showBlockedReply(confirmSavingRef.current
+          ? 'Saving the previous entry. Your message is above — wait a second and tap Send again.'
+          : 'Please confirm, modify, or cancel the entry below first. Your message is above — tap Send again after that.');
         toast.error('Please confirm, modify, or cancel the entry below first.');
         if (voiceReplyRef.current || conversationModeRef.current) {
           void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
@@ -1493,15 +1518,11 @@ export const FloatingAIAssistant = () => {
     }
     const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
     if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
-      setInputValue('');
+      showUserMsg();
       toast.success('Already saved.');
       if (voiceReplyRef.current || conversationModeRef.current) void speakReply('Already saved.');
       return;
     }
-
-    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
-    const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
-      .slice(-MAX_HISTORY_MESSAGES);
 
     // Instant local confirmation card for clear text expenses/income
     // ("Zepto 254", "Curd 10 rs", "Received 5000 salary"): shown
@@ -1521,8 +1542,8 @@ export const FloatingAIAssistant = () => {
         role: 'assistant',
         content: `Review this ${pendingChange.mode === 'create_income' ? 'income' : 'expense'} entry below. Nothing has been saved yet; confirm to add it.`,
       };
-      setMessages([...currentMessages, assistantMsg].slice(-MAX_HISTORY_MESSAGES));
-      setInputValue('');
+      showUserMsg();
+      setMessages((previous) => [...previous, assistantMsg].slice(-MAX_HISTORY_MESSAGES));
       setPendingRecordChange(pendingChange);
       pendingRecordChangeRef.current = pendingChange;
       void persistWithNotice(userMsg, user.id);
@@ -1533,8 +1554,7 @@ export const FloatingAIAssistant = () => {
       return;
     }
 
-    setMessages(currentMessages);
-    setInputValue('');
+    showUserMsg();
     setIsLoading(true);
 
 
@@ -1580,7 +1600,7 @@ export const FloatingAIAssistant = () => {
       } else {
         reply = 'You are offline. Basic AI can help: “Spent 250 groceries”, “Received 5000 salary”, “How much spent this month?”, “Budget remaining?”, “Account balance?” Entries are always shown for review before saving.';
       }
-      setMessages([...currentMessages, { id: crypto.randomUUID(), role: 'assistant', content: reply }]);
+      setMessages((previous) => [...previous, { id: crypto.randomUUID(), role: 'assistant' as const, content: reply }].slice(-MAX_HISTORY_MESSAGES));
       setIsLoading(false);
       if (voiceReplyRef.current || conversationModeRef.current) void speakReply(reply);
       return;
@@ -2059,6 +2079,7 @@ export const FloatingAIAssistant = () => {
         + (savedOffline && transactionModes.includes(change.mode) ? ' Saved in phone · will sync when internet returns.' : '');
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       learnFromConfirmed(change);
+      pendingRecordChangeRef.current = null;
       setPendingRecordChange(null);
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
       if (voiceReplyRef.current || conversationModeRef.current) {
@@ -2079,7 +2100,7 @@ export const FloatingAIAssistant = () => {
           : { en: '', ta: '', hi: '', te: '' };
         void speakReply(spokenByLanguage[chatLanguageRef.current] + offlineSpoken[chatLanguageRef.current]);
       }
-      await persistWithNotice(confirmation, user.id);
+      void persistWithNotice(confirmation, user.id);
       toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`,
         ACCOUNT_MODES.includes(change.mode)
           ? { description: `Account: ${accountLabelFor(change.accountId)}${savedOffline && transactionModes.includes(change.mode) ? ' · Saved in phone · will sync' : ''}` }
@@ -2095,6 +2116,7 @@ export const FloatingAIAssistant = () => {
   const cancelPendingRecordChange = async () => {
     if (!pendingRecordChangeRef.current || !user || confirmSavingRef.current) return;
     stopSpeaking();
+    pendingRecordChangeRef.current = null;
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
@@ -2107,7 +2129,7 @@ export const FloatingAIAssistant = () => {
       };
       void speakReply(canceledByLanguage[chatLanguageRef.current]);
     }
-    await persistWithNotice(message, user.id);
+    void persistWithNotice(message, user.id);
   };
 
   const saveTransactionDraft = async () => {

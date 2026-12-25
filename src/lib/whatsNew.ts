@@ -10,10 +10,11 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.5',
+  version: '1.0.6',
   date: '25 Dec 2026',
-  title: 'Money guides, About & Contact',
+  title: 'AI chat fix',
   items: [
+    'AI chat: your sent message now always appears, even for the second expense right after saving the first.',
     'New free Money guides, About, and Contact pages — no sign-up needed to read.',
     'Privacy Policy now explains ads and advertising cookies clearly.',
     'App updates now shows correct current version.',
