@@ -58,13 +58,13 @@ export const FestivalOfferBanner = ({
         {icon}
       </span>
       <span className="relative min-w-0 flex-1 text-left">
-        <span className="block truncate text-[11px] font-extrabold uppercase tracking-[0.18em] text-amber-200">
+        <span className="block break-words text-[11px] font-extrabold uppercase leading-snug tracking-[0.08em] sm:tracking-[0.18em] text-amber-200">
           {offer.name} offer · {discount}% off
         </span>
-        <span className="block truncate text-sm font-bold text-white sm:text-base">
+        <span className="block break-words text-sm font-bold leading-snug text-white sm:text-base">
           {autoBannerText(discount, regularPrices.standard, regularPrices.premium)}
         </span>
-        <span className="block truncate text-xs text-white/75">
+        <span className="block break-words text-xs leading-snug text-white/75">
           Till {formatOfferEndDate(offer.ends_at)} · renewal at regular price
         </span>
       </span>

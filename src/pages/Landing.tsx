@@ -150,6 +150,13 @@ const Landing = () => {
     { label: 'Facebook', href: 'https://www.facebook.com/p/Xpenzy-61598227791880/', icon: Facebook },
     { label: 'YouTube', href: 'https://www.youtube.com/@xpenzyin', icon: Youtube },
   ];
+  const [showStickyBar, setShowStickyBar] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setShowStickyBar(window.scrollY > 720);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const stats = [
     { value: "₹0", label: "Free plan" },
     { value: `₹${standardNow}`, label: offerDiscount > 0 ? `Standard offer / month` : "Standard / month" },
@@ -258,11 +265,11 @@ const Landing = () => {
                 ))}
               </div>
 
-              <div className="flex items-center gap-5 pt-2 sm:gap-8 sm:pt-4">
+              <div className="flex flex-wrap items-start gap-x-5 gap-y-3 pt-2 sm:gap-8 sm:pt-4">
                 {stats.map((stat, index) => (
                   <div key={index} className="text-center">
                     <div className="text-2xl font-bold text-primary">{stat.value}</div>
-                    <div className="text-sm text-muted-foreground">{stat.label}</div>
+                    <div className="max-w-[110px] break-words text-xs leading-snug text-muted-foreground sm:max-w-none sm:text-sm">{stat.label}</div>
                   </div>
                 ))}
               </div>
@@ -508,7 +515,7 @@ const Landing = () => {
       </footer>
 
       {/* Sticky mobile Start Free bar */}
-      <div className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background/95 px-4 pt-3 backdrop-blur-lg [padding-bottom:calc(env(safe-area-inset-bottom)+12px)] sm:hidden">
+      <div aria-hidden={!showStickyBar} className={`fixed inset-x-0 bottom-0 z-50 border-t border-border bg-background/95 px-4 pt-3 backdrop-blur-lg transition-transform duration-300 [padding-bottom:calc(env(safe-area-inset-bottom)+12px)] sm:hidden ${showStickyBar ? "translate-y-0" : "pointer-events-none translate-y-full"}`}>
         <div className="mx-auto flex max-w-md items-center gap-3">
           <Button variant="ghost" onClick={() => navigate('/auth?mode=signin')} className="shrink-0 font-semibold">
             Sign In
