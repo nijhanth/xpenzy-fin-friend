@@ -87,7 +87,7 @@ const Landing = () => {
     {
       icon: Sparkles,
       title: "Xpenzy AI Assistant",
-      description: "Talk or type in English, Hindi, Tamil or Telugu. Say an expense while walking or driving, hear full details, modify by voice, then confirm."
+      description: "Just type or talk. Say an expense while walking or driving, hear full details, modify by voice, then confirm."
     },
     {
       icon: Wallet,
