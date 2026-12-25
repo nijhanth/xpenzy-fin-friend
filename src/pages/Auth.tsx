@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
+import { captureLead, saveUserSource } from '@/lib/visitorSource';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 import { useToast } from '@/hooks/use-toast';
 import { FinanceLogo } from '@/components/ui/finance-logo';
@@ -165,6 +166,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
   const isVerifyingRecoveryOtp = useRef(false);
 
   const [showPassword, setShowPassword] = useState(false);
+  const [offerConsent,setOfferConsent]=useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -181,6 +183,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
   };
 
   useEffect(() => {
+    if (user) void saveUserSource(user.id,user.email??null);
     if (user && view !== 'forgot-reset' && view !== 'forgot-link-error' && view !== 'forgot-success' && !isVerifyingRecoveryOtp.current) {
       onAuthSuccess();
     }
@@ -380,6 +383,8 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
     setIsLoading(true);
     try {
       const { error, user: signupUser, session } = await signUp(email.trim(), password, displayName.trim());
+      if(offerConsent){void captureLead(email.trim(),'incomplete_signup',true).catch(()=>{});}
+      if(session&&signupUser){void saveUserSource(signupUser.id,signupUser.email??email.trim());}
       const isExistingSignup = Boolean(isAlreadyRegisteredError(error) || signupUser?.identities?.length === 0);
 
       if (error && !isExistingSignup) {
@@ -876,6 +881,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
             </Label>
           </div>
           {errors.terms && <p className="text-sm text-destructive">{errors.terms}</p>}
+          <div className="flex items-start gap-2"><Checkbox id="offer" checked={offerConsent} onCheckedChange={(c)=>setOfferConsent(!!c)}/><Label htmlFor="offer" className="text-sm text-muted-foreground cursor-pointer">Email me offer reminders. No spam. (optional)</Label></div>
           <LegalDialog type={legalDialog} onClose={() => setLegalDialog(null)} />
           {errors.form && <p className="text-sm text-destructive">{errors.form}</p>}
 

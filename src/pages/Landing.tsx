@@ -8,6 +8,8 @@ import { FinanceLogo } from '@/components/ui/finance-logo';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
 import { fetchLiveFestivalOffer, fetchRegularPlanPrices, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
+import { trackVisit, captureLead } from '@/lib/visitorSource';
+import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { 
   TrendingUp, 
@@ -40,6 +42,8 @@ const Landing = () => {
   const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [festivalOffer, setFestivalOffer] = useState<FestivalOffer | null>(null);
   const [regularPrices, setRegularPrices] = useState({ standard: 49, premium: 119 });
+  const [leadEmail,setLeadEmail]=useState('');const [leadConsent,setLeadConsent]=useState(false);const [leadDone,setLeadDone]=useState(false);const [leadErr,setLeadErr]=useState('');
+  useEffect(()=>{void trackVisit();},[]);
 
   // Live festival offer + regular prices, same source as the plan
   // cards and checkout, so hero prices can never go stale.
@@ -392,6 +396,13 @@ const Landing = () => {
       <section className="relative overflow-hidden bg-gradient-to-b from-emerald-500/[0.06] via-background to-amber-500/[0.06]">
         <div className="container mx-auto px-4 sm:px-6">
           <PlanComparison onGetStarted={() => navigate('/auth?mode=signup')} />
+          <div className="mx-auto mb-12 max-w-xl rounded-3xl border border-emerald-200 bg-card p-5 text-center shadow-sm">
+            <h3 className="font-bold">Get offer reminder</h3><p className="mt-1 text-sm text-muted-foreground">Offer ending soon? We email you once. No spam.</p>
+            {leadDone?<p className="mt-3 font-semibold text-emerald-700">Done ✅ Reminder set for {leadEmail}</p>:<>
+            <div className="mt-3 flex gap-2"><Input type="email" placeholder="Your email" value={leadEmail} onChange={e=>setLeadEmail(e.target.value)} aria-label="Email for offer reminder"/><Button onClick={async()=>{setLeadErr('');if(!leadConsent){setLeadErr('Tick consent first');return;}try{await captureLead(leadEmail,'offer_reminder',true);setLeadDone(true);}catch{setLeadErr('Enter valid email');}}}>Remind me</Button></div>
+            <label className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={leadConsent} onChange={e=>setLeadConsent(e.target.checked)}/>Email me offer reminders. No spam.</label>
+            {leadErr&&<p className="mt-2 text-xs text-red-600">{leadErr}</p>}</>}
+          </div>
           <p className="mx-auto -mt-4 max-w-2xl pb-12 text-center text-sm text-muted-foreground sm:pb-16">
             Pay once by UPI, card or netbanking inside the app. No autopay, manual renewal only.
             If a plan ends, your data stays safe and only paid limits return to Free.
