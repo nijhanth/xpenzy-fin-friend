@@ -411,17 +411,17 @@ export const plainSyncError = (raw: string | undefined | null): string => {
   const monthly = message.match(/monthly\s+(expenses|income)\s+limit reached\s*\((\d+)\s+records?\)/i);
   if (monthly) {
     const what = monthly[1].toLowerCase() === 'expenses' ? 'expenses' : 'income entries';
-    return `Your plan allows ${monthly[2]} ${what} a month (IST), and that limit is full. Paid plans aren’t open yet — retry from the 1st of next month.`;
+    return `Your plan allows ${monthly[2]} ${what} a month (IST), and that limit is full. Upgrade in Subscription for higher limits, or retry from the 1st of next month.`;
   }
   const goals = message.match(/active savings goals limit reached\s*\((\d+)\s+records?\)/i);
-  if (goals) return `Your plan allows ${goals[1]} active savings goals, and that limit is full. Paid plans aren’t open yet — close or delete a goal to free a slot, then retry.`;
+  if (goals) return `Your plan allows ${goals[1]} active savings goals, and that limit is full. Upgrade in Subscription, or close/delete a goal to free a slot, then retry.`;
   const investments = message.match(/investment limit reached\s*\((\d+)\s+records?\)/i);
-  if (investments) return `Your plan allows ${investments[1]} investments, and that limit is full. Paid plans aren’t open yet — delete an investment to free a slot, then retry.`;
+  if (investments) return `Your plan allows ${investments[1]} investments, and that limit is full. Upgrade in Subscription, or delete an investment to free a slot, then retry.`;
   if (/read-only on your current plan/i.test(message)) {
-    return 'This item is read-only on your current plan — items beyond your plan limit can be viewed, withdrawn from, or deleted, but not edited. Paid plans aren’t open yet, so discard this change or free a slot first.';
+    return 'This item is read-only on your current plan — items beyond your plan limit can be viewed, withdrawn from, or deleted, but not edited. Upgrade in Subscription, or discard this change / free a slot first.';
   }
   if (/limit reached/i.test(message)) {
-    return 'Your plan limit is full, so this could not be added. Paid plans aren’t open yet — retry later or free a slot first.';
+    return 'Your plan limit is full, so this could not be added. Upgrade in Subscription, or retry later / free a slot first.';
   }
   if (/duplicate|already exists|unique/i.test(message)) {
     return 'Something with the same name already exists in your account. Edit the name, then retry.';

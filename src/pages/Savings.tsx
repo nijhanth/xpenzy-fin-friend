@@ -667,7 +667,7 @@ export const Savings = () => {
                         <Button variant="outline" className="h-11 w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
                           Withdraw to account
                         </Button>
-                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Close or delete an active goal to free a slot before restoring this goal. Paid plans aren’t open yet.' : undefined}>Restore goal</Button>
+                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Close or delete an active goal to free a slot before restoring this goal. Upgrade in Subscription for more goals.' : undefined}>Restore goal</Button>
                         <EditDeleteMenu
                           onEdit={() => undefined}
                           onDelete={() => handleDelete(goal.id)}

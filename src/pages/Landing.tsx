@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { FinanceLogo } from '@/components/ui/finance-logo';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
-import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { fetchLiveFestivalOffer, fetchRegularPlanPrices, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -27,10 +26,12 @@ import {
   Repeat,
   HandCoins,
   MailCheck,
-  ShieldCheck
+  ShieldCheck,
+  Instagram,
+  Facebook,
+  Youtube,
+  Sparkle
 } from 'lucide-react';
-import financeHero from '@/assets/finance-chart-hero.jpg';
-import financeDashboard from '@/assets/finance-dashboard-bg.jpg';
 
 const Landing = () => {
   const navigate = useNavigate();
@@ -144,6 +145,11 @@ const Landing = () => {
   const offerDiscount = festivalOffer ? Number(festivalOffer.discount_percent) : 0;
   const standardNow = offerDiscount > 0 ? festivalOfferPrice(regularPrices.standard, offerDiscount) : regularPrices.standard;
   const premiumNow = offerDiscount > 0 ? festivalOfferPrice(regularPrices.premium, offerDiscount) : regularPrices.premium;
+  const socials = [
+    { label: 'Instagram', href: 'https://www.instagram.com/xpenzy.in/', icon: Instagram },
+    { label: 'Facebook', href: 'https://www.facebook.com/p/Xpenzy-61598227791880/', icon: Facebook },
+    { label: 'YouTube', href: 'https://www.youtube.com/@xpenzyin', icon: Youtube },
+  ];
   const stats = [
     { value: "₹0", label: "Free plan" },
     { value: `₹${standardNow}`, label: offerDiscount > 0 ? `Standard offer / month` : "Standard / month" },
@@ -151,7 +157,7 @@ const Landing = () => {
   ];
 
     return (
-    <div className="landing-page min-h-screen bg-background text-foreground">
+    <div className="landing-page min-h-screen overflow-x-clip bg-background text-foreground">
       {/* Navigation */}
       <nav className="sticky top-0 z-50 pt-[env(safe-area-inset-top)] bg-background border-b border-border">
         <div className="container mx-auto px-4 py-3 sm:px-6 sm:py-4">
@@ -204,14 +210,14 @@ const Landing = () => {
               
               <div className="space-y-6">
                 <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold font-poppins leading-tight">
-                  A clearer view of your
-                  <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
-                    {" "}finances
+                  Your money,
+                  <span className="bg-gradient-to-r from-emerald-600 via-amber-500 to-emerald-500 bg-clip-text text-transparent">
+                    {" "}organised
                   </span>
                 </h1>
                 
                 <p className="text-base text-muted-foreground leading-relaxed sm:text-xl">
-                  Track spending, plan budgets, and understand where your money goes with one calm, easy-to-use workspace.
+                  Expenses, budgets, savings, investments, bills & AI — one simple app. Real account balance, Safe per day, no bank linking.
                 </p>
               </div>
 
@@ -236,13 +242,21 @@ const Landing = () => {
                 </Button>
               </div>
 
-              {festivalOffer && (
-                <FestivalOfferBanner
-                  offer={festivalOffer}
-                  regularPrices={regularPrices}
-                  onOpenPlans={() => document.getElementById('plans')?.scrollIntoView({ behavior: 'smooth' })}
-                />
-              )}
+              <div className="flex flex-wrap gap-2">
+                {['No bank linking','No card needed','Works offline','Data stays safe'].map((x)=>(
+                  <span key={x} className="inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-white/50 px-3 py-1.5 text-xs font-semibold shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />{x}
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-muted-foreground">Follow Xpenzy</span>
+                {socials.map((s)=>(
+                  <a key={s.label} href={s.href} target="_blank" rel="noreferrer" aria-label={`Xpenzy on ${s.label}`} className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:shadow">
+                    <s.icon className="h-5 w-5 text-emerald-700 dark:text-emerald-300" aria-hidden />
+                  </a>
+                ))}
+              </div>
 
               <div className="flex items-center gap-5 pt-2 sm:gap-8 sm:pt-4">
                 {stats.map((stat, index) => (
@@ -254,15 +268,42 @@ const Landing = () => {
               </div>
             </div>
 
-            <div className="relative">
-              <div className="hero-art relative z-10 [animation:xpenzy-float_5s_ease-in-out_infinite]">
-                <img 
-                  src={financeHero} 
-                  alt="Financial Dashboard Preview" 
-                  className="w-full h-auto rounded-2xl shadow-2xl transition-transform duration-700 hover:scale-[1.02]"
-                />
+            <div className="relative mx-auto w-full max-w-[360px]">
+              <div className="absolute -inset-6 rounded-[48px] bg-gradient-to-br from-emerald-500/30 via-amber-400/25 to-emerald-600/20 blur-2xl" aria-hidden />
+              <div className="relative rounded-[38px] border border-white/30 bg-[#07130f] p-3 shadow-2xl [animation:xpenzy-float_6s_ease-in-out_infinite]">
+                <div className="overflow-hidden rounded-[30px] bg-gradient-to-b from-[#0a1f18] to-[#07130f] p-4 text-white">
+                  <div className="mb-4 flex items-center justify-between">
+                    <div className="flex items-center gap-2"><FinanceLogo className="h-9 w-9" /><div><p className="text-[10px] font-semibold uppercase tracking-wider text-white/50">Good afternoon</p><p className="text-sm font-bold">Your money today</p></div></div>
+                    <span className="rounded-full bg-amber-300/15 px-2.5 py-1 text-[10px] font-bold text-amber-200">LIVE</span>
+                  </div>
+                  {/* Actual cash left — real Home card */}
+                  <div className="rounded-3xl bg-gradient-to-br from-emerald-500 to-emerald-700 p-4 shadow-lg">
+                    <div className="flex items-start justify-between">
+                      <div><p className="text-xs font-semibold text-white/80">Actual cash left</p><p className="mt-1 text-3xl font-extrabold tabular-nums">₹12,208</p></div>
+                      <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20"><Wallet className="h-6 w-6" aria-hidden /></span>
+                    </div>
+                    <p className="mt-2 text-xs font-medium text-white/85">Accounts ₹36,208 − goals ₹24,000</p>
+                  </div>
+                  {/* Monthly budget — real Home card */}
+                  <div className="mt-3 flex items-center gap-4 rounded-3xl bg-white/[0.08] p-4 ring-1 ring-white/10">
+                    <div className="relative h-20 w-20 shrink-0">
+                      <svg viewBox="0 0 80 80" className="h-20 w-20 -rotate-90"><circle cx="40" cy="40" r="34" fill="none" stroke="rgba(255,255,255,.15)" strokeWidth="8"/><circle cx="40" cy="40" r="34" fill="none" stroke="#fbbf24" strokeWidth="8" strokeLinecap="round" strokeDasharray="213.6" strokeDashoffset="64.1"/></svg>
+                      <span className="absolute inset-0 flex items-center justify-center text-sm font-extrabold">70%</span>
+                    </div>
+                    <div className="min-w-0 text-sm">
+                      <p className="font-bold">Monthly budget</p>
+                      <p className="mt-1 text-white/75">Cash left <span className="font-bold text-white">₹12,208</span></p>
+                      <p className="text-white/75">Safe <span className="font-bold text-amber-300">₹1,743/day</span></p>
+                      <p className="text-xs text-white/55">7 days left</p>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between rounded-full bg-gradient-to-r from-amber-300 to-amber-400 px-4 py-3 font-bold text-emerald-950 shadow">
+                    <span className="inline-flex items-center gap-2"><Sparkles className="h-5 w-5" aria-hidden />Ask AI</span>
+                    <span className="text-xs font-semibold">“Spent ₹100 on dinner”</span>
+                  </div>
+                  <p className="mt-3 text-center text-[10px] text-white/45">Example screen with sample amounts</p>
+                </div>
               </div>
-              <div className="absolute -inset-4 bg-gradient-to-r from-primary/20 to-accent/20 rounded-3xl blur-2xl opacity-50"></div>
             </div>
           </div>
         </div>
@@ -323,52 +364,21 @@ const Landing = () => {
             </p>
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
             {features.map((feature, index) => (
-              <Card key={index} style={{ animationDelay: `${index * 90}ms` }} className={`feature-card bg-card border-border hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group`}>
-                <CardContent className="p-8">
+              <Card key={index} style={{ animationDelay: `${index * 90}ms` }} className={`feature-card overflow-hidden border-emerald-600/10 bg-gradient-to-br from-card to-emerald-500/[0.05] shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group ${index===0?'sm:col-span-2 lg:col-span-2 bg-gradient-to-br from-[#18352e] to-[#214b40] text-white':''} ${index===3?'lg:row-span-1':''}`}>
+                <CardContent className="p-6 sm:p-7">
                   <div className="mb-6">
                     <div className="w-14 h-14 bg-primary/10 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
                       <feature.icon className="w-7 h-7 text-primary" />
                     </div>
                   </div>
                   <h3 className="text-xl font-semibold mb-4 font-poppins">{feature.title}</h3>
-                  <p className="text-muted-foreground leading-relaxed">{feature.description}</p>
+                  <p className={`leading-relaxed ${index===0?'text-white/80':'text-muted-foreground'}`}>{feature.description}</p>
                 </CardContent>
               </Card>
             ))}
           </div>
-        </div>
-      </section>
-
-      <section className="relative overflow-hidden py-14 sm:py-24">
-        <div className="container relative mx-auto px-4 sm:px-6">
-          <div className="mb-10 text-center">
-            <Badge variant="secondary" className="mb-4">Dashboard</Badge>
-            <h2 className="mb-3 text-3xl font-bold font-poppins sm:text-4xl">Your money, one clear screen</h2>
-            <p className="mx-auto max-w-2xl text-base text-muted-foreground sm:text-xl">Income, expenses, savings, investments and budget remaining — without bank linking.</p>
-          </div>
-          <div className="mx-auto w-full max-w-sm rounded-[36px] border border-border bg-card p-3 shadow-2xl [animation:xpenzy-float_6s_ease-in-out_infinite]">
-            <div className="rounded-[28px] bg-gradient-to-br from-[#0f2a23] via-[#18352e] to-[#214b40] p-5 text-white">
-              <p className="text-xs uppercase tracking-wider text-white/60">Left this month</p>
-              <p className="mt-1 text-4xl font-extrabold tabular-nums">₹6,068</p>
-              <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-2xl bg-white/10 p-2.5">Income<p className="mt-0.5 text-sm font-bold">₹37,000</p></div>
-                <div className="rounded-2xl bg-white/10 p-2.5">Expenses<p className="mt-0.5 text-sm font-bold">₹24,932</p></div>
-                <div className="rounded-2xl bg-white/10 p-2.5">Saved<p className="mt-0.5 text-sm font-bold">₹6,000</p></div>
-              </div>
-              <p className="mt-4 text-xs text-white/70">Monthly budget ₹38,000 · 84% used</p>
-              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/15"><div className="h-full w-[84%] rounded-full bg-amber-300" /></div>
-            </div>
-            <div className="space-y-2 p-2 pt-3 text-sm">
-              {[['Groceries','UPI · ICICI','−₹93'],['Salary','Bank transfer','+₹37,000'],['Digi Gold','Investment','₹1,000 / ₹1,000']].map(([a,b,c])=>(
-                <div key={a} className="flex items-center justify-between rounded-2xl bg-muted/50 px-4 py-3">
-                  <div><p className="font-semibold">{a}</p><p className="text-xs text-muted-foreground">{b}</p></div>
-                  <p className="font-bold tabular-nums">{c}</p>
-                </div>))}
-            </div>
-          </div>
-          <p className="mt-4 text-center text-xs text-muted-foreground">Example screen with sample amounts.</p>
         </div>
       </section>
 
@@ -388,7 +398,7 @@ const Landing = () => {
           <div className="space-y-3">
             {[
               ['Is Xpenzy free?', 'Yes. Start on the Free plan, no payment details required. Standard and Premium are open inside the app when you want higher limits and no ads — one payment, no autopay.'],
-              ['How does the festival offer work?', 'When a festival offer is live, the discounted price shows on the plan cards above and is applied automatically at checkout. Renewal is at the regular price.'],
+              ['How does the festival offer work?', 'When a festival offer is live, the discounted price shows on the plan cards above and is applied automatically at checkout — existing users also get live offers on renewal. Without a live offer, renewal is at the regular price.'],
               ['Do I need to link my bank account?', 'No. You add entries yourself or by AI voice/chat. No bank password, PIN or OTP is ever asked.'],
               ['Does it work offline?', 'Yes. Installed app opens offline, shows saved data, and queues new expenses/income to sync later.'],
               ['Which languages does AI voice support?', 'English, Hindi, Tamil and Telugu, including Tanglish and Hinglish speech.'],
@@ -434,7 +444,7 @@ const Landing = () => {
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <CheckCircle className="w-4 h-4 text-primary" />
-                Made for India
+                Data safe after expiry
               </div>
             </div>
           </div>
@@ -450,9 +460,14 @@ const Landing = () => {
                 <FinanceLogo className="h-11 w-11 shrink-0" />
                 <h3 className="text-xl font-bold font-poppins">Xpenzy</h3>
               </div>
-              <p className="text-muted-foreground">
-                Empowering individuals and businesses to make smarter financial decisions through intelligent technology.
-              </p>
+              <p className="text-muted-foreground">Your money, organised — expenses, budgets, savings, investments, bills & AI in one simple app.</p>
+              <div className="flex gap-2">
+                {socials.map((s)=>(
+                  <a key={s.label} href={s.href} target="_blank" rel="noreferrer" aria-label={`Xpenzy on ${s.label}`} className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-background shadow-sm transition hover:-translate-y-0.5">
+                    <s.icon className="h-5 w-5 text-emerald-700 dark:text-emerald-300" aria-hidden />
+                  </a>
+                ))}
+              </div>
             </div>
 
             <div>

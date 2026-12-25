@@ -759,7 +759,7 @@ export const Auth = ({ onAuthSuccess }: AuthProps) => {
         <h2 className="text-2xl leading-snug font-bold tracking-[-0.01em] text-foreground mb-2">Create your free account</h2>
         <p className="text-sm text-muted-foreground mb-6">Start organizing your finances in just a minute.</p>
         <p className="mb-5 rounded-xl border border-emerald-600/25 bg-emerald-500/[0.06] p-3 text-sm text-foreground">
-          You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Paid plans aren’t open yet.
+          You start on the <span className="font-semibold">Free plan · ₹0/month</span>. No card needed. Standard & Premium are open inside the app — one payment, no autopay.
         </p>
         <form onSubmit={handleSignUp} className="space-y-4" noValidate>
           <div className="space-y-2">

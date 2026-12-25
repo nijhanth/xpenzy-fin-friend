@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, Loader2, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,12 +16,8 @@ type Plan = 'free' | 'standard' | 'premium';
 type Feature = Tables<'subscription_features'>;
 type PlanFeature = Tables<'subscription_plan_features'>;
 
-const formatInr = (value: number) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 2,
-  }).format(value);
+// Whole rupees only — ₹29 / ₹49 / ₹71, never ₹29.00.
+const formatInr = (value: number) => `₹${Math.round(value).toLocaleString('en-IN')}`;
 
 const formatPercent = (value: number) =>
   new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(value);
@@ -231,48 +227,45 @@ export const PlanComparison = ({
     };
   }).filter((feature) => feature.includedInFree || feature.includedInStandard || feature.includedInPremium);
   const renderPlanFeatures = (plan: Plan) => {
-    const includedRows = featureRows.filter((feature) =>
-      plan === 'free' ? feature.includedInFree : plan === 'standard' ? feature.includedInStandard : feature.includedInPremium,
-    );
-    const borderClass = plan === 'premium'
-      ? 'border-white/15'
-      : plan === 'standard'
-        ? 'border-amber-700/10'
-        : 'border-emerald-700/10';
     const isPremium = plan === 'premium';
-
+    const limitFor = (label: string, fallback: string) => {
+      const row = featureRows.find((f) => f.displayName === label);
+      if (!row) return fallback;
+      const v = plan === 'free' ? row.freeLimitLabel : plan === 'standard' ? row.standardLimitLabel : row.premiumLimitLabel;
+      // Strip trailing words: "3 total" -> "3", "50,000 / month" stays handled by caller
+      return v.replace(/ (total|active)$/, '');
+    };
+    const fallbacks: Record<Plan, Record<string,string>> = {
+      free:{Accounts:'3',Savings:'5',Investments:'10',Recurring:'5','AI Tokens':'50,000 / month'},
+      standard:{Accounts:'10',Savings:'15',Investments:'50',Recurring:'Unlimited','AI Tokens':'100,000 / month'},
+      premium:{Accounts:'Unlimited',Savings:'Unlimited',Investments:'Unlimited',Recurring:'Unlimited','AI Tokens':'500,000 / month'},
+    };
+    const f = fallbacks[plan];
+    const rows = [
+      'All features included',
+      'Unlimited expense & income entries',
+      `${limitFor('Accounts',f.Accounts)} accounts · ${limitFor('Savings',f.Savings)} goals`,
+      `${limitFor('Investments',f.Investments)} investments · ${limitFor('Recurring',f.Recurring)} recurring`,
+      `AI ${limitFor('AI Tokens',f['AI Tokens']).replace(' / month','')} tokens/month`,
+      plan === 'free' ? 'Ads shown' : 'No ads',
+    ];
+    const borderClass = isPremium ? 'border-white/15' : plan === 'standard' ? 'border-amber-700/10' : 'border-emerald-700/10';
     return (
-      <div className={`border-t pt-2 ${borderClass}`}>
+      <div className={`border-t pt-3 ${borderClass}`}>
         {loading ? (
           <p className={`text-sm ${isPremium ? 'text-white/65' : 'text-muted-foreground'}`}>Loading plan features.</p>
-        ) : error ? (
-          <div className="space-y-2">
-            <p className="text-sm text-destructive" role="alert">{error}</p>
-            <Button type="button" variant="outline" size="sm" onClick={retry}>
-              <RefreshCw className="mr-2 h-4 w-4" aria-hidden />
-              Try again
-            </Button>
-          </div>
-        ) : includedRows.length ? (
-          <ul className="space-y-1">
-            {includedRows.map((feature) => {
-              const limitLabel = plan === 'free'
-                ? feature.freeLimitLabel
-                : plan === 'standard'
-                  ? feature.standardLimitLabel
-                  : feature.premiumLimitLabel;
-              return (
-                <li key={feature.feature_key} className={`flex items-start justify-between gap-3 text-sm ${isPremium ? 'text-white/90' : ''}`}>
-                  <span>{feature.displayName}</span>
-                  <span className={`shrink-0 text-right text-xs ${isPremium ? 'text-white/70' : 'text-muted-foreground'}`}>
-                    {limitLabel}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
         ) : (
-          <p className={`text-sm ${isPremium ? 'text-white/65' : 'text-muted-foreground'}`}>No features added to this plan preview yet.</p>
+          <ul className="space-y-2">
+            {rows.map((row) => (
+              <li key={row} className={`flex items-start gap-2 text-sm font-medium ${isPremium ? 'text-white/95' : ''}`}>
+                <Check className={`mt-0.5 h-4 w-4 shrink-0 ${isPremium ? 'text-amber-300' : 'text-emerald-600'}`} aria-hidden />
+                <span>{row}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {error && !loading && (
+          <button type="button" onClick={retry} className={`mt-2 inline-flex items-center gap-1 text-xs font-semibold ${isPremium ? 'text-amber-200' : 'text-emerald-700'}`}><RefreshCw className="h-3.5 w-3.5" aria-hidden />Refresh live limits</button>
         )}
       </div>
     );
@@ -352,12 +345,12 @@ export const PlanComparison = ({
             Plans & offers
           </Badge>
           <h2 id="plan-comparison-title" className={compact ? 'text-2xl font-bold tracking-tight sm:text-3xl' : 'text-3xl font-bold tracking-tight sm:text-4xl'}>
-            {enableCheckout ? 'Choose your plan. One payment, no autopay.' : 'Free to start. Premium when you need more.'}
+            {enableCheckout ? 'Choose your plan. One payment, no autopay.' : 'All features. Every plan.'}
           </h2>
           <p className="text-muted-foreground">
             {enableCheckout
               ? 'Pay once with UPI, card or netbanking. Renew manually before expiry — money is never taken automatically. Your data stays safe even after a plan ends.'
-              : 'Every plan includes expenses, income, budgets, savings, investments, recurring, Lend & Borrow, reports, Drive backup and email auto-add. Paid plans raise limits and remove ads. One payment, no autopay — sign up free, then buy inside the app. Any live festival offer price is applied automatically.'}
+              : 'Paid plans only raise limits and remove ads. Existing users also get live offers on renewal — offer price applies automatically at checkout.'}
           </p>
       </header>
 
@@ -379,7 +372,7 @@ export const PlanComparison = ({
           >
             <div className="space-y-1">
               <Badge className="border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
-                Free plan
+                Start here · No card needed
               </Badge>
               <CardTitle className={compact ? 'text-lg' : 'text-xl'}>Free</CardTitle>
             </div>
@@ -395,9 +388,9 @@ export const PlanComparison = ({
                 compact ? 'text-2xl' : 'text-3xl'
               }`}
             >
-              ₹0 <span className="text-sm font-normal text-muted-foreground">/ month</span>
+              ₹0 <span className="text-sm font-normal text-muted-foreground">forever</span>
             </p>
-            <p className="min-h-4 text-xs text-muted-foreground">No card needed.</p>
+            <p className="min-h-4 text-xs text-muted-foreground">All features to explore. Ads shown.</p>
             {renderPlanFeatures('free')}
             {signupMode ? (
               <Button
@@ -425,7 +418,7 @@ export const PlanComparison = ({
           <div className="h-1 bg-gradient-to-r from-yellow-400 to-amber-300" />
           <CardHeader className="flex-row items-start justify-between gap-3 px-3 pb-0 pt-3 sm:px-4 sm:pb-0 sm:pt-4">
             <div className="min-w-0 space-y-1">
-              <Badge className="border-amber-600/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">Standard plan</Badge>
+              <Badge className="border-amber-600/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">Most popular</Badge>
               <CardTitle className={compact ? 'text-lg' : 'text-xl'}>Standard</CardTitle>
             </div>
             {/* Badges stack in flow (never absolute) so festival +
@@ -442,6 +435,7 @@ export const PlanComparison = ({
               {standardPrice !== null && !pricingError && <span className="ml-2 text-sm font-normal text-muted-foreground">/ {standardBillingMonths === 1 ? 'month' : `${standardBillingMonths} months`}</span>}
             </p>
             <p className="min-h-4 text-xs text-muted-foreground">
+              {hasStandardDiscount && standardPrice !== null && standardDiscountedPrice !== null ? <span className="mr-2 rounded-full bg-emerald-600/10 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">Save {formatInr(standardPrice - standardDiscountedPrice)}</span> : null}
               {hasStandardDiscount && standardPrice !== null
                 ? standardFestival
                   ? isChristmasLock
@@ -487,7 +481,7 @@ export const PlanComparison = ({
           >
             <div className="min-w-0 space-y-1">
               <Badge className="border border-amber-200/30 bg-amber-300/15 text-amber-100">
-                Premium plan
+                Best value
               </Badge>
               <CardTitle className={compact ? 'text-lg text-white' : 'text-xl text-white'}>
                 Premium
@@ -514,7 +508,10 @@ export const PlanComparison = ({
                 <span className="ml-2 text-sm font-normal text-white/75">/ {premiumBillingMonths === 1 ? 'month' : `${premiumBillingMonths} months`}</span>
               )}
             </p>
-            <p className="min-h-4 text-xs text-white/75">{premiumPriceDescription}</p>
+            <p className="min-h-4 text-xs text-white/75">
+              {discountedMonthlyPrice !== null && premiumMonthlyPrice !== null && !pricingError ? <span className="mr-2 rounded-full bg-amber-300/20 px-2 py-0.5 font-bold text-amber-100">≈{formatInr(discountedMonthlyPrice / premiumBillingMonths)}/month{hasPremiumDiscount ? ` · Save ${formatInr(premiumMonthlyPrice - discountedMonthlyPrice)}` : ''}</span> : null}
+              {premiumPriceDescription}
+            </p>
             {renderPlanFeatures('premium')}
             {enableCheckout ? (
               <Button
@@ -545,6 +542,12 @@ export const PlanComparison = ({
             )}
           </CardContent>
         </Card>
+      </div>
+
+      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-5 gap-y-2 rounded-2xl border border-emerald-600/15 bg-emerald-500/[0.06] px-4 py-3 text-center text-xs font-semibold text-emerald-900 dark:text-emerald-200 sm:text-sm">
+        {['One payment','No autopay','Manual renewal','Data safe after expiry'].map((x)=>(
+          <span key={x} className="inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden />{x}</span>
+        ))}
       </div>
 
       {signupMode && (

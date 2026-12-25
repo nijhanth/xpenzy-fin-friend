@@ -2287,7 +2287,7 @@ export const Investments = () => {
                       </div>
                     </div>
                     {!canManageInvestment && investmentLimitLoaded && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-foreground">
-                      Read-only on your current plan: editing, purchases and valuations are locked, but sales, withdrawals, history, and deletion remain available. Your oldest investments inside the limit stay fully editable. Paid plans aren’t open yet.
+                      Read-only on your current plan: editing, purchases and valuations are locked, but sales, withdrawals, history, and deletion remain available. Your oldest investments inside the limit stay fully editable. Upgrade in Subscription to unlock editing.
                     </p>}
 
                     {/* Transaction History */}

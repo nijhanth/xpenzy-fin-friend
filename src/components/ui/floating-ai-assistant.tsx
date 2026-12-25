@@ -895,7 +895,7 @@ export const FloatingAIAssistant = () => {
     const message: Message = {
       id: crypto.randomUUID(),
       role: 'assistant',
-      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. Paid plans aren’t open yet, so I can’t add another expense until it resets on ${nextIstMonthStartLabel()} (IST). Your existing data is safe.`,
+      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. Upgrade in Subscription for higher limits, or wait until it resets on ${nextIstMonthStartLabel()} (IST). Your existing data is safe.`,
     };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
     void persistWithNotice(message, userId);
@@ -1632,7 +1632,7 @@ export const FloatingAIAssistant = () => {
         return;
       }
       if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
-        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used this month (IST). Paid plans aren’t open yet — AI replies start again on ${nextIstMonthStartLabel()}.`);
+        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used this month (IST). Upgrade in Subscription for more AI tokens, or AI replies start again on ${nextIstMonthStartLabel()}.`);
       }
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;

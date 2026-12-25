@@ -16,7 +16,8 @@ export interface FestivalOffer {
 
 /**
  * The ONE live festival offer shown (active + inside its window), or null.
- * If two overlap, only the soonest-ending (then biggest discount) shows.
+ * If two overlap, biggest discount wins; ties go to latest-ending
+ * (Christmas & New Year till 1 Jan beats Christmas till 25 Dec at 40%).
  * RLS already restricts reads to live offers; the window filter is repeated
  * here so a stale cached row can never keep an expired banner on screen.
  * Returns null before the festival_offers migration has run.
@@ -29,8 +30,8 @@ export async function fetchLiveFestivalOffer(): Promise<FestivalOffer | null> {
     .eq('is_active', true)
     .lte('starts_at', now)
     .gte('ends_at', now)
-    .order('ends_at', { ascending: true })
     .order('discount_percent', { ascending: false })
+    .order('ends_at', { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) return null;
