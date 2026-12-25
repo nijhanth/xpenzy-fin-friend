@@ -3,7 +3,6 @@ import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { NotifyPaidPlansButton } from '@/components/subscriptions/NotifyPaidPlansButton';
 import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { fetchLiveFestivalOffer, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
 import { fetchMyChristmasPriceLock, type PaidPlanPriceLock } from '@/lib/paidPlanInterest';
@@ -11,7 +10,6 @@ import { buyPlan, type PaidPlan } from '@/lib/razorpayCheckout';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
-import { PAID_PLANS_NOT_OPEN } from '@/lib/planLimits';
 import type { Tables } from '@/integrations/supabase/types';
 
 type Plan = 'free' | 'standard' | 'premium';
@@ -351,21 +349,16 @@ export const PlanComparison = ({
             className="gap-1.5 border border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden />
-            Plans
+            Plans & offers
           </Badge>
           <h2 id="plan-comparison-title" className={compact ? 'text-2xl font-bold tracking-tight sm:text-3xl' : 'text-3xl font-bold tracking-tight sm:text-4xl'}>
-            {enableCheckout ? 'Choose your plan. One payment, no autopay.' : 'Start on the Free plan.'}
+            {enableCheckout ? 'Choose your plan. One payment, no autopay.' : 'Free to start. Premium when you need more.'}
           </h2>
           <p className="text-muted-foreground">
             {enableCheckout
               ? 'Pay once with UPI, card or netbanking. Renew manually before expiry — money is never taken automatically. Your data stays safe even after a plan ends.'
-              : `${PAID_PLANS_NOT_OPEN} Sign up free, then buy Standard or Premium inside the app.`}
+              : 'Every plan includes expenses, income, budgets, savings, investments, recurring, Lend & Borrow, reports, Drive backup and email auto-add. Paid plans raise limits and remove ads. One payment, no autopay — sign up free, then buy inside the app. Any live festival offer price is applied automatically.'}
           </p>
-          {!signupMode && !enableCheckout && (
-            <div className="flex flex-col items-center gap-1 pt-1">
-              <NotifyPaidPlansButton />
-            </div>
-          )}
       </header>
 
       {festivalOffer && (standardFestival || premiumFestival) && (
@@ -376,7 +369,7 @@ export const PlanComparison = ({
 
       <div className={`grid gap-4 sm:gap-5 ${signupMode ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3' : 'md:grid-cols-2 xl:grid-cols-3'}`}>
         <Card
-          className={`rounded-md overflow-hidden border-emerald-600/25 bg-gradient-to-br from-emerald-500/[0.07] to-card shadow-sm ${
+          className={`rounded-3xl overflow-hidden border-emerald-600/25 bg-gradient-to-br from-emerald-500/[0.07] to-card shadow-sm ${
             currentPlan === 'free' ? 'ring-2 ring-emerald-600/20' : ''
           }`}
         >
@@ -428,7 +421,7 @@ export const PlanComparison = ({
           </CardContent>
       </Card>
 
-        <Card className={`relative rounded-md overflow-hidden border-amber-400/40 bg-gradient-to-br from-amber-300/[0.14] to-card shadow-sm ${currentPlan === 'standard' ? 'ring-2 ring-amber-500/20' : ''}`}>
+        <Card className={`relative rounded-3xl overflow-hidden border-amber-400/40 bg-gradient-to-br from-amber-300/[0.14] to-card shadow-sm ${currentPlan === 'standard' ? 'ring-2 ring-amber-500/20' : ''}`}>
           <div className="h-1 bg-gradient-to-r from-yellow-400 to-amber-300" />
           <CardHeader className="flex-row items-start justify-between gap-3 px-3 pb-0 pt-3 sm:px-4 sm:pb-0 sm:pt-4">
             <div className="min-w-0 space-y-1">
@@ -476,15 +469,15 @@ export const PlanComparison = ({
                         : `Buy Standard · ${formatInr(standardDiscountedPrice ?? standardPrice ?? 0)}`}
               </Button>
             ) : (
-              <Button type="button" className="w-full border border-amber-600/20 bg-amber-500/10 text-amber-950 hover:bg-amber-500/10 dark:text-amber-100" onClick={onGetStarted} disabled={!onGetStarted}>
-                Get started free
+              <Button type="button" className="h-11 w-full bg-amber-500 font-semibold text-amber-950 hover:bg-amber-400" onClick={onGetStarted} disabled={!onGetStarted}>
+                Start free · Standard inside
               </Button>
             )}
           </CardContent>
         </Card>
 
         <Card
-          className={`relative rounded-md overflow-hidden border-amber-400/40 bg-[linear-gradient(135deg,#18352e_0%,#214b40_54%,#2da66a_100%)] text-white shadow-[0_20px_60px_-30px_rgba(24,53,46,0.65)] ${
+          className={`relative rounded-3xl overflow-hidden border-amber-400/40 bg-[linear-gradient(135deg,#18352e_0%,#214b40_54%,#2da66a_100%)] text-white shadow-[0_20px_60px_-30px_rgba(24,53,46,0.65)] ${
             currentPlan === 'premium' ? 'ring-2 ring-amber-400/30' : ''
           }`}
         >
@@ -543,11 +536,11 @@ export const PlanComparison = ({
             ) : (
               <Button
                 type="button"
-                className="w-full border border-amber-200/30 bg-amber-300/15 text-amber-50 hover:bg-amber-300/15"
+                className="h-11 w-full bg-amber-300 font-semibold text-[#18352e] hover:bg-amber-200"
                 onClick={onGetStarted}
                 disabled={!onGetStarted}
               >
-                Get started free
+                Start free · Premium inside
               </Button>
             )}
           </CardContent>

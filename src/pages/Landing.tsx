@@ -6,6 +6,8 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { FinanceLogo } from '@/components/ui/finance-logo';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
+import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
+import { fetchLiveFestivalOffer, fetchRegularPlanPrices, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { 
@@ -20,7 +22,12 @@ import {
   ArrowRight,
   CheckCircle,
   Download,
-  Newspaper
+  Newspaper,
+  Wallet,
+  Repeat,
+  HandCoins,
+  MailCheck,
+  ShieldCheck
 } from 'lucide-react';
 import financeHero from '@/assets/finance-chart-hero.jpg';
 import financeDashboard from '@/assets/finance-dashboard-bg.jpg';
@@ -30,6 +37,20 @@ const Landing = () => {
   const { user, loading } = useAuth();
   const { isInstallable, isInstalled, promptInstall } = usePWAInstall();
   const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [festivalOffer, setFestivalOffer] = useState<FestivalOffer | null>(null);
+  const [regularPrices, setRegularPrices] = useState({ standard: 49, premium: 119 });
+
+  // Live festival offer + regular prices, same source as the plan
+  // cards and checkout, so hero prices can never go stale.
+  useEffect(() => {
+    let active = true;
+    void Promise.all([fetchLiveFestivalOffer(), fetchRegularPlanPrices()]).then(([offer, prices]) => {
+      if (!active) return;
+      setFestivalOffer(offer);
+      setRegularPrices(prices);
+    });
+    return () => { active = false; };
+  }, []);
   const userAgent = navigator.userAgent;
   const isIOS = /iPad|iPhone|iPod/.test(userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isAndroid = /Android/i.test(userAgent);
@@ -64,41 +85,69 @@ const Landing = () => {
       description: "Talk or type in English, Hindi, Tamil or Telugu. Say an expense while walking or driving, hear full details, modify by voice, then confirm."
     },
     {
+      icon: Wallet,
+      title: "Accounts, real balance",
+      description: "Bank, home cash and wallet with opening balance. Income adds, expenses deduct — money left is always your real money."
+    },
+    {
       icon: TrendingUp,
       title: "Budgets that match salary",
-      description: "Monthly budgets first, plus weekly and yearly for insurance and annual bills. See remaining money clearly."
+      description: "Monthly budgets first, plus weekly and yearly for insurance and annual bills. Safe-to-spend per day, clearly shown."
     },
     {
       icon: PieChart,
       title: "Investments, India rates",
-      description: "Mutual funds, gold in grams, silver, FD, stocks, crypto and property — with Nifty, Sensex and India gold rates."
+      description: "Mutual funds, Equity/ETF, RD, gold in grams, silver, FD, crypto and property — with Nifty, Sensex and India gold rates."
     },
     {
-      icon: Smartphone,
-      title: "Mobile First",
-      description: "Install on iPhone or Android home screen. Works offline for viewing and adding expenses, syncs when internet returns."
+      icon: Repeat,
+      title: "Recurring & reminders",
+      description: "Netflix, rent, SIP and bills repeat automatically with calendar reminders, brand icons and due alerts."
     },
     {
-      icon: Target,
-      title: "Goal Planning",
-      description: "Set and track financial goals with intelligent budget recommendations and progress monitoring."
+      icon: HandCoins,
+      title: "Lend & Borrow",
+      description: "Gave money to a friend? Track To receive and To pay, partial returns and return-date reminders. Not counted as expense."
+    },
+    {
+      icon: BarChart3,
+      title: "Reports that explain",
+      description: "Category, account and payment-mode charts with the numbers under them, plus PDF/CSV export."
+    },
+    {
+      icon: MailCheck,
+      title: "Email auto-add",
+      description: "Forward bank debit/credit emails and approve entries in one tap. No bank password, PIN or OTP ever asked."
     },
     {
       icon: Newspaper,
       title: "Economy News, 15 languages",
-      description: "India and your state economy, gold, stock market and petrol prices — headlines and simple meaning in Tamil, Hindi, Telugu, Malayalam and more."
+      description: "India and your state economy, gold, stock market and petrol prices — headlines in Tamil, Hindi, Telugu, Malayalam and more."
     },
     {
-      icon: Zap,
+      icon: Target,
+      title: "Savings goals",
+      description: "Set goals, see where the money is kept, and track progress without double-counting your account balance."
+    },
+    {
+      icon: Smartphone,
+      title: "Mobile first, works offline",
+      description: "Install on iPhone or Android home screen. Add expenses offline; they sync when internet returns."
+    },
+    {
+      icon: ShieldCheck,
       title: "Backup & privacy",
-      description: "Download and restore your backup anytime. No bank linking. Your finance data is yours."
+      description: "Download backup, restore anytime, Google Drive backup. No bank linking. Your finance data is yours."
     }
   ];
 
+  const offerDiscount = festivalOffer ? Number(festivalOffer.discount_percent) : 0;
+  const standardNow = offerDiscount > 0 ? festivalOfferPrice(regularPrices.standard, offerDiscount) : regularPrices.standard;
+  const premiumNow = offerDiscount > 0 ? festivalOfferPrice(regularPrices.premium, offerDiscount) : regularPrices.premium;
   const stats = [
-    { value: "Free", label: "Free plan available" },
-    { value: "₹0", label: "No payment required" },
-    { value: "Soon", label: "Premium plan" },
+    { value: "₹0", label: "Free plan" },
+    { value: `₹${standardNow}`, label: offerDiscount > 0 ? `Standard offer / month` : "Standard / month" },
+    { value: `₹${premiumNow}`, label: offerDiscount > 0 ? `Premium offer / 3 months` : "Premium / 3 months" },
   ];
 
     return (
@@ -114,8 +163,11 @@ const Landing = () => {
               </h1>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-4">
+              <a href="#features" className="hidden text-sm font-medium text-muted-foreground hover:text-foreground md:block">
+                Features
+              </a>
               <a href="#plans" className="hidden text-sm font-medium text-muted-foreground hover:text-foreground sm:block">
-                Plans
+                Plans & offers
               </a>
               <Button 
                 variant="ghost" 
@@ -143,9 +195,11 @@ const Landing = () => {
         <div className="container mx-auto px-4 py-12 relative sm:px-6 sm:py-24">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
             <div className="hero-copy space-y-8">
-              <Badge variant="secondary" className="w-fit">
+              <Badge variant="secondary" className="w-fit border border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200">
                 <Zap className="w-4 h-4 mr-2" />
-                Personal finance, made simple
+                {festivalOffer
+                  ? `${festivalOffer.name} offer · ${offerDiscount}% OFF till ${formatOfferEndDate(festivalOffer.ends_at)}`
+                  : 'Personal finance, made simple'}
               </Badge>
               
               <div className="space-y-6">
@@ -181,6 +235,14 @@ const Landing = () => {
                   {isInstalled ? 'Installed' : 'Install App'}
                 </Button>
               </div>
+
+              {festivalOffer && (
+                <FestivalOfferBanner
+                  offer={festivalOffer}
+                  regularPrices={regularPrices}
+                  onOpenPlans={() => document.getElementById('plans')?.scrollIntoView({ behavior: 'smooth' })}
+                />
+              )}
 
               <div className="flex items-center gap-5 pt-2 sm:gap-8 sm:pt-4">
                 {stats.map((stat, index) => (
@@ -254,16 +316,16 @@ const Landing = () => {
               Features
             </Badge>
             <h2 className="text-4xl font-bold font-poppins mb-4">
-              Everything You Need to Manage Your Finances
+              Everything in one app
             </h2>
             <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-              Powerful tools and insights designed to simplify your financial life and help you make smarter decisions.
+              Expenses, income, accounts, budgets, savings, investments, recurring, Lend & Borrow, calendar, reminders, reports, Drive backup, email auto-add and AI — included from the Free plan.
             </p>
           </div>
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
             {features.map((feature, index) => (
-              <Card key={index} style={{ animationDelay: `${index * 90}ms` }} className={`feature-card bg-card border-border hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group ${index === features.length - 1 ? 'lg:col-start-2' : ''}`}>
+              <Card key={index} style={{ animationDelay: `${index * 90}ms` }} className={`feature-card bg-card border-border hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group`}>
                 <CardContent className="p-8">
                   <div className="mb-6">
                     <div className="w-14 h-14 bg-primary/10 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -310,16 +372,23 @@ const Landing = () => {
         </div>
       </section>
 
-      <div className="container mx-auto px-6">
-        <PlanComparison onGetStarted={() => navigate('/auth?mode=signup')} />
-      </div>
+      <section className="relative overflow-hidden bg-gradient-to-b from-emerald-500/[0.06] via-background to-amber-500/[0.06]">
+        <div className="container mx-auto px-4 sm:px-6">
+          <PlanComparison onGetStarted={() => navigate('/auth?mode=signup')} />
+          <p className="mx-auto -mt-4 max-w-2xl pb-12 text-center text-sm text-muted-foreground sm:pb-16">
+            Pay once by UPI, card or netbanking inside the app. No autopay, manual renewal only.
+            If a plan ends, your data stays safe and only paid limits return to Free.
+          </p>
+        </div>
+      </section>
 
       <section className="py-14 sm:py-20">
         <div className="container mx-auto max-w-3xl px-4 sm:px-6">
           <h2 className="mb-8 text-center text-3xl font-bold font-poppins">Questions</h2>
           <div className="space-y-3">
             {[
-              ['Is Xpenzy free?', 'You start on the Free plan, no payment details required. Paid plans aren’t open yet — Standard and Premium shown below are a preview only.'],
+              ['Is Xpenzy free?', 'Yes. Start on the Free plan, no payment details required. Standard and Premium are open inside the app when you want higher limits and no ads — one payment, no autopay.'],
+              ['How does the festival offer work?', 'When a festival offer is live, the discounted price shows on the plan cards above and is applied automatically at checkout. Renewal is at the regular price.'],
               ['Do I need to link my bank account?', 'No. You add entries yourself or by AI voice/chat. No bank password, PIN or OTP is ever asked.'],
               ['Does it work offline?', 'Yes. Installed app opens offline, shows saved data, and queues new expenses/income to sync later.'],
               ['Which languages does AI voice support?', 'English, Hindi, Tamil and Telugu, including Tanglish and Hinglish speech.'],
@@ -361,7 +430,7 @@ const Landing = () => {
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <CheckCircle className="w-4 h-4 text-primary" />
-                Cancel anytime
+                No autopay
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <CheckCircle className="w-4 h-4 text-primary" />
@@ -409,7 +478,6 @@ const Landing = () => {
               <h4 className="font-semibold mb-4">Support</h4>
               <ul className="space-y-2 text-muted-foreground">
                 <li>
-                  {/* TODO: Confirm this mailbox is active before publishing to production. */}
                   <a href="mailto:support@xpenzy.in" className="hover:text-foreground transition-colors">support@xpenzy.in</a>
                 </li>
                 <li><Link to="/privacy" className="hover:text-foreground transition-colors">Privacy questions</Link></li>
