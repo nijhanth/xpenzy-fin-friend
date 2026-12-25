@@ -472,7 +472,7 @@ const Landing = () => {
       {/* Footer */}
       <footer className="bg-card border-t border-border pb-28 pt-16 sm:pb-16">
         <div className="container mx-auto px-6">
-          <div className="grid md:grid-cols-4 gap-8">
+          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-5">
             <div className="space-y-4">
               <div className="flex items-center gap-3">
                 <FinanceLogo className="h-11 w-11 shrink-0" />
@@ -495,6 +495,18 @@ const Landing = () => {
                 <li><a href="#plans" className="hover:text-foreground transition-colors">Plans & pricing</a></li>
                 <li><Link to="/auth?mode=signup" className="hover:text-foreground transition-colors">Get started free</Link></li>
                 <li><Link to="/auth?mode=signin" className="hover:text-foreground transition-colors">Sign in</Link></li>
+                <li><Link to="/about" className="hover:text-foreground transition-colors">About Xpenzy</Link></li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="font-semibold mb-4">Money guides</h4>
+              <ul className="space-y-2 text-muted-foreground">
+                <li><Link to="/guides/monthly-budget-india" className="hover:text-foreground transition-colors">Monthly budget</Link></li>
+                <li><Link to="/guides/track-expenses" className="hover:text-foreground transition-colors">Track expenses</Link></li>
+                <li><Link to="/guides/sip-investing-basics" className="hover:text-foreground transition-colors">SIP basics</Link></li>
+                <li><Link to="/guides/emergency-fund" className="hover:text-foreground transition-colors">Emergency fund</Link></li>
+                <li><Link to="/guides" className="hover:text-foreground transition-colors">All guides</Link></li>
               </ul>
             </div>
 
@@ -510,6 +522,7 @@ const Landing = () => {
             <div>
               <h4 className="font-semibold mb-4">Support</h4>
               <ul className="space-y-2 text-muted-foreground">
+                <li><Link to="/contact" className="hover:text-foreground transition-colors">Contact us</Link></li>
                 <li>
                   <a href="mailto:support@xpenzy.in" className="hover:text-foreground transition-colors">support@xpenzy.in</a>
                 </li>

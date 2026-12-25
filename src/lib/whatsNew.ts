@@ -10,10 +10,12 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.4',
+  version: '1.0.5',
   date: '25 Dec 2026',
-  title: 'App updates fixed',
+  title: 'Money guides, About & Contact',
   items: [
+    'New free Money guides, About, and Contact pages — no sign-up needed to read.',
+    'Privacy Policy now explains ads and advertising cookies clearly.',
     'App updates now shows correct current version.',
     'Refresh & update button fits mobile screen.',
     'Waiting Approvals and Settings now use proper Windows/desktop width with two-column layout.',
