@@ -578,3 +578,9 @@ input[type="file"]::file-selector-button {
 @media (prefers-reduced-motion: reduce) {
   .reminder-focus-pulse { animation: none !important; }
 }
+
+/* Desktop: proper app width, compact cards, no stretched mobile UI */
+@media (min-width:1024px){
+  main .max-w-6xl{max-width:72rem}
+  main .max-w-7xl{max-width:80rem}
+}

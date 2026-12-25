@@ -186,11 +186,25 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
 
   return (
     <>
+
+      {/* Desktop sidebar (lg+): replaces mobile bottom bar */}
+      <aside aria-label="Main" className="fixed inset-y-0 left-0 z-50 hidden w-60 flex-col border-r border-border bg-card/95 px-3 py-5 backdrop-blur lg:flex">
+        <div className="px-2 pb-4 text-xl font-extrabold tracking-tight text-primary">Xpenzy</div>
+        <button type="button" onClick={() => setAddOpen(true)} className="mb-4 flex h-11 items-center justify-center gap-2 rounded-xl bg-primary font-semibold text-primary-foreground shadow hover:opacity-90"><Plus className="h-5 w-5" />{t('add')}</button>
+        <div className="flex-1 space-y-1 overflow-y-auto">
+          {[...leftItems, ...rightItems, ...moreItems].map((i) => { const Icon=i.icon; const badge=badgeFor(i.id); const active=activeTab===i.id; return (
+            <button key={i.id} type="button" onClick={() => onTabChange(i.id)} aria-current={active?'page':undefined}
+              className={cn('relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors', active?'bg-secondary font-semibold text-primary':'text-muted-foreground hover:bg-muted hover:text-foreground')}>
+              <span className="relative"><Icon className="h-5 w-5" aria-hidden />{badge.count>0 && <Badge count={badge.count} label={badge.label} />}</span>
+              <span className="truncate">{t(i.label)}</span>
+            </button>); })}
+        </div>
+      </aside>
       <nav
         aria-label="Main"
         aria-hidden={keyboardOpen || undefined}
         className={cn(
-          'fixed inset-x-0 bottom-0 z-50 border-t border-border bg-card/95 backdrop-blur transition-transform duration-200',
+          'fixed inset-x-0 bottom-0 z-50 border-t lg:hidden border-border bg-card/95 backdrop-blur transition-transform duration-200',
           // Slide the whole bar (incl. centre Add button) away while the
           // on-screen keyboard is open so it never floats over content.
           keyboardOpen && 'pointer-events-none translate-y-[calc(100%+2rem)]',
