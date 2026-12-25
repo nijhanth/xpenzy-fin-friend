@@ -1,1 +1,14 @@
-{"date": "25 Dec 2026", "items": ["New update popup shows once with Refresh & update / Later.", "Waiting Approvals and Settings now use proper Windows/desktop width with two-column layout.", "Windows/desktop has a left sidebar and proper screen width \u2014 no stretched mobile layout.", "Reports filters fit on desktop: This year and Custom are visible.", "Settings shows your app version, checks for updates, and updates with one tap.", "When a new app update is ready, one notification (if allowed) opens Settings \u2192 App updates."], "title": "Update popup + desktop layout", "version": "1.0.3"}
+{
+  "version": "1.0.4",
+  "date": "25 Dec 2026",
+  "title": "App updates fixed",
+  "items": [
+    "App updates now shows correct current version.",
+    "Refresh & update button fits mobile screen.",
+    "Waiting Approvals and Settings now use proper Windows/desktop width with two-column layout.",
+    "Windows/desktop has a left sidebar and proper screen width — no stretched mobile layout.",
+    "Reports filters fit on desktop: This year and Custom are visible.",
+    "Settings shows your app version, checks for updates, and updates with one tap.",
+    "When a new app update is ready, one notification (if allowed) opens Settings → App updates."
+  ]
+}

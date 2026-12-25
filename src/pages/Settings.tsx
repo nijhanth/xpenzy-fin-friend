@@ -42,6 +42,7 @@ import { Label } from '@/components/ui/label';
 import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
+import { CURRENT_WHATS_NEW } from '@/lib/whatsNew';
 import { OPEN_APP_UPDATES_EVENT, consumeAppUpdatesFocus } from '@/lib/appUpdateNotification';
 import { Security } from './Security';
 import { EmailAutoAdd } from '@/components/settings/EmailAutoAdd';
@@ -1266,12 +1267,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 </p>
               </div>
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:shrink-0">
               <Button
                 variant="outline"
                 onClick={() => { void checkForUpdates(); }}
                 disabled={!online || updateStatus === 'checking' || updateStatus === 'updating'}
-                className="h-11 flex-1 sm:flex-none"
+                className="h-11 w-full sm:w-auto sm:flex-none"
               >
                 {updateStatus === 'checking'
                   ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
@@ -1279,12 +1280,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 {updateStatus === 'error' ? 'Try again' : 'Check for updates'}
               </Button>
               {updateStatus === 'available' ? (
-                <Button onClick={applyUpdate} className="h-11 flex-1 sm:flex-none">
+                <Button onClick={applyUpdate} className="h-11 w-full sm:w-auto sm:flex-none">
                   <Download className="mr-2 h-4 w-4" aria-hidden />
                   Refresh &amp; update
                 </Button>
               ) : updateStatus === 'updating' ? (
-                <Button disabled className="h-11 flex-1 sm:flex-none">
+                <Button disabled className="h-11 w-full sm:w-auto sm:flex-none">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
                   Restarting…
                 </Button>
@@ -1293,7 +1294,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           </div>
           <div className="rounded-2xl bg-muted/50 px-4 py-3 text-sm">
             <p className="font-semibold text-foreground">
-              Current version {__APP_VERSION__}
+              Current version {CURRENT_WHATS_NEW.version}
               <span className="font-normal text-muted-foreground"> · build {__APP_BUILD_ID__}</span>
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1326,7 +1327,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           </div>
           {history.length > 1 && (
             <p className="text-xs text-muted-foreground">
-              Previous versions on this phone: {history.slice(1, 4).map((entry) => `${entry.version} (${new Date(entry.installedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })})`).join(' · ')}
+              Previous versions on this phone: {history.filter((e,i,a)=>a.findIndex(x=>x.version===e.version)===i).slice(1, 4).map((entry) => `${entry.version} (${new Date(entry.installedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })})`).join(' · ')}
             </p>
           )}
           {historyError && (
@@ -1346,7 +1347,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <p className="pt-2 text-center lg:col-span-2 text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
+      <p className="pt-2 text-center lg:col-span-2 text-xs text-muted-foreground">Xpenzy · Version {CURRENT_WHATS_NEW.version}</p>
 
       <AlertDialog open={Boolean(pendingExportWarning)} onOpenChange={(open) => { if (!open) setPendingExportWarning(null); }}>
         <AlertDialogContent>

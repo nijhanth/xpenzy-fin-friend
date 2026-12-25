@@ -105,7 +105,7 @@ export const useAppUpdate = () => {
 
       const validHistory = parsedHistory.filter(isUpdateHistoryEntry);
       const currentVersion = {
-        version: __APP_VERSION__,
+        version: CURRENT_WHATS_NEW.version,
         buildId: __APP_BUILD_ID__,
         buildDate: __APP_BUILD_DATE__,
       };
@@ -115,7 +115,7 @@ export const useAppUpdate = () => {
           ? { ...currentEntry, ...currentVersion }
           : { ...currentVersion, installedAt: new Date().toISOString() },
         ...validHistory.filter((entry) => entry.buildId !== currentVersion.buildId),
-      ].slice(0, MAX_UPDATE_HISTORY);
+      ].filter((e,i,a)=>a.findIndex(x=>x.version===e.version)===i).slice(0, MAX_UPDATE_HISTORY);
 
       localStorage.setItem(UPDATE_HISTORY_KEY, JSON.stringify(nextHistory));
       setHistory(nextHistory);

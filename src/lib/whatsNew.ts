@@ -10,11 +10,12 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.3',
+  version: '1.0.4',
   date: '25 Dec 2026',
-  title: 'Update popup + desktop layout',
+  title: 'App updates fixed',
   items: [
-    'New update popup shows once with Refresh & update / Later.',
+    'App updates now shows correct current version.',
+    'Refresh & update button fits mobile screen.',
     'Waiting Approvals and Settings now use proper Windows/desktop width with two-column layout.',
     'Windows/desktop has a left sidebar and proper screen width — no stretched mobile layout.',
     'Reports filters fit on desktop: This year and Custom are visible.',
