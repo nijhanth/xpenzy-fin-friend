@@ -10,11 +10,13 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.0',
+  version: '1.0.1',
   date: '25 Dec 2026',
-  title: 'Payments, invoices and app updates',
+  title: 'Better Windows desktop layout',
   items: [
-    'Settings now shows your app version, checks for updates, and updates with one tap.',
+    'Windows/desktop now has a left sidebar and proper screen width — no stretched mobile layout.',
+    'Reports filters now fit on desktop: This year and Custom are visible.',
+    'Settings shows your app version, checks for updates, and updates with one tap.',
     'When a new app update is ready, one notification (if allowed) opens Settings → App updates.',
     'Premium invoice PDF and payment email with the same design.',
     'Christmas festival offer: Standard ₹29 and Premium ₹71 till 1 Jan.',

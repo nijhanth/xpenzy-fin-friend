@@ -891,8 +891,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
       {/* One-row toolbar: report tabs + date chips in a single scroll row. Period is shown once, in the hero. */}
       <div className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
-        <div className="flex items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Report type">
+        <div className="flex items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-wrap lg:overflow-visible">
+          <div className="flex shrink-0 items-center gap-1.5 lg:shrink lg:flex-wrap" role="group" aria-label="Report type">
             {reportTypes.map(type => {
               const TypeIcon = type.icon;
               const selected = reportType === type.id;
@@ -902,7 +902,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           {(
             <>
               <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
-              <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label="Date range">
+              <div className="flex shrink-0 items-center gap-1.5 lg:shrink lg:flex-wrap" role="group" aria-label="Date range">
                 {[
                   { label: 'This month', value: 'thisMonth' as DateRange },
                   { label: 'Last month', value: 'lastMonth' as DateRange },
