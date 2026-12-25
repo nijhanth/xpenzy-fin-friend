@@ -29,6 +29,7 @@ export const legalPages: Record<LegalPageType, { title: string; intro: string; s
           'Finance information you choose to enter: expenses, income, budgets, savings goals, investments, accounts or wallets you track, notes, reminders, categories, dates, amounts, and payment modes.',
           'AI assistant information: your chat messages, questions, and the finance summaries or recent records needed to answer you when you use AI features.',
           'Technical information: basic device, browser, app, security, and diagnostic information needed to operate, protect, and improve Xpenzy.',
+          'Visitor analytics: when you visit a public Xpenzy page, we automatically record the page, visit source (such as Instagram, YouTube, Google, or direct), approximate city/region/country from our hosting provider, device type, operating system, browser, and time, so we can understand which links bring visitors. We do not store your IP address for this, and it is not linked to your name, email, or finance data unless you separately sign up or give your email with consent.',
           'Subscription information: your plan, plan status, and expiry information. Card or bank payment details are handled by the payment provider, if payments are enabled, and are not stored by Xpenzy.',
         ],
       },

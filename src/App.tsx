@@ -9,6 +9,7 @@ import { useConnectivityState } from "@/lib/connectivity";
 import { useLastQueueDrainedAt, usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
+import { trackVisit } from "@/lib/visitorSource";
 import NotFound from "./pages/NotFound";
 import Admin from "./pages/Admin";
 import { PrivacyPolicy, TermsAndConditions, RefundPolicy } from "./pages/Legal";
@@ -92,6 +93,7 @@ const OfflineScreen = () => (
 const AppRoutes = () => {
   const { user, loading } = useAuth();
   const location = useLocation();
+  useEffect(()=>{ if(!location.pathname.startsWith('/app')&&!location.pathname.startsWith('/admin')) void trackVisit(); },[location.pathname]);
   const connectivity = useConnectivityState();
   const online = connectivity !== 'offline';
   const pendingSync = usePendingSyncCount();
