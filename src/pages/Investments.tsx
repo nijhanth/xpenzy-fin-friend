@@ -1,21 +1,24 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { useCardGradient } from '@/lib/cardColors';
 import { PieChart, Pie, Cell, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend, AreaChart, Area, ReferenceLine } from 'recharts';
 import { TrendingUp, Plus, DollarSign, Calendar, Target, Wallet, History, ChevronDown, ChevronUp, Sparkles, WalletCards, CircleDollarSign, CalendarDays, FileUp, CheckCircle2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY } from '@/lib/planLimits';
 import { InvestmentForm } from '@/components/forms/InvestmentForm';
 import { InvestmentTransactionForm } from '@/components/forms/InvestmentTransactionForm';
 import { InvestmentAssetSetupForm } from '@/components/forms/InvestmentAssetSetupForm';
 import { InvestmentAssetEventForm } from '@/components/forms/InvestmentAssetEventForm';
 import { PropertyMoneyForm } from '@/components/forms/PropertyMoneyForm';
+import { RdEquityInvestmentForm, RdEquityActionForm, type RdEquityKind } from '@/components/forms/RdEquityInvestmentForm';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { MarketRatesStrip } from '@/components/investments/MarketRatesStrip';
@@ -24,19 +27,45 @@ import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
 import { readFirstWorksheet } from '@/lib/xlsxReader';
 import type { InvestmentAssetEventType, InvestmentEntry, InvestmentTransaction } from '@/types/financial';
-import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics, calculateInvestmentAssetPeriodMetrics } from '@/lib/investmentCalculations';
-import { parseMutualFundSummary, type ImportedMutualFund, type ImportedSummary } from '@/lib/investmentStatementImport';
+import { calculateInvestmentAssetEventRealizedProfitLoss, calculateInvestmentAssetMetrics, calculateInvestmentAssetPeriodMetrics, summarizeInvestmentProfit } from '@/lib/investmentCalculations';
+import { classifyStatementImport, isStatementImportedNotes, parseAngelOneSummary, parseMutualFundSummary, type ImportedMutualFund, type ImportedSummary } from '@/lib/investmentStatementImport';
+import { Checkbox } from '@/components/ui/checkbox';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { AREA_UNIT_TO_SQFT, parseRealEstateDetails, propertySpendingKind, propertySpendingLabel, stripPropertyMarkers, stripRealEstateDetails, PROPERTY_RENT_MARKER } from '@/lib/realEstateDetails';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
+import { completeLinkedReminder } from '@/lib/reminderCompletion';
 import { useAuth } from '@/contexts/AuthContext';
+import { database } from '@/lib/database';
 
 type FundSnapshot = { date: string; invested: number; current: number; units: number; transaction?: InvestmentTransaction };
 type GrowthRange = '1m' | '3m' | '6m' | '1y' | 'all';
 
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+// On touch devices the keyboard covers the lower half of the dialog;
+// keep the focused field visible inside the scrollable body.
+const scrollFocusedFieldIntoView = (event: React.FocusEvent) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches('input, textarea, select')) return;
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+};
 const statementSnapshotPrefix = 'Statement snapshot:';
 const statementContributionNotes = (date: string) => `Statement contribution: actual contribution for ${date}`;
-const isStatementImportedInvestment = (notes?: string) => notes?.startsWith('Imported from mutual fund statement') || notes?.startsWith('Imported from Angel One statement');
+const isStatementImportedInvestment = (notes?: string) => isStatementImportedNotes(notes);
+/** Received amount the user entered for a statement-confirmed redemption. */
+const statementRedeemProceedsFromNotes = (notes?: string | null) => {
+  const value = notes?.match(/redeem-proceeds=(-?\d+(?:\.\d+)?)/)?.[1];
+  return value === undefined ? undefined : Number(value);
+};
 const estimateUnrecordedContribution = (
   investmentId: string | undefined,
   statementDate: string,
@@ -63,6 +92,19 @@ const realizedProfitLossFromNotes = (notes?: string) => {
   const value = notes?.match(/realized=(-?\d+(?:\.\d+)?)/)?.[1];
   return value === undefined ? undefined : Number(value);
 };
+const redemptionProceedsFromNotes = (notes?: string) => {
+  const value = notes?.match(/Manual redemption: proceeds=(-?\d+(?:\.\d+)?)/)?.[1];
+  return value === undefined ? undefined : Number(value);
+};
+/**
+ * Change in TOTAL profit (unrealised + realised) caused by one legacy
+ * transaction. A redemption's profit_loss field reverses the unrealised
+ * profit already counted (partial: -realised; full: -unrealised before),
+ * so adding the realised amount back gives the true change (~0 for a
+ * partial redemption at current value) instead of counting it twice.
+ */
+const legacyTransactionTotalProfitDelta = (transaction: InvestmentTransaction) =>
+  Number(transaction.profit_loss || 0) + (realizedProfitLossFromNotes(transaction.notes) ?? 0);
 
 function readStatementSnapshot(transaction: { date: string; amount: number; profit_loss?: number; notes?: string }, baseInvested: number): FundSnapshot {
   const storedValues = transaction.notes?.match(/kind=(basis|period);\s*invested=(-?\d+(?:\.\d+)?);\s*current=(-?\d+(?:\.\d+)?);\s*units=(-?\d+(?:\.\d+)?)/);
@@ -79,58 +121,29 @@ function readStatementSnapshot(transaction: { date: string; amount: number; prof
   };
 }
 
-function parseAngelOneSummary(rows: string[][]) {
-  const normalized = (value?: string) => (value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  const headerIndex = rows.findIndex(row => {
-    const headers = row.map(normalized);
-    return headers.some(value => ['tradingsymbol', 'symbol', 'scripname', 'stockname', 'instrument', 'fundname'].includes(value)) &&
-      headers.some(value => ['quantity', 'qty', 'holdingqty', 'units'].includes(value));
-  });
-  if (headerIndex < 0) throw new Error('Could not find an Angel One holdings table. Include columns for Fund Name or Scrip, Units/Quantity, Invested Value, and Current Value.');
-  const headers = rows[headerIndex].map(normalized);
-  const findColumn = (...names: string[]) => headers.findIndex(value => names.includes(value));
-  const nameColumn = findColumn('tradingsymbol', 'symbol', 'scripname', 'stockname', 'instrument', 'fundname');
-  const isMutualFundReport = headers[nameColumn] === 'fundname';
-  const unitsColumn = findColumn('quantity', 'qty', 'holdingqty', 'units');
-  const investedColumn = findColumn('investedvalue', 'investmentvalue', 'costvalue', 'buyvalue', 'averageprice', 'avgprice', 'buyprice');
-  const currentColumn = headers.findIndex(value => ['currentvalue', 'marketvalue', 'holdingvalue', 'ltpvalue', 'presentvalue', 'ltp'].includes(value) || value.startsWith('valueason'));
-  if ([nameColumn, unitsColumn, investedColumn, currentColumn].some(index => index < 0)) {
-    throw new Error('The Angel One holdings table must include Scrip/Trading Symbol, Quantity, Invested/Buy Value, and Current/Market Value columns.');
-  }
-  const toAmount = (value?: string) => Number((value || '').replace(/[₹,\s]/g, ''));
-  const holdings = new Map<string, ImportedMutualFund>();
-  for (const row of rows.slice(headerIndex + 1)) {
-    const name = row[nameColumn]?.trim();
-    if (!name) continue;
-    const units = toAmount(row[unitsColumn]);
-    const rawInvested = toAmount(row[investedColumn]);
-    const rawCurrent = toAmount(row[currentColumn]);
-    const invested = headers[investedColumn] === 'averageprice' || headers[investedColumn] === 'avgprice' || headers[investedColumn] === 'buyprice' ? units * rawInvested : rawInvested;
-    const current = headers[currentColumn] === 'ltp' ? units * rawCurrent : rawCurrent;
-    if (![units, invested, current].every(Number.isFinite) || units <= 0) continue;
-    const holding = holdings.get(name) || { name, units: 0, invested: 0, current: 0, monthlyContribution: 0, type: isMutualFundReport ? 'Mutual Fund' as const : 'Stocks' as const };
-    holding.units += units;
-    holding.invested += invested;
-    holding.current += current;
-    holdings.set(name, holding);
-  }
-  if (!holdings.size) throw new Error('No Angel One stock holdings were found in this workbook.');
-  const asOfText = rows.flat().find(value => /(?:as\s*on|statement\s*date)\s*:?\s*\d{1,2}[-/ ]\w+[-/ ]\d{2,4}/i.test(value?.trim() || ''));
-  const dateMatch = asOfText?.match(/(\d{1,2})[-/ ]([A-Za-z]{3,9}|\d{1,2})[-/ ](\d{2,4})/);
-  let asOfDate = new Date().toISOString().slice(0, 10);
-  if (dateMatch) {
-    const month = /^\d+$/.test(dateMatch[2]) ? Number(dateMatch[2]) - 1 : new Date(`${dateMatch[2]} 1, 2000`).getMonth();
-    const year = Number(dateMatch[3]) < 100 ? 2000 + Number(dateMatch[3]) : Number(dateMatch[3]);
-    const parsed = new Date(year, month, Number(dateMatch[1]));
-    if (Number.isFinite(parsed.getTime())) asOfDate = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
-  }
-  const items = [...holdings.values()];
-  return { holdings: items, asOfDate, summaryInvested: items.reduce((sum, item) => sum + item.invested, 0), summaryCurrent: items.reduce((sum, item) => sum + item.current, 0), source: 'Angel One' as const };
-}
+const ADD_INVESTMENT_TYPES: ReadonlyArray<{
+  type: InvestmentEntry['type'];
+  label: string;
+}> = [
+  { type: 'Equity', label: 'Equity' },
+  { type: 'ETF', label: 'ETF' },
+  { type: 'RD', label: 'RD' },
+  { type: 'Mutual Fund', label: 'Mutual Fund' },
+  { type: 'Gold', label: 'Gold' },
+  { type: 'Silver', label: 'Silver' },
+  { type: 'Crypto', label: 'Crypto' },
+  { type: 'Real Estate', label: 'Real Estate' },
+  { type: 'FD', label: 'FD' },
+  { type: 'Custom', label: 'Custom' },
+  { type: 'Stocks', label: 'Stocks' },
+];
 
 // Investment type colors
 const INVESTMENT_COLORS: Record<string, string> = {
   'Stocks': 'hsl(142, 76%, 36%)',
+  'Equity': 'hsl(142, 76%, 36%)',
+  'ETF': 'hsl(160, 84%, 39%)',
+  'RD': 'hsl(340, 82%, 52%)',
   'Mutual Funds': 'hsl(199, 89%, 48%)',
   'Mutual Fund': 'hsl(199, 89%, 48%)',
   'Bonds': 'hsl(262, 83%, 58%)',
@@ -146,8 +159,13 @@ const INVESTMENT_COLORS: Record<string, string> = {
 };
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', maximumFractionDigits: 0,
+  style: 'currency', currency: 'INR',
+  // Whole rupees stay clean; paise (e.g. share price ₹18.47) must show.
+  minimumFractionDigits: Number.isInteger(Math.round(amount * 100) / 100) ? 0 : 2,
+  maximumFractionDigits: 2,
 }).format(amount);
+const formatSignedCurrency = (amount: number) =>
+  `${amount > 0 ? '+' : amount < 0 ? '−' : ''}${formatCurrency(Math.abs(amount))}`;
 
 /** Notes written by imports/encodings are for the app, not for people. */
 const visibleNote = (notes?: string | null) => {
@@ -223,11 +241,17 @@ const GrowthTooltip = ({ active, payload, label }: any) => {
             <span className="text-sm text-muted-foreground">Portfolio Value:</span>
             <span className="text-sm font-semibold text-investment">₹{data.value.toLocaleString()}</span>
           </div>
-          {data.change !== undefined && (
+          {data.addedChange !== undefined && (
             <div className="flex justify-between gap-4">
-              <span className="text-sm text-muted-foreground">Change:</span>
-              <span className={`text-sm font-medium ${data.change >= 0 ? 'text-success' : 'text-destructive'}`}>
-                {data.change >= 0 ? '+' : ''}₹{data.change.toLocaleString()}
+              <span className="text-sm text-muted-foreground">You added (net):</span>
+              <span className="text-sm font-medium text-foreground">{formatSignedCurrency(data.addedChange)}</span>
+            </div>
+          )}
+          {data.marketChange !== undefined && (
+            <div className="flex justify-between gap-4">
+              <span className="text-sm text-muted-foreground">Market gain/loss:</span>
+              <span className={`text-sm font-medium ${data.marketChange >= 0 ? 'text-success' : 'text-destructive'}`}>
+                {formatSignedCurrency(data.marketChange)}
               </span>
             </div>
           )}
@@ -272,7 +296,7 @@ export const Investments = () => {
     && investmentLimit !== null && data.investments.length >= investmentLimit;
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [addInvestmentDialogOpen, setAddInvestmentDialogOpen] = useState(false);
-  const [selectedAddInvestmentType, setSelectedAddInvestmentType] = useState<InvestmentEntry['type']>('Mutual Fund');
+  const [selectedAddInvestmentType, setSelectedAddInvestmentType] = useState<InvestmentEntry['type'] | null>(null);
   const [assetSetupOpen, setAssetSetupOpen] = useState(false);
   const [assetSetupInitialType, setAssetSetupInitialType] = useState<InvestmentEntry['type']>('Stocks');
   const [assetSetupTarget, setAssetSetupTarget] = useState<InvestmentEntry | null>(null);
@@ -291,27 +315,37 @@ export const Investments = () => {
   } | null>(null);
   
   const [editingEntry, setEditingEntry] = useState<string | null>(null);
+  const [rdEquityOpen, setRdEquityOpen] = useState(false);
+  const [rdEquityKind, setRdEquityKind] = useState<RdEquityKind>('equity');
+  const [rdEquityEditing, setRdEquityEditing] = useState<InvestmentEntry | null>(null);
+  const [rdEquityAction, setRdEquityAction] = useState<{ investment: InvestmentEntry; mode: 'installment' | 'close' | 'dividend' } | null>(null);
   const [importPreview, setImportPreview] = useState<ImportedSummary | null>(null);
   
   const { toast } = useToast();
+  // Only expense/savings links occupy a reminder. Investment contributions
+  // are monthly history, so the same MF reminder can link many months/funds.
   const occupiedReminderIds = useMemo(() => new Set([
     ...data.expenses.map(item => item.linkedNoteId).filter((id): id is string => !!id),
     ...data.savingsTransactions.map(item => item.linked_note_id).filter((id): id is string => !!id),
-    ...data.investmentTransactions.map(item => item.linked_note_id).filter((id): id is string => !!id),
-    ...data.investments.map(item => item.linked_note_id).filter((id): id is string => !!id),
-  ]), [data.expenses, data.savingsTransactions, data.investmentTransactions, data.investments]);
+  ]), [data.expenses, data.savingsTransactions]);
   const importReminderExclusions = useMemo(() => {
     const exclusions = new Map<string, ReadonlySet<string>>();
     if (!importPreview) return exclusions;
     for (const holding of importPreview.holdings) {
-      const excluded = new Set(occupiedReminderIds);
-      for (const other of importPreview.holdings) {
-        if ((other.name !== holding.name || other.type !== holding.type) && other.linkedReminderId) excluded.add(other.linkedReminderId);
-      }
-      exclusions.set(`${holding.type}:${holding.name}`, excluded);
+      exclusions.set(`${holding.type}:${holding.name}`, occupiedReminderIds);
     }
     return exclusions;
   }, [importPreview, occupiedReminderIds]);
+  const [reminderTitles, setReminderTitles] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    void loadNotesOfflineFirst()
+      .then((items: Array<{ id: string; title: string }>) => {
+        if (!cancelled) setReminderTitles(Object.fromEntries(items.map((item) => [item.id, item.title])));
+      })
+      .catch(() => { /* history simply shows no reminder name */ });
+    return () => { cancelled = true; };
+  }, []);
   const [transactionFormOpen, setTransactionFormOpen] = useState(false);
   const [currentInvestment, setCurrentInvestment] = useState<{
     id: string;
@@ -326,8 +360,65 @@ export const Investments = () => {
   const [importProgress, setImportProgress] = useState('');
   const [statementSource, setStatementSource] = useState<'Groww' | 'Angel One'>('Groww');
   const [importError, setImportError] = useState('');
+  // Batch 4 preview safeguards: a missing statement date must be picked by
+  // the user, and funds absent from the statement are marked redeemed only
+  // after an explicit tick, with the amount actually received entered.
+  const [statementDateMissing, setStatementDateMissing] = useState(false);
+  const [confirmImportRedemptions, setConfirmImportRedemptions] = useState(false);
+  const [importRedemptionAmounts, setImportRedemptionAmounts] = useState<Record<string, string>>({});
+  const resetImportPreview = useCallback(() => {
+    setImportPreview(null);
+    setImportError('');
+    setStatementDateMissing(false);
+    setConfirmImportRedemptions(false);
+    setImportRedemptionAmounts({});
+  }, []);
+  // New / Updated / Skipped / Will be marked redeemed, computed from the
+  // same holdings the import will save. Last value/date per existing fund
+  // come from its latest non-zero statement snapshot (consistent pair).
+  const classifyForPreview = useCallback((holdings: ImportedMutualFund[], statementDate = '') =>
+    classifyStatementImport(holdings, data.investments.map(investment => {
+      const snapshots = data.investmentTransactions
+        .filter(transaction => transaction.investment_id === investment.id && transaction.notes?.startsWith(statementSnapshotPrefix))
+        .map(transaction => readStatementSnapshot(transaction, Number(investment.initial_invested || 0)))
+        .sort((a, b) => a.date.localeCompare(b.date));
+      const lastNonZero = [...snapshots].reverse().find(snapshot => snapshot.current > 0 || snapshot.invested > 0);
+      return {
+        name: investment.name,
+        type: investment.type,
+        notes: investment.notes,
+        invested: Number(investment.invested || 0),
+        current: Number(investment.current || 0),
+        linkedReminderId: investment.linked_note_id || '',
+        lastValue: lastNonZero?.current ?? Number(investment.current || 0),
+        lastValueDate: lastNonZero?.date
+          || investment.notes?.match(/Value as of (\d{4}-\d{2}-\d{2})/)?.[1]
+          || snapshots[snapshots.length - 1]?.date
+          || investment.date,
+      };
+    }), statementDate), [data.investments, data.investmentTransactions]);
+  const importClassification = useMemo(
+    () => (importPreview ? classifyForPreview(importPreview.holdings, importPreview.asOfDate) : null),
+    [importPreview, classifyForPreview],
+  );
+  const importRedemptionKey = (fund: { type: string; name: string }) =>
+    `${fund.type}:${fund.name.trim().toLowerCase()}`;
+  const importRedemptionAmountError = (fund: { type: string; name: string }) => {
+    const raw = importRedemptionAmounts[importRedemptionKey(fund)];
+    if (raw === undefined || raw.trim() === '') return 'Enter the amount received (₹0 or more).';
+    const amount = Number(raw);
+    return Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000_000
+      ? '' : 'Enter the amount received between ₹0 and ₹1,000,000,000.';
+  };
+  const importDateError = !importPreview ? ''
+    : !importPreview.asOfDate ? 'Pick the statement date to continue.'
+    : importPreview.asOfDate > istToday() ? 'Statement date cannot be in the future.'
+    : '';
+  const importRedemptionsBlocked = Boolean(importClassification?.redeemedFunds.length)
+    && confirmImportRedemptions
+    && importClassification.redeemedFunds.some(fund => importRedemptionAmountError(fund));
   const [redemptionTarget, setRedemptionTarget] = useState<InvestmentEntry | null>(null);
-  const [redemptionDate, setRedemptionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [redemptionDate, setRedemptionDate] = useState(istToday());
   const [redemptionProceeds, setRedemptionProceeds] = useState('');
   const [redemptionMode, setRedemptionMode] = useState<'partial' | 'full'>('partial');
   const [redemptionInvested, setRedemptionInvested] = useState('');
@@ -339,6 +430,45 @@ export const Investments = () => {
   const [editingRedemptionAccountId, setEditingRedemptionAccountId] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [growthRange, setGrowthRange] = useState<GrowthRange>('1m');
+  const [redemptionFieldError, setRedemptionFieldError] = useState<{ fieldId: string; message: string } | null>(null);
+  const [isSavingEditRedemption, setIsSavingEditRedemption] = useState(false);
+  const [editRedemptionError, setEditRedemptionError] = useState<{ fieldId: string; message: string } | null>(null);
+  const editRedemptionLockRef = useRef(false);
+  const redemptionSnapshotRef = useRef('');
+  const latestRedemptionSnapshotRef = useRef('');
+  const editRedemptionSnapshotRef = useRef('');
+  const latestEditRedemptionSnapshotRef = useRef('');
+  latestRedemptionSnapshotRef.current = JSON.stringify([redemptionDate, redemptionProceeds, redemptionMode, redemptionInvested, redemptionAccountId]);
+  latestEditRedemptionSnapshotRef.current = JSON.stringify([editingRedemptionDate, editingRedemptionProceeds, editingRedemptionAccountId]);
+  const isRedemptionDirty = Boolean(redemptionSnapshotRef.current) && latestRedemptionSnapshotRef.current !== redemptionSnapshotRef.current;
+  const isEditRedemptionDirty = Boolean(editRedemptionSnapshotRef.current) && latestEditRedemptionSnapshotRef.current !== editRedemptionSnapshotRef.current;
+  useEffect(() => {
+    if (!redemptionTarget) return;
+    setRedemptionFieldError(null);
+    const timer = window.setTimeout(() => { redemptionSnapshotRef.current = latestRedemptionSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [redemptionTarget]);
+  useEffect(() => {
+    if (!editingRedemption) return;
+    setEditRedemptionError(null);
+    const timer = window.setTimeout(() => { editRedemptionSnapshotRef.current = latestEditRedemptionSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [editingRedemption]);
+  useEffect(() => {
+    if (importError) document.getElementById('import-statement-error')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [importError]);
+  const failRedemption = (fieldId: string, message: string) => {
+    setRedemptionError('');
+    setRedemptionFieldError({ fieldId, message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const redemptionErrorFor = (fieldId: string) => redemptionFieldError?.fieldId === fieldId
+    ? <p role="alert" className="text-xs font-medium text-destructive">{redemptionFieldError.message}</p>
+    : null;
 
   const investmentAssetMetrics = useMemo(() => {
     const metrics = new Map<string, ReturnType<typeof calculateInvestmentAssetMetrics>>();
@@ -351,24 +481,135 @@ export const Investments = () => {
     return metrics;
   }, [data.investments, data.investmentAssetDetails, data.investmentAssetEvents]);
 
-  // Calculate allocation data from investments
+  const todayKeyForTotals = (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
+  const scheduledHoldings = data.investments.filter(investment => investment.date > todayKeyForTotals);
+
+  /**
+   * One profit definition per holding (see summarizeInvestmentProfit):
+   * unrealised = current - invested still held; total = unrealised + realised.
+   * Overall return % uses total invested basis incl. sold/redeemed, not per year.
+   */
+  const holdingProfit = useCallback((investment: InvestmentEntry) => {
+    const metrics = investmentAssetMetrics.get(investment.id);
+    if (metrics) {
+      return summarizeInvestmentProfit({
+        remainingInvestedBasis: metrics.invested,
+        currentValue: metrics.currentValue,
+        realizedProfitLoss: metrics.realizedProfitLoss,
+        totalInvestedBasis: metrics.totalAcquisitionCost,
+      });
+    }
+    const transactions = data.investmentTransactions.filter(
+      transaction => transaction.investment_id === investment.id && transaction.date <= todayKeyForTotals,
+    );
+    const manualRedemptions = transactions.filter(transaction => transaction.notes?.startsWith('Manual redemption:'));
+    // Fully redeemed via statement import: realised result is the amount
+    // received the user entered in the preview; older imports without one
+    // fall back to the last non-zero snapshot's current value (estimate).
+    const snapshots = transactions
+      .filter(transaction => transaction.notes?.startsWith(statementSnapshotPrefix))
+      .map(transaction => readStatementSnapshot(transaction, Number(investment.initial_invested || 0)))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const lastNonZeroSnapshot = [...snapshots].reverse().find(snapshot => snapshot.current > 0 || snapshot.invested > 0);
+    if (redeemedDateFromNotes(investment.notes) && Number(investment.invested || 0) === 0
+      && Number(investment.current || 0) === 0 && manualRedemptions.length === 0 && lastNonZeroSnapshot) {
+      const received = statementRedeemProceedsFromNotes(investment.notes)
+        ?? statementRedeemProceedsFromNotes(snapshots[snapshots.length - 1]?.transaction?.notes)
+        ?? lastNonZeroSnapshot.current;
+      return summarizeInvestmentProfit({
+        remainingInvestedBasis: 0,
+        currentValue: 0,
+        realizedProfitLoss: received - lastNonZeroSnapshot.invested,
+        totalInvestedBasis: lastNonZeroSnapshot.invested,
+      });
+    }
+    const realizedProfitLoss = manualRedemptions.reduce(
+      (sum, transaction) => sum + (realizedProfitLossFromNotes(transaction.notes) ?? 0), 0,
+    );
+    const redeemedBasis = manualRedemptions.reduce(
+      (sum, transaction) => sum + Math.max(0, -Number(transaction.amount || 0)), 0,
+    );
+    return summarizeInvestmentProfit({
+      remainingInvestedBasis: Number(investment.invested || 0),
+      currentValue: Number(investment.current || 0),
+      realizedProfitLoss,
+      totalInvestedBasis: Number(investment.invested || 0) + redeemedBasis
+        || Number(investment.initial_invested || 0),
+    });
+  }, [data.investmentTransactions, investmentAssetMetrics, todayKeyForTotals]);
+
+  /**
+   * Portfolio snapshot at a date: current value, invested basis still held,
+   * and net cash you have added (contributions minus withdrawal proceeds).
+   * Value change over any period = net cash added + market gain/loss, so
+   * contributions are never counted as growth and a redemption (cash out at
+   * current value) is not counted as a loss or a second profit.
+   */
+  const portfolioSnapshotAt = useCallback((dateKey: string) => {
+    let value = 0;
+    let invested = 0;
+    let netAdded = 0;
+    for (const investment of data.investments) {
+      if (investment.date > dateKey) continue;
+      const details = data.investmentAssetDetails.find(item => item.investment_id === investment.id);
+      const assetEvents = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
+      if (details && assetEvents.some(event => event.date <= dateKey)) {
+        const metrics = calculateInvestmentAssetMetrics(investment, details, assetEvents, dateKey);
+        value += metrics.currentValue;
+        invested += metrics.invested;
+        netAdded += metrics.netContributions;
+        continue;
+      }
+      const allTransactions = data.investmentTransactions.filter(item => item.investment_id === investment.id);
+      const transactions = allTransactions
+        .filter(item => item.date <= dateKey)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      if (allTransactions.length === 0) {
+        invested += Number(investment.invested || 0);
+        value += Number(investment.current || 0);
+        netAdded += Number(investment.invested || 0);
+        continue;
+      }
+      const base = Number(investment.initial_invested || 0);
+      let runningInvested = base;
+      let runningValue = base;
+      let runningNetAdded = base;
+      for (const transaction of transactions) {
+        const amount = Number(transaction.amount || 0);
+        const proceeds = redemptionProceedsFromNotes(transaction.notes)
+          ?? statementRedeemProceedsFromNotes(transaction.notes);
+        // Statement snapshot with invested dropping = redemption inside the
+        // statement; without an entered received amount, proceeds are
+        // approx. the redeemed share of value then (estimate).
+        const cashChange = proceeds !== undefined
+          ? -proceeds
+          : transaction.notes?.startsWith(statementSnapshotPrefix) && amount < 0 && runningInvested > 0
+            ? amount * Math.max(0, runningValue) / runningInvested
+            : amount;
+        runningNetAdded += cashChange;
+        runningInvested += amount;
+        runningValue += amount + Number(transaction.profit_loss || 0);
+      }
+      invested += runningInvested;
+      value += runningValue;
+      netAdded += runningNetAdded;
+    }
+    return { value, invested, netAdded };
+  }, [data.investments, data.investmentTransactions, data.investmentAssetDetails, data.investmentAssetEvents]);
+
+  // Calculate allocation data from investments (scheduled/future holdings excluded)
   const allocationData = useMemo(() => {
-    if (data.investments.length === 0) return [];
-    
-    // Group investments by type and sum their current values
+    const currentHoldings = data.investments.filter(inv => inv.date <= todayKeyForTotals);
+    if (currentHoldings.length === 0) return [];
     const typeMap = new Map<string, number>();
     let totalValue = 0;
-    
-    data.investments.forEach(inv => {
+    currentHoldings.forEach(inv => {
       const type = inv.type === 'Custom' && inv.customType ? inv.customType : inv.type || 'Other';
       const currentVal = Number(inv.current || 0);
       typeMap.set(type, (typeMap.get(type) || 0) + currentVal);
       totalValue += currentVal;
     });
-    
     if (totalValue === 0) return [];
-    
-    // Convert to chart data format
     return Array.from(typeMap.entries())
       .filter(([, value]) => value > 0)
       .map(([name, value]) => ({
@@ -378,35 +619,23 @@ export const Investments = () => {
         percentage: (value / totalValue) * 100,
       }))
       .sort((a, b) => b.value - a.value);
-  }, [data.investments]);
+  }, [data.investments, todayKeyForTotals]);
 
-  // Calculate estimated portfolio growth from investment history.
+  // Portfolio value over time, split into money you added vs market gain/loss.
   const growthData = useMemo(() => {
-    const allEvents: { date: Date; amount: number }[] = [];
-    const detailedInvestmentIds = new Set(data.investmentAssetDetails.map(details => details.investment_id));
-    data.investments.forEach((investment) => {
-      if (detailedInvestmentIds.has(investment.id)) return;
-      const date = new Date(`${investment.date}T00:00:00`);
-      const amount = Number(investment.initial_invested || investment.invested || 0);
-      if (Number.isFinite(date.getTime()) && amount !== 0) allEvents.push({ date, amount });
-    });
-    data.investmentTransactions.filter(transaction => !detailedInvestmentIds.has(transaction.investment_id)).forEach((transaction) => {
-        const date = new Date(`${transaction.date}T00:00:00`);
-        const amount = Number(transaction.amount || 0) + Number(transaction.profit_loss || 0);
-        if (Number.isFinite(date.getTime()) && amount !== 0) allEvents.push({ date, amount });
-      });
-    data.investmentAssetEvents.forEach(event => {
-      const date = new Date(`${event.date}T00:00:00`);
-      if (Number.isFinite(date.getTime())) allEvents.push({ date, amount: 0 });
-    });
-    if (!allEvents.length) return [];
-    allEvents.sort((a, b) => a.date.getTime() - b.date.getTime());
+    const eventDates = [
+      ...data.investments.map(item => item.date),
+      ...data.investmentTransactions.map(item => item.date),
+      ...data.investmentAssetEvents.map(item => item.date),
+    ].filter(date => date && date <= todayKeyForTotals).sort();
+    if (!eventDates.length) return [];
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     let startDate = new Date(today);
     if (growthRange === 'all') {
-      startDate = new Date(allEvents[0].date.getFullYear(), allEvents[0].date.getMonth(), 1);
+      const first = new Date(`${eventDates[0]}T00:00:00`);
+      startDate = new Date(first.getFullYear(), first.getMonth(), 1);
     } else {
       const months = growthRange === '1m' ? 1 : growthRange === '3m' ? 3 : growthRange === '6m' ? 6 : 12;
       startDate.setMonth(startDate.getMonth() - months);
@@ -429,51 +658,52 @@ export const Investments = () => {
     }
     if (!dates.length || dates[dates.length - 1].getTime() !== today.getTime()) dates.push(today);
 
-    let previousValue = 0;
-    return dates.map((date, index) => {
-      const legacyValue = allEvents
-        .filter((event) => event.date <= date)
-        .reduce((sum, event) => sum + event.amount, 0);
+    let previous: { value: number; netAdded: number } | null = null;
+    return dates.map((date) => {
       const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-      const detailedValue = data.investmentAssetDetails.reduce((sum, details) => {
-        const investment = data.investments.find(item => item.id === details.investment_id);
-        if (!investment) return sum;
-        const events = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
-        return sum + calculateInvestmentAssetMetrics(investment, details, events, dateKey).currentValue;
-      }, 0);
-      const value = legacyValue + detailedValue;
+      const snapshot = portfolioSnapshotAt(dateKey);
       const label = growthRange === 'all' || growthRange === '1y'
         ? date.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
         : date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
-      const point = { date: label, value, change: index === 0 ? 0 : value - previousValue };
-      previousValue = value;
+      const addedChange = previous ? snapshot.netAdded - previous.netAdded : 0;
+      const valueChange = previous ? snapshot.value - previous.value : 0;
+      const point = {
+        date: label,
+        value: snapshot.value,
+        netAdded: snapshot.netAdded,
+        change: valueChange,
+        addedChange,
+        marketChange: valueChange - addedChange,
+      };
+      previous = snapshot;
       return point;
     });
-  }, [data.investments, data.investmentTransactions, data.investmentAssetDetails, data.investmentAssetEvents, growthRange]);
+  }, [data.investments, data.investmentTransactions, data.investmentAssetEvents, growthRange, portfolioSnapshotAt, todayKeyForTotals]);
 
-  // Calculate average for reference line
+  // Average portfolio value over the chart points shown (reference line).
   const avgPortfolioValue = useMemo(() => {
     if (growthData.length === 0) return 0;
     return Math.round(growthData.reduce((sum, d) => sum + d.value, 0) / growthData.length);
   }, [growthData]);
-  
-  // Calculate totals from all investments
-  const totalInvested = useMemo(() => {
-    return data.investments.reduce((sum, inv) => sum + (inv.invested || 0), 0);
-  }, [data.investments]);
-  
-  const totalCurrent = useMemo(() => {
-    return data.investments.reduce((sum, inv) => sum + (inv.current || 0), 0);
-  }, [data.investments]);
 
-  const detailedRealizedProfitLoss = [...investmentAssetMetrics.values()]
-    .reduce((sum, metrics) => sum + metrics.realizedProfitLoss, 0);
-  const totalProfitLoss = totalCurrent - totalInvested + detailedRealizedProfitLoss;
-  const portfolioCostBasis = data.investments.reduce((sum, investment) => {
-    const metrics = investmentAssetMetrics.get(investment.id);
-    return sum + (metrics?.totalAcquisitionCost ?? Number(investment.invested || 0));
-  }, 0);
-  const returnPercentage = portfolioCostBasis > 0 ? totalProfitLoss / portfolioCostBasis * 100 : 0;
+  // Portfolio totals: scheduled (future-dated) holdings are excluded.
+  const currentHoldings = data.investments.filter(investment => investment.date <= todayKeyForTotals);
+  const portfolioProfit = currentHoldings.reduce((totals, investment) => {
+    const summary = holdingProfit(investment);
+    return {
+      invested: totals.invested + summary.remainingInvestedBasis,
+      current: totals.current + summary.remainingInvestedBasis + summary.unrealizedProfitLoss,
+      unrealized: totals.unrealized + summary.unrealizedProfitLoss,
+      realized: totals.realized + summary.realizedProfitLoss,
+      total: totals.total + summary.totalProfitLoss,
+      totalInvestedBasis: totals.totalInvestedBasis + summary.totalInvestedBasis,
+    };
+  }, { invested: 0, current: 0, unrealized: 0, realized: 0, total: 0, totalInvestedBasis: 0 });
+  const totalInvested = portfolioProfit.invested;
+  const totalCurrent = portfolioProfit.current;
+  const totalProfitLoss = portfolioProfit.total;
+  const returnPercentage = portfolioProfit.totalInvestedBasis > 0
+    ? totalProfitLoss / portfolioProfit.totalInvestedBasis * 100 : 0;
   const historyYears = useMemo(() => {
     const years = new Set<number>([new Date().getFullYear()]);
     [...data.investments.map(entry => entry.date), ...data.investmentTransactions.map(entry => entry.date), ...data.investmentAssetEvents.map(entry => entry.date)]
@@ -492,36 +722,21 @@ export const Investments = () => {
   [data.investmentTransactions, historyMonthKey]);
   const selectedPeriodEnd = `${historyMonthKey}-${new Date(Number(historyYear), Number(historyMonth), 0).getDate().toString().padStart(2, '0')}`;
   const previousPeriodEnd = new Date(Date.UTC(Number(historyYear), Number(historyMonth) - 1, 0)).toISOString().slice(0, 10);
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = todayKeyForTotals;
   const selectedUpdateDate = historyMonthKey === todayKey.slice(0, 7) ? todayKey : selectedPeriodEnd;
-  const historicalPeriodTotals = useMemo(() => {
-    const calculateTotals = (periodEnd: string) => data.investments.reduce((totals, investment) => {
-      if (investment.date > periodEnd) return totals;
-      const allInvestmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === investment.id);
-      const transactionsToDate = allInvestmentTransactions.filter(transaction => transaction.date <= periodEnd);
-      const details = data.investmentAssetDetails.find(item => item.investment_id === investment.id);
-      const assetEvents = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
-      const openingDate = assetEvents.find(event => event.event_type === 'opening')?.date
-        || assetEvents.find(event => event.event_type === 'purchase')?.date;
-      if (details && openingDate && periodEnd >= openingDate) {
-        const metrics = calculateInvestmentAssetMetrics(investment, details, assetEvents, periodEnd);
-        return { invested: totals.invested + metrics.invested, current: totals.current + metrics.currentValue };
-      }
-      const legacyBase = Number(investment.initial_invested || 0)
-        || (allInvestmentTransactions.length === 0 ? Number(investment.invested || 0) : 0);
-      const invested = legacyBase + transactionsToDate.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-      const profitLoss = transactionsToDate.reduce((sum, transaction) => sum + Number(transaction.profit_loss || 0), 0);
-      return { invested: totals.invested + invested, current: totals.current + invested + profitLoss };
-    }, { invested: 0, current: 0 });
-
-    return {
-      current: calculateTotals(selectedPeriodEnd),
-      previous: calculateTotals(previousPeriodEnd),
-    };
-  }, [data.investments, data.investmentTransactions, data.investmentAssetDetails, data.investmentAssetEvents, selectedPeriodEnd, previousPeriodEnd]);
+  // Future-dated (scheduled) entries never count in current totals: for the
+  // current month use today, for a future month use the month start.
+  const effectivePeriodEnd = selectedPeriodEnd <= todayKey
+    ? selectedPeriodEnd
+    : historyMonthKey === todayKey.slice(0, 7) ? todayKey : previousPeriodEnd;
+  const historicalPeriodTotals = useMemo(() => ({
+    current: portfolioSnapshotAt(effectivePeriodEnd),
+    previous: portfolioSnapshotAt(previousPeriodEnd),
+  }), [portfolioSnapshotAt, effectivePeriodEnd, previousPeriodEnd]);
   const historicalTotals = historicalPeriodTotals.current;
   const previousHistoricalTotals = historicalPeriodTotals.previous;
-  const monthContributions = historicalTotals.invested - previousHistoricalTotals.invested;
+  // Net cash you added this month (contributions minus withdrawal proceeds).
+  const monthContributions = historicalTotals.netAdded - previousHistoricalTotals.netAdded;
   const selectedMonthAssetEvents = useMemo(() => data.investmentAssetEvents
     .filter(event => event.date?.startsWith(historyMonthKey))
     .sort((a, b) => b.date.localeCompare(a.date)),
@@ -539,12 +754,16 @@ export const Investments = () => {
 
     const legacyProfitLoss = selectedMonthTransactions
       .filter(transaction => {
+        if (transaction.date > effectivePeriodEnd) return false; // scheduled
         const detailedStartDate = detailedStartDates.get(transaction.investment_id);
         return !detailedStartDate || transaction.date <= detailedStartDate;
       })
       .reduce((sum, transaction) => {
+        // Basis/lifetime snapshots carry cumulative profit, not this month's.
         if (transaction.notes?.includes('kind=basis') || transaction.notes?.includes('lifetime gain/loss')) return sum;
-        return sum + (realizedProfitLossFromNotes(transaction.notes) ?? Number(transaction.profit_loss || 0));
+        // profit_loss + realised: redemption moves unrealised -> realised,
+        // so it is not counted again as new profit this month.
+        return sum + legacyTransactionTotalProfitDelta(transaction);
       }, 0);
 
     const detailedProfitLoss = data.investmentAssetDetails.reduce((sum, details) => {
@@ -552,7 +771,7 @@ export const Investments = () => {
       if (!investment) return sum;
       const events = data.investmentAssetEvents.filter(event => event.investment_id === investment.id);
       const firstAssetEventDate = detailedStartDates.get(investment.id);
-      if (!firstAssetEventDate || firstAssetEventDate > selectedPeriodEnd) return sum;
+      if (!firstAssetEventDate || firstAssetEventDate > effectivePeriodEnd) return sum;
 
       const previousHasDetailedEvents = events.some(event => event.date <= previousPeriodEnd);
       const previousProfitLoss = previousHasDetailedEvents
@@ -560,58 +779,66 @@ export const Investments = () => {
         : details.is_legacy_tracking
           ? data.investmentTransactions
             .filter(transaction => transaction.investment_id === investment.id && transaction.date <= firstAssetEventDate)
-            .reduce((transactionSum, transaction) => {
-              if (transaction.notes?.includes('kind=basis') || transaction.notes?.includes('lifetime gain/loss')) return transactionSum;
-              return transactionSum + (realizedProfitLossFromNotes(transaction.notes) ?? Number(transaction.profit_loss || 0));
-            }, 0)
+            // Baseline total profit before detailed tracking, incl. any
+            // cumulative basis snapshot, so it is not counted again.
+            .reduce((transactionSum, transaction) => transactionSum + legacyTransactionTotalProfitDelta(transaction), 0)
           : 0;
       const periodMetrics = calculateInvestmentAssetPeriodMetrics(
         investment,
         details,
         events,
         previousPeriodEnd,
-        selectedPeriodEnd,
+        effectivePeriodEnd,
       );
       const periodProfitLoss = previousHasDetailedEvents
         ? periodMetrics.profitLoss
-        : calculateInvestmentAssetMetrics(investment, details, events, selectedPeriodEnd).totalProfitLoss - previousProfitLoss;
+        : calculateInvestmentAssetMetrics(investment, details, events, effectivePeriodEnd).totalProfitLoss - previousProfitLoss;
       return sum + periodProfitLoss;
     }, 0);
 
     return legacyProfitLoss + detailedProfitLoss;
-  }, [selectedMonthTransactions, data.investmentAssetDetails, data.investments, data.investmentAssetEvents, data.investmentTransactions, previousPeriodEnd, selectedPeriodEnd]);
+  }, [selectedMonthTransactions, data.investmentAssetDetails, data.investments, data.investmentAssetEvents, data.investmentTransactions, previousPeriodEnd, effectivePeriodEnd]);
 
   const handleEdit = (entryId: string) => {
+    const entry = data.investments.find(item => item.id === entryId);
+    if (entry && ['RD', 'Equity', 'ETF'].includes(entry.type)) {
+      setRdEquityEditing(entry);
+      setRdEquityKind(entry.type === 'RD' ? 'rd' : entry.type === 'ETF' ? 'etf' : 'equity');
+      setRdEquityOpen(true);
+      return;
+    }
     setEditingEntry(entryId);
     setIsFormOpen(true);
   };
 
   const openAddInvestmentDialog = () => {
-    setSelectedAddInvestmentType('Mutual Fund');
+    setSelectedAddInvestmentType(null);
     setAddInvestmentDialogOpen(true);
   };
 
-  const selectInvestmentType = (value: string) => {
-    const investmentType = value as InvestmentEntry['type'];
+  const openRdEquityForm = (kind: RdEquityKind) => {
+    setAddInvestmentDialogOpen(false);
+    setRdEquityEditing(null);
+    setRdEquityKind(kind);
+    setRdEquityOpen(true);
+  };
+
+  const selectInvestmentType = (investmentType: InvestmentEntry['type']) => {
     setSelectedAddInvestmentType(investmentType);
     if (investmentType === 'Mutual Fund') return;
     setAddInvestmentDialogOpen(false);
+    if (['RD', 'Equity', 'ETF'].includes(investmentType)) {
+      openRdEquityForm(investmentType === 'RD' ? 'rd' : investmentType === 'ETF' ? 'etf' : 'equity');
+      return;
+    }
     setAssetSetupTarget(null);
     setAssetSetupInitialType(investmentType);
     setAssetSetupOpen(true);
   };
 
-  const selectMutualFundFromAssetForm = () => {
-    setAssetSetupOpen(false);
-    setAssetSetupTarget(null);
-    setSelectedAddInvestmentType('Mutual Fund');
-    setAddInvestmentDialogOpen(true);
-  };
-
   const importMutualFundStatement = () => {
     setAddInvestmentDialogOpen(false);
-    setImportPreview(null);
-    setImportError('');
+    resetImportPreview();
     setImportDialogOpen(true);
   };
 
@@ -622,7 +849,11 @@ export const Investments = () => {
   };
 
   const handleDelete = async (entryId: string) => {
+    const entry = data.investments.find(item => item.id === entryId);
     const deleted = await deleteInvestment(entryId);
+    if (deleted && entry?.linked_note_id) {
+      await database.notes.delete(entry.linked_note_id).catch(() => undefined);
+    }
     if (deleted) {
       toast({
         title: "Investment Deleted",
@@ -697,60 +928,119 @@ export const Investments = () => {
     return getTransactions(investmentId);
   };
 
+  // Suggested actual contribution + existing reminder link per holding.
+  // Reminder-to-contribution linking is unchanged: the chosen reminder is
+  // saved on the contribution transaction (and the holding) at import.
+  const withContributionEstimates = (holdings: ImportedMutualFund[], asOfDate: string) =>
+    holdings.map(holding => {
+      const investment = data.investments.find(item => item.type === holding.type && item.name.trim().toLowerCase() === holding.name.toLowerCase());
+      const existingContribution = asOfDate ? data.investmentTransactions.find(transaction =>
+        transaction.investment_id === investment?.id && transaction.notes === statementContributionNotes(asOfDate)) : undefined;
+      const estimatedContribution = asOfDate ? estimateUnrecordedContribution(
+        investment?.id,
+        asOfDate,
+        holding.invested,
+        data.investmentTransactions,
+        Number(investment?.initial_invested || 0),
+      ) : 0;
+      return {
+        ...holding,
+        // Keep a reminder/contribution the user already chose in the
+        // preview (e.g. before picking a missing statement date).
+        linkedReminderId: holding.linkedReminderId ?? investment?.linked_note_id ?? '',
+        monthlyContribution: holding.monthlyContribution > 0
+          ? holding.monthlyContribution
+          : Number(existingContribution?.amount ?? estimatedContribution),
+      };
+    });
+
   const handleStatementFile = async (file?: File) => {
     if (!file) return;
-    setImportError('');
-    setImportPreview(null);
+    resetImportPreview();
     try {
       if (!file.name.toLowerCase().endsWith('.xlsx')) throw new Error('Choose an Excel .xlsx statement file.');
       const rows = await readFirstWorksheet(file);
       const parsed = statementSource === 'Groww' ? parseMutualFundSummary(rows) : parseAngelOneSummary(rows);
-      setImportPreview({
-        ...parsed,
-        holdings: parsed.holdings.map(holding => {
-          const investment = data.investments.find(item => item.type === holding.type && item.name.trim().toLowerCase() === holding.name.toLowerCase());
-          const existingContribution = data.investmentTransactions.find(transaction =>
-            transaction.investment_id === investment?.id && transaction.notes === statementContributionNotes(parsed.asOfDate));
-          const estimatedContribution = estimateUnrecordedContribution(
-            investment?.id,
-            parsed.asOfDate,
-            holding.invested,
-            data.investmentTransactions,
-            Number(investment?.initial_invested || 0),
-          );
-          return { ...holding, linkedReminderId: investment?.linked_note_id || '', monthlyContribution: Number(existingContribution?.amount ?? estimatedContribution) };
-        }),
-      });
+      const holdings = withContributionEstimates(parsed.holdings, parsed.asOfDate);
+      setStatementDateMissing(!parsed.asOfDate);
+      // Prefill each absent fund's received amount with its last value as
+      // an estimate; the user edits it and ticks before it is applied.
+      setImportRedemptionAmounts(Object.fromEntries(
+        classifyForPreview(holdings, parsed.asOfDate).redeemedFunds.map(fund => [
+          `${fund.type}:${fund.name.trim().toLowerCase()}`,
+          String(Math.round(fund.lastValue * 100) / 100),
+        ]),
+      ));
+      setImportPreview({ ...parsed, holdings });
     } catch (error) {
       setImportError(error instanceof Error ? error.message : 'Could not read this statement.');
     }
   };
 
+  const handleStatementDatePick = (asOfDate: string) => {
+    setImportPreview(current => {
+      if (!current) return current;
+      // First pick after a missing date: contribution suggestions could not
+      // be estimated without a date, so estimate them now. Later changes
+      // keep the amounts already shown/edited.
+      return current.asOfDate
+        ? { ...current, asOfDate }
+        : { ...current, asOfDate, holdings: withContributionEstimates(current.holdings, asOfDate) };
+    });
+  };
+
   const importStatement = async () => {
-    if (!importPreview) return;
+    if (!importPreview || !importClassification) return;
+    if (importDateError) { setImportError(importDateError); return; }
+    if (importRedemptionsBlocked) {
+      setImportError('Enter the amount received for each fund that will be marked redeemed.');
+      return;
+    }
     setIsImporting(true);
     setImportProgress('Starting import…');
     let importedCount = 0;
     let contributionCount = 0;
+    // Reminders whose monthly payment this import newly records/links.
+    // Same rule as everywhere: that payment marks the reminder paid
+    // (monthly rolls forward) with Undo. Re-importing the same month
+    // already linked does not roll it again.
+    const remindersToComplete = new Set<string>();
+    const noteNewMonthlyPayment = (holding: ImportedMutualFund, existingContribution?: InvestmentTransaction) => {
+      if (holding.monthlyContribution > 0 && holding.linkedReminderId
+        && (!existingContribution
+          || Number(existingContribution.amount) <= 0
+          || existingContribution.linked_note_id !== holding.linkedReminderId)) {
+        remindersToComplete.add(holding.linkedReminderId);
+      }
+    };
     try {
       if (importPreview.holdings.some(holding => !Number.isFinite(holding.monthlyContribution)
         || holding.monthlyContribution < 0 || holding.monthlyContribution > 1_000_000_000)) {
         throw new Error('Each actual monthly contribution must be between ₹0 and ₹1,000,000,000.');
       }
-      const reportNames = new Set(importPreview.holdings.map(holding => holding.name.trim().toLowerCase()));
       const detailedStockImport = importPreview.holdings.some(holding => holding.type === 'Stocks'
         && data.investments.some(item => item.type === holding.type && item.name.trim().toLowerCase() === holding.name.trim().toLowerCase()
           && data.investmentAssetDetails.some(details => details.investment_id === item.id)))
-        || data.investments.some(item => item.type === 'Stocks' && isStatementImportedInvestment(item.notes)
-          && !reportNames.has(item.name.trim().toLowerCase())
-          && data.investmentAssetDetails.some(details => details.investment_id === item.id));
+        || (confirmImportRedemptions && importClassification.redeemedFunds.some(fund => fund.type === 'Stocks'
+          && data.investments.some(item => item.type === fund.type && item.name.trim().toLowerCase() === fund.name.trim().toLowerCase()
+            && data.investmentAssetDetails.some(details => details.investment_id === item.id))));
       if (detailedStockImport) {
         throw new Error('Statement imports cannot overwrite detailed stock transactions. Use Add purchase, Sell / withdraw, or Update value on the holding instead.');
       }
-      const importedTypes = new Set(importPreview.holdings.map(holding => holding.type));
-      const omittedImportedFunds = data.investments
-        .filter(item => importedTypes.has(item.type as 'Mutual Fund' | 'Stocks') && isStatementImportedInvestment(item.notes) && !reportNames.has(item.name.trim().toLowerCase()))
-        .map(item => ({ name: item.name, units: 0, invested: 0, current: 0, monthlyContribution: 0, linkedReminderId: item.linked_note_id || '', type: item.type as 'Mutual Fund' | 'Stocks' }));
+      // Absent funds are marked redeemed ONLY when the preview tick is on.
+      // Unticked, already-redeemed and stale-statement funds are untouched.
+      const omittedImportedFunds: ImportedMutualFund[] = confirmImportRedemptions
+        ? importClassification.redeemedFunds.map(fund => ({
+            name: fund.name,
+            units: 0,
+            invested: 0,
+            current: 0,
+            monthlyContribution: 0,
+            linkedReminderId: fund.linkedReminderId,
+            type: fund.type,
+            receivedAmount: Number(importRedemptionAmounts[importRedemptionKey(fund)]),
+          }))
+        : [];
       const statementHoldings = [...importPreview.holdings, ...omittedImportedFunds];
 
       for (let holdingIndex = 0; holdingIndex < statementHoldings.length; holdingIndex += 1) {
@@ -771,6 +1061,7 @@ export const Investments = () => {
               date: importPreview.asOfDate,
               profit_loss: 0,
               notes: contributionNotes,
+              linked_note_id: holding.linkedReminderId || null,
             }, false);
           } else if (holding.monthlyContribution > 0) {
             await addInvestmentTransaction({
@@ -779,9 +1070,11 @@ export const Investments = () => {
               date: importPreview.asOfDate,
               profit_loss: 0,
               notes: contributionNotes,
+              linked_note_id: holding.linkedReminderId || null,
             }, false);
           }
           if (holding.monthlyContribution > 0) contributionCount += 1;
+          noteNewMonthlyPayment(holding, existingContribution);
           continue;
         }
 
@@ -819,8 +1112,13 @@ export const Investments = () => {
         });
         const snapshots = [...snapshotsByDate.values()].sort((a, b) => a.date.localeCompare(b.date));
         const latestSnapshot = snapshots[snapshots.length - 1];
-        const redeemedNote = latestSnapshot.invested === 0 && latestSnapshot.current === 0 && latestSnapshot.units === 0
-          ? `\nREDEEMED: ${latestSnapshot.date}`
+        const latestIsRedeemed = latestSnapshot.invested === 0 && latestSnapshot.current === 0 && latestSnapshot.units === 0;
+        // Amount received entered in the preview for a confirmed redemption;
+        // keep an earlier entered amount if this import does not replace it.
+        const receivedAmount = holding.receivedAmount
+          ?? statementRedeemProceedsFromNotes(existing?.notes);
+        const redeemedNote = latestIsRedeemed
+          ? `\nREDEEMED: ${latestSnapshot.date}${receivedAmount !== undefined ? `; redeem-proceeds=${receivedAmount.toFixed(2)}` : ''}`
           : '';
         const manualTransactions = data.investmentTransactions.filter(transaction =>
           transaction.investment_id === investment.id
@@ -860,12 +1158,27 @@ export const Investments = () => {
             ? snapshot.current - previous.current - (snapshot.invested - previous.invested) - manualInPeriod.reduce((sum, transaction) => sum + Number(transaction.profit_loss || 0), 0)
             : snapshot.current - snapshot.invested - manualInPeriod.reduce((sum, transaction) => sum + Number(transaction.profit_loss || 0), 0);
           const kind = index === 0 ? 'basis' : 'period';
+          // Zero snapshot = redemption. Record the entered received amount
+          // and realised profit so totals use it instead of the estimate.
+          // Preserve an earlier entered amount when regenerating history.
+          const isZeroSnapshot = snapshot.invested === 0 && snapshot.current === 0 && snapshot.units === 0;
+          const snapshotReceived = isZeroSnapshot
+            ? (snapshot.date === importPreview.asOfDate ? holding.receivedAmount : undefined)
+              ?? statementRedeemProceedsFromNotes(snapshot.transaction?.notes)
+              ?? (snapshot.date === latestSnapshot.date ? receivedAmount : undefined)
+            : undefined;
+          const investedBeforeRedemption = previous
+            ? previous.invested + manualInPeriod.reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
+            : Number(existing?.invested || 0);
+          const redemptionTokens = snapshotReceived !== undefined
+            ? `; redeem-proceeds=${snapshotReceived.toFixed(2)}; realized=${(snapshotReceived - investedBeforeRedemption).toFixed(2)}`
+            : '';
           const transactionData = {
             investment_id: investment.id,
             amount: investedChange,
             profit_loss: profitLoss,
             date: snapshot.date,
-            notes: `${statementSnapshotPrefix} kind=${kind}; invested=${snapshot.invested.toFixed(2)}; current=${snapshot.current.toFixed(2)}; units=${snapshot.units.toFixed(6)}`,
+            notes: `${statementSnapshotPrefix} kind=${kind}; invested=${snapshot.invested.toFixed(2)}; current=${snapshot.current.toFixed(2)}; units=${snapshot.units.toFixed(6)}${redemptionTokens}`,
           };
           const existingTransaction = snapshot.transaction || oldSnapshotTransactions.find(transaction => transaction.date === snapshot.date);
           const unchanged = existingTransaction
@@ -886,6 +1199,7 @@ export const Investments = () => {
             date: importPreview.asOfDate,
             profit_loss: 0,
             notes: contributionNotes,
+            linked_note_id: holding.linkedReminderId || null,
           }, false);
         } else if (holding.monthlyContribution > 0) {
           await addInvestmentTransaction({
@@ -894,27 +1208,36 @@ export const Investments = () => {
             date: importPreview.asOfDate,
             profit_loss: 0,
             notes: contributionNotes,
+            linked_note_id: holding.linkedReminderId || null,
           }, false);
         }
         if (holding.monthlyContribution > 0) contributionCount += 1;
+        noteNewMonthlyPayment(holding, existingContribution);
         importedCount += 1;
       }
       setImportProgress('Finishing…');
       await Promise.all([refreshInvestmentTransactions(), refreshBudgets()]);
       const monthLabel = new Date(`${importPreview.asOfDate}T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
       const contributionLabel = `${contributionCount} actual monthly contribution${contributionCount === 1 ? '' : 's'}`;
+      const redemptionLabel = omittedImportedFunds.length
+        ? ` Marked redeemed as confirmed: ${omittedImportedFunds.map(fund => fund.name).join(', ')}.`
+        : importClassification.redeemedFunds.length
+          ? ` Not marked redeemed (tick was off): ${importClassification.redeemedFunds.map(fund => fund.name).join(', ')}.`
+          : '';
       const toastDescription = importedCount
-        ? `Updated ${importedCount} fund${importedCount === 1 ? '' : 's'} with the ${monthLabel} snapshot and recorded ${contributionLabel}. ${omittedImportedFunds.length} previously imported fund${omittedImportedFunds.length === 1 ? ' was' : 's were'} recorded as fully redeemed because they were absent from this summary.`
+        ? `Updated ${importedCount} fund${importedCount === 1 ? '' : 's'} with the ${monthLabel} snapshot and recorded ${contributionLabel}.${redemptionLabel}`
         : contributionCount
-          ? `Recorded ${contributionLabel}; existing non-imported holdings were not changed.`
-          : 'Existing funds are updated when they were originally imported from a mutual fund statement.';
+          ? `Recorded ${contributionLabel}; existing non-imported holdings were not changed.${redemptionLabel}`
+          : `Existing funds are updated when they were originally imported from a mutual fund statement.${redemptionLabel}`;
       toast({
         title: importedCount || contributionCount ? 'Statement history updated' : 'No matching funds to update',
         description: toastDescription,
       });
       setImportDialogOpen(false);
-      setImportPreview(null);
-      setImportError('');
+      resetImportPreview();
+      for (const reminderId of remindersToComplete) {
+        await completeLinkedReminder(reminderId);
+      }
     } catch (error) {
       const message = typeof error === 'object' && error !== null && 'message' in error
         ? String(error.message)
@@ -927,19 +1250,29 @@ export const Investments = () => {
   };
 
   const saveManualRedemption = async () => {
-    if (!redemptionTarget) return;
+    if (!redemptionTarget || isRedeeming) return;
     const proceeds = Number(redemptionProceeds);
-    if (!redemptionDate || redemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
-      setRedemptionError('Enter the withdrawal date and proceeds received (₹0 or more).');
+    setRedemptionFieldError(null);
+    if (!redemptionDate) {
+      failRedemption('redemption-date', 'Enter the withdrawal date.');
+      return;
+    }
+    if (redemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
+      failRedemption('redemption-proceeds', 'Enter proceeds received (₹0 or more).');
+      return;
+    }
+    if (!redemptionAccountId) { failRedemption('redemption-account', 'Select Received in account.'); return; }
+    if (redemptionDate > istToday()) {
+      failRedemption('redemption-date', 'Withdrawal date cannot be in the future.');
       return;
     }
     if (redemptionDate < redemptionTarget.date) {
-      setRedemptionError('Withdrawal date cannot be before this investment started.');
+      failRedemption('redemption-date', 'Withdrawal date cannot be before this investment started.');
       return;
     }
     const investmentTransactions = data.investmentTransactions.filter(transaction => transaction.investment_id === redemptionTarget.id);
     if (investmentTransactions.some(transaction => transaction.date > redemptionDate)) {
-      setRedemptionError('Choose a withdrawal date on or after the latest recorded update for this investment.');
+      failRedemption('redemption-date', 'Choose a withdrawal date on or after the latest recorded update for this investment.');
       return;
     }
     const transactionsToDate = investmentTransactions.filter(transaction => transaction.date <= redemptionDate);
@@ -953,7 +1286,7 @@ export const Investments = () => {
     }
     const investedPortion = redemptionMode === 'full' ? investedAtRedemption : Number(redemptionInvested);
     if (!Number.isFinite(investedPortion) || investedPortion <= 0 || investedPortion > investedAtRedemption + 0.005) {
-      setRedemptionError(`Enter invested amount redeemed up to ${formatCurrency(investedAtRedemption)}.`);
+      failRedemption(redemptionMode === 'partial' ? 'redemption-invested' : 'redemption-proceeds', `Enter invested amount redeemed up to ${formatCurrency(investedAtRedemption)}.`);
       return;
     }
 
@@ -979,71 +1312,117 @@ export const Investments = () => {
     }
   };
 
+  const saveEditingRedemption = async () => {
+    if (!editingRedemption || editRedemptionLockRef.current) return;
+    const proceeds = Number(editingRedemptionProceeds);
+    const failEdit = (fieldId: string, message: string) => {
+      setEditRedemptionError({ fieldId, message });
+      window.setTimeout(() => {
+        const element = document.getElementById(fieldId);
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element?.focus({ preventScroll: true });
+      }, 50);
+    };
+    setEditRedemptionError(null);
+    if (!editingRedemptionDate) { failEdit('edit-redemption-date', 'Enter the redeem date.'); return; }
+    if (editingRedemptionDate > istToday()) { failEdit('edit-redemption-date', 'Redeem date cannot be in the future.'); return; }
+    if (!editingRedemptionAccountId) { failEdit('edit-redemption-account', 'Select Received in account.'); return; }
+    if (editingRedemptionProceeds.trim() === '' || !Number.isFinite(proceeds) || proceeds < 0) {
+      failEdit('edit-redemption-proceeds', 'Enter proceeds received (₹0 or more).');
+      return;
+    }
+    editRedemptionLockRef.current = true;
+    setIsSavingEditRedemption(true);
+    try {
+      const realized = proceeds + Number(editingRedemption.amount || 0);
+      const saved = await updateInvestmentTransaction(editingRedemption.id, {
+        date: editingRedemptionDate,
+        account_id: editingRedemptionAccountId,
+        notes: `Manual redemption: proceeds=${proceeds}; realized=${realized}`,
+      });
+      if (saved) setEditingRedemption(null);
+    } finally {
+      editRedemptionLockRef.current = false;
+      setIsSavingEditRedemption(false);
+    }
+  };
+
   return (
     <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 sm:space-y-3 sm:p-4 animate-fade-in sm:p-6">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Investments</h1>
-            <p className="mt-0.5 text-[13px] text-white/70">Invested {formatCurrency(totalInvested)} · Profit {totalProfitLoss > 0 ? '+' : ''}{formatCurrency(totalProfitLoss)} ({returnPercentage > 0 ? '+' : ''}{returnPercentage.toFixed(1)}%)</p>
+            <p className="mt-0.5 text-[13px] text-white/70">Invested still held {formatCurrency(totalInvested)}</p>
           </div>
-          <Button className="h-11 shrink-0 rounded-full bg-violet-500 px-4 font-semibold text-white hover:bg-violet-400" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
+          <Button data-tour="add-investment" className="h-11 shrink-0 rounded-full bg-violet-500 px-4 font-semibold text-white hover:bg-violet-400" onClick={openAddInvestmentDialog} disabled={!investmentLimitLoaded || hasReachedInvestmentLimit}>
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>
         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Current value</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(totalCurrent)}</p>
+        <p className="mt-2 text-[13px] text-white/80">Unrealised {formatSignedCurrency(portfolioProfit.unrealized)} · Realised {formatSignedCurrency(portfolioProfit.realized)}</p>
+        <p className="mt-0.5 text-[13px] font-semibold text-white">Total profit {formatSignedCurrency(totalProfitLoss)} · Overall return {returnPercentage > 0 ? '+' : ''}{returnPercentage.toFixed(1)}% on {formatCurrency(portfolioProfit.totalInvestedBasis)} total invested (incl. sold/redeemed, not per year)</p>
+        {scheduledHoldings.length > 0 && <p className="mt-1 text-[12px] text-white/70">{scheduledHoldings.length} scheduled holding{scheduledHoldings.length === 1 ? '' : 's'} not included in these totals.</p>}
       </section>
 
       <MarketRatesStrip />
 
-      <Dialog open={addInvestmentDialogOpen} onOpenChange={setAddInvestmentDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Investment</DialogTitle>
-            <p className="text-sm text-muted-foreground">Choose an investment type to continue.</p>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="new-investment-type">Investment type</Label>
-              <Select value={selectedAddInvestmentType} onValueChange={selectInvestmentType}>
-                <SelectTrigger id="new-investment-type"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Mutual Fund">Mutual Fund</SelectItem>
-                  <SelectItem value="Stocks">Stocks</SelectItem>
-                  <SelectItem value="Gold">Gold</SelectItem>
-                  <SelectItem value="Silver">Silver</SelectItem>
-                  <SelectItem value="Crypto">Cryptocurrency</SelectItem>
-                  <SelectItem value="Real Estate">Real Estate</SelectItem>
-                  <SelectItem value="FD">Fixed Deposit</SelectItem>
-                  <SelectItem value="Custom">Custom Investment</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {selectedAddInvestmentType === 'Mutual Fund' && (
-              <div className="grid gap-2 sm:grid-cols-2">
-                <Button variant="outline" className="h-auto min-h-12 whitespace-normal" onClick={importMutualFundStatement}>
-                  <FileUp className="mr-2 h-4 w-4 shrink-0" /> Import statement
-                </Button>
-                <Button className="h-auto min-h-12 whitespace-normal bg-investment text-white" onClick={addMutualFundManually}>
-                  <Plus className="mr-2 h-4 w-4 shrink-0" /> Add manually
-                </Button>
-              </div>
-            )}
+      <FormDialog
+        open={addInvestmentDialogOpen}
+        onClose={() => setAddInvestmentDialogOpen(false)}
+        title="Add Investment"
+        description="Choose one type. Each opens its own form."
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Choose investment type">
+            {ADD_INVESTMENT_TYPES.map(({ type, label }) => (
+              <Button
+                key={type}
+                type="button"
+                variant={selectedAddInvestmentType === type ? 'default' : 'outline'}
+                className="h-auto min-h-12 min-w-0 whitespace-normal px-2 text-sm"
+                aria-pressed={selectedAddInvestmentType === type}
+                onClick={() => selectInvestmentType(type)}
+              >
+                {label}
+              </Button>
+            ))}
           </div>
-        </DialogContent>
-      </Dialog>
 
-      <Dialog open={importDialogOpen} onOpenChange={open => { setImportDialogOpen(open); if (!open) { setImportPreview(null); setImportError(''); } }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Import investment statement</DialogTitle>
-            <p className="text-sm text-muted-foreground">Upload a Groww mutual fund or Angel One holdings .xlsx summary. Personal details are not imported.</p>
-          </DialogHeader>
-          <div className="space-y-4">
+          {selectedAddInvestmentType === 'Mutual Fund' && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button variant="outline" className="h-auto min-h-12 whitespace-normal" onClick={importMutualFundStatement}>
+                <FileUp className="mr-2 h-4 w-4 shrink-0" /> Import statement
+              </Button>
+              <Button className="h-auto min-h-12 whitespace-normal bg-investment text-white" onClick={addMutualFundManually}>
+                <Plus className="mr-2 h-4 w-4 shrink-0" /> Add manually
+              </Button>
+            </div>
+          )}
+        </div>
+      </FormDialog>
+
+      <FormDialog
+        open={importDialogOpen}
+        onClose={() => { setImportDialogOpen(false); resetImportPreview(); }}
+        title="Import investment statement"
+        description="Upload a Groww mutual fund or Angel One holdings .xlsx summary. Personal details are not imported."
+        onSave={() => importStatement()}
+        saveLabel={importClassification?.redeemedFunds.length && !confirmImportRedemptions
+          ? 'Import without redeeming' : 'Import funds'}
+        savingLabel={importProgress || 'Importing…'}
+        saveClassName="bg-investment text-white"
+        saveDisabled={!importPreview || Boolean(importDateError) || importRedemptionsBlocked}
+        saving={isImporting}
+        dirty={Boolean(importPreview)}
+        size="lg"
+      >
+        <div className="space-y-4">
             <div>
               <Label htmlFor="statement-source">Investment app</Label>
-              <Select value={statementSource} onValueChange={value => { setStatementSource(value as 'Groww' | 'Angel One'); setImportPreview(null); setImportError(''); }}>
+              <Select value={statementSource} onValueChange={value => { setStatementSource(value as 'Groww' | 'Angel One'); resetImportPreview(); }}>
                 <SelectTrigger id="statement-source" className="mt-1"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="Groww">Groww</SelectItem>
@@ -1055,67 +1434,146 @@ export const Investments = () => {
               <Label htmlFor="mutual-fund-statement">Excel statement (.xlsx)</Label>
               <Input id="mutual-fund-statement" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="mt-1" onChange={event => handleStatementFile(event.target.files?.[0])} />
             </div>
-            {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
-            {importPreview && (
+            {importError && <p id="import-statement-error" role="alert" className="text-sm text-destructive">{importError}</p>}
+            {importPreview && importClassification && (
               <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Statement date</p><p className="font-semibold">{importPreview.asOfDate}</p></div>
-                  <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Holdings imported</p><p className="font-semibold">{importPreview.holdings.length}</p></div>
+                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+                  <div className="min-w-0 rounded-lg border p-3">
+                    <p className="text-xs text-muted-foreground">Statement date</p>
+                    {statementDateMissing ? (
+                      <>
+                        <Label htmlFor="statement-date-pick" className="mt-1 block text-xs font-medium text-destructive">
+                          Date not found in file — pick the statement date (required)
+                        </Label>
+                        <Input id="statement-date-pick" type="date" required max={istToday()}
+                          value={importPreview.asOfDate}
+                          onChange={event => handleStatementDatePick(event.target.value)}
+                          className="mt-1 h-11" />
+                      </>
+                    ) : (
+                      <p className="font-semibold">{formatDisplayDate(importPreview.asOfDate)}</p>
+                    )}
+                    {importDateError && <p role="alert" className="mt-1 text-xs font-medium text-destructive">{importDateError}</p>}
+                  </div>
+                  <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Holdings in statement</p><p className="font-semibold">{importPreview.holdings.length}</p></div>
                   <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Invested value</p><p className="font-semibold">{formatCurrency(importPreview.summaryInvested)}</p></div>
                   <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Current value</p><p className="font-semibold">{formatCurrency(importPreview.summaryCurrent)}</p></div>
                 </div>
-                <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border p-3">
-                  {importPreview.holdings.map(holding => {
-                    const existing = data.investments.find(item => item.type === holding.type && item.name.trim().toLowerCase() === holding.name.toLowerCase());
-                    const importStatus = isStatementImportedInvestment(existing?.notes)
-                      ? 'History will update for this statement date'
-                      : existing ? 'Portfolio history will be skipped' : '';
-                    return <div key={`${holding.type}:${holding.name}`} className="grid gap-2 border-b pb-3 last:border-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{holding.name}</p>
-                        <p className="text-xs text-muted-foreground">{holding.units.toFixed(3)} units · {formatCurrency(holding.current)} current{importStatus ? ` · ${importStatus}` : ''}</p>
-                      </div>
-                      <label className="space-y-1 text-xs text-muted-foreground">
-                        Actual contribution on {importPreview.asOfDate} (₹)
-                        <Input type="number" min="0" max="1000000000" step="0.01" value={holding.monthlyContribution || ''}
-                          onChange={event => {
-                            const monthlyContribution = event.target.value === '' ? 0 : Number(event.target.value);
-                            setImportPreview(current => current ? {
+                <p className="text-xs text-muted-foreground">Check each section before importing. Nothing is saved yet.</p>
+                {([
+                  { title: 'New', holdings: importClassification.newHoldings, note: 'Will be added to your holdings.' },
+                  { title: 'Updated', holdings: importClassification.updatedHoldings, note: 'Already imported before — history will update for this statement date.' },
+                  { title: 'Skipped', holdings: importClassification.skippedHoldings, note: 'Added manually in the app — portfolio history is skipped; only the actual contribution and reminder link below are recorded.' },
+                ] as const).map(section => (
+                  <section key={section.title} aria-label={`${section.title} funds`} className="space-y-3 rounded-lg border p-3">
+                    <div>
+                      <h3 className="text-sm font-semibold">{section.title} ({section.holdings.length
+                        + (section.title === 'Skipped'
+                          ? importClassification.alreadyRedeemedFunds.length + importClassification.staleRedemptionFunds.length
+                          : 0)})</h3>
+                      <p className="text-xs text-muted-foreground">{section.note}</p>
+                    </div>
+                    {section.holdings.length === 0
+                      && !(section.title === 'Skipped'
+                        && (importClassification.alreadyRedeemedFunds.length || importClassification.staleRedemptionFunds.length))
+                      && <p className="text-sm text-muted-foreground">None</p>}
+                    {section.holdings.map(holding => (
+                      <div key={`${holding.type}:${holding.name}`} className="grid gap-2 border-b pb-3 last:border-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-medium">{holding.name}</p>
+                          <p className="text-xs text-muted-foreground">{holding.units.toFixed(3)} units · {formatCurrency(holding.invested)} invested · {formatCurrency(holding.current)} current</p>
+                        </div>
+                        <label className="space-y-1 text-xs text-muted-foreground">
+                          Actual contribution{importPreview.asOfDate ? ` on ${formatDisplayDate(importPreview.asOfDate)}` : ''} (₹)
+                          <Input type="number" inputMode="decimal" min="0" max="1000000000" step="0.01" value={holding.monthlyContribution || ''}
+                            aria-label={`Actual contribution for ${holding.name} in rupees`}
+                            onChange={event => {
+                              const monthlyContribution = event.target.value === '' ? 0 : Number(event.target.value);
+                              setImportPreview(current => current ? {
+                                ...current,
+                                holdings: current.holdings.map(item => item.name === holding.name && item.type === holding.type
+                                  ? { ...item, monthlyContribution }
+                                  : item),
+                              } : current);
+                            }}
+                            className="h-11 w-full sm:w-44" />
+                        </label>
+                        <div className="sm:col-span-2">
+                          <ReminderCompletionField
+                            value={holding.linkedReminderId || ''}
+                            onChange={linkedReminderId => setImportPreview(current => current ? {
                               ...current,
                               holdings: current.holdings.map(item => item.name === holding.name && item.type === holding.type
-                                ? { ...item, monthlyContribution }
+                                ? { ...item, linkedReminderId }
                                 : item),
-                            } : current);
-                          }}
-                          className="h-8 w-full sm:w-44" />
-                      </label>
-                      <div className="sm:col-span-2">
-                        <ReminderCompletionField
-                          value={holding.linkedReminderId || ''}
-                          onChange={linkedReminderId => setImportPreview(current => current ? {
-                            ...current,
-                            holdings: current.holdings.map(item => item.name === holding.name && item.type === holding.type
-                              ? { ...item, linkedReminderId }
-                              : item),
-                          } : current)}
-                          refreshKey={`${importPreview.asOfDate}-${holding.type}-${holding.name}`}
-                          excludedReminderIds={importReminderExclusions.get(`${holding.type}:${holding.name}`)}
-                        />
+                            } : current)}
+                            refreshKey={`${importPreview.asOfDate}-${holding.type}-${holding.name}`}
+                            excludedReminderIds={importReminderExclusions.get(`${holding.type}:${holding.name}`)}
+                          />
+                        </div>
                       </div>
-                    </div>;
+                    ))}
+                    {section.title === 'Skipped' && importClassification.alreadyRedeemedFunds.map(fund => (
+                      <p key={`already-${fund.type}:${fund.name}`} className="text-sm">
+                        <span className="font-medium">{fund.name}</span>{' '}
+                        <span className="text-xs text-muted-foreground">— already marked redeemed, no change.</span>
+                      </p>
+                    ))}
+                    {section.title === 'Skipped' && importClassification.staleRedemptionFunds.map(fund => (
+                      <p key={`stale-${fund.type}:${fund.name}`} className="text-sm">
+                        <span className="font-medium">{fund.name}</span>{' '}
+                        <span className="text-xs text-muted-foreground">— absent here, but this statement is older than its last value on {formatDisplayDate(fund.lastValueDate)}, so it will not be marked redeemed.</span>
+                      </p>
+                    ))}
+                  </section>
+                ))}
+                <section aria-label="Funds that will be marked redeemed" className="space-y-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">Will be marked redeemed ({importClassification.redeemedFunds.length})</h3>
+                    <p className="text-xs text-muted-foreground">Previously imported funds absent from this statement. They are marked redeemed only if you tick the confirmation below; without the tick they stay as they are and the rest still imports.</p>
+                  </div>
+                  {importClassification.redeemedFunds.length === 0 && <p className="text-sm text-muted-foreground">None</p>}
+                  {importClassification.redeemedFunds.map(fund => {
+                    const key = importRedemptionKey(fund);
+                    const amountError = confirmImportRedemptions ? importRedemptionAmountError(fund) : '';
+                    return (
+                      <div key={key} className="grid gap-2 border-b pb-3 last:border-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-medium">{fund.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            Estimate only — last value {formatCurrency(fund.lastValue)}
+                            {fund.lastValueDate ? ` on ${formatDisplayDate(fund.lastValueDate)}` : ''} — enter amount received.
+                          </p>
+                        </div>
+                        <label className="space-y-1 text-xs text-muted-foreground">
+                          Amount received (₹)
+                          <Input type="number" inputMode="decimal" min="0" max="1000000000" step="0.01"
+                            aria-label={`Amount received for ${fund.name} in rupees`}
+                            value={importRedemptionAmounts[key] ?? ''}
+                            onChange={event => setImportRedemptionAmounts(current => ({ ...current, [key]: event.target.value }))}
+                            className="h-11 w-full sm:w-44" />
+                          {amountError && <span role="alert" className="block font-medium text-destructive">{amountError}</span>}
+                        </label>
+                      </div>
+                    );
                   })}
-                </div>
-                <p className="text-xs text-muted-foreground">The amount is suggested from the increase in invested value since the previous statement, excluding contributions already recorded. Check it against your SIP/payment and edit if needed. Use ₹0 if the SIP is pending; do not enter an amount already recorded with Monthly Update.</p>
-                <p className="text-xs text-muted-foreground">This is treated as a complete portfolio summary. Previously imported funds absent from a later statement will be recorded as redeemed.</p>
+                  {importClassification.redeemedFunds.length > 0 && (
+                    <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border bg-background/60 p-3 text-sm">
+                      <Checkbox id="confirm-import-redemptions" className="mt-0.5 h-5 w-5"
+                        checked={confirmImportRedemptions}
+                        onCheckedChange={checked => setConfirmImportRedemptions(checked === true)} />
+                      <span>
+                        Yes, mark {importClassification.redeemedFunds.length === 1 ? 'this fund' : `these ${importClassification.redeemedFunds.length} funds`} redeemed:{' '}
+                        <span className="font-medium">{importClassification.redeemedFunds.map(fund => fund.name).join(', ')}</span>
+                      </span>
+                    </label>
+                  )}
+                </section>
+                <p className="text-xs text-muted-foreground">The contribution amount is suggested from the increase in invested value since the previous statement, excluding contributions already recorded. Check it against your SIP/payment and edit if needed. Use ₹0 if the SIP is pending; do not enter an amount already recorded with Monthly Update.</p>
               </>
             )}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setImportDialogOpen(false)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={!importPreview || isImporting} onClick={importStatement}>{isImporting ? (importProgress || 'Importing…') : 'Import funds'}</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       <Card className="border-border/80 bg-gradient-card shadow-sm">
         <CardHeader className="gap-3 px-4 pb-1 pt-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1145,10 +1603,10 @@ export const Investments = () => {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             {[
-              { label: `Invested by ${selectedMonthLabel}`, value: formatCurrency(historicalTotals.invested), icon: WalletCards },
-              { label: 'Portfolio value at month end', value: formatCurrency(historicalTotals.current), icon: CircleDollarSign },
-              { label: 'Net invested change', value: formatCurrency(monthContributions), icon: Wallet },
-              { label: 'Profit / loss this month', value: formatCurrency(monthProfitLoss), icon: TrendingUp },
+              { label: `Invested still held${effectivePeriodEnd === selectedPeriodEnd ? ` at ${selectedMonthLabel} end` : ' so far'}`, value: formatCurrency(historicalTotals.invested), icon: WalletCards },
+              { label: `Portfolio value${effectivePeriodEnd === selectedPeriodEnd ? ` at ${selectedMonthLabel} end` : ' so far (excl. scheduled)'}`, value: formatCurrency(historicalTotals.value), icon: CircleDollarSign },
+              { label: monthContributions < 0 ? 'You withdrew (net) this month' : 'You added (net) this month', value: formatCurrency(Math.abs(monthContributions)), icon: Wallet },
+              { label: 'Market gain / loss this month', value: formatSignedCurrency(monthProfitLoss), icon: TrendingUp },
             ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="rounded-xl border border-border/70 bg-background/60 p-3 sm:p-4">
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Icon className="h-3.5 w-3.5 text-investment" />{label}</p>
@@ -1156,7 +1614,7 @@ export const Investments = () => {
               </div>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground">Monthly profit/loss is the change for that month. Historical portfolio values are recalculated from dated updates up to the selected month.</p>
+          <p className="text-xs text-muted-foreground">You added is net cash in minus withdrawals — contributions are not growth. Market gain/loss is the change in total profit (unrealised + realised) that month; redeeming only moves profit from unrealised to realised, so it is not counted again. Scheduled (future-dated) entries are excluded.</p>
           {selectedMonthTransactions.length || selectedMonthAssetEvents.length ? (
             <div className="max-h-[220px] space-y-2 overflow-y-auto overscroll-contain pr-2" aria-label={`${selectedMonthLabel} investment updates`}>
               {selectedMonthTransactions.map(transaction => {
@@ -1165,8 +1623,9 @@ export const Investments = () => {
                   <div key={transaction.id} className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3">
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">{investment?.name || 'Investment'}</p>
-                      <p className="text-xs text-muted-foreground">{formatDisplayDate(transaction.date)}{visibleNote(transaction.notes) ? ` · ${visibleNote(transaction.notes)}` : ''}</p>
+                      <p className="text-xs text-muted-foreground">{formatDisplayDate(transaction.date)}{transaction.date > todayKey ? ' · Scheduled — not in totals' : ''}{visibleNote(transaction.notes) ? ` · ${visibleNote(transaction.notes)}` : ''}</p>
                       {transaction.account_id && <p className="text-xs text-muted-foreground">{data.accounts.find(account => account.id === transaction.account_id)?.name || 'Archived account'}</p>}
+                      {transaction.linked_note_id && reminderTitles[transaction.linked_note_id] && <p className="text-xs font-medium text-primary">Linked reminder: {reminderTitles[transaction.linked_note_id]}</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <div className="text-right text-xs">
@@ -1192,7 +1651,7 @@ export const Investments = () => {
                 const unitPrice = Number(assetEvent.unit_price || 0);
                 const eventLabel = assetEvent.event_type === 'opening' ? 'Opening balance'
                   : assetEvent.event_type === 'purchase' ? 'Purchase'
-                    : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
+                    : assetEvent.event_type === 'sale' ? (investment?.type === 'RD' ? 'RD closed / maturity' : 'Sale / withdrawal') : assetEvent.event_type === 'dividend' ? 'Dividend' : 'Manual valuation';
                 const eventAmount = assetEvent.event_type === 'opening'
                   ? Number(assetEvent.total_value || 0)
                   : assetEvent.event_type === 'purchase'
@@ -1215,7 +1674,7 @@ export const Investments = () => {
                   <div key={assetEvent.id} className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3">
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">{investment?.name || 'Investment'}</p>
-                      <p className="text-xs text-muted-foreground">{formatDisplayDate(assetEvent.date)} · {eventLabel}</p>
+                      <p className="text-xs text-muted-foreground">{formatDisplayDate(assetEvent.date)} · {eventLabel}{assetEvent.date > todayKey ? ' · Scheduled — not in totals' : ''}</p>
                       {assetEvent.event_type !== 'valuation' && <p className="text-xs text-muted-foreground">{quantity} {unit}{assetEvent.event_type !== 'opening' && ` · ${formatCurrency(unitPrice)} per ${unit}`}</p>}
                     </div>
                     <div className="shrink-0 text-right text-xs">
@@ -1246,7 +1705,7 @@ export const Investments = () => {
               Where your money is
             </CardTitle>
             <Badge variant="outline" className="text-xs">
-              {allocationData.length} Types
+              {allocationData.length} Types · share of current value
             </Badge>
           </CardHeader>
           <CardContent>
@@ -1352,14 +1811,20 @@ export const Investments = () => {
           <CardContent className="min-w-0 px-3 pb-3 pt-1 sm:px-4">
             {growthData.length > 0 && growthData.some(d => d.value > 0) ? (<>
               {(() => {
-                const first = growthData.find(d => d.value > 0)?.value ?? 0;
-                const last = growthData[growthData.length - 1]?.value ?? 0;
-                const change = last - first;
-                const pct = first > 0 ? (change / first) * 100 : 0;
+                const first = growthData[0];
+                const last = growthData[growthData.length - 1];
+                const added = (last?.netAdded ?? 0) - (first?.netAdded ?? 0);
+                const market = ((last?.value ?? 0) - (first?.value ?? 0)) - added;
                 return (
-                  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-sm" role="status">
-                    <span className="font-semibold tabular-nums text-foreground">Now ₹{last.toLocaleString('en-IN')}</span>
-                    <span className={`font-medium tabular-nums ${change >= 0 ? 'text-success' : 'text-destructive'}`}>{change >= 0 ? '▲' : '▼'} ₹{Math.abs(change).toLocaleString('en-IN')} ({Math.abs(pct).toFixed(1)}%) in this period</span>
+                  <div className="mb-2 px-1 text-sm" role="status">
+                    <p className="font-semibold tabular-nums text-foreground">Now {formatCurrency(last?.value ?? 0)}</p>
+                    <p className="mt-0.5 tabular-nums text-muted-foreground">
+                      {added < 0 ? `You withdrew (net) ${formatCurrency(Math.abs(added))}` : `You added ${formatCurrency(added)}`}
+                      {' · '}
+                      <span className={market >= 0 ? 'text-success' : 'text-destructive'}>Market {market >= 0 ? 'gain' : 'loss'} {formatSignedCurrency(market)}</span>
+                      {' in this period'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">Money you add is not growth: value change = you added + market gain/loss.</p>
                   </div>
                 );
               })()}
@@ -1426,10 +1891,10 @@ export const Investments = () => {
                   </div>
                   <div className="flex items-center gap-1">
                     <div className="w-6 h-0.5 border-t border-dashed border-muted-foreground" />
-                    <span>Avg: {formatCurrency(avgPortfolioValue)}</span>
+                    <span>Avg value: {formatCurrency(avgPortfolioValue)} · {growthData.length} chart points</span>
                   </div>
                 </div>
-                <p className="mt-2 text-center text-[11px] text-muted-foreground">Tap the chart to see value on any date. Dashed line = average.</p>
+                <p className="mt-2 text-center text-[11px] text-muted-foreground">Tap the chart to see value, money you added and market gain/loss on any date. Dashed line = average value.</p>
               </div>
               </>) : (
               <div className="h-40 sm:h-48 flex items-center justify-center text-muted-foreground">
@@ -1458,11 +1923,11 @@ export const Investments = () => {
         <CardContent>
           {hasRestrictedInvestments && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
             <p className="font-semibold">Some investments are read-only on your current plan.</p>
-            <p className="mt-1 text-muted-foreground">Upgrade to Premium to manage restricted investments. You can still view their history, withdraw them, or delete them.</p>
+            <p className="mt-1 text-muted-foreground">{READ_ONLY_INVESTMENTS_COPY} {PAID_PLANS_NOT_OPEN}</p>
           </div>}
           {hasReachedInvestmentLimit && !hasRestrictedInvestments && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
             <p className="font-semibold">You’ve reached your investment limit of {investmentLimit}.</p>
-            <p className="mt-1 text-muted-foreground">Upgrade to Premium to create more investments.</p>
+            <p className="mt-1 text-muted-foreground">{PAID_PLANS_NOT_OPEN} Delete an investment to free a slot for a new one. Your existing investments stay fully editable.</p>
           </div>}
           {data.investments.length > 0 ? (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -1477,8 +1942,8 @@ export const Investments = () => {
                 const needsOpeningBalance = assetDetails?.is_legacy_tracking
                   && !assetEvents.some(event => event.event_type === 'opening');
                 const fdEvent = assetEvents.find(event => event.annual_interest_rate !== null || event.maturity_date);
-                const profitLoss = investment.current - investment.invested;
-                const profitLossText = `${profitLoss > 0 ? '+' : ''}${formatCurrency(profitLoss)}${investment.invested > 0 ? ` (${((profitLoss / investment.invested) * 100).toFixed(1)}%)` : ''}`;
+                const profitSummary = holdingProfit(investment);
+                const isScheduledHolding = investment.date > todayKey;
                 const quantityText = assetMetrics
                   ? assetMetrics.remainingQuantity.toLocaleString('en-IN', { maximumFractionDigits: 8 })
                   : '';
@@ -1516,11 +1981,18 @@ export const Investments = () => {
                 const soldOut = !!assetMetrics && assetMetrics.remainingQuantity <= 1e-8 && saleEvents.length > 0;
                 const saleProceeds = saleEvents.reduce((sum, event) =>
                   sum + Number(event.quantity || 0) * Number(event.unit_price || 0) - Number(event.fees || 0) - Number(event.taxes || 0), 0);
+                const statementReceivedAmount = statementRedeemProceedsFromNotes(investment.notes)
+                  ?? statementRedeemProceedsFromNotes(latestSnapshot?.transaction?.notes);
+                // "Value as of" for statement-imported holdings still held:
+                // latest snapshot date, else the date stored at first import.
+                const valueAsOfDate = !redeemedDateFromNotes(investment.notes)
+                  ? latestSnapshot?.date || investment.notes?.match(/Value as of (\d{4}-\d{2}-\d{2})/)?.[1] || ''
+                  : '';
                 const endedSummary = importedFullRedeem ? {
-                  amountLabel: 'Redeemed amount',
-                  amount: importedFullRedeem.current,
+                  amountLabel: statementReceivedAmount !== undefined ? 'Redeemed amount received' : 'Redeemed amount (estimate)',
+                  amount: statementReceivedAmount ?? importedFullRedeem.current,
                   invested: importedFullRedeem.invested,
-                  profit: importedFullRedeem.current - importedFullRedeem.invested,
+                  profit: (statementReceivedAmount ?? importedFullRedeem.current) - importedFullRedeem.invested,
                   date: redeemedDateFromNotes(investment.notes) || latestSnapshot?.date || importedFullRedeem.date,
                   accountId: null,
                 } : redemptionTransaction && redeemedDateFromNotes(investment.notes) ? {
@@ -1538,13 +2010,40 @@ export const Investments = () => {
                   date: saleEvents[0]?.date || '',
                   accountId: saleEvents[0]?.account_id,
                 } : null;
+                const isEquityLike = ['Equity', 'ETF', 'Stocks'].includes(investment.type);
+                const equityAcquisitions = assetEvents.filter(event => event.event_type === 'opening' || event.event_type === 'purchase');
+                const equityBoughtQty = equityAcquisitions.reduce((sum, event) => sum + Number(event.quantity || 0), 0);
+                const equityGross = equityAcquisitions.reduce((sum, event) => sum + (event.event_type === 'opening'
+                  ? Math.max(0, Number(event.total_value || 0) - Number(event.fees || 0) - Number(event.taxes || 0))
+                  : Number(event.quantity || 0) * Number(event.unit_price || 0)), 0);
+                const equityTotalCharges = equityAcquisitions.reduce((sum, event) => sum + (event.event_type === 'opening'
+                  ? Math.max(0, Number(event.total_value || 0) - Number(event.quantity || 0) * Number(event.unit_price || 0))
+                  : Number(event.fees || 0) + Number(event.taxes || 0)), 0);
+                const equityRemainingRatio = equityBoughtQty > 0 && assetMetrics
+                  ? Math.min(1, assetMetrics.remainingQuantity / equityBoughtQty) : 0;
+                const equityDetailRows: [string, string][] = isEquityLike && assetMetrics ? [
+                  [investment.type === 'ETF' ? 'ETF Name' : 'Stock Name', investment.name],
+                  [investment.type === 'ETF' ? 'ETF Symbol' : 'Stock Symbol', assetDetails?.symbol || '—'],
+                  ['Exchange', assetDetails?.exchange === 'NSE/BSE' ? 'NSE / BSE' : assetDetails?.exchange || '—'],
+                  ['Quantity', quantityText || '—'],
+                  ['Buy Price', equityBoughtQty > 0 ? formatCurrency(equityGross / equityBoughtQty) : '—'],
+                  ['Total Investment', formatCurrency(investment.invested)],
+                  ['Buy Date', equityAcquisitions[0]?.date ? formatDisplayDate(equityAcquisitions[0].date) : formatDisplayDate(investment.date)],
+                  ['Current Market Price', assetMetrics.currentUnitPrice !== null
+                    ? `${formatCurrency(assetMetrics.currentUnitPrice)} (${assetDetails?.price_source === 'live' ? 'Live delayed' : 'Manual'})` : '—'],
+                  ['Current Market Value', formatCurrency(investment.current)],
+                  ['Unrealized P&L', formatSignedCurrency(profitSummary.unrealizedProfitLoss)],
+                  ['Brokerage & Charges', formatCurrency(equityTotalCharges * equityRemainingRatio)],
+                  ['Demat Broker', assetDetails?.broker || '—'],
+                  ['Portfolio', assetDetails?.portfolio_name || (investment.type === 'ETF' ? 'Indian ETF' : 'Indian Equity')],
+                ] : [];
                 const mainMetrics: { label: string; value: string; tone?: string }[] =
                   endedSummary ? [
                     { label: endedSummary.amountLabel, value: formatCurrency(endedSummary.amount) },
                     {
-                      label: endedSummary.profit >= 0 ? 'Profit' : 'Loss',
-                      value: `${endedSummary.profit > 0 ? '+' : ''}${formatCurrency(endedSummary.profit)}${endedSummary.invested > 0 ? ` (${((endedSummary.profit / endedSummary.invested) * 100).toFixed(1)}%)` : ''}`,
-                      tone: endedSummary.profit >= 0 ? 'text-success' : 'text-destructive',
+                      label: profitSummary.totalProfitLoss >= 0 ? 'Total profit (realised)' : 'Total loss (realised)',
+                      value: `${formatSignedCurrency(profitSummary.totalProfitLoss)}${profitSummary.totalInvestedBasis > 0 ? ` (${profitSummary.overallReturnPercentage > 0 ? '+' : ''}${profitSummary.overallReturnPercentage.toFixed(1)}% overall)` : ''}`,
+                      tone: profitSummary.totalProfitLoss >= 0 ? 'text-success' : 'text-destructive',
                     },
                     { label: soldOut && !redeemedDateFromNotes(investment.notes) ? 'Sold on' : 'Redeemed on', value: endedSummary.date ? formatDisplayDate(endedSummary.date) : '—' },
                   ] : investment.type === 'FD' && assetMetrics ? [
@@ -1555,25 +2054,24 @@ export const Investments = () => {
                     { label: 'Invested', value: formatCurrency(investment.invested) },
                     { label: 'Area remaining', value: (() => { const prop = parseRealEstateDetails(investment.notes); const unit = prop.areaUnit || assetDetails.unit_label; const original = assetEvents.find(item => item.event_type === 'opening' || item.event_type === 'purchase')?.quantity || 0; const area = prop.area && original > 0 ? prop.area * assetMetrics.remainingQuantity / original : assetMetrics.remainingQuantity; return `${area.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${unit === 'Cent' && area !== 1 ? 'cents' : unit === 'Acre' && area !== 1 ? 'acres' : unit}`; })() },
                     { label: 'Current value', value: formatCurrency(investment.current) },
-                  ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Custom'].includes(investment.type) ? [
-                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                  ] : investment.type === 'RD' && assetMetrics ? [
+                    { label: 'Paid principal', value: formatCurrency(investment.invested) },
+                    { label: 'Monthly', value: assetDetails?.monthly_amount ? formatCurrency(assetDetails.monthly_amount) : '—' },
+                    { label: 'Maturity', value: assetDetails?.maturity_amount ? formatCurrency(assetDetails.maturity_amount) : formatCurrency(investment.current) },
+                  ] : assetMetrics && ['Gold', 'Silver', 'Crypto', 'Stocks', 'Equity', 'ETF', 'Custom'].includes(investment.type) ? [
+                    { label: isEquityLike ? 'Total Investment' : 'Invested', value: formatCurrency(investment.invested) },
                     {
                       label: investment.type === 'Gold' || investment.type === 'Silver' ? 'Weight'
                         : investment.type === 'Crypto' ? 'Coins'
-                        : investment.type === 'Stocks' ? 'Shares' : 'Quantity',
+                        : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? 'Quantity' : 'Quantity',
                       value: investment.type === 'Gold' || investment.type === 'Silver' ? `${quantityText} grams`
                         : investment.type === 'Custom' ? `${quantityText} ${assetDetails?.unit_label || ''}`.trim()
                         : quantityText,
                     },
-                    { label: 'Current value', value: formatCurrency(investment.current) },
+                    { label: isEquityLike ? 'Current Market Value' : 'Current value', value: formatCurrency(investment.current) },
                   ] : [
-                    { label: 'Invested', value: formatCurrency(investment.invested) },
+                    { label: 'Invested still held', value: formatCurrency(investment.invested) },
                     { label: 'Current value', value: formatCurrency(investment.current) },
-                    ...(profitLoss !== 0 ? [{
-                      label: profitLoss > 0 ? 'Profit' : 'Loss',
-                      value: profitLossText,
-                      tone: profitLoss > 0 ? 'text-success' : 'text-destructive',
-                    }] : []),
                   ];
                 return (
                   <div 
@@ -1583,14 +2081,16 @@ export const Investments = () => {
                     {/* Main Investment Info */}
                     <div className="flex flex-col gap-3">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 mb-2">
+                        <div className="flex flex-wrap items-center gap-2 mb-2">
                           <Badge variant="outline" className="text-xs">
                             {investment.type === 'Custom' && investment.customType ? investment.customType
                               : investment.type === 'Crypto' ? 'Cryptocurrency'
                                 : investment.type === 'FD' ? 'Fixed Deposit' : investment.type}
                           </Badge>
+                          {valueAsOfDate && <Badge variant="secondary" className="text-xs">Value as of {formatDisplayDate(valueAsOfDate)}</Badge>}
                           {assetDetails?.purity && <Badge variant="secondary">{assetDetails.purity}</Badge>}
                           {!canManageInvestment && investmentLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}
+                          {isScheduledHolding && <Badge variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-300">Scheduled — not in totals</Badge>}
                           {redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Redeemed</Badge>}
                           {soldOut && !redeemedDateFromNotes(investment.notes) && <Badge variant="outline" className="gap-1 border-muted-foreground/30 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> Sold</Badge>}
                         </div>
@@ -1603,10 +2103,22 @@ export const Investments = () => {
                             </div>
                           ))}
                         </div>
+                        {!endedSummary && (
+                          <div className="mt-2 text-[13px] leading-5">
+                            <p className="tabular-nums text-muted-foreground">
+                              {isEquityLike ? 'Unrealized P&L' : `Unrealised${investment.type === 'FD' ? ' (interest earned)' : ''}`} <span className={profitSummary.unrealizedProfitLoss >= 0 ? 'font-semibold text-success' : 'font-semibold text-destructive'}>{formatSignedCurrency(profitSummary.unrealizedProfitLoss)}</span>
+                              {' · '}Realised <span className={profitSummary.realizedProfitLoss >= 0 ? 'font-semibold text-success' : 'font-semibold text-destructive'}>{formatSignedCurrency(profitSummary.realizedProfitLoss)}</span>
+                            </p>
+                            <p className="tabular-nums text-muted-foreground">
+                              Total profit <span className={profitSummary.totalProfitLoss >= 0 ? 'font-semibold text-success' : 'font-semibold text-destructive'}>{formatSignedCurrency(profitSummary.totalProfitLoss)}</span>
+                              {profitSummary.totalInvestedBasis > 0 && <> · Overall return {profitSummary.overallReturnPercentage > 0 ? '+' : ''}{profitSummary.overallReturnPercentage.toFixed(1)}% on {formatCurrency(profitSummary.totalInvestedBasis)} total invested (incl. sold/redeemed, not per year)</>}
+                            </p>
+                          </div>
+                        )}
                         {endedSummary && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
-                              Invested before: <span className="font-semibold tabular-nums text-foreground">{formatCurrency(endedSummary.invested)}</span>
+                              Total invested basis: <span className="font-semibold tabular-nums text-foreground">{formatCurrency(profitSummary.totalInvestedBasis || endedSummary.invested)}</span> · Unrealised {formatCurrency(0)}
                             </span>
                             {endedSummary.accountId && (
                               <span className="rounded-full bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground">
@@ -1626,11 +2138,7 @@ export const Investments = () => {
                         {assetDetails && assetMetrics && !endedSummary && (() => {
                           const qty = assetMetrics.remainingQuantity;
                           const price = assetMetrics.currentUnitPrice;
-                          const profitChip = profitLoss !== 0 ? [{
-                            label: investment.type === 'FD' && profitLoss > 0 ? 'Interest earned'
-                              : profitLoss > 0 ? 'Profit' : 'Loss',
-                            value: profitLossText,
-                          }] : [];
+                          const profitChip: { label: string; value: string }[] = [];
                           const chips: { label: string; value: string }[] =
                             investment.type === 'Gold' || investment.type === 'Silver' ? [
                               ...(assetDetails.purity ? [{ label: 'Purity', value: assetDetails.purity }] : []),
@@ -1639,9 +2147,14 @@ export const Investments = () => {
                             ] : investment.type === 'Crypto' ? [
                               ...(price !== null ? [{ label: 'Price per coin', value: formatCurrency(price) }] : []),
                               ...profitChip,
-                            ] : investment.type === 'Stocks' ? [
-                              ...(price !== null ? [{ label: 'Price per share', value: formatCurrency(price) }] : []),
+                            ] : ['Stocks', 'Equity', 'ETF'].includes(investment.type) ? [
                               ...profitChip,
+                            ] : investment.type === 'RD' ? [
+                              ...(assetDetails.bank_name ? [{ label: 'Bank', value: `${assetDetails.bank_name}${assetDetails.last_four ? ` ••${assetDetails.last_four}` : ''}` }] : []),
+                              ...(assetDetails.annual_rate != null ? [{ label: 'Interest', value: `${assetDetails.annual_rate}% / year` }] : []),
+                              ...(assetDetails.maturity_date ? [{ label: 'Matures', value: formatDisplayDate(assetDetails.maturity_date) }] : []),
+                              ...(assetDetails.monthly_amount && assetDetails.tenure_months ? [{ label: 'Balance to pay', value: formatCurrency(Math.max(0, assetDetails.monthly_amount * assetDetails.tenure_months - investment.invested)) }] : []),
+                              { label: 'Interest earned', value: formatCurrency(Math.max(0, investment.current - investment.invested)) },
                             ] : investment.type === 'FD' ? [
                               ...(fdEvent?.maturity_date ? [{ label: 'Maturity', value: formatDisplayDate(fdEvent.maturity_date) }] : []),
                               ...profitChip,
@@ -1666,10 +2179,18 @@ export const Investments = () => {
                               ...(price !== null ? [{ label: 'Price per unit', value: formatCurrency(price) }] : []),
                               ...profitChip,
                             ];
-                          if (assetMetrics.realizedProfitLoss !== 0) chips.push({
-                            label: assetMetrics.realizedProfitLoss > 0 ? 'Sale profit' : 'Sale loss',
-                            value: formatCurrency(assetMetrics.realizedProfitLoss),
-                          });
+                          if (isEquityLike && equityDetailRows.length > 0) {
+                            return (
+                              <div className="mt-2.5 overflow-hidden rounded-xl border" aria-label={`${investment.type} details`}>
+                                {equityDetailRows.map(([label, value]) => (
+                                  <div key={label} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b px-3 py-2 text-[13px] last:border-b-0">
+                                    <span className="text-muted-foreground">{label}</span>
+                                    <span className="min-w-0 break-words text-right font-medium tabular-nums">{value}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          }
                           if (chips.length === 0 && !assetMetrics.valuationDate) return null;
                           return (
                             <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label={`${investment.type} details`}>
@@ -1684,7 +2205,14 @@ export const Investments = () => {
                         })()}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-                        {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && <>
+                        {assetDetails && canManageInvestment && investment.type === 'RD' && assetDetails.status !== 'closed' && !soldOut && <>
+                          <Button className="h-11" variant="outline" onClick={() => setRdEquityAction({ investment, mode: 'installment' })}>Mark installment paid</Button>
+                          <Button className="h-11" variant="outline" onClick={() => setRdEquityAction({ investment, mode: 'close' })}>Close / maturity</Button>
+                        </>}
+                        {assetDetails && canManageInvestment && ['Equity', 'ETF', 'Stocks'].includes(investment.type) && !soldOut && (
+                          <Button className="h-11" variant="outline" onClick={() => setRdEquityAction({ investment, mode: 'dividend' })}>Add dividend</Button>
+                        )}
+                        {assetDetails && canManageInvestment && !redeemedDateFromNotes(investment.notes) && investment.type !== 'RD' && <>
                           <Button className="h-11" variant="outline" onClick={() => setAssetEventDialog({ investment, eventType: 'purchase' })}>
                             <Wallet className="mr-1 h-3 w-3" /> {investment.type === 'Real Estate' ? 'Add area' : 'Add purchase'}
                           </Button>
@@ -1700,7 +2228,7 @@ export const Investments = () => {
                             </Button>
                           </>}
                         </>}
-                        {assetDetails && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
+                        {assetDetails && investment.type !== 'RD' && !redeemedDateFromNotes(investment.notes) && (assetMetrics?.remainingQuantity ?? 0) > 0 && <Button
                           className="h-11"
                           variant="outline"
                           onClick={() => setAssetEventDialog({ investment, eventType: 'sale' })}
@@ -1724,7 +2252,7 @@ export const Investments = () => {
                         {!assetDetails && !redeemedDateFromNotes(investment.notes) && <Button
                           className="h-11"
                           variant="outline"
-                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(new Date().toISOString().slice(0, 10)); setRedemptionProceeds(''); setRedemptionMode('partial'); setRedemptionInvested(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
+                          onClick={() => { setRedemptionTarget(investment); setRedemptionDate(istToday()); setRedemptionProceeds(''); setRedemptionMode('partial'); setRedemptionInvested(''); setRedemptionError(''); setRedemptionAccountId(getDefaultAccountId(data.accounts)); }}
                         >
                           <CircleDollarSign className="mr-1 h-3 w-3" /> Redeem
                         </Button>}
@@ -1759,7 +2287,7 @@ export const Investments = () => {
                       </div>
                     </div>
                     {!canManageInvestment && investmentLimitLoaded && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-foreground">
-                      Read-only on your current plan. Upgrade to manage purchases and valuations; sales, withdrawals, history, and deletion remain available.
+                      Read-only on your current plan: editing, purchases and valuations are locked, but sales, withdrawals, history, and deletion remain available. Your oldest investments inside the limit stay fully editable. Upgrade in Subscription to unlock editing.
                     </p>}
 
                     {/* Transaction History */}
@@ -1779,6 +2307,7 @@ export const Investments = () => {
                                     <span className="font-medium">{transaction.notes?.startsWith('Manual redemption:') ? 'Redemption' : transaction.notes?.startsWith(statementSnapshotPrefix) ? 'Statement snapshot' : 'Monthly update'}</span>
                                     <p className="text-muted-foreground">{formatDisplayDate(transaction.date)}</p>
                                     {transaction.account_id && <p className="text-muted-foreground">{data.accounts.find(account => account.id === transaction.account_id)?.name || 'Archived account'}</p>}
+                                    {transaction.linked_note_id && reminderTitles[transaction.linked_note_id] && <p className="font-medium text-primary">Linked reminder: {reminderTitles[transaction.linked_note_id]}</p>}
                                     {visibleNote(transaction.notes) && (
                                       <p className="text-muted-foreground text-xs mt-1">{visibleNote(transaction.notes)}</p>
                                     )}
@@ -1824,6 +2353,8 @@ export const Investments = () => {
                                       : assetEvent.event_type === 'sale' ? 'Sale / withdrawal' : 'Manual valuation';
                                 const eventTotal = propertySpendingKind(assetEvent.notes)
                                   ? assetEvent.fees
+                                  : assetEvent.event_type === 'dividend'
+                                  ? assetEvent.total_value ?? 0
                                   : assetEvent.event_type === 'valuation'
                                   ? assetEvent.unit_price ?? 0
                                   : assetEvent.event_type === 'opening'
@@ -1849,7 +2380,7 @@ export const Investments = () => {
                                       {investment.type === 'FD' && assetEvent.annual_interest_rate !== null && <p className="text-muted-foreground">{assetEvent.annual_interest_rate}% · {humanizeEnum(assetEvent.compounding_frequency)} · matures {assetEvent.maturity_date}</p>}
                                       {!propertySpendingKind(assetEvent.notes) && (assetEvent.fees > 0 || assetEvent.taxes > 0) && <p className="text-muted-foreground">{investment.type === 'Real Estate' ? `Charges ${formatCurrency(assetEvent.fees + assetEvent.taxes)}` : `Fees ${formatCurrency(assetEvent.fees)} · taxes ${formatCurrency(assetEvent.taxes)}`}</p>}
                                       {realizedOnSale !== null && <p className={realizedOnSale >= 0 ? 'text-success' : 'text-destructive'}>{realizedOnSale >= 0 ? 'Sale profit' : 'Sale loss'} {formatCurrency(realizedOnSale)}</p>}
-                                      {assetEvent.account_id && <p className="text-muted-foreground">{assetEvent.event_type === 'sale' ? 'Received in' : 'Paid from'}: {data.accounts.find(account => account.id === assetEvent.account_id)?.name || 'Archived account'}</p>}
+                                      {assetEvent.account_id && <p className="text-muted-foreground">{assetEvent.event_type === 'sale' || assetEvent.event_type === 'dividend' ? 'Received in' : 'Paid from'}: {data.accounts.find(account => account.id === assetEvent.account_id)?.name || 'Archived account'}</p>}
                                       {visibleNote(assetEvent.notes) && <p className="mt-1 text-muted-foreground">{visibleNote(assetEvent.notes)}</p>}
                                     </div>
                                     <div className="flex shrink-0 items-start gap-1">
@@ -1895,7 +2426,11 @@ export const Investments = () => {
         </CardContent>
       </Card>
       
-      <AIInsightsCard title="AI investment tips" focus="investments" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI investment tips" focus="investments" autoGenerate isDataLoading={isFinancialLoading} />
+      <RdEquityInvestmentForm open={rdEquityOpen} onClose={() => { setRdEquityOpen(false); setRdEquityEditing(null); }}
+        initialKind={rdEquityKind} editing={rdEquityEditing} />
+      {rdEquityAction && <RdEquityActionForm open onClose={() => setRdEquityAction(null)}
+        investment={rdEquityAction.investment} mode={rdEquityAction.mode} />}
       <InvestmentForm
         open={isFormOpen} 
         onClose={() => {
@@ -1910,7 +2445,6 @@ export const Investments = () => {
           setAssetSetupOpen(false);
           setAssetSetupTarget(null);
         }}
-        onSelectMutualFund={selectMutualFundFromAssetForm}
         existingInvestment={assetSetupTarget}
         initialType={assetSetupInitialType}
       />
@@ -1935,20 +2469,27 @@ export const Investments = () => {
         editingEvent={editingAssetEvent.event}
       />}
 
-      <Dialog open={!!redemptionTarget} onOpenChange={open => { if (!open && !isRedeeming) setRedemptionTarget(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Redeem investment</DialogTitle>
-            <p className="text-sm text-muted-foreground">{redemptionTarget?.name} · Invested {formatCurrency(redemptionTarget?.invested || 0)} · Current value {formatCurrency(redemptionTarget?.current || 0)}</p>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={!!redemptionTarget}
+        onClose={() => setRedemptionTarget(null)}
+        title="Redeem investment"
+        description={`${redemptionTarget?.name ?? ''} · Invested ${formatCurrency(redemptionTarget?.invested || 0)} · Current value ${formatCurrency(redemptionTarget?.current || 0)}`}
+        onSave={() => saveManualRedemption()}
+        saveLabel={redemptionMode === 'full' ? 'Save full redeem' : 'Save partial redeem'}
+        saveClassName="bg-investment text-white"
+        saving={isRedeeming}
+        dirty={isRedemptionDirty}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="grid grid-cols-2 gap-2" role="group" aria-label="Redeem type">
               <Button type="button" className="h-11" variant={redemptionMode === 'partial' ? 'default' : 'outline'} onClick={() => setRedemptionMode('partial')}>Partial redeem</Button>
               <Button type="button" className="h-11" variant={redemptionMode === 'full' ? 'default' : 'outline'} onClick={() => { setRedemptionMode('full'); setRedemptionInvested(String(redemptionTarget?.invested || '')); setRedemptionProceeds(String(redemptionTarget?.current || '')); }}>Full redeem</Button>
             </div>
             <div className="space-y-2">
               <Label htmlFor="redemption-date">Redeem date</Label>
-              <Input id="redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={redemptionDate} onChange={event => setRedemptionDate(event.target.value)} />
+              <Input id="redemption-date" type="date" max={istToday()} value={redemptionDate} onChange={event => setRedemptionDate(event.target.value)} />
+              {redemptionErrorFor('redemption-date')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="redemption-proceeds">Amount received (₹)</Label>
@@ -1960,55 +2501,44 @@ export const Investments = () => {
                 }
               }} />
             </div>
+            {redemptionErrorFor('redemption-proceeds')}
             {redemptionMode === 'partial' && <div className="space-y-2">
               <Label htmlFor="redemption-invested">Invested amount redeemed (₹)</Label>
               <Input id="redemption-invested" className="h-12 text-base" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Auto-calculated, you can change" value={redemptionInvested} onChange={event => setRedemptionInvested(event.target.value)} />
               <p className="text-xs text-muted-foreground">Remaining invested and current value will reduce. Holding stays active.</p>
+              {redemptionErrorFor('redemption-invested')}
             </div>}
-            <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (optional)" />
+            <AccountPicker id="redemption-account" accounts={data.accounts} value={redemptionAccountId} onChange={setRedemptionAccountId} label="Received in account (required)" required showWhenEmpty />
             {redemptionError && <p role="alert" className="text-sm text-destructive">{redemptionError}</p>}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" disabled={isRedeeming} onClick={() => setRedemptionTarget(null)}>Cancel</Button>
-              <Button className="bg-investment text-white" disabled={isRedeeming} onClick={saveManualRedemption}>{isRedeeming ? 'Saving…' : redemptionMode === 'full' ? 'Save full redeem' : 'Save partial redeem'}</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
       
-      <Dialog open={!!editingRedemption} onOpenChange={open => { if (!open) setEditingRedemption(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Edit redeem</DialogTitle>
-            <p className="text-sm text-muted-foreground">Link the account where redeem money was received.</p>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={!!editingRedemption}
+        onClose={() => setEditingRedemption(null)}
+        title="Edit redeem"
+        description="Link the account where redeem money was received."
+        onSave={() => saveEditingRedemption()}
+        saveLabel="Save changes"
+        saveClassName="bg-investment text-white"
+        saving={isSavingEditRedemption}
+        dirty={isEditRedemptionDirty}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="edit-redemption-date">Redeem date</Label>
-              <Input id="edit-redemption-date" type="date" max={new Date().toISOString().slice(0, 10)} value={editingRedemptionDate} onChange={event => setEditingRedemptionDate(event.target.value)} />
+              <Input id="edit-redemption-date" type="date" max={istToday()} value={editingRedemptionDate} onChange={event => setEditingRedemptionDate(event.target.value)} />
+              {editRedemptionError?.fieldId === 'edit-redemption-date' && <p role="alert" className="text-xs font-medium text-destructive">{editRedemptionError.message}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-redemption-proceeds">Proceeds received (₹)</Label>
-              <Input id="edit-redemption-proceeds" type="number" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
+              <Input id="edit-redemption-proceeds" type="number" inputMode="decimal" min="0" step="0.01" value={editingRedemptionProceeds} onChange={event => setEditingRedemptionProceeds(event.target.value)} />
+              {editRedemptionError?.fieldId === 'edit-redemption-proceeds' && <p role="alert" className="text-xs font-medium text-destructive">{editRedemptionError.message}</p>}
             </div>
-            <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (optional)" />
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setEditingRedemption(null)}>Cancel</Button>
-              <Button className="bg-investment text-white" onClick={async () => {
-                if (!editingRedemption) return;
-                const proceeds = Number(editingRedemptionProceeds);
-                if (!editingRedemptionDate || !Number.isFinite(proceeds) || proceeds < 0) return;
-                const realized = proceeds + Number(editingRedemption.amount || 0);
-                const saved = await updateInvestmentTransaction(editingRedemption.id, {
-                  date: editingRedemptionDate,
-                  account_id: editingRedemptionAccountId,
-                  notes: `Manual redemption: proceeds=${proceeds}; realized=${realized}`,
-                });
-                if (saved) setEditingRedemption(null);
-              }}>Save changes</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+            <AccountPicker id="edit-redemption-account" accounts={data.accounts} value={editingRedemptionAccountId} onChange={setEditingRedemptionAccountId} label="Received in account (required)" required showWhenEmpty />
+        </div>
+      </FormDialog>
 
       {/* Investment Transaction Form */}
       {currentInvestment && (

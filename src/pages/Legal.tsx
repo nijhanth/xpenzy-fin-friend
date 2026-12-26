@@ -6,6 +6,7 @@ import { FinanceLogo } from '@/components/ui/finance-logo';
 // TODO: Confirm this mailbox is active before publishing to production.
 export const LEGAL_CONTACT_EMAIL = 'support@xpenzy.in';
 export const LEGAL_LAST_UPDATED = '18 December 2026';
+export const PRIVACY_LAST_UPDATED = '25 December 2026';
 
 export type LegalPageType = 'privacy' | 'terms' | 'refund';
 
@@ -28,6 +29,7 @@ export const legalPages: Record<LegalPageType, { title: string; intro: string; s
           'Finance information you choose to enter: expenses, income, budgets, savings goals, investments, accounts or wallets you track, notes, reminders, categories, dates, amounts, and payment modes.',
           'AI assistant information: your chat messages, questions, and the finance summaries or recent records needed to answer you when you use AI features.',
           'Technical information: basic device, browser, app, security, and diagnostic information needed to operate, protect, and improve Xpenzy.',
+          'Visitor analytics: when you visit a public Xpenzy page, we automatically record the page, visit source (such as Instagram, YouTube, Google, or direct), approximate city/region/country from our hosting provider, device type, operating system, browser, and time, so we can understand which links bring visitors. We do not store your IP address for this, and it is not linked to your name, email, or finance data unless you separately sign up or give your email with consent.',
           'Subscription information: your plan, plan status, and expiry information. Card or bank payment details are handled by the payment provider, if payments are enabled, and are not stored by Xpenzy.',
         ],
       },
@@ -60,7 +62,7 @@ export const legalPages: Record<LegalPageType, { title: string; intro: string; s
       {
         title: '5. Service providers',
         paragraphs: [
-          'Xpenzy uses service providers to operate the product, including Supabase for authentication, database, and related backend services, and Google Gemini for AI features when you use them. These providers process information only as needed to provide their services to Xpenzy, subject to their own terms and privacy practices.',
+          'Xpenzy uses service providers to operate the product, including Supabase for authentication, database, and related backend services, Google Gemini for AI features when you use them, and advertising partners such as Google AdSense if ads are enabled. These providers process information only as needed to provide their services to Xpenzy, subject to their own terms and privacy practices.',
           'We may disclose information if required by law, to protect users or Xpenzy, or in connection with a business transfer, subject to applicable law.',
         ],
       },
@@ -97,9 +99,12 @@ export const legalPages: Record<LegalPageType, { title: string; intro: string; s
         ],
       },
       {
-        title: '10. Cookies and local storage',
+        title: '10. Cookies, local storage, and advertising',
         paragraphs: [
           'Xpenzy may use cookies, local storage, and similar technologies that are needed for sign-in, security, preferences, offline or installable app features, and basic operation. You can control cookies through your browser settings, but disabling essential storage may stop parts of Xpenzy from working.',
+          'The free plan may show ads and clearly labelled sponsored or affiliate offers. Third-party vendors, including Google, may use cookies, web beacons, IP addresses, or similar identifiers to serve ads, limit how often an ad is shown, measure ad performance, and — where you have consented or the law allows — personalise ads based on your visits to Xpenzy and other websites or apps.',
+          'Google’s use of advertising cookies enables it and its partners to serve ads based on your visit to Xpenzy and/or other sites on the internet. You can opt out of personalised advertising by visiting Google Ads Settings (adssettings.google.com). You can also opt out of some third-party vendors’ use of cookies for personalised advertising by visiting aboutads.info. Where consent is required, we will ask for it before using cookies for personalised advertising, and you can withdraw that consent.',
+          'Your finance entries — expenses, income, budgets, savings, investments, and notes — are not sold, and are not shared with advertisers to target ads. Sponsored or affiliate links are labelled as such; if you choose to open an account or buy a product through one, Xpenzy may earn a commission at no extra cost to you, and that provider’s own terms and privacy policy will apply.',
         ],
       },
       {
@@ -293,7 +298,7 @@ const LegalPage = ({ type }: { type: LegalPageType }) => {
       <main className="container mx-auto max-w-3xl px-6 py-12">
         <p className="text-sm font-medium text-primary">Legal</p>
         <h1 className="mt-2 text-4xl font-bold font-poppins">{page.title}</h1>
-        <p className="mt-3 text-sm text-muted-foreground">Last updated: {LEGAL_LAST_UPDATED}</p>
+        <p className="mt-3 text-sm text-muted-foreground">Last updated: {type === 'privacy' ? PRIVACY_LAST_UPDATED : LEGAL_LAST_UPDATED}</p>
         <p className="mt-6 leading-relaxed text-muted-foreground">{page.intro}</p>
 
         <nav aria-label="Legal pages" className="mt-8 flex flex-wrap gap-2">

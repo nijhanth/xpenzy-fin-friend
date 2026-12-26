@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowLeft, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Download, RefreshCw, ShieldAlert } from "lucide-react";
+import { downloadPaymentInvoice } from "@/lib/paymentInvoice";
 import { toast } from "sonner";
 
 type AdminUser = {
@@ -23,10 +24,12 @@ type AdminUser = {
   billing_interval: "monthly" | "quarterly" | null;
 };
 type Overview = { users: AdminUser[] };
+type PaymentOrder = { id: string; email: string | null; plan: string; billing_months: number; amount_paise: number; regular_amount_paise: number; discount_source: string; status: string; payment_method: string | null; razorpay_payment_id: string | null; razorpay_order_id: string | null; paid_at: string | null; period_start: string | null; period_end: string | null; created_at: string };
+type PriceLock = { id: string; email: string | null; offer_name: string; standard_price_inr: number; premium_price_inr: number; status: string; locked_at: string };
 type PlanLimit = { plan: "free" | "standard" | "premium"; feature_key: string; is_included: boolean; is_enabled: boolean; counting_method: string; monthly_limit: number | null; record_limit: number | null; is_unlimited: boolean };
-const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Notes", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens", "split-bills": "Split Bills", "backup-restore": "Backup & Restore", "google-drive-backup": "Google Drive Backup", "offline-mode": "Offline Mode", "push-notifications": "Push Notifications" };
+const featureNames: Record<string, string> = { expenses: "Expense", income: "Income", "savings-goals": "Savings Goals", "investment-tracking": "Investments", budgets: "Budgets", "financial-notes": "Reminders", "account-tracking": "Accounts / Wallets", "recurring-transactions": "Recurring Transactions", "subscription-tracker": "Subscription Tracker", "calendar-reminders": "Financial Calendar", "ai-insights": "AI Tokens", "split-bills": "Split Bills", "backup-restore": "Backup & Restore", "google-drive-backup": "Google Drive Backup", "offline-mode": "Offline Mode", "push-notifications": "Push Notifications", "email-auto-add": "Email Auto-add", "lend-borrow": "Lend & Borrow", "no-ads": "No Ads" };
 
-const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
+const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }) : "—");
 
 export default function Admin() {
   const [data, setData] = useState<Overview | null>(null);
@@ -37,6 +40,8 @@ export default function Admin() {
   const [overrideUser, setOverrideUser] = useState("");
   const [overrideFeature, setOverrideFeature] = useState("expenses");
   const [overrideLimit, setOverrideLimit] = useState("");
+  const [priceLocks, setPriceLocks] = useState<PriceLock[]>([]);
+  const [payments, setPayments] = useState<PaymentOrder[]>([]);
 
   const load = async () => {
     setState("loading");
@@ -46,6 +51,14 @@ export default function Admin() {
     const { data: planLimits, error: limitsError } = await supabase.from("subscription_plan_features").select("plan,feature_key,is_included,is_enabled,counting_method,monthly_limit,record_limit,is_unlimited");
     if (limitsError) { toast.error("Couldn't load plan limits. Apply the plan limits migration first."); return; }
     setLimits((planLimits ?? []) as PlanLimit[]);
+    const { data: locks } = await supabase.from("paid_plan_interests" as never)
+      .select("id, email, offer_name, standard_price_inr, premium_price_inr, status, locked_at")
+      .order("locked_at", { ascending: false }).limit(200);
+    setPriceLocks(((locks ?? []) as unknown as PriceLock[]).map(lock => ({ ...lock, standard_price_inr: Number(lock.standard_price_inr), premium_price_inr: Number(lock.premium_price_inr) })));
+    const { data: paymentRows } = await supabase.from("payment_orders" as never)
+      .select("id, email, plan, billing_months, amount_paise, regular_amount_paise, discount_source, status, payment_method, razorpay_payment_id, razorpay_order_id, paid_at, period_start, period_end, invoice_number, created_at")
+      .order("created_at", { ascending: false }).limit(200);
+    setPayments((paymentRows ?? []) as unknown as PaymentOrder[]);
   };
   useEffect(() => { load(); }, []);
 
@@ -105,6 +118,45 @@ export default function Admin() {
           <Input type="number" min="0" value={overrideLimit} onChange={event => setOverrideLimit(event.target.value)} placeholder="Custom limit" aria-label="Custom user limit" />
           <Button onClick={saveOverride}>Save override</Button>
         </CardContent></Card>
+        <Card>
+          <CardHeader><CardTitle className="text-base">Christmas price locks ({priceLocks.length})</CardTitle><p className="text-sm text-muted-foreground">Notify-me users who locked Standard ₹29 / Premium ₹71 before 1 Jan 2027. They pay this price first time when payments open; renewal is regular.</p></CardHeader>
+          <CardContent className="overflow-x-auto">
+            {priceLocks.length === 0 ? <p className="text-sm text-muted-foreground">No price locks yet.</p> : (
+              <table className="w-full text-sm">
+                <thead className="text-left text-muted-foreground"><tr className="border-b"><th className="py-2 pr-3 font-medium">User</th><th className="py-2 pr-3 font-medium">Locked price</th><th className="py-2 pr-3 font-medium">Status</th><th className="py-2 font-medium">Locked on</th></tr></thead>
+                <tbody>{priceLocks.map(lock => (
+                  <tr key={lock.id} className="border-b last:border-0">
+                    <td className="py-3 pr-3">{lock.email || "—"}</td>
+                    <td className="py-3 pr-3">Standard ₹{lock.standard_price_inr} · Premium ₹{lock.premium_price_inr}</td>
+                    <td className="py-3 pr-3"><Badge variant="secondary">{lock.status}</Badge></td>
+                    <td className="py-3 whitespace-nowrap">{fmt(lock.locked_at)}</td>
+                  </tr>))}
+                </tbody>
+              </table>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle className="text-base">Payments ({payments.length})</CardTitle><p className="text-sm text-muted-foreground">Razorpay one-time payments, newest first. Collected (paid): ₹{payments.filter(pay => pay.status === "paid").reduce((sum, pay) => sum + pay.amount_paise, 0) / 100} from {payments.filter(pay => pay.status === "paid").length} payments. Manual renewal, no autopay.</p></CardHeader>
+          <CardContent className="overflow-x-auto">
+            {payments.length === 0 ? <p className="text-sm text-muted-foreground">No payments yet.</p> : (
+              <table className="w-full text-sm">
+                <thead className="text-left text-muted-foreground"><tr className="border-b"><th className="py-2 pr-3 font-medium">User</th><th className="py-2 pr-3 font-medium">Plan</th><th className="py-2 pr-3 font-medium">Amount</th><th className="py-2 pr-3 font-medium">Status</th><th className="py-2 pr-3 font-medium">Method</th><th className="py-2 pr-3 font-medium">Date / active till</th><th className="py-2 font-medium">Invoice</th></tr></thead>
+                <tbody>{payments.map(pay => (
+                  <tr key={pay.id} className="border-b last:border-0">
+                    <td className="py-3 pr-3">{pay.email || "—"}</td>
+                    <td className="py-3 pr-3 capitalize">{pay.plan} · {pay.billing_months === 3 ? "3 months" : "1 month"}{pay.discount_source !== "regular" ? ` · ${pay.discount_source === "price_lock" ? "Christmas price locked" : pay.discount_source === "new_member" ? "new-member offer" : "festival"}` : ""}</td>
+                    <td className="py-3 pr-3">₹{pay.amount_paise / 100}{pay.regular_amount_paise !== pay.amount_paise ? <span className="text-muted-foreground line-through ml-1">₹{pay.regular_amount_paise / 100}</span> : null}</td>
+                    <td className="py-3 pr-3"><Badge variant={pay.status === "paid" ? "default" : "secondary"} className="capitalize">{pay.status}</Badge></td>
+                    <td className="py-3 pr-3 uppercase">{pay.payment_method || "—"}</td>
+                    <td className="py-3 pr-3 whitespace-nowrap">{fmt(pay.paid_at ?? pay.created_at)}{pay.period_end ? ` · till ${fmt(pay.period_end)}` : ""}</td>
+                    <td className="py-3">{pay.status === "paid" ? <Button size="sm" variant="outline" onClick={() => downloadPaymentInvoice(pay, pay.email).catch(() => toast.error("Could not make the invoice PDF."))}><Download className="mr-1.5 h-3.5 w-3.5" />Invoice</Button> : "—"}</td>
+                  </tr>))}
+                </tbody>
+              </table>
+            )}
+          </CardContent>
+        </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
             <CardTitle className="text-base">Users ({users.length})</CardTitle>

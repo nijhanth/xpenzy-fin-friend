@@ -1,23 +1,31 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign } from 'lucide-react';
+import { Plus, AlertTriangle, CheckCircle, TrendingUp, Calendar, WalletCards, PiggyBank, Target, Sparkles, CircleDollarSign, Copy, Loader2, X, Info } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
-import { PageSkeleton } from '@/components/layout/PageSkeleton';
+import { useLanguage } from '@/i18n/language';
+import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
-import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, getWeeksInMonth, getYear, getMonth } from 'date-fns';
+import { format, getYear, getMonth } from 'date-fns';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeBudgetName, roundToPaise, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { getAccountBalances } from '@/lib/financialAccounts';
+import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
+import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
+import { netWorthSnapshot } from '@/lib/moneySelectors';
+import { getOnline } from '@/lib/connectivity';
 import { formatDisplayDate } from '@/lib/dateFormat';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
@@ -76,9 +84,108 @@ const emojiForCategory = (category: string) => {
 const displayBudgetIcon = (icon: string | undefined, category: string) =>
   !icon || /^[?�\s]+$/.test(icon) ? emojiForCategory(category) : icon;
 
+
+const inr = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
+/** Signed rupees for formulas: -₹5,000, never ₹-5,000. */
+const inrSigned = (amount: number) => amount < 0 ? `-${inr(Math.abs(amount))}` : inr(amount);
+/** Negative in-hand is overspent, not a negative balance to puzzle over. */
+const inHandLabel = (amount: number) => amount < 0 ? `Overspent by ${inr(Math.abs(amount))}` : inr(amount);
+const anchorLabel = (anchorDate: string | null, anchorKind: 'account' | 'record' | null) =>
+  anchorDate
+    ? `Cumulative from ${format(new Date(`${anchorDate}T00:00:00`), 'd MMM yyyy')} (${anchorKind === 'account' ? 'account opening' : 'first record'})`
+    : 'No records yet — cash in hand not known';
+
+/**
+ * Simple planning summary inside Copy/Add dialogs.
+ * Calculated in hand (actual cash left) + actual income received in
+ * the target month. No expected income. Account balance is shown
+ * separately and is never added in: it may differ from calculated
+ * in hand if some entries are not mapped to an account.
+ */
+const CarryForwardCard = ({ summary, targetLabel, targetYear, targetMonth, cashNow, accountBalance, freeBalance, goalsAllocated }: {
+  summary: CarryForwardSummary;
+  targetLabel: string;
+  targetYear: number;
+  targetMonth: number;
+  /** Cumulative calculated in hand through today. */
+  cashNow: CumulativeCash;
+  accountBalance: number;
+  freeBalance: number;
+  goalsAllocated: number;
+}) => {
+  const row = "flex items-center justify-between gap-3 py-0.5 text-[13px]";
+  const now = new Date();
+  const targetIndex = monthIndex(targetYear, targetMonth);
+  const nowIndex = monthIndex(now.getFullYear(), now.getMonth());
+  const isCurrentMonth = targetIndex === nowIndex;
+  // Current month: cumulative in hand right now. Any other month: the
+  // cumulative opening carried into it (through the previous month) —
+  // never just last month's left, and a no-income month keeps it.
+  const rowLabel = isCurrentMonth
+    ? 'Cash in hand now (free balance)'
+    : `In hand at start of ${targetLabel.split(' ')[0]} (through ${format(new Date(summary.previousYear, summary.previousMonth), 'MMM yyyy')})`;
+  const inHandAmount = isCurrentMonth ? freeBalance : summary.openingBalance;
+  const hasAnchor = isCurrentMonth ? true : summary.hasCashAnchor;
+  return (
+    <div className="rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
+      <p className="text-[13px] font-semibold">Planning {targetLabel}</p>
+      <div className="mt-0.5">
+        <div className={row}>
+          <span className="text-muted-foreground">{rowLabel}</span>
+          <b className={`tabular-nums ${inHandAmount < 0 ? 'text-red-500' : ''}`}>
+            {hasAnchor ? inHandLabel(inHandAmount) : 'Not known yet'}
+          </b>
+        </div>
+        <p className="text-[11px] leading-4 text-muted-foreground">
+          {isCurrentMonth
+            ? `Accounts ${inr(accountBalance)} − goals allocated ${inr(goalsAllocated)} = free ${inr(freeBalance)}.`
+            : anchorLabel(summary.anchorDate, summary.anchorKind)}
+        </p>
+        <div className={row}>
+          <span className="text-muted-foreground">Accounts · goals inside</span>
+          <b className="tabular-nums">{inr(accountBalance)} · {inr(goalsAllocated)}</b>
+        </div>
+        <div className={row}>
+          <span className="text-muted-foreground">{targetLabel.split(' ')[0]} income received</span>
+          {summary.hasActualIncome
+            ? <b className="tabular-nums">{inr(summary.actualIncome)}</b>
+            : <b className="text-muted-foreground">Income not added yet</b>}
+        </div>
+        {!isCurrentMonth && (
+          <div className={`${row} border-t border-emerald-600/20 font-semibold`}>
+            <span>Total to plan with</span>
+            <b className={`tabular-nums ${summary.totalAvailable < 0 ? 'text-red-500' : ''}`}>{inHandLabel(summary.totalAvailable)}</b>
+          </div>
+        )}
+        <p className="pt-0.5 text-[11px] leading-4 text-muted-foreground">Goals are inside accounts. Free balance is what is not allocated to a goal.</p>
+      </div>
+    </div>
+  );
+};
+
+/** Sticky compact dialog header: title left, always-visible X right,
+ *  clear of the phone status bar / notch. */
+const BudgetDialogHeader = ({ title, subtitle, closeDisabled }: {
+  title: string; subtitle: string; closeDisabled?: boolean;
+}) => (
+  <DialogHeader className="shrink-0 space-y-0 border-b border-border px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+0.75rem)] text-left sm:pt-4">
+    <div className="flex items-center justify-between gap-3">
+      <DialogTitle className="text-base leading-tight">{title}</DialogTitle>
+      <DialogClose asChild>
+        <button type="button" aria-label={closeDisabled ? 'Close unavailable while saving' : 'Close'} title={closeDisabled ? 'Please wait — saving…' : 'Close'} disabled={closeDisabled}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground disabled:opacity-50">
+          <X className="h-5 w-5" />
+        </button>
+      </DialogClose>
+    </div>
+    <div className="text-xs text-muted-foreground">{subtitle}</div>
+  </DialogHeader>
+);
+
 export const Budget = () => {
+  const { t, locale } = useLanguage();
   const { toast } = useToast();
-  const { data, isLoading: isFinancialLoading, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
+  const { data, isLoading: isFinancialLoading, hasCompleteSnapshot, addBudget, updateBudget, deleteBudget, updateExpense } = useFinancial();
   const cardGradient = useCardGradient('budget');
 
   const [newBudget, setNewBudget] = useState<{
@@ -103,88 +210,97 @@ export const Budget = () => {
   const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
   const [mappingBusyKey, setMappingBusyKey] = useState<string | null>(null);
   const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly' | 'monthly' | 'yearly'>('monthly');
+  const [isCopyOpen, setIsCopyOpen] = useState(false);
+  const [copySourceYear, setCopySourceYear] = useState(getYear(new Date()));
+  const [copySourceMonth, setCopySourceMonth] = useState(getMonth(new Date()));
+  const [copySelected, setCopySelected] = useState<Set<string>>(new Set());
+  // Copy target month: starts as the page filter, changeable in dialog.
+  const [copyTargetYear, setCopyTargetYear] = useState(getYear(new Date()));
+  const [copyTargetMonth, setCopyTargetMonth] = useState(getMonth(new Date()));
+  // Add/Edit dialog target: starts as the page filter, changeable in
+  // dialog so the user never has to change the filter first.
+  const [dialogYear, setDialogYear] = useState(getYear(new Date()));
+  const [dialogMonth, setDialogMonth] = useState(getMonth(new Date()));
+  const [dialogWeek, setDialogWeek] = useState(1);
+  const [copyBusy, setCopyBusy] = useState(false);
+  // Reminders only to show bills due in the budget info text. Bills
+  // are not subtracted from Safe (see safeSpendCap). Null = not
+  // loaded yet, so bills are labelled unknown instead of shown as ₹0.
+  const [reminders, setReminders] = useState<CachedNote[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadNotesOfflineFirst()
+      .then((notes) => {
+        if (cancelled) return;
+        // Offline with an empty cache may mean "never loaded", not
+        // "no bills" — keep bills unknown in that case.
+        setReminders(!getOnline() && notes.length === 0 ? null : notes);
+      })
+      .catch(() => { if (!cancelled) setReminders(null); });
+    return () => { cancelled = true; };
+  }, []);
+  const [isSavingBudget, setIsSavingBudget] = useState(false);
+  const savingBudgetRef = useRef(false);
+  const copyBusyRef = useRef(false);
 
   // Date selection state
   const currentDate = new Date();
   const [selectedYear, setSelectedYear] = useState(getYear(currentDate));
   const [selectedMonth, setSelectedMonth] = useState(getMonth(currentDate));
   const [selectedWeek, setSelectedWeek] = useState(-1); // -1 = all weeks
+  const [showBudgetInfo, setShowBudgetInfo] = useState(false);
 
   // Generate options for date selectors
   const yearOptions = Array.from({ length: 5 }, (_, i) => getYear(currentDate) - 2 + i);
   const monthOptions = Array.from({ length: 12 }, (_, i) => i);
-  const weeksInSelectedMonth = getWeeksInMonth(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth));
+  const weeksInSelectedMonth = weeksInMonth(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth);
   const weekOptions = Array.from({ length: weeksInSelectedMonth }, (_, i) => i + 1);
+  const weekFilterEnabled = periodFilter === 'weekly' && selectedYear !== -1 && selectedMonth !== -1;
 
-  // Helper function to filter expenses by selected period
-  const getFilteredExpenses = (period: 'yearly' | 'monthly' | 'weekly') => {
-    const year = selectedYear === -1 ? getYear(currentDate) : selectedYear;
-    const month = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
-    const week = selectedWeek === -1 ? 1 : selectedWeek;
-    if (selectedYear === -1 || selectedMonth === -1 || (period === 'weekly' && selectedWeek === -1)) {
-      return data.expenses.filter((expense) => isInSelectedPeriod(expense.date, period));
-    }
-
-    let startDate: Date;
-    let endDate: Date;
-
-    if (period === 'yearly') {
-      startDate = startOfYear(new Date(year, 0));
-      endDate = endOfYear(new Date(year, 0));
-    } else if (period === 'monthly') {
-      startDate = startOfMonth(new Date(year, month));
-      endDate = endOfMonth(new Date(year, month));
-    } else {
-      // weekly
-      const firstDayOfMonth = startOfMonth(new Date(year, month));
-      const startOfTargetWeek = startOfWeek(new Date(firstDayOfMonth.getTime() + (week - 1) * 7 * 24 * 60 * 60 * 1000));
-      startDate = startOfTargetWeek;
-      endDate = endOfWeek(startOfTargetWeek);
-    }
-
-    return data.expenses.filter(expense => {
-      const expenseDate = new Date(expense.date);
-      return isWithinInterval(expenseDate, { start: startDate, end: endDate });
-    });
-  };
-
-  const isInSelectedPeriod = (date: string, period: 'yearly' | 'monthly' | 'weekly', budget?: { year?: number; month?: number }) => {
-    const entryDate = new Date(`${date}T00:00:00`);
+  // Date-view range for Unbudgeted only. Card spend uses each budget's own
+  // period interval (below), never this wider selection.
+  const isInDateView = (date: string) => {
+    const entryDate = new Date(`${String(date).slice(0, 10)}T00:00:00`);
     if (Number.isNaN(entryDate.getTime())) return false;
-    if (period === 'yearly') {
-      const start = new Date(budget?.year ?? (selectedYear === -1 ? entryDate.getFullYear() : selectedYear), budget?.month ?? 0, 1);
-      const end = new Date(start.getFullYear() + 1, start.getMonth(), 0, 23, 59, 59);
-      return isWithinInterval(entryDate, { start, end });
-    }
-    if (period === 'monthly') {
-      if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
-      if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
-      return true;
-    }
-    if (selectedWeek === -1) {
-      if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
-      if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
-      return true;
-    }
-    const firstDayOfMonth = startOfMonth(new Date(selectedYear === -1 ? entryDate.getFullYear() : selectedYear, selectedMonth === -1 ? entryDate.getMonth() : selectedMonth));
-    const targetWeekStart = startOfWeek(new Date(firstDayOfMonth.getTime() + (selectedWeek - 1) * 7 * 24 * 60 * 60 * 1000));
-    return isWithinInterval(entryDate, { start: targetWeekStart, end: endOfWeek(targetWeekStart) });
+    if (selectedYear !== -1 && entryDate.getFullYear() !== selectedYear) return false;
+    if (selectedMonth !== -1 && entryDate.getMonth() !== selectedMonth) return false;
+    return true;
   };
 
   // Filter budgets to show only those relevant to the selected period
   const filteredBudgets = useMemo(() => {
-    return data.budgets.filter(budget => {
+    // All months: expand legacy undated monthly budgets into one instance
+    // per month with dated budgets, so tracked count and Budget total add
+    // up with the single-month views instead of dropping a month instance.
+    const expanded = expandLegacyMonthlyBudgets(data.budgets, selectedYear, selectedMonth, {
+      year: getYear(currentDate),
+      month: getMonth(currentDate),
+    });
+    return expanded.filter(budget => {
       // If budget doesn't have date fields, show it (legacy budgets)
-      if (!budget.year && !budget.month && !budget.week) {
+      if (budget.year == null && budget.month == null && budget.week == null) {
         return true;
       }
 
       // Check if budget matches the selected period
       if (budget.period === 'yearly') {
         if (selectedYear === -1 && selectedMonth === -1) return true;
-        const start = new Date(budget.year ?? selectedYear, budget.month ?? 0, 1);
-        const view = new Date(selectedYear === -1 ? start.getFullYear() : selectedYear, selectedMonth === -1 ? start.getMonth() : selectedMonth, 1);
-        if (view >= start && view < new Date(start.getFullYear() + 1, start.getMonth(), 1)) return true;
+        const interval = budgetInterval(budget, {
+          year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+          month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+        });
+        if (selectedYear !== -1 && selectedMonth !== -1) {
+          const view = new Date(selectedYear, selectedMonth, 1);
+          if (view >= interval.start && view <= interval.end) return true;
+        } else if (selectedYear !== -1) {
+          // All months of a year: yearly budget must overlap that year.
+          if (interval.start <= new Date(selectedYear, 11, 31) && interval.end >= new Date(selectedYear, 0, 1)) return true;
+        } else {
+          // All years, one month: that month must fall inside the budget year.
+          for (let offset = 0; offset < 12; offset += 1) {
+            if (new Date(interval.start.getFullYear(), interval.start.getMonth() + offset, 1).getMonth() === selectedMonth) return true;
+          }
+        }
       }
       if (budget.period === 'monthly'
         && (selectedYear === -1 || budget.year === selectedYear)
@@ -192,71 +308,65 @@ export const Budget = () => {
       if (budget.period === 'weekly'
         && (selectedYear === -1 || budget.year === selectedYear)
         && (selectedMonth === -1 || budget.month === selectedMonth)
-        && (selectedWeek === -1 || budget.week === selectedWeek)) return true;
+        && (periodFilter !== 'weekly' || selectedWeek === -1 || budget.week === selectedWeek)) return true;
       
       return false;
     });
-  }, [data.budgets, selectedYear, selectedMonth, selectedWeek]);
+  }, [data.budgets, selectedYear, selectedMonth, selectedWeek, periodFilter]);
 
-  // Calculate spent amounts from real data automatically
+  // Card spend is matched inside each budget's OWN period, so All months /
+  // All years aggregate budget instances like-for-like instead of charging
+  // every month's spending to one month's budget. Matched entry ids let the
+  // header count each transaction once across duplicate/monthly+yearly cards.
   const budgetsWithRealSpent = useMemo(() => {
+    // Legacy undated budgets key against the viewed month, so an undated
+    // Food budget duplicates the dated Food budget shown beside it.
+    const duplicateFallback = {
+      year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+      month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      week: selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek,
+    };
+    const duplicateCounts = new Map<string, number>();
+    filteredBudgets.forEach((budget) => {
+      const key = duplicateBudgetKey(budget, duplicateFallback);
+      duplicateCounts.set(key, (duplicateCounts.get(key) || 0) + 1);
+    });
     return filteredBudgets.map(budget => {
-      let spent = 0;
-      
-      if (budget.linked_type === 'investment' && budget.linked_id) {
-        const mutualFundAdded = data.investmentTransactions
-          .filter(transaction => transaction.investment_id === budget.linked_id &&
-            transaction.amount > 0 &&
-            isInSelectedPeriod(transaction.date, budget.period, budget))
-          .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-        const detailedInvestmentAdded = data.investmentAssetEvents
-          .filter(event => event.investment_id === budget.linked_id &&
-            (event.event_type === 'purchase' || event.event_type === 'opening') &&
-            isInSelectedPeriod(event.date, budget.period, budget))
-          .reduce((sum, event) => sum + Math.max(0,
-            Number(event.quantity || 0) * Number(event.unit_price || 0)
-            + Number(event.fees || 0) + Number(event.taxes || 0)), 0);
-        spent = mutualFundAdded + detailedInvestmentAdded;
-      } else if (budget.linked_type === 'savings') {
-        // Read savings activity directly so progress stays accurate even when
-        // the database's cached budget.current value has not been refreshed.
-        const goalTransactions = data.savingsTransactions
-          .filter(transaction => transaction.savings_goal_id === budget.linked_id);
-        spent = goalTransactions.length > 0
-          ? goalTransactions
-            .filter(transaction => isInSelectedPeriod(transaction.date, budget.period, budget))
-            .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0)
-          : budget.current || 0;
-      } else {
-        // For expense budgets, calculate from actual expenses matching this budget category
-        const filteredExpenses = data.expenses.filter((expense) => isInSelectedPeriod(expense.date, budget.period, budget));
-        const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
-        spent = filteredExpenses
-          .filter(expense => norm(expense.category) === norm(budget.category) || norm((expense as any).customCategory) === norm(budget.category))
-          .reduce((sum, expense) => sum + expense.amount, 0);
-      }
-      
+      const interval = budgetInterval(budget, {
+        year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+        month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      });
+      const matchedEntries: MatchedEntry[] = matchedEntriesForBudget(budget, data, {
+        year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+        month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      });
+
       return {
         ...budget,
-        spent
+        spent: matchedEntries.reduce((sum, entry) => sum + entry.amount, 0),
+        matchedEntries,
+        interval,
+        isDuplicate: (duplicateCounts.get(duplicateBudgetKey(budget, duplicateFallback)) || 0) > 1,
       };
     });
-  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth]);
 
-  // Calculate expenses that don't have budgets (Others/Unbudgeted)
+  // Unbudgeted = expenses in the selected date view whose category has no
+  // budget relevant to that view (not a whole extra year of expenses).
   const unbudgetedExpensesList = useMemo(() => {
-    const budgetCategoryNames = filteredBudgets.map(b => b.category);
-    const allFilteredExpenses = [...getFilteredExpenses('yearly'), ...getFilteredExpenses('monthly'), ...getFilteredExpenses('weekly')];
-    const uniqueExpenses = allFilteredExpenses.filter((expense, index, self) =>
-      index === self.findIndex(e => e.id === expense.id)
+    const budgetNorms = filteredBudgets
+      .filter(budget => !budget.linked_type || budget.linked_type === 'expenses')
+      .map(budget => normalizeBudgetName(budget.category));
+    const matchedExpenseIds = new Set(
+      budgetsWithRealSpent.flatMap(budget => budget.matchedEntries.map(entry => entry.id)),
     );
-
-    const norm = (value?: string) => (value || '').trim().toLowerCase().replace(/s$/, '');
-    const budgetNorms = budgetCategoryNames.map(norm);
-    return uniqueExpenses
-      .filter(expense => !budgetNorms.includes(norm(expense.category)) && !budgetNorms.includes(norm((expense as any).customCategory)))
+    return data.expenses
+      .filter(expense => isInDateView(expense.date)
+        && !matchedExpenseIds.has(`expense:${expense.id}`)
+        && !budgetNorms.includes(normalizeBudgetName(expense.category))
+        && !budgetNorms.includes(normalizeBudgetName((expense as any).customCategory)))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [filteredBudgets, data.expenses, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, budgetsWithRealSpent, data.expenses, selectedYear, selectedMonth]);
 
   const unbudgetedExpenses = useMemo(
     () => unbudgetedExpensesList.reduce((sum, e) => sum + e.amount, 0),
@@ -292,7 +402,18 @@ export const Budget = () => {
     targetCategory: string,
     busyKey: string,
   ) => {
-    if (!targetCategory || expenses.length === 0 || mappingBusyKey) return;
+    if (mappingBusyKey) return;
+    if (!targetCategory) {
+      toast({
+        variant: 'destructive',
+        title: expenseBudgetOptions.length === 0 ? 'Create a budget first' : 'Choose a budget',
+        description: expenseBudgetOptions.length === 0
+          ? 'Add an expense budget, then map these expenses to it.'
+          : 'Pick the budget from the list, then tap Map.',
+      });
+      return;
+    }
+    if (expenses.length === 0) return;
     setMappingBusyKey(busyKey);
     let mappedCount = 0;
     try {
@@ -372,6 +493,17 @@ export const Budget = () => {
   );
 
   const handleAddBudget = async () => {
+    if (savingBudgetRef.current) return;
+    if (missingLinkedRecord) {
+      toast({
+        title: newBudget.type === 'savings' ? 'No savings goal yet' : 'No investment yet',
+        description: newBudget.type === 'savings'
+          ? 'Create a savings goal in Savings first, then add this budget.'
+          : 'Add an investment in Investments first, then add this budget.',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (!newBudget.name || !newBudget.limit) {
       toast({
         title: "Error",
@@ -413,32 +545,63 @@ export const Budget = () => {
       limit_amount: enteredBudgetLimit,
       period: newBudget.period,
       icon: newBudget.icon,
-      year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
-      month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : (selectedMonth === -1 ? getMonth(currentDate) : selectedMonth),
-      week: newBudget.period === 'weekly' ? (selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek) : undefined,
+      year: dialogYear,
+      month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : dialogMonth,
+      week: newBudget.period === 'weekly' ? dialogWeek : undefined,
       linked_type: newBudget.type,
       linked_id: newBudget.linkedId
     };
 
-    if (editingBudget) {
-      const updated = await updateBudget(editingBudget.id, budgetData);
-      if (!updated) return;
+    // Effective-period key: a legacy undated Food budget already covers
+    // this month, so creating another Food budget here is a duplicate.
+    const duplicateKey = duplicateBudgetKey(budgetData);
+    const duplicate = data.budgets.find((budget) => budget.id !== editingBudget?.id
+      && duplicateBudgetKey(budget, {
+        year: budgetData.year ?? getYear(currentDate),
+        month: budgetData.month ?? getMonth(currentDate),
+        week: budgetData.week,
+      }) === duplicateKey);
+    if (duplicate) {
       toast({
-        title: "Budget Updated",
-        description: `Budget for ${newBudget.name} has been updated`,
+        title: 'Budget already exists',
+        description: `A ${budgetData.period} budget for ${budgetData.category} already exists for this period. Edit that budget instead of creating a duplicate.`,
+        variant: 'destructive',
       });
-      setEditingBudget(null);
-    } else {
-      const savedBudget = await addBudget(budgetData);
-      if (!savedBudget) return;
-      toast({
-        title: "Budget Added",
-        description: `Budget for ${newBudget.name} has been created with current spending of ₹${currentSpent.toLocaleString()}`,
-      });
+      return;
     }
-    
-    setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
-    setIsDialogOpen(false);
+
+    // Lock before the network call so a second tap during the save delay
+    // cannot create a duplicate budget.
+    savingBudgetRef.current = true;
+    setIsSavingBudget(true);
+    try {
+      if (editingBudget) {
+        const updated = await updateBudget(editingBudget.id, budgetData);
+        if (!updated) return;
+        toast({
+          title: "Budget Updated",
+          description: `Budget for ${newBudget.name} has been updated`,
+        });
+        setEditingBudget(null);
+      } else {
+        const savedBudget = await addBudget(budgetData);
+        if (!savedBudget) return;
+        toast({
+          title: "Budget Added",
+          description: `Budget for ${newBudget.name} created for ${format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}.`,
+        });
+      }
+      // Show the saved budget: move the page filter to its month.
+      setSelectedYear(dialogYear);
+      setSelectedMonth(newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : dialogMonth);
+      setPeriodFilter(newBudget.period);
+      setSelectedWeek(newBudget.period === 'weekly' ? dialogWeek : -1);
+      setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
+      setIsDialogOpen(false);
+    } finally {
+      savingBudgetRef.current = false;
+      setIsSavingBudget(false);
+    }
   };
 
   const handleEditBudget = (budget: BudgetCategory) => {
@@ -452,6 +615,25 @@ export const Budget = () => {
       linkedId: budget.linked_id || undefined,
       startMonth: budget.period === 'yearly' ? (budget.month ?? 0) : undefined
     });
+    setDialogYear(budget.year ?? (selectedYear === -1 ? getYear(currentDate) : selectedYear));
+    setDialogMonth(budget.period === 'yearly'
+      ? (selectedMonth === -1 ? getMonth(currentDate) : selectedMonth)
+      : (budget.month ?? (selectedMonth === -1 ? getMonth(currentDate) : selectedMonth)));
+    setDialogWeek(budget.week ?? 1);
+    setIsDialogOpen(true);
+  };
+
+  /** Add Budget opens for the month currently shown in the filter;
+   *  the month can be changed inside the dialog. */
+  const openAddBudget = () => {
+    const year = selectedYear === -1 ? getYear(currentDate) : selectedYear;
+    const month = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
+    setEditingBudget(null);
+    setDialogYear(year);
+    setDialogMonth(month);
+    setDialogWeek(selectedWeek !== -1 ? selectedWeek
+      : (year === getYear(currentDate) && month === getMonth(currentDate)
+        ? Math.min(Math.ceil(currentDate.getDate() / 7), weeksInMonth(year, month)) : 1));
     setIsDialogOpen(true);
   };
 
@@ -465,13 +647,187 @@ export const Budget = () => {
     }
   };
 
+  // --- Copy budgets: exact copy of category/type/icon/amount ---
+  // Source starts as the page filter month; target defaults to the next
+  // month (Dec 2026 -> Jan 2027). A row is selectable when the
+  // target month does not already have that category and no earlier
+  // selectable row already covers it, so duplicates copy only once.
+  const copyRows = copyCarryRows(data, copySourceYear, copySourceMonth, {
+    year: copyTargetYear, month: copyTargetMonth,
+  });
+  const copySelectableIds = new Set<string>();
+  {
+    const covered = new Set<string>();
+    copyRows.forEach((row) => {
+      const key = duplicateBudgetKey(row.budget, { year: copySourceYear, month: copySourceMonth });
+      if (!row.isTargetDuplicate && !covered.has(key)) {
+        copySelectableIds.add(row.budget.id);
+        covered.add(key);
+      }
+    });
+  }
+  // Duplicate source budgets copy once at their MERGED limit (Food
+  // ₹300 + ₹1,500 copies as one ₹1,800 budget), so the target month's
+  // plan equals the source month's merged plan instead of dropping
+  // the duplicate's limit.
+  const copyGroupLimit = new Map<string, number>();
+  const copyGroupCount = new Map<string, number>();
+  copyRows.forEach((row) => {
+    const key = duplicateBudgetKey(row.budget, { year: copySourceYear, month: copySourceMonth });
+    copyGroupLimit.set(key, (copyGroupLimit.get(key) || 0) + Number(row.budget.limit_amount || 0));
+    copyGroupCount.set(key, (copyGroupCount.get(key) || 0) + 1);
+  });
+  const copyRowAmount = (row: (typeof copyRows)[number]) =>
+    copyGroupLimit.get(duplicateBudgetKey(row.budget, { year: copySourceYear, month: copySourceMonth }))
+    ?? Number(row.budget.limit_amount || 0);
+  const copySelectedRows = copyRows.filter((row) => copySelectableIds.has(row.budget.id) && copySelected.has(row.budget.id));
+  const copyNewTotal = copySelectedRows.reduce((sum, row) => sum + copyRowAmount(row), 0);
+  // Count excluded ROWS by reason so the summary adds up with the list:
+  // every row is to-copy, already in target, or a source duplicate.
+  const copyAlreadyCount = copyRows.filter((row) => row.isTargetDuplicate).length;
+  const copyDuplicateCount = copyRows.filter(
+    (row) => !row.isTargetDuplicate && !copySelectableIds.has(row.budget.id),
+  ).length;
+  const copyTargetMonthName = format(new Date(copyTargetYear, copyTargetMonth), 'MMMM');
+
+  const resetCopySelection = (sourceYear: number, sourceMonth: number, targetYear = copyTargetYear, targetMonth = copyTargetMonth) => {
+    const rows = copyCarryRows(data, sourceYear, sourceMonth, { year: targetYear, month: targetMonth });
+    const covered = new Set<string>();
+    const selected = new Set<string>();
+    rows.forEach((row) => {
+      const key = duplicateBudgetKey(row.budget, { year: sourceYear, month: sourceMonth });
+      if (!row.isTargetDuplicate && !covered.has(key)) {
+        covered.add(key);
+        selected.add(row.budget.id);
+      }
+    });
+    setCopySelected(selected);
+  };
+
+  const openCopyDialog = () => {
+    // From = month currently shown; To = the next month, so December
+    // copies into January of the next year.
+    const sourceYear = selectedYear === -1 ? getYear(currentDate) : selectedYear;
+    const sourceMonth = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
+    const next = new Date(sourceYear, sourceMonth + 1, 1);
+    setCopySourceYear(sourceYear);
+    setCopySourceMonth(sourceMonth);
+    setCopyTargetYear(next.getFullYear());
+    setCopyTargetMonth(next.getMonth());
+    resetCopySelection(sourceYear, sourceMonth, next.getFullYear(), next.getMonth());
+    setIsCopyOpen(true);
+  };
+
+  const changeCopySource = (year: number, month: number) => {
+    setCopySourceYear(year);
+    setCopySourceMonth(month);
+    resetCopySelection(year, month);
+  };
+
+  const changeCopyTarget = (year: number, month: number) => {
+    setCopyTargetYear(year);
+    setCopyTargetMonth(month);
+    resetCopySelection(copySourceYear, copySourceMonth, year, month);
+  };
+
+  const handleCopyBudgets = async () => {
+    const chosen = copySelectedRows;
+    if (copyBusyRef.current) return;
+    if (chosen.length === 0) {
+      toast({ title: 'Nothing selected', description: 'Tick at least one budget to copy, or tap Cancel.', variant: 'destructive' });
+      return;
+    }
+    copyBusyRef.current = true;
+    setCopyBusy(true);
+    let copied = 0;
+    let failed = 0;
+    const skippedAlready = copyAlreadyCount;
+    const skippedDuplicate = copyDuplicateCount;
+    const copiedKeys = new Set<string>();
+    for (const row of chosen) {
+      const budget = row.budget;
+      const key = duplicateBudgetKey({ ...budget, year: copyTargetYear, month: copyTargetMonth });
+      if (row.isTargetDuplicate || copiedKeys.has(key)) { continue; }
+      copiedKeys.add(key);
+      // Exact copy; duplicates copy once at the merged limit.
+      // Offline-safe: addBudget queues when offline.
+      const saved = await addBudget({
+        category: budget.category,
+        limit_amount: copyRowAmount(row),
+        period: 'monthly',
+        icon: budget.icon,
+        year: copyTargetYear,
+        month: copyTargetMonth,
+        linked_type: budget.linked_type,
+        linked_id: budget.linked_id,
+      });
+      if (saved) copied++; else failed++;
+    }
+    copyBusyRef.current = false;
+    setCopyBusy(false);
+    setIsCopyOpen(false);
+    if (copied > 0) {
+      // Show the copied budgets: move the page filter to the target.
+      setSelectedYear(copyTargetYear);
+      setSelectedMonth(copyTargetMonth);
+      setPeriodFilter('monthly');
+      setSelectedWeek(-1);
+    }
+    toast({
+      title: copied > 0 ? 'Budgets copied' : 'Nothing copied',
+      description: `${copied} budget${copied === 1 ? '' : 's'} copied to ${format(new Date(copyTargetYear, copyTargetMonth), 'MMMM yyyy')}${skippedAlready > 0 ? ` · ${skippedAlready} already in ${copyTargetMonthName}` : ''}${skippedDuplicate > 0 ? ` · ${skippedDuplicate} duplicate skipped` : ''}${failed > 0 ? ` · ${failed} could not be saved` : ''}.`,
+    });
+  };
+
+  // --- Planning summary for the Add/Edit dialog month ---
+  const addSummary = carryForwardSummary(data, dialogYear, dialogMonth);
+  // Cumulative in hand through today (from the anchor), not just this
+  // month's left — last month's leftover is still in hand.
+  const cashNow = cumulativeCashNow(data);
+  const snapshot = netWorthSnapshot(data);
+  const currentLeft = data.accounts.some(a => a.isActive) ? snapshot.freeBalance : cashNow.amount;
+  const accountBalances = getAccountBalances(data);
+  const totalAccountBalance = data.accounts
+    .filter((account) => account.isActive)
+    .reduce((total, account) => total + (accountBalances.get(account.id) || 0), 0);
+  const copySummary = carryForwardSummary(data, copyTargetYear, copyTargetMonth);
+  const yearlyStartMonth = newBudget.startMonth ?? 0;
+  const yearlySummary = yearlyCarrySummary(data, dialogYear, yearlyStartMonth);
+  const editingCountsInYearlyPeriod = editingBudget?.period === 'yearly'
+    && editingBudget.year === dialogYear && (editingBudget.month ?? 0) === yearlyStartMonth;
+  const yearlyBudgetTotal = plannedYearlyTotal(data, dialogYear, yearlyStartMonth)
+    - (editingCountsInYearlyPeriod ? Number(editingBudget?.limit_amount || 0) : 0)
+    + (newBudget.period === 'yearly' && Number.isFinite(enteredBudgetLimit) ? enteredBudgetLimit : 0);
+  const yearlyPeriodLabel = `${format(new Date(yearlySummary.startYear, yearlySummary.startMonth), 'MMM yyyy')} – ${format(new Date(yearlySummary.endYear, yearlySummary.endMonth), 'MMM yyyy')}`;
+
   const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
     .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
-  const totalBudget = shownBudgets.reduce((sum, budget) => sum + budget.limit_amount, 0);
-  const totalSpent = shownBudgets.reduce((sum, budget) => sum + budget.spent, 0);
-  const remainingBudget = totalBudget - totalSpent;
+  // Duplicates merged for every total/count: limits summed (Food
+  // ₹300 + ₹1,500 = ₹1,800 plan), spend counted once. Cards stay
+  // individual with their warning; only aggregation merges, matching
+  // Home's merged budget list.
+  const shownDuplicateFallback = {
+    year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+    month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+    week: selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek,
+  };
+  const mergedGroups = mergedBudgetGroups(shownBudgets, shownDuplicateFallback);
+  const mergedGroupByKey = new Map(mergedGroups.map((group) => [group.key, group]));
+  // Monthly view: allocation is this month's share of weekly +
+  // monthly + yearly budgets (yearly / 12, same category/goal once),
+  // and used is all money out this month, so yearly-goal money added
+  // this month counts here and income - used = cash left. Other
+  // views keep their own period totals.
+  const monthSummary = periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1
+    ? monthAllocationSummary(data, selectedYear, selectedMonth)
+    : null;
+  const totalBudget = roundToPaise(monthSummary
+    ? monthSummary.allocation
+    : mergedGroups.reduce((sum, group) => sum + group.limit, 0));
+  const totalSpent = roundToPaise(monthSummary ? monthSummary.used : uniqueMatchedTotal(shownBudgets));
+  const remainingBudget = roundToPaise(totalBudget - totalSpent);
   const budgetUsage = totalBudget > 0 ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
-  const overBudgetCount = shownBudgets.filter(budget => budget.spent > budget.limit_amount).length;
+  const overBudgetCount = mergedGroups.filter((group) => group.spent > group.limit).length;
   const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
     style: 'currency', currency: 'INR', maximumFractionDigits: 0,
   }).format(amount);
@@ -485,70 +841,178 @@ export const Budget = () => {
     }
     return `About ${formatCurrency((amount * 52) / 12)} per month (${formatCurrency(amount * 52)} per year).`;
   };
-  const selectedPeriodLabel = `${selectedMonth === -1 ? 'All months' : format(new Date(2024, selectedMonth), 'MMMM')} ${selectedYear === -1 ? '· All years' : selectedYear}${selectedWeek === -1 ? ' · All weeks' : ` · Week ${selectedWeek}`}`;
+  const selectedPeriodLabel = `${selectedMonth === -1 ? 'All months' : format(new Date(2024, selectedMonth), 'MMMM')} ${selectedYear === -1 ? '· All years' : selectedYear}${periodFilter === 'weekly' ? (selectedWeek === -1 ? ' · All weeks' : ` · Week ${selectedWeek}`) : ''}`;
+  // Monthly period is the whole month (1st to month end) even before
+  // any budget exists, so period dates and days left including today
+  // (21 Dec -> 11 days) match Home exactly.
+  const guidanceIntervals = periodFilter === 'monthly' && selectedYear !== -1 && selectedMonth !== -1
+    ? [budgetInterval({ period: 'monthly', year: selectedYear, month: selectedMonth }, { year: selectedYear, month: selectedMonth })]
+    : periodFilter === 'weekly' && selectedYear !== -1 && selectedMonth !== -1
+      ? [selectedWeek === -1
+        ? budgetInterval({ period: 'monthly', year: selectedYear, month: selectedMonth }, { year: selectedYear, month: selectedMonth })
+        : budgetInterval({ period: 'weekly', year: selectedYear, month: selectedMonth, week: selectedWeek }, { year: selectedYear, month: selectedMonth })]
+      : shownBudgets.map((budget) => budget.interval);
+  const guidance = safeGuidance({
+    remaining: remainingBudget,
+    periodFilter,
+    selectedYear,
+    selectedMonth,
+    selectedWeek,
+    intervals: guidanceIntervals,
+  });
+  const guidancePeriodLabel = guidance.periodStart && guidance.periodEnd
+    ? formatBudgetPeriod({ start: guidance.periodStart, end: guidance.periodEnd })
+    : null;
+  // Over / near / safe counts use merged duplicate groups, so Food
+  // ₹300 + ₹1,500 with ₹1,000 spent is one safe budget, not one over
+  // plus one safe.
+  const overCount = mergedGroups.filter((g) => g.spent > g.limit).length;
+  const nearCount = mergedGroups.filter((g) => g.spent <= g.limit && g.limit > 0 && g.spent >= g.limit * 0.8).length;
+  const safeCount = mergedGroups.filter((g) => g.limit <= 0 || g.spent < g.limit * 0.8).length;
 
-  if (isFinancialLoading) return <PageSkeleton label="budgets" />;
+  // --- Safe-spend cap ---
+  // Monthly view: smaller of this month's cash left and plan left,
+  // floored (cash ₹2,805 / 10 days = ₹280/day; test cash ₹1,418,
+  // plan ₹8,568 -> ₹141/day). Other views keep cumulative/free cash.
+  // Bills due are shown separately, never subtracted from Safe.
+  const guidanceDays = guidance.phase === 'current' ? guidance.daysLeft : guidance.daysInPeriod;
+  const cashForCap = guidance.periodEnd
+    ? (guidance.phase === 'past'
+      ? cumulativeCashLeft(data, format(guidance.periodEnd, 'yyyy-MM-dd'))
+      : cashNow)
+    : null;
+  const isSelectedCurrentMonth = selectedYear === new Date().getFullYear() && selectedMonth === new Date().getMonth();
+  // Account-first for the current month: cash left = account balances
+  // free of goal allocation (opening/existing money included, not
+  // income). Past months and no-account old data keep period flow.
+  const cashLeftForCap = monthSummary && isSelectedCurrentMonth && data.accounts.some(a => a.isActive)
+    ? snapshot.freeBalance
+    : monthSummary
+      ? monthSummary.cashLeft
+      : guidance.phase !== 'past' && data.accounts.some(a => a.isActive)
+        ? snapshot.freeBalance
+        : cashForCap?.hasAnchor ? cashForCap.amount : null;
+  const billsDueInfo = (() => {
+    if (!guidance.periodEnd || guidance.phase === 'past') {
+      return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'not counted for a past period' };
+    }
+    if (reminders === null) {
+      return { billsDue: null as number | null, noAmountCount: 0, unknownReason: 'reminders not loaded yet' };
+    }
+    const periodEndKey = format(guidance.periodEnd, 'yyyy-MM-dd');
+    const due = reminders.filter((reminder) =>
+      !reminder.is_completed
+      && typeof reminder.due_date === 'string'
+      && reminder.due_date.slice(0, 10) <= periodEndKey);
+    return {
+      billsDue: due.reduce((sum, reminder) => sum + Math.max(0, Number(reminder.amount || 0)), 0),
+      noAmountCount: due.filter((reminder) => !(Number(reminder.amount || 0) > 0)).length,
+      unknownReason: '',
+    };
+  })();
+  const safeCap = guidance.amount !== null && guidanceDays
+    ? safeSpendCap({
+      planLeft: remainingBudget,
+      cashLeft: cashLeftForCap,
+      days: guidanceDays,
+    })
+    : null;
+  const safePerDay = safeCap ? safeCap.perDay : guidance.amount;
+  const safeFormula = safeCap
+    ? monthSummary
+      ? isSelectedCurrentMonth && data.accounts.some(a => a.isActive)
+        ? `Accounts ${inr(snapshot.accountsBalance)} − goals allocated ${inr(snapshot.savingsInGoals)} = cash left ${inrSigned(cashLeftForCap ?? 0)}. Safe = smaller of cash left and plan left ${inrExactSigned(remainingBudget)}, ÷ ${guidanceDays} days. This month flow: income ${inrExact(monthSummary.income)} − used ${inrExact(totalSpent)} = ${inrExactSigned(monthSummary.cashLeft)}.`
+        : `Income ${inrExact(monthSummary.income)} − used ${inrExact(totalSpent)} = cash left ${inrExactSigned(monthSummary.cashLeft)}. Safe = smaller of cash left and plan left ${inrExactSigned(remainingBudget)}, ÷ ${guidanceDays} days.`
+      : `Cash left ${cashLeftForCap === null ? 'unknown' : inrSigned(cashLeftForCap)}. Plan left ${inrExactSigned(remainingBudget)}. Safe = smaller of the two, ÷ ${guidanceDays} days.`
+    : null;
+  const safeFormulaNote = safeCap
+    ? [
+      cashLeftForCap === null ? 'Cash left unknown (no records yet) — not counted in Safe.' : '',
+      billsDueInfo.billsDue === null ? `Bills due unknown (${billsDueInfo.unknownReason}).` : billsDueInfo.billsDue > 0 ? `Bills due ${inr(billsDueInfo.billsDue)} — shown separately, not subtracted from Safe.` : '',
+      billsDueInfo.noAmountCount > 0 ? `${billsDueInfo.noAmountCount} due reminder${billsDueInfo.noAmountCount === 1 ? '' : 's'} without an amount.` : '',
+      !monthSummary && cashLeftForCap !== null && cashLeftForCap < 0 ? 'Goals are more than accounts — assign goals to accounts or add missing balance.' : '',
+      monthSummary && monthSummary.unbudgetedUsed > 0.5 ? `Not in budget ${inr(monthSummary.unbudgetedUsed)} is counted in used.` : '',
+    ].filter(Boolean).join(' ')
+    : '';
+  const budgetPeriodLabel = (budget: (typeof shownBudgets)[number]) => {
+    if (budget.period === 'yearly') {
+      return `${format(budget.interval.start, 'MMM yyyy')} – ${format(budget.interval.end, 'MMM yyyy')} · Yearly`;
+    }
+    if (budget.period === 'weekly') return `${format(budget.interval.start, 'd MMM')} – ${format(budget.interval.end, 'd MMM yyyy')} · Weekly`;
+    return `${format(budget.interval.start, 'MMMM yyyy')} · Monthly`;
+  };
+
+  if (!hasCompleteSnapshot) return <FinancialLoadGate label="budgets" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-6 sm:p-4 animate-fade-in">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={cardGradient}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Budgets</h1>
-            <p className="mt-0.5 text-xs text-white/70">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-40 sm:p-4 animate-fade-in">
+      <FinancialLoadNotice />
+      <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold tracking-tight sm:text-xl">{t('budgets')}</h1>
+            <p className="truncate text-[11px] font-medium text-white/90">{selectedPeriodLabel} · {shownBudgets.length} tracked</p>
           </div>
-          <span className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
-            {overBudgetCount > 0 ? `${overBudgetCount} over limit` : `${budgetUsage.toFixed(0)}% used`}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${overBudgetCount > 0 ? 'bg-red-500/90' : 'bg-white/15'}`}>
+              {overBudgetCount > 0 ? `${overBudgetCount} over` : `${budgetUsage.toFixed(0)}% used`}
+            </span>
+            <button type="button" onClick={() => setShowBudgetInfo(v => !v)} aria-expanded={showBudgetInfo} aria-label="Budget details" className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/85 active:scale-95">
+              <Info className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
         </div>
-        <p className="mt-4 text-xs font-medium uppercase tracking-wide text-white/60">{remainingBudget >= 0 ? 'Remaining' : 'Over budget'}</p>
-        <p className="text-3xl font-extrabold tabular-nums tracking-tight">₹{Math.abs(remainingBudget).toLocaleString('en-IN')}</p>
-        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/20">
+        <p className="mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-white/85">{monthSummary ? ((cashLeftForCap ?? monthSummary.cashLeft) >= 0 ? t('cashLeft') : 'Cash overspent') : remainingBudget >= 0 ? 'Budget plan left' : 'Over budget plan'}</p>
+        <p className="break-words text-[28px] font-extrabold leading-tight tabular-nums tracking-tight">₹{Math.round(Math.abs(monthSummary ? (cashLeftForCap ?? monthSummary.cashLeft) : remainingBudget)).toLocaleString(locale)}</p>
+        <p className="break-words text-xs font-medium text-white">
+          {safePerDay !== null && safePerDay > 0
+            ? <>{t('safePerDay')} <b>₹{Math.round(safePerDay).toLocaleString(locale)}{t('perDay')}</b>{guidance.phase === 'current' && guidance.daysLeft !== null ? <> · {guidance.daysLeft} {guidance.daysLeft === 1 ? 'day' : 'days'} left</> : guidance.daysInPeriod ? <> · {guidance.daysInPeriod} days</> : null}</>
+            : <b>{shownBudgets.length === 0 && !monthSummary ? 'No budgets in this view' : 'Safe ₹0/day'}</b>}
+        </p>
+        <p className="break-words text-xs font-medium tabular-nums text-white">{t('planLeft')} {inrExactSigned(remainingBudget)} · {t('used')} {inrExact(totalSpent)} {t('of')} {inrExact(totalBudget)}</p>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
-        <p className="mt-2 text-[13px] text-white/85">
-          Safe to spend <b>₹{Math.max(0, Math.round(remainingBudget / Math.max(1, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate() + 1))).toLocaleString('en-IN')} / day</b>
-          {' · '}{shownBudgets.filter((b) => b.spent > b.limit_amount).length} over · {shownBudgets.filter((b) => b.spent <= b.limit_amount && b.spent >= b.limit_amount * 0.8).length} near limit · {shownBudgets.filter((b) => b.spent < b.limit_amount * 0.8).length} safe
-        </p>
-        <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/10 px-2 py-2.5">
-            <p className="text-[11px] text-white/60">Budget</p>
-            <p className="truncate text-sm font-bold tabular-nums">₹{totalBudget.toLocaleString('en-IN')}</p>
+        {showBudgetInfo && (
+          <div className="mt-2.5 space-y-1 rounded-2xl bg-white/10 p-2.5 text-[11px] leading-4 text-white/90">
+            <p>{monthSummary ? 'Weekly + monthly + yearly allocation for this month' : 'Plan only, not cash in hand'} · {overCount} over · {nearCount} near · {safeCount} safe</p>
+            {guidancePeriodLabel && <p>{guidancePeriodLabel}</p>}
+            {guidance.note && <p>{guidance.note}</p>}
+            {safeFormula && (shownBudgets.length > 0 || monthSummary) && <p className="tabular-nums">{safeFormula}</p>}
+            {safeFormulaNote && (shownBudgets.length > 0 || monthSummary) && <p className="text-amber-200/90">{safeFormulaNote}</p>}
+            <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="font-bold text-amber-300 underline-offset-2 active:scale-[0.98]">
+              Unbudgeted ₹{Math.round(unbudgetedExpenses).toLocaleString(locale)} — tap to map
+            </button>
           </div>
-          <div className="rounded-2xl bg-white/10 px-2 py-2.5">
-            <p className="text-[11px] text-white/60">Spent / Saved</p>
-            <p className="truncate text-sm font-bold tabular-nums">₹{totalSpent.toLocaleString('en-IN')}</p>
-          </div>
-          <button type="button" onClick={() => setIsUnbudgetedSheetOpen(true)} className="rounded-2xl bg-white/10 px-2 py-2.5 active:scale-[0.98]">
-            <p className="text-[11px] text-white/60">Unbudgeted</p>
-            <p className="truncate text-sm font-bold tabular-nums text-amber-300">₹{unbudgetedExpenses.toLocaleString('en-IN')}</p>
-          </button>
-        </div>
+        )}
       </section>
 
       <div className="grid grid-cols-3 gap-2">
         <Select value={selectedYear.toString()} onValueChange={(value) => setSelectedYear(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Year"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-background border-border">
+          <SelectContent side="bottom" align="start" sideOffset={4} className="bg-background border-border max-h-[min(320px,60dvh)] overflow-y-auto">
             <SelectItem value="-1">All years</SelectItem>{yearOptions.map(year => <SelectItem key={year} value={year.toString()}>{year}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={selectedMonth.toString()} onValueChange={(value) => setSelectedMonth(parseInt(value))}>
           <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Month"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-background border-border">
+          <SelectContent side="bottom" align="start" sideOffset={4} className="bg-background border-border max-h-[min(320px,60dvh)] overflow-y-auto">
             <SelectItem value="-1">All months</SelectItem>{monthOptions.map(month => <SelectItem key={month} value={month.toString()}>{format(new Date(2024, month), 'MMMM')}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={selectedWeek.toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))}>
-          <SelectTrigger className="h-11 rounded-xl text-sm" aria-label="Week"><SelectValue /></SelectTrigger>
-          <SelectContent className="bg-background border-border">
+        <Select value={(weekFilterEnabled ? selectedWeek : -1).toString()} onValueChange={(value) => setSelectedWeek(parseInt(value))} disabled={!weekFilterEnabled}>
+          <SelectTrigger className="h-11 rounded-xl text-sm disabled:opacity-50" aria-label="Week (Weekly view only)" title={weekFilterEnabled ? 'Week' : 'Week filter works in Weekly view'}><SelectValue /></SelectTrigger>
+          <SelectContent side="bottom" align="end" sideOffset={4} className="bg-background border-border max-h-[min(320px,60dvh)] overflow-y-auto">
             <SelectItem value="-1">All weeks</SelectItem>{weekOptions.map(week => <SelectItem key={week} value={week.toString()}>Week {week}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
+      {!weekFilterEnabled && (
+        <p className="-mt-1 text-right text-[11px] text-muted-foreground">Week filter works in Weekly view</p>
+      )}
 
       {/* Unbudgeted Expenses Bottom Sheet */}
-      <Sheet open={isUnbudgetedSheetOpen} onOpenChange={setIsUnbudgetedSheetOpen}>
+      <Sheet open={isUnbudgetedSheetOpen} onOpenChange={(open) => { if (!mappingBusyKey) setIsUnbudgetedSheetOpen(open); }}>
         <SheetContent side="bottom" className="h-[80vh] flex flex-col">
           <SheetHeader className="text-left">
             <SheetTitle className="flex items-center gap-2">
@@ -557,7 +1021,7 @@ export const Budget = () => {
             </SheetTitle>
             <SheetDescription>
               Map a full category or one expense to an existing budget.
-              Total: <span className="font-semibold text-orange-500">₹{unbudgetedExpenses.toLocaleString('en-IN')}</span>
+              Total: <span className="font-semibold text-orange-500">₹{unbudgetedExpenses.toLocaleString(locale)}</span>
             </SheetDescription>
           </SheetHeader>
 
@@ -596,7 +1060,7 @@ export const Budget = () => {
                             </p>
                           </div>
                           <p className="shrink-0 font-bold tabular-nums text-orange-500">
-                            ₹{group.total.toLocaleString('en-IN')}
+                            ₹{group.total.toLocaleString(locale)}
                           </p>
                         </div>
                         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
@@ -616,7 +1080,7 @@ export const Budget = () => {
                           </Select>
                           <Button
                             className="h-11 px-4"
-                            disabled={!target || Boolean(mappingBusyKey)}
+                            disabled={Boolean(mappingBusyKey)} aria-busy={busy}
                             onClick={() => mapExpensesToBudget(group.expenses, target, key)}
                           >
                             {busy ? 'Mapping…' : `Map all ${group.expenses.length}`}
@@ -647,7 +1111,7 @@ export const Budget = () => {
                             </p>
                           </div>
                           <p className="shrink-0 font-semibold tabular-nums">
-                            ₹{Number(expense.amount || 0).toLocaleString('en-IN')}
+                            ₹{Number(expense.amount || 0).toLocaleString(locale)}
                           </p>
                         </div>
                         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
@@ -668,7 +1132,7 @@ export const Budget = () => {
                           <Button
                             variant="outline"
                             className="h-11 px-4"
-                            disabled={!target || Boolean(mappingBusyKey)}
+                            disabled={Boolean(mappingBusyKey)} aria-busy={busy}
                             onClick={() => mapExpensesToBudget([expense], target, key)}
                           >
                             {busy ? 'Mapping…' : 'Map'}
@@ -681,35 +1145,201 @@ export const Budget = () => {
               </div>
             )}
           </ScrollArea>
+          <div className="shrink-0 border-t border-border pt-3 pb-[env(safe-area-inset-bottom)]">
+            <Button variant="outline" className="h-11 w-full" disabled={Boolean(mappingBusyKey)}
+              onClick={() => setIsUnbudgetedSheetOpen(false)}>
+              {mappingBusyKey ? 'Mapping…' : 'Cancel'}
+            </Button>
+          </div>
         </SheetContent>
       </Sheet>
 
+
       {/* Add Budget Button */}
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 text-primary" />Category budgets</h2>
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-          <DialogTrigger asChild>
-            <Button className="h-12 shrink-0 px-4 text-base">
-              <Plus className="w-4 h-4 mr-2" />
-              Add Budget
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="bg-background border-border">
-            <DialogHeader>
-              <DialogTitle>{editingBudget ? 'Edit Budget' : 'Add New Budget'}</DialogTitle>
-              <div className="text-sm text-muted-foreground">
-                Creating budget for: {newBudget.period === 'yearly' ? `Year ${selectedYear === -1 ? getYear(currentDate) : selectedYear}` : 
-                newBudget.period === 'monthly' ? `${format(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth), 'MMMM yyyy')}` : 
-                `Week ${selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek} of ${format(new Date(selectedYear === -1 ? getYear(currentDate) : selectedYear, selectedMonth === -1 ? getMonth(currentDate) : selectedMonth), 'MMMM yyyy')}`}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <h2 className="flex items-center gap-2 whitespace-nowrap text-base font-semibold sm:text-lg"><Target className="h-5 w-5 shrink-0 text-primary" />Category budgets</h2>
+        <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
+        <Button variant="outline" className="h-10 flex-1 border-zinc-300 bg-white px-3 text-sm text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800 sm:flex-none" onClick={openCopyDialog}>
+          <Copy className="w-4 h-4 mr-1.5" />
+          Copy
+        </Button>
+        <Dialog open={isCopyOpen} onOpenChange={(open) => { if (!copyBusyRef.current) setIsCopyOpen(open); }}>
+          <DialogContent hideCloseButton className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 data-[state=open]:animate-none data-[state=closed]:animate-none sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border">
+            <BudgetDialogHeader title="Copy budgets" closeDisabled={copyBusy}
+              subtitle={`${format(new Date(copySourceYear, copySourceMonth), 'MMM yyyy')} → ${format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')} · untick any you don't want`} />
+            <div className="grid shrink-0 grid-cols-[2.2rem_1fr_5.5rem] items-center gap-2 px-4 pt-3">
+              <Label className="text-xs">From</Label>
+              <Select value={copySourceMonth.toString()} onValueChange={(v) => changeCopySource(copySourceYear, parseInt(v))}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={copySourceYear.toString()} onValueChange={(v) => changeCopySource(parseInt(v), copySourceMonth)}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Label className="text-xs">To</Label>
+              <Select value={copyTargetMonth.toString()} onValueChange={(v) => changeCopyTarget(copyTargetYear, parseInt(v))}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={copyTargetYear.toString()} onValueChange={(v) => changeCopyTarget(parseInt(v), copyTargetMonth)}>
+                <SelectTrigger className="h-10 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent className="bg-background border-border z-50">
+                  {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="shrink-0 px-4 pt-2 text-[13px] text-muted-foreground">
+              Cash in hand now (free) <b className={`tabular-nums ${currentLeft < 0 ? 'text-red-500' : 'text-foreground'}`}>{inHandLabel(currentLeft)}</b>
+              {' · '}Opening for {format(new Date(copyTargetYear, copyTargetMonth), 'MMM yyyy')} <b className={`tabular-nums ${copySummary.openingBalance < 0 ? 'text-red-500' : 'text-foreground'}`}>{copySummary.hasCashAnchor ? inHandLabel(copySummary.openingBalance) : 'Not known yet'}</b>
+              {' · '}Account balance <b className="text-foreground tabular-nums">{inr(totalAccountBalance)}</b>
+              {' · '}{format(new Date(copyTargetYear, copyTargetMonth), 'MMM')} income{' '}
+              {copySummary.hasActualIncome
+                ? <b className="text-foreground tabular-nums">{inr(copySummary.actualIncome)}</b>
+                : 'not added yet'}
+              <span className="block text-[11px] leading-4">Free = accounts {inr(snapshot.accountsBalance)} − goals allocated {inr(snapshot.savingsInGoals)}. Goals are inside accounts.</span>
+            </p>
+            {copyRows.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-muted-foreground">No monthly budgets in {format(new Date(copySourceYear, copySourceMonth), 'MMMM yyyy')}. Choose another month.</p>
+            ) : (
+              <>
+                <div className="flex shrink-0 items-center justify-between px-4 pt-2 text-xs">
+                  <span className="text-muted-foreground">{copySelectedRows.length} to copy · {copyAlreadyCount} already in {copyTargetMonthName} · {copyDuplicateCount} duplicate · {inr(copyNewTotal)}</span>
+                  <span className="flex gap-3">
+                    <button type="button" className="font-medium text-primary" onClick={() => resetCopySelection(copySourceYear, copySourceMonth)}>Select all</button>
+                    <button type="button" className="font-medium text-primary" onClick={() => setCopySelected(new Set())}>Clear</button>
+                  </span>
+                </div>
+                <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-4 pb-3 pt-2 [-webkit-overflow-scrolling:touch]">
+                  <div className="space-y-1.5 pb-1">
+                    {copyRows.map((row) => {
+                      const budget = row.budget;
+                      const selectable = copySelectableIds.has(budget.id);
+                      const selected = selectable && copySelected.has(budget.id);
+                      return (
+                        <div key={budget.id} className={`rounded-lg border px-2.5 py-2 ${selectable ? '' : 'opacity-50'}`}>
+                          <label className={`flex items-center gap-3 ${selectable ? 'cursor-pointer' : ''}`}>
+                            <Checkbox
+                              checked={selected}
+                              disabled={!selectable}
+                              onCheckedChange={(checked) => setCopySelected((prev) => {
+                                const next = new Set(prev);
+                                if (checked) next.add(budget.id); else next.delete(budget.id);
+                                return next;
+                              })}
+                            />
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-base shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium leading-tight">{budget.category}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {selectable
+                                  ? <>{inr(copyRowAmount(row))} / month{(copyGroupCount.get(duplicateBudgetKey(budget, { year: copySourceYear, month: copySourceMonth })) || 1) > 1 ? ' · duplicates merged' : ''}</>
+                                  : <>{inr(Number(budget.limit_amount || 0))} / month</>}
+                                {row.isLegacy ? ' · applies every month' : ''}
+                              </span>
+                              {row.isTargetDuplicate && (
+                                <span className="block text-xs font-medium text-amber-600 dark:text-amber-400">Already in {copyTargetMonthName} — will not copy again</span>
+                              )}
+                            </span>
+                            {!row.isTargetDuplicate && !selectable
+                              ? <Badge variant="secondary" className="shrink-0">Duplicate</Badge>
+                              : null}
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+            <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+              <Button variant="outline" className="h-11 flex-1" onClick={() => setIsCopyOpen(false)} disabled={copyBusy}>Cancel</Button>
+              <Button className="h-11 flex-[1.4] text-sm" onClick={handleCopyBudgets} disabled={copyBusy} aria-busy={copyBusy}>
+                {copyBusy ? 'Copying…' : `Copy ${copySelectedRows.length} budget${copySelectedRows.length === 1 ? '' : 's'} · ${inr(copyNewTotal)}`}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={isDialogOpen} onOpenChange={(open) => {
+          if (savingBudgetRef.current) return;
+          setIsDialogOpen(open);
+        }}>
+          <Button data-tour="add-budget" className="h-10 flex-1 px-3 text-sm sm:flex-none sm:px-4" onClick={openAddBudget}>
+            <Plus className="w-4 h-4 mr-1.5 shrink-0" />
+            Add Budget
+          </Button>
+          <DialogContent hideCloseButton className="bg-background border-border left-0 top-0 flex h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 data-[state=open]:animate-none data-[state=closed]:animate-none sm:left-[50%] sm:top-[50%] sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border">
+            <BudgetDialogHeader title={editingBudget ? 'Edit Budget' : 'Add New Budget'} closeDisabled={isSavingBudget}
+              subtitle={newBudget.period === 'yearly' ? `Year ${dialogYear}` :
+                newBudget.period === 'monthly' ? format(new Date(dialogYear, dialogMonth), 'MMMM yyyy') :
+                `Week ${dialogWeek} of ${format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}`} />
+            <div className="min-h-0 flex-1 touch-pan-y space-y-2.5 overflow-y-auto overscroll-contain px-4 pb-4 pt-3 [-webkit-overflow-scrolling:touch]">
+              <div className={`grid gap-2 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                {newBudget.period !== 'yearly' && (
+                <div>
+                  <Label className="text-xs">Month</Label>
+                  <Select value={dialogMonth.toString()} onValueChange={(v) => {
+                    const month = parseInt(v);
+                    setDialogMonth(month);
+                    setDialogWeek((week) => Math.min(week, weeksInMonth(dialogYear, month)));
+                  }}>
+                    <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent className="bg-background border-border z-50">
+                      {monthOptions.map((m) => <SelectItem key={m} value={m.toString()}>{format(new Date(2024, m), 'MMMM')}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                )}
+                <div>
+                  <Label className="text-xs">Year</Label>
+                  <Select value={dialogYear.toString()} onValueChange={(v) => {
+                    const year = parseInt(v);
+                    setDialogYear(year);
+                    setDialogWeek((week) => Math.min(week, weeksInMonth(year, dialogMonth)));
+                  }}>
+                    <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent className="bg-background border-border z-50">
+                      {yearOptions.map((y) => <SelectItem key={y} value={y.toString()}>{y}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {newBudget.period === 'weekly' && (
+                <div>
+                  <Label className="text-xs">Week</Label>
+                  <Select value={dialogWeek.toString()} onValueChange={(v) => setDialogWeek(parseInt(v))}>
+                    <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent className="bg-background border-border z-50">
+                      {Array.from({ length: weeksInMonth(dialogYear, dialogMonth) }, (_, i) => i + 1)
+                        .map((w) => <SelectItem key={w} value={w.toString()}>Week {w}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                )}
               </div>
-            </DialogHeader>
-            <div className="space-y-4">
+              {newBudget.period === 'monthly' && (
+              <CarryForwardCard
+                summary={addSummary}
+                targetLabel={format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}
+                targetYear={dialogYear}
+                targetMonth={dialogMonth}
+                cashNow={cashNow}
+                accountBalance={totalAccountBalance}
+                freeBalance={snapshot.freeBalance}
+                goalsAllocated={snapshot.savingsInGoals}
+              />
+              )}
               <div>
-                <Label htmlFor="budget-type">Budget Type</Label>
+                <Label className="text-xs" htmlFor="budget-type">Budget Type</Label>
                 <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => 
                   setNewBudget({...newBudget, type: value, name: '', linkedId: undefined, icon: value === 'savings' ? '🎯' : value === 'investment' ? '📈' : '💰'})
                 }>
-                  <SelectTrigger className="h-12 text-base">
+                  <SelectTrigger className="h-11 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-background border-border z-50">
@@ -722,17 +1352,18 @@ export const Budget = () => {
 
               {newBudget.type === 'expenses' ? (
                 <div>
-                  <Label htmlFor="category">Category Name</Label>
+                  <Label className="text-xs" htmlFor="category">Category Name</Label>
                   <Input
                     id="category"
                     value={newBudget.name}
                     onChange={(e) => setNewBudget({...newBudget, name: e.target.value, icon: emojiForCategory(e.target.value)})}
                     placeholder="e.g., Petrol, Groceries, Entertainment"
+                    className="h-11"
                   />
                 </div>
               ) : newBudget.type === 'savings' ? (
                 <div>
-                  <Label htmlFor="savings-goal">Savings Goal</Label>
+                  <Label className="text-xs" htmlFor="savings-goal">Savings Goal</Label>
                   {data.savings.length === 0 ? (
                     <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                       No savings goals yet. Create a savings goal in Savings before adding a savings budget.
@@ -746,7 +1377,7 @@ export const Budget = () => {
                         name: selectedGoal ? selectedGoal.name : ''
                       });
                     }}>
-                      <SelectTrigger className="h-12 text-base">
+                      <SelectTrigger className="h-11 text-sm">
                         <SelectValue placeholder="Select a savings goal" />
                       </SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
@@ -761,7 +1392,7 @@ export const Budget = () => {
                 </div>
               ) : (
                 <div>
-                  <Label htmlFor="investment">Investment</Label>
+                  <Label className="text-xs" htmlFor="investment">Investment</Label>
                   {data.investments.length === 0 ? (
                     <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
                       No investments yet. Add an investment in Investments before creating an investment budget.
@@ -775,7 +1406,7 @@ export const Budget = () => {
                         name: selectedInvestment ? selectedInvestment.name : ''
                       });
                     }}>
-                      <SelectTrigger className="h-12 text-base">
+                      <SelectTrigger className="h-11 text-sm">
                         <SelectValue placeholder="Select an investment" />
                       </SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
@@ -790,7 +1421,7 @@ export const Budget = () => {
                 </div>
               )}
               <div>
-                <Label htmlFor="limit">Budget Limit (₹)</Label>
+                <Label className="text-xs" htmlFor="limit">Budget Limit (₹)</Label>
                 <Input
                   id="limit"
                   type="number"
@@ -798,6 +1429,7 @@ export const Budget = () => {
                   onChange={(e) => setNewBudget({...newBudget, limit: e.target.value})}
                   placeholder="5000"
                   min="1"
+                  className="h-11"
                 />
                 {savingsGoalRemainingTarget !== undefined && selectedSavingsGoal && (
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -809,9 +1441,9 @@ export const Budget = () => {
                 )}
               </div>
               <div>
-                <Label htmlFor="period">Period</Label>
+                <Label className="text-xs" htmlFor="period">Period</Label>
                 <Select value={newBudget.period} onValueChange={(value: 'monthly' | 'weekly' | 'yearly') => setNewBudget({...newBudget, period: value})}>
-                  <SelectTrigger className="h-12 text-base">
+                  <SelectTrigger className="h-11 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-background border-border z-50">
@@ -822,9 +1454,9 @@ export const Budget = () => {
                 </Select>
                 {newBudget.period === 'yearly' && (
                   <div className="mt-3">
-                    <Label>Year starts in</Label>
+                    <Label className="text-xs">Year starts in</Label>
                     <Select value={String(newBudget.startMonth ?? 0)} onValueChange={(value) => setNewBudget({ ...newBudget, startMonth: Number(value) })}>
-                      <SelectTrigger className="h-12 text-base"><SelectValue /></SelectTrigger>
+                      <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
                         {['January','February','March','April','May','June','July','August','September','October','November','December'].map((name, index) => (
                           <SelectItem key={name} value={String(index)}>{name}</SelectItem>
@@ -832,7 +1464,7 @@ export const Budget = () => {
                       </SelectContent>
                     </Select>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {['January','February','March','April','May','June','July','August','September','October','November','December'][newBudget.startMonth ?? 0]} {selectedYear} to {['January','February','March','April','May','June','July','August','September','October','November','December'][((newBudget.startMonth ?? 0) + 11) % 12]} {(newBudget.startMonth ?? 0) === 0 ? selectedYear : selectedYear + 1}
+                      {['January','February','March','April','May','June','July','August','September','October','November','December'][newBudget.startMonth ?? 0]} {dialogYear} to {['January','February','March','April','May','June','July','August','September','October','November','December'][((newBudget.startMonth ?? 0) + 11) % 12]} {(newBudget.startMonth ?? 0) === 0 ? dialogYear : dialogYear + 1}
                     </p>
                   </div>
                 )}
@@ -841,11 +1473,50 @@ export const Budget = () => {
                     Planning estimate: {getBudgetPeriodGuidance(Number(newBudget.limit), newBudget.period)} This is a reference only; the budget limit still applies to the selected period and is not automatically divided or transferred.
                   </p>
                 )}
+                {newBudget.period === 'yearly' && (
+                  <div className="mt-2 rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 py-2 dark:bg-emerald-950/20">
+                    <p className="text-[13px] font-semibold">Planning {yearlyPeriodLabel}</p>
+                    <div className="mt-0.5 text-[13px]">
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <span className="text-muted-foreground">Calculated in hand at start (cumulative through {format(new Date(yearlySummary.previousYear, yearlySummary.previousMonth), 'MMM yyyy')})</span>
+                        <b className={`tabular-nums ${yearlySummary.openingBalance < 0 ? 'text-red-500' : ''}`}>{yearlySummary.hasCashAnchor ? inHandLabel(yearlySummary.openingBalance) : 'Not known yet'}</b>
+                      </div>
+                      <p className="text-[11px] leading-4 text-muted-foreground">{anchorLabel(yearlySummary.anchorDate, yearlySummary.anchorKind)}</p>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <span className="text-muted-foreground">Account balance (all accounts)</span>
+                        <b className="tabular-nums">{inr(totalAccountBalance)}</b>
+                      </div>
+                      <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">Account balance is separate — don't add it to calculated in hand. It may differ if some entries are not mapped to an account.</p>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <span className="text-muted-foreground">Income received in this period</span>
+                        {yearlySummary.hasActualIncome
+                          ? <b className="tabular-nums">{inr(yearlySummary.actualIncome)}</b>
+                          : <b className="text-muted-foreground">Income not added yet</b>}
+                      </div>
+                      <div className="flex items-center justify-between gap-3 border-t border-emerald-600/20 py-1 font-semibold">
+                        <span>Total available</span>
+                        <b className={`tabular-nums ${yearlySummary.totalAvailable < 0 ? 'text-red-500' : ''}`}>{inHandLabel(yearlySummary.totalAvailable)}</b>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <span className="text-muted-foreground">Yearly budget total</span>
+                        <b className="tabular-nums">{inr(yearlyBudgetTotal)}</b>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <span className="text-muted-foreground">Left after budget</span>
+                        <b className={`tabular-nums ${yearlySummary.totalAvailable - yearlyBudgetTotal >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                          {yearlySummary.totalAvailable - yearlyBudgetTotal >= 0
+                            ? inr(yearlySummary.totalAvailable - yearlyBudgetTotal)
+                            : `Over by ${inr(Math.abs(yearlySummary.totalAvailable - yearlyBudgetTotal))}`}
+                        </b>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
               {(
                 <div>
-                  <Label>Icon</Label>
-                  <div className="mt-2 grid max-h-52 grid-cols-6 gap-2 overflow-y-auto rounded-2xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
+                  <Label className="text-xs">Icon</Label>
+                  <div className="mt-1.5 grid grid-cols-6 gap-1.5 rounded-xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
                     {budgetEmojisFor(newBudget.type).map(item => (
                       <button
                         key={`${item.emoji}-${item.label}`}
@@ -854,7 +1525,7 @@ export const Budget = () => {
                         aria-label={item.label}
                         aria-pressed={newBudget.icon === item.emoji}
                         onClick={() => setNewBudget({ ...newBudget, icon: item.emoji })}
-                        className={`flex h-12 items-center justify-center rounded-xl text-2xl transition-all ${newBudget.icon === item.emoji ? 'bg-primary/15 ring-2 ring-primary scale-105' : 'bg-background hover:bg-muted'}`}
+                        className={`flex h-10 items-center justify-center rounded-lg text-xl transition-all ${newBudget.icon === item.emoji ? 'bg-primary/15 ring-2 ring-primary scale-105' : 'bg-background hover:bg-muted'}`}
                       >
                         {item.emoji}
                       </button>
@@ -863,18 +1534,23 @@ export const Budget = () => {
                   <p className="mt-1 text-xs text-muted-foreground">Selected: {budgetEmojisFor(newBudget.type).find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
                 </div>
               )}
-              <Button onClick={handleAddBudget} className="h-12 w-full text-base" disabled={missingLinkedRecord}>
-                {editingBudget ? 'Update Budget' : 'Add Budget'}
+            </div>
+            <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+              <Button variant="outline" className="h-11 flex-1" disabled={isSavingBudget}
+                onClick={() => { if (!savingBudgetRef.current) setIsDialogOpen(false); }}>Cancel</Button>
+              <Button onClick={handleAddBudget} className="h-11 flex-[1.4] text-sm" disabled={isSavingBudget} aria-busy={isSavingBudget}>
+                {isSavingBudget ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden />{editingBudget ? 'Updating…' : 'Saving…'}</> : (editingBudget ? 'Update Budget' : 'Add Budget')}
               </Button>
             </div>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {(['monthly', 'weekly', 'yearly', 'all'] as const).map((period) => (
           <Button key={period} size="sm" variant={periodFilter === period ? 'default' : 'outline'} className="h-10 shrink-0 rounded-full capitalize"
-            onClick={() => setPeriodFilter(period)}>
+            onClick={() => { setPeriodFilter(period); if (period !== 'weekly') setSelectedWeek(-1); }}>
             {period === 'all' ? 'All' : period} ({period === 'all' ? budgetsWithRealSpent.length : budgetsWithRealSpent.filter((b) => b.period === period).length})
           </Button>
         ))}
@@ -896,19 +1572,29 @@ export const Budget = () => {
               const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
               const glow = pct > 100 ? 'rgba(220,38,38,.55)' : pct >= 80 ? 'rgba(245,158,11,.5)' : 'rgba(5,150,105,.45)';
               return (
-                <div key={budget.id} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
+                <div key={budget.rowKey} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,.7),rgba(245,158,11,.25)_55%)] text-xl" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
                       <p className="truncate text-xs text-muted-foreground">
-                        ₹{budget.spent.toLocaleString('en-IN')} / ₹{budget.limit_amount.toLocaleString('en-IN')}
-                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString('en-IN')}/month` : ''}
+                        ₹{budget.spent.toLocaleString(locale)} / ₹{budget.limit_amount.toLocaleString(locale)}
+                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString(locale)}/month` : ''}
                       </p>
+                      <p className="truncate text-[11px] text-muted-foreground">{budgetPeriodLabel(budget)}</p>
+                      {budget.isDuplicate && (() => {
+                        const group = mergedGroupByKey.get(duplicateBudgetKey(budget, shownDuplicateFallback));
+                        return (
+                          <p className="mt-0.5 flex items-start gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            <AlertTriangle className="mt-px h-3 w-3 shrink-0" aria-hidden />
+                            <span>Duplicate budget{group ? <> — merged limit {inr(group.limit)}, spend {inr(group.spent)} counted once in totals</> : ' — spend counted once in total'}</span>
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="shrink-0 text-right">
                       <p className={`text-sm font-bold tabular-nums ${leftColor}`}>
-                        {remaining >= 0 ? `₹${remaining.toLocaleString('en-IN')} left` : `₹${Math.abs(remaining).toLocaleString('en-IN')} over`}
+                        {remaining >= 0 ? `₹${remaining.toLocaleString(locale)} left` : `₹${Math.abs(remaining).toLocaleString(locale)} over`}
                       </p>
                       <p className="text-[11px] text-muted-foreground">{pct.toFixed(0)}% used</p>
                     </div>
@@ -916,8 +1602,8 @@ export const Budget = () => {
                       onEdit={() => handleEditBudget(budget)}
                       onDelete={() => handleDeleteBudget(budget.id)}
                       itemName="budget"
-                      deleteTitle="Delete Budget"
-                      deleteDescription="Are you sure you want to delete this budget? This action cannot be undone."
+                      deleteTitle="Delete this budget?"
+                      deleteDescription={`“${budget.category}” · ₹${Number(budget.limit_amount || 0).toLocaleString(locale)} limit · ${budgetPeriodLabel(budget)} · ₹${Number(budget.spent || 0).toLocaleString(locale)} spent/saved. The budget plan is removed; your entries stay. This cannot be undone.`}
                     />
                   </div>
                   <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted">
@@ -941,7 +1627,7 @@ export const Budget = () => {
           <CardContent>
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                ₹{unbudgetedExpenses.toLocaleString('en-IN')} of expenses have no budget category.
+                ₹{unbudgetedExpenses.toLocaleString(locale)} of expenses have no budget category.
               </p>
               <Button variant="outline" className="mt-2 h-11" onClick={() => setIsUnbudgetedSheetOpen(true)}>
                 View expenses
@@ -952,7 +1638,35 @@ export const Budget = () => {
       )}
 
 
-      <AIInsightsCard title="AI budget tips" focus="budget" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard
+        title="AI budget tips"
+        focus="budget"
+        autoGenerate
+        isDataLoading={isFinancialLoading}
+        budgetView={{
+          // Merged duplicate groups, same numbers as the header: limits
+          // summed, spend once, warning kept via isDuplicate.
+          rows: mergedGroups.map((group) => ({
+            category: group.category,
+            used: group.spent,
+            limit: group.limit,
+            period: group.period,
+            linkedType: group.linkedType,
+            isDuplicate: group.isDuplicate,
+          })),
+          totalLimit: totalBudget,
+          totalUsed: totalSpent,
+          remaining: remainingBudget,
+          safePerDay: shownBudgets.length > 0 ? safePerDay : null,
+          safeLabel: shownBudgets.length > 0 ? guidance.label : 'No budgets in this view',
+          safeFormula: shownBudgets.length > 0 ? safeFormula ?? undefined : undefined,
+          daysLeft: guidanceDays,
+          periodLabel: `${periodFilter === 'all' ? 'All periods' : periodFilter[0].toUpperCase() + periodFilter.slice(1)} · ${selectedPeriodLabel}`,
+          unbudgeted: unbudgetedCategoryGroups[0]
+            ? { name: unbudgetedCategoryGroups[0].category, total: unbudgetedCategoryGroups[0].total }
+            : undefined,
+        }}
+      />
     </div>
   );
 };

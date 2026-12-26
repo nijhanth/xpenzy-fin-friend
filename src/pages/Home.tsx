@@ -451,7 +451,7 @@ export const Home = () => {
         <TabsContent value="insights" className="space-y-6 mt-4">
           {/* AI Insights & Prediction */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6">
-            <AIInsightsCard autoGenerate isDataLoading={isLoading} showLanguageSelector />
+            <AIInsightsCard autoGenerate isDataLoading={isLoading} />
             <ExpensePredictionCard />
           </div>
 
