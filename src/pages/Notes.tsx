@@ -32,6 +32,7 @@ import {
 } from '@/lib/recurringReminderMerge';
 import { deleteRecurringRuleById, loadRecurringRules, repairRecurringReminders, restorePreviousRecurringOccurrenceById, skipRecurringOccurrenceById } from '@/lib/recurringExpenseService';
 import { bringBackDateForRule } from '@/lib/recurringExpenses';
+import { buildCompletedHistory, type CompletedHistoryEntry, type HistoryRule } from '@/lib/completedReminderHistory';
 import { requestOpenRecurring } from '@/lib/recurringNavigation';
 
 type Note = {
@@ -136,6 +137,7 @@ export const Notes = () => {
   const [closingAuto, setClosingAuto] = useState(false);
   // ruleId -> skipped date that can come back (Netflix Jan closed -> Feb).
   const [bringBackByRule, setBringBackByRule] = useState<Record<string, string>>({});
+  const [recurringRules, setRecurringRules] = useState<HistoryRule[]>([]);
   const [restoringRuleId, setRestoringRuleId] = useState<string | null>(null);
   const [pendingManualDuplicate, setPendingManualDuplicate] = useState<{ data: any; auto: Note } | null>(null);
   const repairRanRef = useRef(false);
@@ -153,6 +155,9 @@ export const Notes = () => {
         if (bringBack) map[rule.id] = bringBack;
       }
       setBringBackByRule(map);
+      setRecurringRules(rules.map((rule) => ({
+        id: rule.id, lastRunDate: rule.lastRunDate, nextDate: rule.nextDate, amount: rule.amount,
+      })));
     } catch { /* card simply shows no Bring back button */ }
   }, []);
 
@@ -663,6 +668,18 @@ export const Notes = () => {
   const next7DaysEndKey = [next7DaysEnd.getFullYear(), String(next7DaysEnd.getMonth() + 1).padStart(2, '0'), String(next7DaysEnd.getDate()).padStart(2, '0')].join('-');
   // Still to pay = overdue + upcoming (due today counts as upcoming).
   const stillToPay = summarizeStillToPay(displayNotes, todayKey);
+  // Paid months of monthly/auto reminders (Netflix December): the card
+  // rolled to next month, so history is derived for Completed only.
+  const completedHistory = useMemo(() => buildCompletedHistory(
+    displayNotes,
+    recurringRules,
+    [
+      ...financialData.expenses.filter((e) => e.linkedNoteId).map((e) => ({ noteId: e.linkedNoteId as string, date: e.date, amount: e.amount })),
+      ...financialData.savingsTransactions.filter((t) => t.linked_note_id).map((t) => ({ noteId: t.linked_note_id as string, date: t.date, amount: t.amount })),
+      ...financialData.investmentTransactions.filter((t) => t.linked_note_id).map((t) => ({ noteId: t.linked_note_id as string, date: t.date, amount: t.amount })),
+    ],
+    todayKey,
+  ), [displayNotes, recurringRules, financialData, todayKey]);
   const categories = useMemo(() => [...new Set(displayNotes.map((note) => note.category).filter(Boolean))].sort(), [displayNotes]);
 
   const filteredNotes = sortRemindersForAttention(notesByDueDate.filter((note) => {
@@ -685,6 +702,20 @@ export const Notes = () => {
     const matchesSearch = !query || [note.title, note.category, note.notes || ''].some((value) => value.toLowerCase().includes(query));
     return matchesStatus && matchesCategory && matchesDate && matchesSearch;
   }), todayKey, visibleFocusId);
+  const visibleHistory = activeFilter !== 'completed' ? [] : completedHistory.filter((entry) => {
+    const paid = localDate(entry.paidDate);
+    const matchesCategory = selectedCategory === 'all' || entry.category === selectedCategory;
+    const matchesDate = dateFilter === 'all'
+      || (dateFilter === 'today' && entry.paidDate === todayKey)
+      || (dateFilter === 'next7days' && entry.paidDate >= todayKey && entry.paidDate <= next7DaysEndKey)
+      || (dateFilter === 'thisMonth' && paid.getFullYear() === today.getFullYear() && paid.getMonth() === today.getMonth())
+      || (dateFilter === 'custom'
+        && (!customDateFrom || entry.paidDate >= customDateFrom)
+        && (!customDateTo || entry.paidDate <= customDateTo));
+    const query = searchQuery.trim().toLowerCase();
+    const matchesSearch = !query || [entry.title, entry.category].some((value) => value.toLowerCase().includes(query));
+    return matchesCategory && matchesDate && matchesSearch;
+  });
   const hasActiveFilters = activeFilter !== 'all'
     || selectedCategory !== 'all'
     || dateFilter !== 'all'
@@ -776,6 +807,40 @@ export const Notes = () => {
   if (loading) {
     return <div className="flex min-h-[60vh] items-center justify-center text-primary"><span className="h-8 w-8 animate-spin rounded-full border-2 border-current border-r-transparent" aria-label="Loading reminders" /></div>;
   }
+
+  const renderHistoryCard = (entry: CompletedHistoryEntry) => (
+    <Card key={entry.key} className="overflow-hidden rounded-[24px] border-border/70 opacity-70 shadow-sm" aria-label={`${entry.title}, completed`}>
+      <CardContent className="p-3.5 sm:p-5">
+        <div className="flex items-start gap-3">
+          {findSubscriptionBrand(entry.title)
+            ? <span className="relative shrink-0 opacity-70 saturate-50">
+                <SubscriptionBrandIcon title={entry.title} />
+                <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm ring-2 ring-white dark:ring-zinc-900"><Check className="h-3 w-3" strokeWidth={3} /></span>
+              </span>
+            : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><Check className="h-5 w-5" /></span>}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="break-words text-[17px] font-bold text-foreground line-through">{entry.title}</h2>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline" className="text-[10px]">{entry.category}</Badge>
+                  <Badge variant="outline" className="gap-1 border-emerald-500/40 bg-emerald-500/10 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"><Check className="h-3 w-3" />Paid</Badge>
+                  <Badge variant="outline" className="gap-1 text-[10px]"><Repeat className="h-3 w-3" />{entry.source === 'auto' ? 'Auto recurring' : 'Repeats monthly'}</Badge>
+                </div>
+              </div>
+              <p className="shrink-0 pt-1 text-sm font-bold tabular-nums text-foreground sm:text-base">{currency(entry.amount)}</p>
+            </div>
+            <div className="mt-4 border-t border-border/60 pt-3 text-xs">
+              <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-muted-foreground">
+                <CircleCheck className="h-3.5 w-3.5" />
+                Completed · paid {formatDisplayDate(entry.paidDate)} · next due {formatDisplayDate(entry.nextDueDate)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
 
   const renderNoteCard = (note: DisplayReminder<Note>) => {
               const due = getDueLabel(note);
@@ -1006,7 +1071,7 @@ export const Notes = () => {
           <div className="scrollbar-hide flex max-w-full snap-x gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1" role="tablist" aria-label="Filter reminders">
             {filterOptions.map(({ id, label }) => (
               <button key={id} type="button" role="tab" aria-selected={activeFilter === id} onClick={() => setActiveFilter(id)} className={`min-h-11 shrink-0 snap-start rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${activeFilter === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? displayNotes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length}</span>
+                {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? displayNotes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length + completedHistory.length}</span>
               </button>
             ))}
           </div>
@@ -1054,7 +1119,7 @@ export const Notes = () => {
           </div>
         )}
 
-        {filteredNotes.length ? (
+        {filteredNotes.length || visibleHistory.length ? (
           <div className="space-y-5">
             {attentionFiltered.length > 0 && (
               <div className="space-y-3">
@@ -1068,7 +1133,7 @@ export const Notes = () => {
                 </div>
               </div>
             )}
-            {otherFiltered.length > 0 && (
+            {(otherFiltered.length > 0 || visibleHistory.length > 0) && (
               <div className="space-y-3">
                 {attentionFiltered.length > 0 && (
                   <h2 className="px-1 text-sm font-bold text-muted-foreground">
@@ -1077,6 +1142,7 @@ export const Notes = () => {
                 )}
                 <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
                   {otherFiltered.map(renderNoteCard)}
+                  {visibleHistory.map(renderHistoryCard)}
                 </div>
               </div>
             )}
