@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLanguage } from '@/i18n/language';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -11,16 +12,31 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { ReminderCompletionField } from '@/components/forms/ReminderCompletionField';
 import { offerReminderCompletion } from '@/lib/reminderCompletion';
 import { AccountPicker } from '@/components/forms/AccountPicker';
-import { getDefaultAccountId } from '@/lib/financialAccounts';
+import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
+import { allocatedByAccount } from '@/lib/moneySelectors';
 
 const transactionSchema = z.object({
   amount: z.number().min(1, 'Amount must be greater than 0'),
   date: z.string().min(1, 'Date is required'),
   notes: z.string().optional(),
-  account_id: z.string().nullable().optional()
+  account_id: z.string().nullable().optional(),
+  from_account_id: z.string().nullable().optional(),
+  destination_account_id: z.string().nullable().optional()
 });
 
 type TransactionFormData = z.infer<typeof transactionSchema>;
+
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+
 
 interface SavingsTransactionFormProps {
   open: boolean;
@@ -28,7 +44,9 @@ interface SavingsTransactionFormProps {
   editingId?: string | null;
   savingsGoalId: string;
   savingsGoalName: string;
+  /** Add mode: bank balance available to add. Withdraw: goal balance available. */
   availableBalance: number;
+  mode?: 'add' | 'withdraw';
 }
 
 export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
@@ -37,10 +55,15 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
   editingId,
   savingsGoalId,
   savingsGoalName,
-  availableBalance
+  availableBalance,
+  mode = 'add'
 }) => {
-  const { data, addSavingsTransaction, updateSavingsTransaction } = useFinancial();
+  const { t } = useLanguage();
+  const isWithdraw = mode === 'withdraw';
+  const { data, addSavingsTransaction, updateSavingsTransaction, withdrawFromSavingsGoal, addAccount } = useFinancial();
+  const activeAccounts = data.accounts.filter(account => account.isActive);
   const [relatedReminderId, setRelatedReminderId] = useState('');
+  const initialReminderIdRef = useRef('');
   const submitLock = useRef(false);
   const remindersUsedElsewhere = useMemo(() => new Set([
     ...data.expenses.filter(item => item.id !== editingId && item.linkedNoteId).map(item => item.linkedNoteId as string),
@@ -53,42 +76,92 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
     resolver: zodResolver(transactionSchema),
     defaultValues: {
       amount: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: istToday(),
       notes: '',
-      account_id: getDefaultAccountId(data.accounts)
+      account_id: getDefaultAccountId(data.accounts),
+      from_account_id: null,
+      destination_account_id: data.savings.find(g => g.id === savingsGoalId)?.kept_account_id ?? getDefaultAccountId(data.accounts)
     }
   });
 
   useEffect(() => {
-    if (open && !editingId) setRelatedReminderId('');
+    if (open && !editingId) { setRelatedReminderId(''); initialReminderIdRef.current = ''; }
     if (editingId && open) {
       const transaction = data.savingsTransactions.find(t => t.id === editingId);
       if (transaction) {
         setRelatedReminderId(transaction.linked_note_id || '');
+        initialReminderIdRef.current = transaction.linked_note_id || '';
         form.reset({
           amount: transaction.amount,
           date: transaction.date,
           notes: transaction.notes || '',
-          account_id: transaction.account_id ?? null
+          account_id: transaction.account_id ?? null,
+          from_account_id: transaction.from_account_id ?? null,
+          destination_account_id: transaction.destination_account_id ?? transaction.account_id ?? null
         });
       }
     } else if (open && !editingId) {
       form.reset({
         amount: 0,
-        date: new Date().toISOString().split('T')[0],
+        date: istToday(),
         notes: '',
-        account_id: getDefaultAccountId(data.accounts)
+        account_id: data.savings.find(g => g.id === savingsGoalId)?.kept_account_id ?? getDefaultAccountId(data.accounts),
+        from_account_id: null,
+        destination_account_id: data.savings.find(g => g.id === savingsGoalId)?.kept_account_id ?? getDefaultAccountId(data.accounts)
       });
     }
-  }, [editingId, open, form, data.savingsTransactions, data.accounts]);
+  }, [editingId, open, form, data.savingsTransactions, data.accounts, data.savings, savingsGoalId, mode]);
 
   const onSubmit = async (formData: TransactionFormData) => {
     if (submitLock.current) return;
     submitLock.current = true;
     try {
-      if (formData.amount > availableBalance) {
-        form.setError('amount', { message: `You can add up to ${formatCurrency(availableBalance)} from your estimated bank balance.` });
+      if (isWithdraw) {
+        if (formData.amount > availableBalance) {
+          form.setError('amount', { message: `You can withdraw up to ${formatCurrency(availableBalance)} from this goal.` });
+          form.setFocus('amount');
+          return;
+        }
+        const destination = activeAccounts.find(account => account.id === formData.account_id);
+        if (!destination) {
+          form.setError('account_id', { message: 'Select the destination account for this withdrawal.' });
+          document.getElementById('savings-withdrawal-account')?.focus();
+          return;
+        }
+        if (destination.openingBalanceDate && formData.date < destination.openingBalanceDate) {
+          form.setError('date', { message: `${destination.name} opening balance starts ${destination.openingBalanceDate}. Choose that date or later, or another account.` });
+          form.setFocus('date');
+          return;
+        }
+        const saved = await withdrawFromSavingsGoal(
+          savingsGoalId, formData.amount, formData.date, formData.notes, destination.id,
+        );
+        if (!saved) return;
+        onClose();
         return;
+      }
+      const destination = activeAccounts.find(account => account.id === formData.destination_account_id);
+      if (!destination) {
+        form.setError('destination_account_id', { message: 'Choose where this savings money is kept.' });
+        document.getElementById('savings-kept-account')?.focus();
+        return;
+      }
+      if (!editingId) {
+        const balances = getAccountBalances(data);
+        const allocated = allocatedByAccount(data);
+        const sourceId = formData.from_account_id && formData.from_account_id !== destination.id
+          ? formData.from_account_id : destination.id;
+        // Old history (before opening): allocation of opening money,
+        // so check against full balance, not free-after-goals.
+        const oldHistory = Boolean(destination.openingBalanceDate && formData.date < destination.openingBalanceDate);
+        const freeInSource = oldHistory
+          ? Math.max(0, balances.get(sourceId) || 0)
+          : Math.max(0, (balances.get(sourceId) || 0) - (allocated.get(sourceId) || 0));
+        if (formData.amount > freeInSource) {
+          form.setError('amount', { message: `Only ${formatCurrency(freeInSource)} free in ${activeAccounts.find(a => a.id === sourceId)?.name || 'that account'} after goal allocations. Add income/opening balance or choose another From account.` });
+          form.setFocus('amount');
+          return;
+        }
       }
 
       if (editingId) {
@@ -97,7 +170,9 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         const saved = await updateSavingsTransaction(editingId, {
           ...formData,
           linked_note_id: relatedReminderId || null,
-          account_id: formData.account_id ?? null,
+          account_id: formData.destination_account_id ?? null,
+          destination_account_id: formData.destination_account_id ?? null,
+          from_account_id: formData.from_account_id ?? null,
           notes: autoGeneratedNote ? `Added ₹${formData.amount.toLocaleString('en-IN')} to ${savingsGoalName}` : formData.notes,
         });
         if (!saved) return;
@@ -109,7 +184,9 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
           savings_goal_id: savingsGoalId,
           amount: formData.amount,
           date: formData.date,
-          account_id: formData.account_id ?? null,
+          account_id: formData.destination_account_id ?? null,
+          from_account_id: formData.from_account_id ?? null,
+          destination_account_id: formData.destination_account_id ?? null,
           linked_note_id: relatedReminderId || null,
           notes: formData.notes || `Added ₹${formData.amount.toLocaleString('en-IN')} to ${savingsGoalName}`
         });
@@ -126,24 +203,37 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
 
   const remainingBalance = Math.max(0, availableBalance - Number(form.watch('amount') || 0));
 
+  const isSaving = form.formState.isSubmitting;
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const firstInvalid = document.querySelector<HTMLElement>('[role="dialog"] [aria-invalid="true"]');
+      firstInvalid?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      firstInvalid?.focus({ preventScroll: true });
+    }, 50);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[425px]">
-        <DialogHeader>
-          <DialogTitle>
-            {editingId ? 'Edit Transaction' : `Add Money to ${savingsGoalName}`}
-          </DialogTitle>
-        </DialogHeader>
-        
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={isWithdraw ? `Withdraw from ${savingsGoalName}` : editingId ? 'Edit Transaction' : `Add Money to ${savingsGoalName}`}
+      onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
+      saveLabel={isWithdraw ? 'Withdraw to account' : editingId ? 'Update Transaction' : 'Add Money'}
+      saveClassName="bg-savings text-white"
+      saveDisabled={isWithdraw && activeAccounts.length === 0}
+      saving={isSaving}
+      dirty={form.formState.isDirty || relatedReminderId !== initialReminderIdRef.current}
+      size="sm"
+    >
+      <Form {...form}>
+        <div className="space-y-4">
             <FormField
               control={form.control}
               name="amount"
               render={({ field }) => (
                 <FormItem>
                   <div className="flex items-center justify-between gap-2">
-                    <FormLabel>Amount (₹)</FormLabel>
+                    <FormLabel>{t('amount')} (₹)</FormLabel>
                     <Button
                       type="button"
                       variant="link"
@@ -151,12 +241,13 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                       disabled={availableBalance < 1}
                       onClick={() => form.setValue('amount', availableBalance, { shouldDirty: true, shouldValidate: true })}
                     >
-                      Use all available
+                      {isWithdraw ? 'Withdraw all' : 'Use all available'}
                     </Button>
                   </div>
                   <FormControl>
                     <Input
                       type="number"
+                      inputMode="decimal"
                       placeholder="Enter amount"
                       {...field}
                       value={field.value || ''}
@@ -166,9 +257,15 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                       step="1"
                     />
                   </FormControl>
-                  <p className="text-xs text-muted-foreground">
-                    Available to add: {formatCurrency(availableBalance)}. Estimated bank balance after transfer: {formatCurrency(remainingBalance)}.
-                  </p>
+                  {isWithdraw ? (
+                    <p className="text-xs text-muted-foreground">
+                      Available to withdraw: {formatCurrency(availableBalance)}. Goal balance after withdrawal: {formatCurrency(remainingBalance)}. The destination account balance will increase by the withdrawal amount.
+                    </p>
+                  ) : (
+                    <p className={`text-xs ${availableBalance < 1 ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
+Goal money stays inside your accounts. Choose where it is kept below; a different From account creates a transfer, same account only allocates.
+                    </p>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}
@@ -179,7 +276,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               name="date"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Date</FormLabel>
+                  <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>
@@ -188,28 +285,123 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               )}
             />
 
-            <FormField
-              control={form.control}
-              name="account_id"
-              render={({ field }) => (
-                <FormItem>
-                  <FormControl>
-                    <AccountPicker id="savings-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
-                  </FormControl>
-                  {data.accounts.length > 0 && <p className="text-xs text-muted-foreground">For a transfer between your own accounts, use Settings → Accounts and link the savings goal there instead.</p>}
-                </FormItem>
-              )}
-            />
+            {isWithdraw ? (
+              <FormField
+                control={form.control}
+                name="account_id"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel htmlFor="savings-withdrawal-account">Destination account (required)</FormLabel>
+                    <FormControl>
+                      <select
+                        id="savings-withdrawal-account"
+                        value={field.value || ''}
+                        onChange={(event) => field.onChange(event.target.value || null)}
+                        disabled={activeAccounts.length === 0}
+                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <option value="">Select destination account</option>
+                        {activeAccounts.map(account => (
+                          <option key={account.id} value={account.id}>
+                            {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </FormControl>
+                    <p className="text-xs text-muted-foreground">Same as kept-in account: allocation only, balance unchanged. Different account: money transfers there.</p>
+                    {activeAccounts.length === 0 && (
+                      <p className="text-xs font-semibold text-destructive">Add an account in Settings → Accounts first, then withdraw to it.</p>
+                    )}
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : (
+              <>
+                <FormField
+                  control={form.control}
+                  name="destination_account_id"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel htmlFor="savings-kept-account">{t('whereKept')} ({t('required')})</FormLabel>
+                      <FormControl>
+                        <select
+                          id="savings-kept-account"
+                          value={field.value || ''}
+                          onChange={(event) => field.onChange(event.target.value || null)}
+                          disabled={Boolean(editingId)}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="">Select kept-in account</option>
+                          {activeAccounts.map(account => (
+                            <option key={account.id} value={account.id}>
+                              {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}{account.isDefault ? ' (default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </FormControl>
+                      {!activeAccounts.some(account => account.accountType === 'cash') && (
+                        <Button type="button" variant="outline" className="h-10 w-full"
+                          onClick={async () => {
+                            await addAccount({
+                              name: 'Cash', bankName: 'Cash', accountType: 'cash',
+                              openingBalance: 0, openingBalanceDate: istToday(),
+                              isActive: true, isDefault: activeAccounts.length === 0,
+                            });
+                          }}>
+                          Create Cash account (kept as cash)
+                        </Button>
+                      )}
+                      {activeAccounts.length === 0 && (
+                        <p className="text-xs font-semibold text-destructive">No account yet. Create Cash above or add a bank account in Settings → Accounts, then set its opening balance.</p>
+                      )}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="from_account_id"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel htmlFor="savings-from-account">{t('fromAccount')} ({t('optional')})</FormLabel>
+                      <FormControl>
+                        <select
+                          id="savings-from-account"
+                          value={field.value || ''}
+                          onChange={(event) => field.onChange(event.target.value || null)}
+                          disabled={Boolean(editingId)}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="">Already in kept-in account — no transfer</option>
+                          {activeAccounts.map(account => (
+                            <option key={account.id} value={account.id}>
+                              {account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </FormControl>
+                      <p className="text-xs text-muted-foreground">
+                        {editingId
+                          ? 'Accounts are locked when editing so the transfer stays correct. Delete and add again to change accounts.'
+                          : 'Different From account = transfer salary → savings account. Same/no From = allocation only. Total balance and net worth do not change.'}
+                      </p>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
+            )}
 
             <FormField
               control={form.control}
               name="notes"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Notes (Optional)</FormLabel>
+                  <FormLabel>{t('notes')} ({t('optional')})</FormLabel>
                   <FormControl>
                     <Textarea
-                      placeholder="Add any notes about this transaction..."
+                      placeholder={isWithdraw ? 'For example, returned to bank balance' : 'Add any notes about this transaction...'}
                       className="resize-none"
                       {...field}
                     />
@@ -219,20 +411,11 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
               )}
             />
 
-            <ReminderCompletionField value={relatedReminderId} onChange={setRelatedReminderId} refreshKey={open} excludedReminderIds={remindersUsedElsewhere} />
+            {!isWithdraw && <ReminderCompletionField value={relatedReminderId} onChange={setRelatedReminderId} refreshKey={open} excludedReminderIds={remindersUsedElsewhere} />}
 
-            <div className="flex justify-end space-x-2">
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" className="bg-savings text-white" disabled={availableBalance < 1 || form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? 'Saving…' : editingId ? 'Update Transaction' : 'Add Money'}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </Form>
+    </FormDialog>
   );
 };
 

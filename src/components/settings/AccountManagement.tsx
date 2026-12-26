@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react';
-import { ArrowDownUp, Building2, Pencil, Plus, Star, Trash2, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownUp, Building2, History, Info, Pencil, Plus, RotateCcw, Star, Trash2, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
+
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances } from '@/lib/financialAccounts';
+import { linkedAccountEntryCount } from '@/lib/accountHistory';
+import { AccountHistoryDialog } from '@/components/settings/AccountHistoryDialog';
 import type { FinancialAccount, FinancialAccountType } from '@/types/financial';
 
 const banks = [
@@ -35,10 +38,17 @@ const currency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 2,
 }).format(amount);
 
-const today = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 };
+
+const today = istToday;
 
 const emptyAccount = (): Omit<FinancialAccount, 'id'> => ({
   name: '',
@@ -54,7 +64,7 @@ const emptyAccount = (): Omit<FinancialAccount, 'id'> => ({
 });
 
 export const AccountManagement = () => {
-  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer } = useFinancial();
+  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, deleteAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer } = useFinancial();
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -69,10 +79,58 @@ export const AccountManagement = () => {
   const [transferDate, setTransferDate] = useState(today());
   const [transferNotes, setTransferNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<FinancialAccount | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [balanceReason, setBalanceReason] = useState('');
+  const [originalBalance, setOriginalBalance] = useState<{ amount: number; date: string } | null>(null);
+  const [showBalanceHelp, setShowBalanceHelp] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const savingLockRef = useRef(false);
+  const accountSnapshotRef = useRef('');
+  const latestAccountSnapshotRef = useRef('');
+  const transferSnapshotRef = useRef('');
+  const latestTransferSnapshotRef = useRef('');
+  latestAccountSnapshotRef.current = JSON.stringify([account, bankChoice, otherBank, editingId]);
+  latestTransferSnapshotRef.current = JSON.stringify([fromAccountId, toAccountId, transferGoalId, transferAmount, transferDate, transferNotes]);
+  const isAccountDirty = Boolean(accountSnapshotRef.current) && latestAccountSnapshotRef.current !== accountSnapshotRef.current;
+  const isTransferDirty = Boolean(transferSnapshotRef.current) && latestTransferSnapshotRef.current !== transferSnapshotRef.current;
+  // Snapshot opened values so closing with unsaved edits asks first.
+  useEffect(() => {
+    if (!dialogOpen) return;
+    setFieldErrors({});
+    const timer = window.setTimeout(() => { accountSnapshotRef.current = latestAccountSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [dialogOpen]);
+  useEffect(() => {
+    if (!transferOpen) return;
+    setFieldErrors({});
+    const timer = window.setTimeout(() => { transferSnapshotRef.current = latestTransferSnapshotRef.current; }, 0);
+    return () => window.clearTimeout(timer);
+  }, [transferOpen]);
+  const fail = (fieldId: string, message: string) => {
+    setFieldErrors({ [fieldId]: message });
+    window.setTimeout(() => {
+      const element = document.getElementById(fieldId);
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element?.focus({ preventScroll: true });
+    }, 50);
+  };
+  const fieldError = (fieldId: string) => fieldErrors[fieldId]
+    ? <p role="alert" className="col-span-2 text-xs font-medium text-destructive">{fieldErrors[fieldId]}</p>
+    : null;
+  const clearFieldError = (event: React.FormEvent) => {
+    const id = (event.target as HTMLElement).id;
+    if (id && fieldErrors[id]) setFieldErrors(previous => ({ ...previous, [id]: '' }));
+  };
 
   const balances = useMemo(() => getAccountBalances(data), [data]);
 
   const beginAdd = () => {
+    setShowBalanceHelp(false);
+    setBalanceReason('');
+    setOriginalBalance(null);
     setEditingId(null);
     setAccount(emptyAccount());
     setBankChoice('');
@@ -81,6 +139,9 @@ export const AccountManagement = () => {
   };
 
   const beginEdit = (selected: FinancialAccount) => {
+    setShowBalanceHelp(false);
+    setBalanceReason('');
+    setOriginalBalance({ amount: selected.openingBalance, date: selected.openingBalanceDate });
     setEditingId(selected.id);
     setAccount({
       name: selected.name,
@@ -107,22 +168,33 @@ export const AccountManagement = () => {
     const bankName = isCash ? 'Cash' : bankChoice === 'Other' ? otherBank.trim() : bankChoice;
     const lastFour = account.lastFour?.trim() || '';
     const ifscCode = account.ifscCode?.trim().toUpperCase() || '';
-    if (!account.name.trim() || (!isCash && !bankName)) {
-      toast({ title: isCash ? 'A nickname is required' : 'Account name and provider are required', variant: 'destructive' });
+    setFieldErrors({});
+    if (!account.name.trim()) {
+      fail('account-name', isCash ? 'A nickname is required.' : 'Account name is required.');
+      return;
+    }
+    if (!isCash && !bankName) {
+      fail(bankChoice === 'Other' ? 'account-bank-other' : 'account-bank', 'Select the provider.');
       return;
     }
     if (isBankAccount && lastFour && !/^\d{4}$/.test(lastFour)) {
-      toast({ title: 'Enter only the last four account digits', variant: 'destructive' });
+      fail('account-last-four', 'Enter only the last four account digits.');
       return;
     }
     if (isBankAccount && ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
-      toast({ title: 'Enter a valid-format IFSC code or leave it blank', variant: 'destructive' });
+      fail('account-ifsc', 'Enter a valid-format IFSC code or leave it blank.');
       return;
     }
-    if (!Number.isFinite(account.openingBalance) || (['cash', 'wallet'].includes(account.accountType) && account.openingBalance < 0) || !account.openingBalanceDate || account.openingBalanceDate > today()) {
-      toast({ title: 'Enter a valid opening balance and date', variant: 'destructive' });
+    if (!Number.isFinite(account.openingBalance) || (['cash', 'wallet'].includes(account.accountType) && account.openingBalance < 0)) {
+      fail('account-opening-balance', 'Enter a valid opening balance.');
       return;
     }
+    if (!account.openingBalanceDate || account.openingBalanceDate > today()) {
+      fail('account-opening-date', 'Choose a balance date that is not in the future.');
+      return;
+    }
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setIsSaving(true);
     try {
       const savedAccount = {
@@ -136,7 +208,14 @@ export const AccountManagement = () => {
           ? account.isDefault
           : account.isActive && (account.isDefault || !data.accounts.some(item => item.isDefault && item.isActive)),
       };
-      if (editingId) await updateAccount(editingId, savedAccount);
+      if (editingId) {
+        const balanceChanged = originalBalance
+          && (originalBalance.amount !== savedAccount.openingBalance
+            || originalBalance.date !== savedAccount.openingBalanceDate);
+        await updateAccount(editingId, savedAccount, {
+          reason: balanceChanged ? balanceReason.trim() || null : null,
+        });
+      }
       else await addAccount(savedAccount);
       if (editingId && account.isDefault && !account.isActive) {
         const replacement = data.accounts.find(item => item.id !== editingId && item.isActive);
@@ -151,16 +230,36 @@ export const AccountManagement = () => {
         variant: 'destructive',
       });
     } finally {
+      savingLockRef.current = false;
       setIsSaving(false);
     }
   };
 
   const saveTransfer = async () => {
     const amount = Number(transferAmount);
-    if (!fromAccountId || !toAccountId || fromAccountId === toAccountId || !activeAccounts.some(item => item.id === fromAccountId) || !activeAccounts.some(item => item.id === toAccountId) || !Number.isFinite(amount) || amount <= 0 || !transferDate || transferDate > today()) {
-      toast({ title: 'Choose two different accounts and enter a valid transfer amount', variant: 'destructive' });
+    setFieldErrors({});
+    if (!fromAccountId || !activeAccounts.some(item => item.id === fromAccountId)) {
+      fail('transfer-from', 'Select the account money comes from.');
       return;
     }
+    if (!toAccountId || !activeAccounts.some(item => item.id === toAccountId)) {
+      fail('transfer-to', 'Select the account money goes to.');
+      return;
+    }
+    if (fromAccountId === toAccountId) {
+      fail('transfer-to', 'Choose a different account to transfer to.');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      fail('transfer-amount', 'Enter a valid transfer amount.');
+      return;
+    }
+    if (!transferDate || transferDate > today()) {
+      fail('transfer-date', 'Choose a date that is not in the future.');
+      return;
+    }
+    if (savingLockRef.current) return;
+    savingLockRef.current = true;
     setIsSaving(true);
     try {
       await addAccountTransfer({
@@ -184,6 +283,7 @@ export const AccountManagement = () => {
         variant: 'destructive',
       });
     } finally {
+      savingLockRef.current = false;
       setIsSaving(false);
     }
   };
@@ -192,6 +292,42 @@ export const AccountManagement = () => {
   const accountLabel = (id: string) => {
     const item = data.accounts.find(accountItem => accountItem.id === id);
     return item ? `${item.name} · ${item.bankName}` : 'Archived account';
+  };
+
+  const deleteLinkedCount = deleteTarget
+    ? linkedAccountEntryCount(data, deleteTarget.id)
+    : 0;
+
+  const confirmDeleteAccount = async () => {
+    if (!deleteTarget || isDeleting) return;
+    const item = deleteTarget;
+    setIsDeleting(true);
+    try {
+      const outcome = await deleteAccount(item.id, deleteReason.trim() || null);
+      if (item.isDefault) {
+        const replacement = data.accounts.find((accountItem) => accountItem.id !== item.id && accountItem.isActive);
+        await setDefaultAccount(replacement?.id ?? null);
+      }
+      setDeleteTarget(null);
+      setDeleteReason('');
+      toast(outcome === 'archived'
+        ? { title: 'Account deleted', description: `${item.name} is archived. Past entries remain in history and you can restore it.` }
+        : { title: 'Account deleted', description: `${item.name} had no linked entries, so it was permanently deleted. Its history remains in Accounts History.` });
+    } catch (error) {
+      toast({ title: 'Could not delete account', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleRestoreAccount = async (item: FinancialAccount) => {
+    try {
+      const { id: _id, ...rest } = item;
+      await updateAccount(item.id, { ...rest, isActive: true });
+      toast({ title: 'Account restored', description: `${item.name} is available for new transactions again.` });
+    } catch (error) {
+      toast({ title: 'Could not restore account', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    }
   };
 
   const handleSetDefault = async (id: string) => {
@@ -214,11 +350,14 @@ export const AccountManagement = () => {
           <CardTitle className="flex items-center gap-2 text-lg font-semibold">
             <Building2 className="h-5 w-5" /> Accounts
           </CardTitle>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)} disabled={isLoading}>
+              <History className="mr-1 h-4 w-4" /> History
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setTransferOpen(true)} disabled={isLoading || !accountFeaturesAvailable || activeAccounts.length < 2}>
               <ArrowDownUp className="mr-1 h-4 w-4" /> Transfer
             </Button>
-            <Button size="sm" onClick={beginAdd} disabled={isLoading || !accountFeaturesAvailable}>
+            <Button size="sm" data-tour="add-account" onClick={beginAdd} disabled={isLoading || !accountFeaturesAvailable}>
               <Plus className="mr-1 h-4 w-4" /> Add
             </Button>
           </div>
@@ -258,6 +397,22 @@ export const AccountManagement = () => {
                     <Button variant="ghost" size="icon" aria-label={`Edit ${item.name}`} onClick={() => beginEdit(item)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
+                    {item.isActive ? (
+                      <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${item.name}`} title="Delete account" onClick={() => { setDeleteReason(''); setDeleteTarget(item); }}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    ) : (
+                      <>
+                        <Button variant="ghost" size="sm" aria-label={`Restore ${item.name}`} onClick={() => { void handleRestoreAccount(item); }}>
+                          Restore
+                        </Button>
+                        {linkedAccountEntryCount(data, item.id) === 0 && (
+                          <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Permanently delete ${item.name}`} title="Delete permanently" onClick={() => { setDeleteReason(''); setDeleteTarget(item); }}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
               ))}
@@ -294,16 +449,22 @@ export const AccountManagement = () => {
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{editingId ? 'Edit account' : 'Add account'}</DialogTitle>
-            <DialogDescription>{account.accountType === 'cash' ? 'Track physical cash you keep on hand.' : account.accountType === 'wallet' ? 'Track a digital wallet balance.' : 'Add a bank or other account to track its balance.'}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        title={editingId ? 'Edit account' : 'Add account'}
+        description={account.accountType === 'cash' ? 'Track physical cash you keep on hand.' : account.accountType === 'wallet' ? 'Track a digital wallet balance.' : 'Add a bank or other account to track its balance.'}
+        onSubmit={() => saveAccount()}
+        saveLabel="Save account"
+        saving={isSaving}
+        dirty={isAccountDirty}
+        size="md"
+      >
+        <div className="space-y-4" onChangeCapture={clearFieldError}>
             <div className="space-y-2">
               <Label htmlFor="account-name">{account.accountType === 'cash' ? 'Cash location name' : account.accountType === 'wallet' ? 'Wallet name' : 'Account nickname'}</Label>
               <Input id="account-name" maxLength={60} placeholder={account.accountType === 'cash' ? 'e.g. Home cash' : account.accountType === 'wallet' ? 'e.g. Personal PhonePe' : 'e.g. Salary account'} value={account.name} onChange={event => setAccount({ ...account, name: event.target.value })} />
+              {fieldError('account-name')}
             </div>
             {account.accountType !== 'cash' && <div className="space-y-2">
               <Label htmlFor="account-bank">{account.accountType === 'wallet' ? 'Wallet provider' : ['savings', 'current', 'salary'].includes(account.accountType) ? 'Bank' : 'Provider / institution'}</Label>
@@ -320,7 +481,9 @@ export const AccountManagement = () => {
                 {(account.accountType === 'wallet' ? wallets : ['savings', 'current', 'salary'].includes(account.accountType) ? banks : []).map(bank => <option key={bank} value={bank}>{bank}</option>)}
                 <option value="Other">Other / enter manually</option>
               </select>
-              {bankChoice === 'Other' && <Input maxLength={80} aria-label={account.accountType === 'wallet' ? 'Wallet provider name' : 'Provider or institution name'} placeholder={account.accountType === 'wallet' ? 'Enter wallet provider' : 'Enter provider or institution'} value={otherBank} onChange={event => setOtherBank(event.target.value)} />}
+              {fieldError('account-bank')}
+              {bankChoice === 'Other' && <Input id="account-bank-other" maxLength={80} aria-label={account.accountType === 'wallet' ? 'Wallet provider name' : 'Provider or institution name'} placeholder={account.accountType === 'wallet' ? 'Enter wallet provider' : 'Enter provider or institution'} value={otherBank} onChange={event => setOtherBank(event.target.value)} />}
+              {fieldError('account-bank-other')}
             </div>}
             <div className="space-y-2">
               <Label htmlFor="account-type">Account type</Label>
@@ -341,52 +504,122 @@ export const AccountManagement = () => {
               <div className="space-y-2">
                 <Label htmlFor="account-ifsc">IFSC (optional)</Label>
                 <Input id="account-ifsc" maxLength={11} autoCapitalize="characters" placeholder="e.g. SBIN0000001" value={account.ifscCode || ''} onChange={event => setAccount({ ...account, ifscCode: event.target.value.toUpperCase() })} />
+                {fieldError('account-ifsc')}
               </div>
             </div>}
             {['savings', 'current', 'salary'].includes(account.accountType) && <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="account-last-four">Last four account digits (optional)</Label>
                 <Input id="account-last-four" inputMode="numeric" maxLength={4} value={account.lastFour || ''} onChange={event => setAccount({ ...account, lastFour: event.target.value.replace(/\D/g, '').slice(0, 4) })} />
+                {fieldError('account-last-four')}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="account-opening-balance">Opening balance (₹)</Label>
-                <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+                <Label htmlFor="account-opening-balance">Money in account (₹)</Label>
+                <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+                {fieldError('account-opening-balance')}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="account-opening-date">Balance as of</Label>
+                <Label htmlFor="account-opening-date">Balance date</Label>
                 <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
+                {fieldError('account-opening-date')}
               </div>
             </div>}
             {['cash', 'wallet', 'other'].includes(account.accountType) && <div className="space-y-2">
-              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Starting cash amount (₹)' : account.accountType === 'wallet' ? 'Wallet balance amount (₹)' : 'Opening balance (₹)'}</Label>
-              <Input id="account-opening-balance" type="number" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
-              <Label htmlFor="account-opening-date">Balance as of</Label>
+              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Cash in hand now (₹)' : account.accountType === 'wallet' ? 'Money in wallet now (₹)' : 'Money in account (₹)'}</Label>
+              <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
+              {fieldError('account-opening-balance')}
+              <Label htmlFor="account-opening-date">Balance date</Label>
               <Input id="account-opening-date" type="date" max={today()} value={account.openingBalanceDate} onChange={event => setAccount({ ...account, openingBalanceDate: event.target.value })} />
+              {fieldError('account-opening-date')}
             </div>}
-            <p className="text-xs text-muted-foreground">The tracked balance starts with this amount on the selected date. Transactions before that date are excluded.</p>
+            <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-sm font-semibold">
+                    <RotateCcw className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                    {editingId ? 'Balance mismatch? Restart here' : 'Start with today’s balance'}
+                    <button
+                      type="button"
+                      onClick={() => setShowBalanceHelp(value => !value)}
+                      aria-expanded={showBalanceHelp}
+                      aria-controls="account-balance-help"
+                      aria-label="How account balance restart works"
+                      title="How this works"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-primary transition hover:bg-primary/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                    >
+                      <Info className="h-4 w-4" aria-hidden />
+                    </button>
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                    Enter the money in this account today and keep the date as today. This money is not income.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => {
+                    setAccount(previous => ({ ...previous, openingBalanceDate: today() }));
+                    window.setTimeout(() => document.getElementById('account-opening-balance')?.focus(), 50);
+                  }}
+                >
+                  Restart today
+                </Button>
+              </div>
+              {showBalanceHelp && (
+                <div id="account-balance-help" className="mt-3 space-y-2 border-t border-primary/15 pt-3 text-xs leading-5 text-muted-foreground">
+                  <p><b className="text-foreground">Old entries:</b> Anything before the balance date stays as history. It will not add or deduct again.</p>
+                  <p><b className="text-foreground">New entries:</b> From tomorrow, income adds to this account. Expense, savings and investment deduct from this account.</p>
+                  <p><b className="text-foreground">Example:</b> Bank balance today is ₹35,000. Tomorrow you spend ₹500, so the account becomes ₹34,500. Last month’s SIP stays history and does not deduct again.</p>
+                  <p>Entries dated on the balance date also count. If today’s entries are already added in Xpenzy, enter the balance from before those entries.</p>
+                </div>
+              )}
+            </div>
+            {editingId && originalBalance
+              && (originalBalance.amount !== account.openingBalance
+                || originalBalance.date !== account.openingBalanceDate) && (
+              <div className="space-y-2">
+                <Label htmlFor="account-balance-reason">Reason for balance change (optional)</Label>
+                <Input
+                  id="account-balance-reason"
+                  maxLength={240}
+                  placeholder="e.g. Bank balance did not match"
+                  value={balanceReason}
+                  onChange={event => setBalanceReason(event.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">Saved in Accounts History with the old and new balance.</p>
+              </div>
+            )}
             {editingId && (
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={account.isActive} onChange={event => setAccount({ ...account, isActive: event.target.checked })} />
                 Available for new transactions
               </label>
             )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={() => void saveAccount()} disabled={isSaving}>{isSaving ? 'Saving…' : 'Save account'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
-      <Dialog open={transferOpen} onOpenChange={setTransferOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Transfer between accounts</DialogTitle>
-            <DialogDescription>Record a transfer between your accounts. It updates tracked balances, is excluded from income and expenses, and does not initiate a real bank payment.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <AccountPicker id="transfer-from" label="From account" accounts={activeAccounts} value={fromAccountId} onChange={setFromAccountId} />
-            <AccountPicker id="transfer-to" label="To account" accounts={activeAccounts} value={toAccountId} onChange={setToAccountId} />
+      <FormDialog
+        open={transferOpen}
+        onClose={() => setTransferOpen(false)}
+        title="Transfer between accounts"
+        description="Record a transfer between your accounts. It updates tracked balances, is excluded from income and expenses, and does not initiate a real bank payment."
+        onSubmit={() => saveTransfer()}
+        saveLabel="Record transfer"
+        saving={isSaving}
+        dirty={isTransferDirty}
+        size="sm"
+      >
+        <div className="space-y-4" onChangeCapture={clearFieldError}>
+            <div>
+              <AccountPicker id="transfer-from" label="From account" accounts={activeAccounts} value={fromAccountId} onChange={setFromAccountId} />
+              {fieldError('transfer-from')}
+            </div>
+            <div>
+              <AccountPicker id="transfer-to" label="To account" accounts={activeAccounts} value={toAccountId} onChange={setToAccountId} />
+              {fieldError('transfer-to')}
+            </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-savings-goal">Link to savings goal (optional)</Label>
               <select id="transfer-savings-goal" value={transferGoalId} onChange={event => setTransferGoalId(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
@@ -397,23 +630,66 @@ export const AccountManagement = () => {
             </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-amount">Amount (₹)</Label>
-              <Input id="transfer-amount" type="number" min="0.01" step="0.01" value={transferAmount} onChange={event => setTransferAmount(event.target.value)} />
+              <Input id="transfer-amount" type="number" inputMode="decimal" min="0.01" step="0.01" value={transferAmount} onChange={event => setTransferAmount(event.target.value)} />
+              {fieldError('transfer-amount')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-date">Date</Label>
               <Input id="transfer-date" type="date" max={today()} value={transferDate} onChange={event => setTransferDate(event.target.value)} />
+              {fieldError('transfer-date')}
             </div>
             <div className="space-y-2">
               <Label htmlFor="transfer-notes">Note (optional)</Label>
               <Input id="transfer-notes" maxLength={240} value={transferNotes} onChange={event => setTransferNotes(event.target.value)} />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setTransferOpen(false)}>Cancel</Button>
-            <Button onClick={() => void saveTransfer()} disabled={isSaving}>Record transfer</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
+
+      <AccountHistoryDialog
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        accounts={data.accounts}
+        onRestore={handleRestoreAccount}
+      />
+
+      <FormDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => { if (!isDeleting) setDeleteTarget(null); }}
+        title={deleteTarget ? `Delete ${deleteTarget.name}?` : 'Delete account?'}
+        description={deleteLinkedCount > 0
+          ? `${deleteLinkedCount} ${deleteLinkedCount === 1 ? 'entry is' : 'entries are'} linked to this account. It will be archived: entries and history stay, the amount is removed from totals, and you can restore it anytime.`
+          : 'No entries are linked to this account, so it will be permanently deleted. Its history will remain in Accounts History.'}
+        size="sm"
+        saving={isDeleting}
+        footer={(
+          <>
+            <Button type="button" variant="outline" className="h-11 flex-1 rounded-xl" disabled={isDeleting} onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              className="h-11 flex-1 rounded-xl"
+              disabled={isDeleting}
+              onClick={() => { void confirmDeleteAccount(); }}
+            >
+              {isDeleting ? 'Deleting…' : deleteLinkedCount > 0 ? 'Delete (archive)' : 'Delete permanently'}
+            </Button>
+          </>
+        )}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="account-delete-reason">Reason (optional)</Label>
+          <Input
+            id="account-delete-reason"
+            maxLength={240}
+            placeholder="e.g. Account closed"
+            value={deleteReason}
+            onChange={event => setDeleteReason(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">Saved in Accounts History.</p>
+        </div>
+      </FormDialog>
     </>
   );
 };

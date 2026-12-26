@@ -1,9 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -19,6 +18,18 @@ const savingsSchema = z.object({
 
 type SavingsFormData = z.infer<typeof savingsSchema>;
 
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+
+
 interface SavingsFormProps {
   open: boolean;
   onClose: () => void;
@@ -29,13 +40,14 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
   const { addSavingsGoal, updateSavings, data } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
+  const submitLock = useRef(false);
 
   const form = useForm<SavingsFormData>({
     resolver: zodResolver(savingsSchema),
     defaultValues: {
       name: '',
       target: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: istToday(),
       notes: ''
     }
   });
@@ -52,12 +64,22 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
           notes: existingEntry.notes
         });
       }
-    } else if (!editingId) {
-      form.reset();
+    } else if (!editingId && open) {
+      form.reset({ name: '', target: 0, date: istToday(), notes: '' });
     }
   }, [editingId, open, data.savings, form]);
 
   const onSubmit = async (formData: SavingsFormData) => {
+    if (submitLock.current) return;
+    submitLock.current = true;
+    try {
+      await saveGoal(formData);
+    } finally {
+      submitLock.current = false;
+    }
+  };
+
+  const saveGoal = async (formData: SavingsFormData) => {
     const normalizedName = formData.name.trim().toLocaleLowerCase();
     const duplicateActiveGoal = data.savings.some(entry =>
       entry.id !== editingId &&
@@ -68,6 +90,7 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
     );
     if (duplicateActiveGoal) {
       form.setError('name', { message: 'This name belongs to an active goal or one with money remaining. Close it and withdraw or spend the remaining amount before reusing the name.' });
+      form.setFocus('name');
       return;
     }
     const savingsData = {
@@ -97,14 +120,29 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
     onClose();
   };
 
+  const isSaving = form.formState.isSubmitting;
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const firstInvalid = document.querySelector<HTMLElement>('[role="dialog"] [aria-invalid="true"]');
+      firstInvalid?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      firstInvalid?.focus({ preventScroll: true });
+    }, 50);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[425px]">
-        <DialogHeader>
-          <DialogTitle>{isEditing ? 'Edit Savings Goal' : 'Add Savings Goal'}</DialogTitle>
-        </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={isEditing ? 'Edit Savings Goal' : 'Add Savings Goal'}
+      onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
+      saveLabel={isEditing ? 'Update Goal' : 'Add Goal'}
+      saveClassName="bg-savings text-white"
+      saving={isSaving}
+      dirty={form.formState.isDirty}
+      size="sm"
+    >
+      <Form {...form}>
+        <div className="space-y-4">
             <FormField
               control={form.control}
               name="name"
@@ -128,6 +166,7 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
                   <FormControl>
                     <Input
                       type="number"
+                      inputMode="decimal"
                       placeholder="Enter target amount"
                       {...field}
                       value={field.value || ''}
@@ -168,20 +207,11 @@ export const SavingsForm: React.FC<SavingsFormProps> = ({ open, onClose, editing
             />
 
             <p className="text-xs text-muted-foreground">
-              After creating the goal, use Add Money to record contributions and select the account the money comes from. Existing bank funds can be assigned from the goal’s actions.
+              After creating the goal, use Add Money and choose where the money is kept. Existing account funds can be assigned from the goal’s actions without changing balances.
             </p>
 
-            <div className="flex justify-end space-x-2">
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" className="bg-savings text-white">
-                {isEditing ? 'Update Goal' : 'Add Goal'}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </Form>
+    </FormDialog>
   );
 };

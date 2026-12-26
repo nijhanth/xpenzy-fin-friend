@@ -4,11 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useAppLock } from '@/hooks/useAppLock';
 import { cn } from '@/lib/utils';
 
-interface AppLockScreenProps {
-  onUnlock: () => void;
-}
-
-export const AppLockScreen = ({ onUnlock }: AppLockScreenProps) => {
+export const AppLockScreen = () => {
   const { verifyPin } = useAppLock();
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
@@ -38,7 +34,8 @@ export const AppLockScreen = ({ onUnlock }: AppLockScreenProps) => {
         const isValid = await verifyPin(pin);
         if (cancelled) return;
         if (isValid) {
-          onUnlock();
+          // verifyPin clears the shared lock state; the app wrapper
+          // then swaps this screen for the app. No sign-out involved.
         } else {
           setError(true);
           setAttempts(prev => prev + 1);
@@ -49,12 +46,12 @@ export const AppLockScreen = ({ onUnlock }: AppLockScreenProps) => {
         cancelled = true;
       };
     }
-  }, [pin, verifyPin, onUnlock]);
+  }, [pin, verifyPin]);
 
   const numbers = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 
   return (
-    <div className="fixed inset-0 z-50 bg-background flex flex-col items-center justify-center p-6">
+    <div className="fixed inset-0 z-50 bg-background flex flex-col items-center justify-center px-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-[calc(env(safe-area-inset-top)+1.5rem)]">
       {/* Logo and title */}
       <div className="text-center mb-8">
         <div className="w-20 h-20 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">

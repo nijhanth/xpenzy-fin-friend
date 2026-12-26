@@ -13,6 +13,11 @@ import { toast } from 'sonner';
 import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
+import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
+import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
+import { getOnline } from '@/lib/connectivity';
+import { istMonthRange, nextIstMonthStartLabel } from '@/lib/planLimits';
+import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -20,6 +25,65 @@ const MAX_CONTEXT_TOKENS = 6000;
 const CHARACTERS_PER_ESTIMATED_TOKEN = 3;
 const MAX_RECEIPT_IMAGE_BYTES = 3 * 1024 * 1024;
 const RECEIPT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// iPhone screenshots are large PNGs; a near-3 MB upload is ~4 MB of JSON and
+// Safari often drops it ("Load failed"). Downscale + re-encode to JPEG first.
+const RECEIPT_IMAGE_MAX_DIMENSION = 1600;
+const RECEIPT_IMAGE_TARGET_CHARS = 1_000_000; // ~750 KB of JPEG
+
+const readFileAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(new Error('Could not read the selected image.'));
+  reader.onload = () => {
+    if (typeof reader.result !== 'string') {
+      reject(new Error('Could not read the selected image.'));
+      return;
+    }
+    resolve(reader.result);
+  };
+  reader.readAsDataURL(file);
+});
+
+const compressReceiptImage = async (file: File): Promise<string> => {
+  let bitmap: ImageBitmap | HTMLImageElement;
+  let objectUrl = '';
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    objectUrl = URL.createObjectURL(file);
+    bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('decode failed'));
+      img.src = objectUrl;
+    });
+  }
+  try {
+    const width = 'naturalWidth' in bitmap ? bitmap.naturalWidth : bitmap.width;
+    const height = 'naturalHeight' in bitmap ? bitmap.naturalHeight : bitmap.height;
+    if (!width || !height) throw new Error('decode failed');
+    let scale = Math.min(1, RECEIPT_IMAGE_MAX_DIMENSION / Math.max(width, height));
+    let quality = 0.85;
+    let dataUrl = '';
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('decode failed');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= RECEIPT_IMAGE_TARGET_CHARS) break;
+      quality = Math.max(0.5, quality - 0.15);
+      scale *= 0.8;
+    }
+    return dataUrl;
+  } finally {
+    if ('close' in bitmap) bitmap.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+};
 const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking'] as const;
 const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Gift', 'Investment', 'Business', 'Custom'] as const;
 
@@ -105,7 +169,7 @@ const makeWelcomeMessage = (language: ChatLanguage): Message => ({ id: '1', role
 const getSavedChatLanguage = (): ChatLanguage => {
   if (typeof window === 'undefined') return 'en';
   try {
-    const saved = window.localStorage.getItem('xpenzy-ai-chat-language');
+    const saved = window.localStorage.getItem('xpenzy-app-language') || window.localStorage.getItem('xpenzy-ai-chat-language');
     return chatLanguages.some((language) => language.value === saved) ? saved as ChatLanguage : 'en';
   } catch {
     return 'en';
@@ -184,10 +248,28 @@ const getChatHistoryError = (action: 'load' | 'save', error: { message: string }
   new Error(`Could not ${action} chat history: ${error.message}`);
 
 const isExplicitExpenseCreationRequest = (message: string) =>
-  (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
+  parseExpenseTextStatement(message) !== null
+  || (/(add|record|log|save|enter|create|சேர்|பதிவு|जोड़|दर्ज|జోడించ|నమోదు)/i.test(message)
     && /(expense|spending|spent|purchase|செலவு|खर्च|ఖర్చు|selavu|kharcha|karchu)/i.test(message))
   || (/(spend|spent|pay|paid|buy|bought|purchase|செலவு செய்|வாங்கின|खर्च किया|खरीदा|ఖర్చు చేశ|కొన్న|selavu pannen|vanginen|kharcha kiya|konnanu)/i.test(message)
     && /(₹|\d|ரூபாய்|रुपये|రూపాయలు|rupees)/i.test(message));
+
+// Text expense formats are parsed locally first ("Zepto 254", "254 Zepto",
+// "Paid 254 to Zeptonow via GPay", "Zepto 254 on 10 Dec"). This guarantees
+// the editable confirmation card even if the AI would reply in plain text,
+// return empty content, or time out.
+const parseLocalExpenseStatement = (text: string): PendingRecordChange | null =>
+  parseExpenseTextStatement(text);
+
+// Income gets the same instant local Review card as expense, online and
+// offline alike — never a silent direct save (the old offline branch
+// saved income/expense immediately with the first number in the text,
+// a UTC date, and a silently chosen default account).
+const parseLocalIncomeStatement = (text: string): PendingRecordChange | null =>
+  parseIncomeTextStatement(text);
+
+const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null =>
+  parseAiPlainTextConfirmation(content, userText);
 
 export const FloatingAIAssistant = () => {
   const {
@@ -196,6 +278,12 @@ export const FloatingAIAssistant = () => {
     addIncome,
     addSavingsGoal,
     addSavingsTransaction,
+    addBudget,
+    updateBudget,
+    updateIncome,
+    updateExpense,
+    addInvestment,
+    addInvestmentTransaction,
     getMonthlyExpenseLimitReached,
     getActiveSavingsGoalLimitReached,
     refreshBudgets,
@@ -209,12 +297,15 @@ export const FloatingAIAssistant = () => {
   const userId = user?.id;
   const [chatLanguage, setChatLanguage] = useState<ChatLanguage>(getSavedChatLanguage);
   const [isOpen, setIsOpen] = useState(false);
+  const keyboardOpen = useKeyboardOpen();
   const [messages, setMessages] = useState<Message[]>(() => [makeWelcomeMessage(chatLanguage)]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
   const [isClearingMemories, setIsClearingMemories] = useState(false);
-  const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(false);
+  // AI data-use consent is per account: another user signing in on
+  // this phone must consent for themselves, never inherit it.
+  const [hasAcceptedDataUse, setHasAcceptedDataUse] = useState(() => hasAiDataUseConsent(userId));
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [voiceReply, setVoiceReply] = useState(() => {
@@ -238,10 +329,43 @@ export const FloatingAIAssistant = () => {
   const warnedOldVoiceServerRef = useRef(false);
   const voiceAudioCacheRef = useRef(new Map<string, string>());
   const originalPendingRef = useRef<PendingRecordChange | null>(null);
-  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(() => {
-    try { return JSON.parse(window.localStorage.getItem('xpenzy-ai-learned') || '{"payment":{},"account":{},"category":{}}'); }
-    catch { return { payment: {}, account: {}, category: {} }; }
-  });
+  // NOTE: useRef does NOT call an initializer function (unlike useState).
+  // Passing `() => ({...})` here stored the function itself, so
+  // learnedRef.current.category was undefined and applyLearnedDefaults
+  // threw on every text expense — Send looked completely dead with the
+  // text stuck in the box and no toast. Invoke it and validate the shape.
+  // Learned defaults are per account too (they hold account ids).
+  const loadLearnedFor = (id: string | undefined) => {
+    const empty = { payment: {}, account: {}, category: {} };
+    try { window.localStorage.removeItem('xpenzy-ai-learned'); } catch { /* ignore */ }
+    if (!id) return empty;
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(aiLearnedKey(id)) || '{}');
+      const record = (value: unknown): Record<string, string> =>
+        value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : {};
+      return { payment: record(parsed?.payment), account: record(parsed?.account), category: record(parsed?.category) };
+    } catch { return empty; }
+  };
+  const learnedRef = useRef<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }>(loadLearnedFor(userId));
+  // Self-heal if the cache shape is ever wrong again: never let a bad
+  // learned-preferences object break sending.
+  const getLearned = () => {
+    const current = learnedRef.current as Partial<{ payment: Record<string, string>; account: Record<string, string>; category: Record<string, string> }> | null;
+    if (!current || typeof current !== 'object'
+      || !current.payment || typeof current.payment !== 'object'
+      || !current.account || typeof current.account !== 'object'
+      || !current.category || typeof current.category !== 'object') {
+      learnedRef.current = { payment: {}, account: {}, category: {} };
+    }
+    return learnedRef.current;
+  };
+  // Account switch on this phone: consent + learned defaults follow
+  // the signed-in account, not whoever used the phone before.
+  useEffect(() => {
+    setHasAcceptedDataUse(hasAiDataUseConsent(userId));
+    learnedRef.current = loadLearnedFor(userId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const recorderRef = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number } | null>(null);
@@ -249,6 +373,69 @@ export const FloatingAIAssistant = () => {
   const [draftAccountId, setDraftAccountId] = useState<string | null>(null);
   const [pendingRecordChange, setPendingRecordChange] = useState<PendingRecordChange | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState('');
+  // Double-tap guard for every AI confirmation flow (typed/voice pending
+  // card and screenshot draft card). The ref locks synchronously on the
+  // first tap — before any await or re-render — so a second tap, a spoken
+  // "confirm", or a typed "yes" during the save can never save twice.
+  // The state only drives the disabled "Saving…" button UI.
+  const [isConfirmSaving, setIsConfirmSaving] = useState(false);
+  const confirmSavingRef = useRef(false);
+  const confirmSavingStartedRef = useRef(0);
+  const loadingStartedRef = useRef(0);
+  const beginConfirmSave = (): boolean => {
+    if (confirmSavingRef.current) return false;
+    confirmSavingRef.current = true;
+    confirmSavingStartedRef.current = Date.now();
+    setIsConfirmSaving(true);
+    return true;
+  };
+  const endConfirmSave = () => {
+    confirmSavingRef.current = false;
+    confirmSavingStartedRef.current = 0;
+    setIsConfirmSaving(false);
+  };
+
+  // Stuck-state watchdogs: a hung history query, AI call, or save must never
+  // leave the chat dead (send button doing nothing, text stuck in the box).
+  // Each flag force-clears after a generous limit so sending works again.
+  useEffect(() => {
+    if (!isHistoryLoading) return;
+    const timer = window.setTimeout(() => setIsHistoryLoading(false), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [isHistoryLoading]);
+  useEffect(() => {
+    if (!isLoading) { loadingStartedRef.current = 0; return; }
+    if (!loadingStartedRef.current) loadingStartedRef.current = Date.now();
+    const timer = window.setTimeout(() => {
+      setIsLoading(false);
+      toast.error('AI took too long, so the chat was reset. Please send again.');
+    }, 90_000);
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
+  useEffect(() => {
+    if (!isConfirmSaving) return;
+    const timer = window.setTimeout(() => {
+      endConfirmSave();
+      setIsLoading(false);
+      toast.error('Saving took too long. Check Expenses before confirming again, so it is not added twice.');
+    }, 45_000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isConfirmSaving]);
+  // Opening the chat also clears any stale busy flag left from an earlier
+  // hung call, so the first tap on Send always does something.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (isLoading && loadingStartedRef.current && Date.now() - loadingStartedRef.current > 90_000) {
+      setIsLoading(false);
+    }
+    if (confirmSavingRef.current && confirmSavingStartedRef.current
+      && Date.now() - confirmSavingStartedRef.current > 45_000) {
+      endConfirmSave();
+      setIsLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
   const [tokenUsage, setTokenUsage] = useState<{ used: number; limit: number | null }>({ used: 0, limit: null });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -256,6 +443,46 @@ export const FloatingAIAssistant = () => {
 
   pendingRecordChangeRef.current = pendingRecordChange;
   voiceNameRef.current = voiceName;
+
+  // Which account money moves from/to must be visible before confirming and
+  // in the saved message — never leave the user guessing where it deducted.
+  const accountNameFor = (accountId?: string | null) =>
+    accountId ? financialData.accounts.find((account) => account.id === accountId)?.name : undefined;
+  const accountLabelFor = (accountId?: string | null) => {
+    const account = accountId ? financialData.accounts.find((item) => item.id === accountId) : undefined;
+    if (!account) return 'Not specified';
+    const parts = [account.name];
+    if (account.bankName && account.bankName !== account.name) parts.push(account.bankName);
+    if (account.lastFour) parts.push(`••${account.lastFour}`);
+    return parts.join(' · ');
+  };
+  const ACCOUNT_MODES: PendingRecordChange['mode'][] = ['create_expense', 'create_income', 'edit_expense', 'edit_income', 'create_savings_contribution', 'create_investment_contribution'];
+  // Review-card wording: an unselected account must read as an action
+  // ("tap to select", tapping focuses the picker above), not a dead end.
+  const reviewAccountLabelFor = (accountId?: string | null) =>
+    accountNameFor(accountId)
+      ? accountLabelFor(accountId)
+      : financialData.accounts.length > 0
+        ? 'Not specified — tap to select'
+        : 'Not specified — no account added yet';
+  // A learned/mentioned account id can go stale (account deleted since).
+  // The picker would show "Not specified" while Confirm silently saved the
+  // orphan id and the success message disagreed — fall back to the default
+  // account instead, visibly, before confirming. Guarded on accounts being
+  // loaded so a still-loading empty list never clears a valid selection.
+  useEffect(() => {
+    if (!financialData.accounts.length) return;
+    const known = (id?: string | null) => !id || financialData.accounts.some((a) => a.id === id);
+    if (pendingRecordChange && ACCOUNT_MODES.includes(pendingRecordChange.mode) && !known(pendingRecordChange.accountId)) {
+      const next = { ...pendingRecordChange, accountId: getDefaultAccountId(financialData.accounts) };
+      pendingRecordChangeRef.current = next;
+      setPendingRecordChange(next);
+    }
+    if (draftAccountId && !known(draftAccountId)) {
+      setDraftAccountId(getDefaultAccountId(financialData.accounts));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingRecordChange, draftAccountId, financialData.accounts]);
 
   const stopSpeaking = () => {
     speakSessionRef.current += 1;
@@ -352,7 +579,10 @@ export const FloatingAIAssistant = () => {
     };
 
     // Server voice first: speaks Tamil/Hindi/Telugu correctly on any device.
+    // Offline it can never answer, so skip straight to the device voice
+    // below — the Review card must still be spoken with no internet.
     try {
+      if (!getOnline()) throw new Error('offline: device voice');
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
       if (accessToken && isCurrent()) {
@@ -387,7 +617,7 @@ export const FloatingAIAssistant = () => {
         }
       }
     } catch { /* Fall back to device voice below. */ }
-    if (options?.test) {
+    if (options?.test && getOnline()) {
       toast.error('Server voice failed, so the test did not use your device voice. Check the note in voice settings.');
       setShowVoiceSettings(true);
       return;
@@ -444,6 +674,15 @@ export const FloatingAIAssistant = () => {
   }, [conversationMode]);
 
   useEffect(() => {
+    const onAppLanguage = (e: Event) => {
+      const l = (e as CustomEvent).detail as ChatLanguage;
+      if (chatLanguages.some((o) => o.value === l)) setChatLanguage(l);
+    };
+    window.addEventListener('xpenzy-app-language-change', onAppLanguage);
+    return () => window.removeEventListener('xpenzy-app-language-change', onAppLanguage);
+  }, []);
+
+  useEffect(() => {
     chatLanguageRef.current = chatLanguage;
     try { window.localStorage.setItem('xpenzy-ai-chat-language', chatLanguage); } catch { /* Preference still applies for this session. */ }
     setMessages((previous) => previous.length === 1 && previous[0].id === '1'
@@ -463,26 +702,77 @@ export const FloatingAIAssistant = () => {
         return;
       }
 
-      const { data, error } = await supabase
-        .from('ai_chat_messages')
-        .select('id, role, content')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(MAX_HISTORY_MESSAGES);
+      try {
+        // A hung history query must not disable Send forever: race it
+        // against a timeout and always clear the loading flag in finally.
+        const query = supabase
+          .from('ai_chat_messages')
+          .select('id, role, content')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(MAX_HISTORY_MESSAGES);
+        const { data, error } = await Promise.race([
+          query,
+          new Promise<never>((_resolve, reject) => {
+            window.setTimeout(() => reject(new Error('history timeout')), 10_000);
+          }),
+        ]);
 
-      if (cancelled) return;
-      if (error) {
-        toast.error(getChatHistoryError('load', error).message);
-        setMessages([makeWelcomeMessage(chatLanguageRef.current)]);
-      } else {
-        const history = (data || []).reverse().map((message) => ({
-          id: message.id,
-          role: message.role,
-          content: message.content,
-        }));
-        setMessages(history.length > 0 ? history : [makeWelcomeMessage(chatLanguageRef.current)]);
+        if (cancelled) return;
+        if (error) {
+          toast.error(getChatHistoryError('load', error).message);
+          // Keep anything sent while history was loading; never wipe it.
+          setMessages((previous) => previous.some((message) => message.id !== '1')
+            ? previous
+            : [makeWelcomeMessage(chatLanguageRef.current)]);
+        } else {
+          const history = (data || []).reverse().map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+          }));
+          // Merge, don't overwrite: a local expense sent while history was
+          // still loading must survive the history arriving afterwards.
+          setMessages((previous) => {
+            const extra = previous.filter((message) => message.id !== '1'
+              && !history.some((item) => item.id === message.id));
+            const merged = [...history, ...extra].slice(-MAX_HISTORY_MESSAGES);
+            return merged.length > 0 ? merged : [makeWelcomeMessage(chatLanguageRef.current)];
+          });
+          // Recover a stuck last message: an expense text ("Zepto 254",
+          // "Curd 10 rs") saved to history with no AI reply and no card.
+          // Recreate its Review card so it can be confirmed or cancelled
+          // instead of sitting unanswered forever.
+          const lastMessage = history[history.length - 1];
+          if (lastMessage?.role === 'user' && !pendingRecordChangeRef.current) {
+            const recovered = parseLocalExpenseStatement(lastMessage.content) ?? parseLocalIncomeStatement(lastMessage.content);
+            if (recovered) {
+              const change = applyLearnedDefaults(recovered, lastMessage.content);
+              const pendingChange: PendingRecordChange = {
+                ...change,
+                accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+              };
+              originalPendingRef.current = recovered;
+              setPendingRecordChange(pendingChange);
+              pendingRecordChangeRef.current = pendingChange;
+              setMessages((previous) => [...previous, {
+                id: crypto.randomUUID(),
+                role: 'assistant' as const,
+                content: 'This entry was waiting without a reply. Review it below — nothing is saved until you confirm.',
+              }].slice(-MAX_HISTORY_MESSAGES));
+            }
+          }
+        }
+      } catch (error) {
+        console.error('[Xpenzy AI] Chat history load/recovery failed:', error);
+        if (!cancelled) {
+          setMessages((previous) => previous.some((message) => message.id !== '1')
+            ? previous
+            : [makeWelcomeMessage(chatLanguageRef.current)]);
+        }
+      } finally {
+        if (!cancelled) setIsHistoryLoading(false);
       }
-      setIsHistoryLoading(false);
     };
 
     void loadHistory();
@@ -496,7 +786,7 @@ export const FloatingAIAssistant = () => {
       const { data } = await supabase.from('ai_user_memories').select('memory')
         .eq('user_id', userId).like('memory', 'LEARNED %').limit(50);
       if (cancelled || !data) return;
-      const learned = learnedRef.current;
+      const learned = getLearned();
       for (const row of data) {
         const payment = row.memory.match(/^LEARNED payment: (.+) = (.+)$/);
         const account = row.memory.match(/^LEARNED account: (.+) = (.+)$/);
@@ -518,12 +808,12 @@ export const FloatingAIAssistant = () => {
 
     let cancelled = false;
     const refreshTokenUsage = async () => {
-      const now = new Date();
-      const monthStartDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-      const monthStart = monthStartDate.toISOString();
-      const [{ data: rows }, { data: subscription }] = await Promise.all([
-        supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart),
+      const { startIso: monthStart, endIso: monthEnd } = istMonthRange();
+      const [{ data: rows }, { data: subscription }, { data: override }] = await Promise.all([
+        supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
         supabase.from('user_subscriptions').select('plan').eq('user_id', userId).maybeSingle(),
+        supabase.from('user_feature_overrides').select('is_enabled,monthly_limit,is_unlimited')
+          .eq('user_id', userId).eq('feature_key', 'ai-insights').maybeSingle(),
       ]);
       const plan = subscription?.plan || 'free';
       const { data: feature } = await supabase.from('subscription_plan_features')
@@ -531,8 +821,12 @@ export const FloatingAIAssistant = () => {
         .eq('plan', plan).eq('feature_key', 'ai-insights').maybeSingle();
       if (cancelled) return;
       const used = (rows || []).reduce((sum, row) => sum + Math.max(0, row.total_tokens || 0), 0);
-      const limit = feature?.is_enabled && !feature.is_unlimited && feature.counting_method === 'monthly'
-        ? feature.monthly_limit
+      // Per-user override first (owner/admin is unlimited), then plan limit:
+      // Free 50,000 / Standard 100,000 / Premium 500,000 tokens per month.
+      const enabled = override?.is_enabled ?? feature?.is_enabled ?? feature?.is_included ?? false;
+      const unlimited = override?.is_unlimited ?? feature?.is_unlimited ?? false;
+      const limit = enabled && !unlimited && feature?.counting_method === 'monthly'
+        ? override?.monthly_limit ?? feature.monthly_limit
         : null;
       setTokenUsage({ used, limit: limit ?? null });
     };
@@ -552,7 +846,17 @@ export const FloatingAIAssistant = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, isLoading]);
+
+  // The Review card renders after the message that announces it; scroll
+  // again once it exists so Confirm is never hidden below the fold.
+  useEffect(() => {
+    if (!pendingRecordChange && !transactionDraft) return;
+    const timer = window.setTimeout(() => {
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [pendingRecordChange, transactionDraft]);
 
   const persistMessage = async (message: Message, userId: string) => {
     const { error: insertError } = await supabase.from('ai_chat_messages').insert({
@@ -579,6 +883,7 @@ export const FloatingAIAssistant = () => {
   };
 
   const persistWithNotice = async (message: Message, userId: string) => {
+    if (!getOnline()) return; // chat history sync needs internet; finance save already queued
     try {
       await persistMessage(message, userId);
     } catch (error) {
@@ -590,10 +895,10 @@ export const FloatingAIAssistant = () => {
     const message: Message = {
       id: crypto.randomUUID(),
       role: 'assistant',
-      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. I can’t add another expense until it resets next month.`,
+      content: `Your monthly expense limit of ${limit} ${limit === 1 ? 'expense' : 'expenses'} has been reached. Upgrade in Subscription for higher limits, or wait until it resets on ${nextIstMonthStartLabel()} (IST). Your existing data is safe.`,
     };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
-    await persistWithNotice(message, userId);
+    void persistWithNotice(message, userId);
   };
 
   const appendSavingsGoalLimitMessage = async (limit: number, userId: string) => {
@@ -603,32 +908,32 @@ export const FloatingAIAssistant = () => {
       content: `Your plan allows ${limit} active savings ${limit === 1 ? 'goal' : 'goals'}. Close an active goal before creating another.`,
     };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
-    await persistWithNotice(message, userId);
+    void persistWithNotice(message, userId);
   };
 
   const selectImage = async (file: File) => {
-    if (!RECEIPT_IMAGE_TYPES.includes(file.type)) {
-      toast.error('Choose a JPEG, PNG, or WebP screenshot.');
+    const isImage = file.type.startsWith('image/') || /\.(heic|heif)$/i.test(file.name);
+    if (!isImage) {
+      toast.error('Choose a screenshot image (JPEG, PNG, WebP, or HEIC).');
       return;
     }
-    if (file.size > MAX_RECEIPT_IMAGE_BYTES) {
-      toast.error('Screenshot must be 3 MB or smaller.');
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error('That image is too large. Choose a screenshot under 15 MB.');
       return;
     }
 
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('Could not read the selected image.'));
-        reader.onload = () => {
-          if (typeof reader.result !== 'string') {
-            reject(new Error('Could not read the selected image.'));
-            return;
-          }
-          resolve(reader.result);
-        };
-        reader.readAsDataURL(file);
-      });
+      let dataUrl: string;
+      try {
+        dataUrl = await compressReceiptImage(file);
+      } catch {
+        // Browser could not decode it (e.g. HEIC on some devices): fall back to
+        // the original only when the AI service accepts that type and size.
+        if (!RECEIPT_IMAGE_TYPES.includes(file.type) || file.size > MAX_RECEIPT_IMAGE_BYTES) {
+          throw new Error('This image could not be opened. Please take a screenshot and choose that instead.');
+        }
+        dataUrl = await readFileAsDataUrl(file);
+      }
       setImageDataUrl(dataUrl);
       setTransactionDraft(null);
       setSelectedTargetId('');
@@ -638,7 +943,14 @@ export const FloatingAIAssistant = () => {
   };
 
   const extractImageTransaction = async () => {
-    if (!imageDataUrl || !user || isLoading || isHistoryLoading) return;
+    if (!imageDataUrl) return;
+    if (!user) { toast.error('Please sign in to use AI assistant.'); return; }
+    if (isLoading) {
+      toast.error('AI is still working on the previous request. Wait a second and tap again.');
+      return;
+    }
+    // History loading must not block reading a screenshot.
+    if (isHistoryLoading) setIsHistoryLoading(false);
 
     const prompt = inputValue.trim();
     const userMessage: Message = {
@@ -663,21 +975,48 @@ export const FloatingAIAssistant = () => {
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 
-      const response = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          action: 'extract_transaction',
-          image: { mimeType, data: imageData },
-          input: prompt,
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not read the screenshot.');
+      const requestExtraction = async () => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 60_000);
+        try {
+          const response = await fetch(CHAT_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: 'extract_transaction',
+              image: { mimeType, data: imageData },
+              input: prompt,
+            }),
+            signal: controller.signal,
+          });
+          const text = await response.text();
+          let result: any = null;
+          try { result = text ? JSON.parse(text) : null; } catch { result = null; }
+          if (!response.ok) {
+            const failure = new Error(result?.error || 'AI could not read the screenshot right now. Please try again.') as Error & { status?: number };
+            failure.status = response.status;
+            throw failure;
+          }
+          if (!result) throw new Error('AI sent an empty reply. Please try again.');
+          return result;
+        } finally {
+          window.clearTimeout(timer);
+        }
+      };
+      let result: any;
+      try {
+        result = await requestExtraction();
+      } catch (firstError) {
+        const status = (firstError as { status?: number })?.status;
+        const retryable = status === undefined || status >= 502;
+        if (!retryable) throw firstError;
+        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        result = await requestExtraction();
+      }
 
       const extracted = result.draft;
       if (!extracted || typeof extracted !== 'object') throw new Error('AI returned no transaction draft.');
@@ -693,6 +1032,8 @@ export const FloatingAIAssistant = () => {
         && new Date(`${extracted.date}T00:00:00Z`).toISOString().slice(0, 10) === extracted.date
         ? extracted.date
         : '';
+      const effectiveDraftAccountId = draftAccountId ?? getDefaultAccountId(financialData.accounts);
+      if (!draftAccountId && effectiveDraftAccountId) setDraftAccountId(effectiveDraftAccountId);
       setTransactionDraft({
         transactionType: recognizedType,
         amount: typeof extracted.amount === 'number' && Number.isFinite(extracted.amount) ? extracted.amount : 0,
@@ -719,6 +1060,7 @@ export const FloatingAIAssistant = () => {
             `- **Payment method:** ${recognizedMode}`,
           ]
           : []),
+        `- **Account:** ${reviewAccountLabelFor(effectiveDraftAccountId)}`,
       ].join('\n');
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
@@ -728,7 +1070,13 @@ export const FloatingAIAssistant = () => {
       setMessages((previous) => [...previous, assistantMessage].slice(-MAX_HISTORY_MESSAGES));
       await persistWithNotice(assistantMessage, user.id);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not read the screenshot.';
+      const rawMessage = error instanceof Error ? error.message : '';
+      const isNetworkFailure = error instanceof TypeError
+        || (error instanceof Error && error.name === 'AbortError')
+        || /load failed|failed to fetch|network/i.test(rawMessage);
+      const message = isNetworkFailure
+        ? 'Connection dropped while reading the screenshot. Your screenshot is still attached — check your internet and tap the ✨ button to retry.'
+        : rawMessage || 'Could not read the screenshot. Your screenshot is still attached — tap the ✨ button to retry.';
       toast.error(message);
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
@@ -802,6 +1150,10 @@ export const FloatingAIAssistant = () => {
 
   const toggleRecording = async () => {
     if (isRecording) { await stopRecording(true); return; }
+    if (!getOnline()) {
+      toast.error('Voice needs internet to convert speech to text. Type the entry instead — it will be shown for review before saving.');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       toast.error('Voice recording is not supported in this browser.');
       return;
@@ -855,6 +1207,7 @@ export const FloatingAIAssistant = () => {
 
   stopRecordingRef.current = stopRecording;
   startListeningRef.current = async () => {
+    if (!getOnline()) return;
     if (!conversationModeRef.current || isRecording || isTranscribing || isLoading) return;
     await toggleRecording();
   };
@@ -878,7 +1231,8 @@ export const FloatingAIAssistant = () => {
 
 
   const saveLearnedCache = () => {
-    try { window.localStorage.setItem('xpenzy-ai-learned', JSON.stringify(learnedRef.current)); } catch { /* Session only. */ }
+    if (!userId) return;
+    try { window.localStorage.setItem(aiLearnedKey(userId), JSON.stringify(getLearned())); } catch { /* Session only. */ }
   };
 
   const learnFromConfirmed = (change: PendingRecordChange) => {
@@ -886,7 +1240,7 @@ export const FloatingAIAssistant = () => {
     const category = change.category.trim();
     if (!category) return;
     const key = category.toLowerCase();
-    const learned = learnedRef.current;
+    const learned = getLearned();
     const entries: string[] = [];
     if (change.paymentMode) {
       learned.payment[key] = change.paymentMode;
@@ -902,6 +1256,7 @@ export const FloatingAIAssistant = () => {
       entries.push(`LEARNED category: ${original.category.trim()} -> ${category}`);
     }
     saveLearnedCache();
+    if (!getOnline()) return; // local cache kept; account sync needs internet
     // Sync to the account so learning follows the user across devices.
     void (async () => {
       for (const entry of entries) {
@@ -913,16 +1268,29 @@ export const FloatingAIAssistant = () => {
   };
 
   const applyLearnedDefaults = (change: PendingRecordChange, userText: string): PendingRecordChange => {
-    const learned = learnedRef.current;
+    const learned = getLearned();
     const correctedCategory = learned.category[change.category.trim().toLowerCase()];
     const category = correctedCategory || change.category;
     const key = category.trim().toLowerCase();
-    const userMentionedPayment = /(cash|upi|card|bank transfer|net banking)/i.test(userText);
+    const userMentionedPayment = /(cash|upi|gpay|google pay|phonepe|bhim|paytm|card|bank transfer|net banking|neft|imps|rtgs)/i.test(userText);
+    const lowerText = userText.toLowerCase();
+    const endingDigits = userText.match(/(?:ending|ends with|last digits?|x{2,}|\*{2,}|•{2,})\s*(\d{2,4})\b/i)?.[1];
+    const mentionedAccounts = financialData.accounts.filter((account) => {
+      if (account.isActive === false) return false;
+      const nameMatch = [account.name, account.bankName]
+        .filter(Boolean)
+        .some((name) => lowerText.includes(name.toLowerCase()));
+      const digitsMatch = Boolean(endingDigits && account.lastFour
+        && (account.lastFour.endsWith(endingDigits) || endingDigits.endsWith(account.lastFour)));
+      return nameMatch || digitsMatch;
+    });
+    const mentionedAccountId = mentionedAccounts.length === 1 ? mentionedAccounts[0].id : undefined;
     return {
       ...change,
       category,
       paymentMode: !userMentionedPayment && learned.payment[key] ? learned.payment[key] : change.paymentMode,
-      accountId: change.mode === 'create_expense' && learned.account[key] ? learned.account[key] : change.accountId,
+      accountId: mentionedAccountId
+        || (change.mode === 'create_expense' && learned.account[key] ? learned.account[key] : change.accountId),
     };
   };
 
@@ -960,9 +1328,7 @@ export const FloatingAIAssistant = () => {
         : change.date === localIso(-1) ? `${yesterdayWord}, ${readable}`
         : change.date === localIso(1) ? `${tomorrowWord}, ${readable}` : readable;
     }
-    const accountName = change.accountId
-      ? (financialData.accounts as Array<{ id: string; name?: string }>).find((account) => account.id === change.accountId)?.name
-      : undefined;
+    const accountName = accountNameFor(change.accountId);
     const parts: string[] = [];
     const updatedWord = { en: 'Updated.', ta: 'மாற்றப்பட்டது.', hi: 'बदल दिया।', te: 'మార్చాను.' }[language];
     if (updated) parts.push(updatedWord);
@@ -975,7 +1341,11 @@ export const FloatingAIAssistant = () => {
     if (change.paymentMode && ['create_expense', 'create_income', 'edit_expense', 'edit_income'].includes(change.mode)) {
       parts.push({ en: `Payment ${change.paymentMode}.`, ta: `பணம் செலுத்தும் முறை ${change.paymentMode}.`, hi: `भुगतान ${change.paymentMode}।`, te: `చెల్లింపు ${change.paymentMode}.` }[language]);
     }
-    if (accountName) parts.push({ en: `Account ${accountName}.`, ta: `கணக்கு ${accountName}.`, hi: `खाता ${accountName}।`, te: `ఖాతా ${accountName}.` }[language]);
+    if (ACCOUNT_MODES.includes(change.mode)) {
+      parts.push(accountName
+        ? { en: `Account ${accountName}.`, ta: `கணக்கு ${accountName}.`, hi: `खाता ${accountName}।`, te: `ఖాతా ${accountName}.` }[language]
+        : { en: 'Account not specified.', ta: 'கணக்கு குறிப்பிடப்படவில்லை.', hi: 'खाता नहीं चुना गया।', te: 'ఖాతా ఎంచుకోలేదు.' }[language]);
+    }
     if (change.targetName && !name.includes(change.targetName)) parts.push(`To ${change.targetName}.`);
     if (change.notes?.trim()) parts.push({ en: `Notes ${change.notes.trim()}.`, ta: `குறிப்பு ${change.notes.trim()}.`, hi: `नोट ${change.notes.trim()}।`, te: `గమనిక ${change.notes.trim()}.` }[language]);
     parts.push({
@@ -1049,13 +1419,53 @@ export const FloatingAIAssistant = () => {
 
   useEffect(() => { if (transactionDraft && !draftAccountId) setDraftAccountId(getDefaultAccountId(financialData.accounts)); }, [transactionDraft, draftAccountId, financialData]);
 
-  const handleSendMessage = async (textOverride?: string) => {
+  const handleSendMessageInner = async (textOverride?: string) => {
     if (imageDataUrl) {
       await extractImageTransaction();
       return;
     }
     const outgoingText = (textOverride ?? inputValue).trim();
-    if (!outgoingText || isLoading || isHistoryLoading || !user) return;
+    if (!outgoingText) return;
+    if (!user) {
+      toast.error('Please sign in to use AI assistant.');
+      return;
+    }
+    // A clear text expense must never be blocked by a stuck loading/history
+    // state from an earlier AI call; it is handled locally below.
+    const localChange = parseLocalExpenseStatement(outgoingText) ?? parseLocalIncomeStatement(outgoingText);
+    // The sent message must ALWAYS appear in the chat first — typed or
+    // spoken. Previously every guard below returned before the message was
+    // appended, so a second "spent ..." after a save looked like it was
+    // never sent and nothing was loading.
+    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
+    const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
+      .slice(-MAX_HISTORY_MESSAGES);
+    let userMsgShown = false;
+    const showUserMsg = () => {
+      if (userMsgShown) return;
+      userMsgShown = true;
+      setMessages((previous) => (previous.some((message) => message.id === userMsg.id)
+        ? previous
+        : [...previous.filter((message) => message.id !== '1'), userMsg].slice(-MAX_HISTORY_MESSAGES)));
+      setInputValue('');
+    };
+    const showBlockedReply = (content: string) => {
+      showUserMsg();
+      setMessages((previous) => [...previous,
+        { id: crypto.randomUUID(), role: 'assistant' as const, content }].slice(-MAX_HISTORY_MESSAGES));
+      // Put the text back so one tap on Send retries it.
+      setInputValue(outgoingText);
+    };
+    if ((isLoading || isHistoryLoading) && !localChange && !pendingRecordChangeRef.current) {
+      showBlockedReply(isHistoryLoading
+        ? 'Chat history is still loading. Your message is above — wait a second and tap Send again.'
+        : 'AI is still replying to the previous message. Your message is above — wait a second and tap Send again.');
+      return;
+    }
+    if (localChange && (isLoading || isHistoryLoading)) {
+      setIsLoading(false);
+      setIsHistoryLoading(false);
+    }
     const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
     const isShortPhrase = phraseWords.length <= 5;
     const isCancelPhrase = isShortPhrase && /(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)/.test(phraseWords.join(' '));
@@ -1064,10 +1474,10 @@ export const FloatingAIAssistant = () => {
     if (pendingRecordChangeRef.current) {
       // "Confirm and save" spoken aloud must confirm the card, not go to the AI
       // as a new request (that created the same entry again and looped).
-      if (isCancelPhrase) { setInputValue(''); void cancelPendingRecordChange(); return; }
+      if (isCancelPhrase) { showUserMsg(); void cancelPendingRecordChange(); return; }
       const modified = parseVoiceModify(outgoingText, pendingRecordChangeRef.current);
       if (modified === 'unparsed') {
-        setInputValue('');
+        showUserMsg();
         toast.error('I could not understand that change. Try: change amount to 300.');
         if (voiceReplyRef.current || conversationModeRef.current) {
           void speakReply('I could not understand that change. Say, for example, change amount to 300, or change date to yesterday.');
@@ -1075,58 +1485,103 @@ export const FloatingAIAssistant = () => {
         return;
       }
       if (modified) {
-        setInputValue('');
+        showUserMsg();
         setPendingRecordChange(modified);
         pendingRecordChangeRef.current = modified;
         toast.success('Updated. Please confirm.');
         if (voiceReplyRef.current || conversationModeRef.current) void speakReply(buildConfirmationSpeech(modified, true));
         return;
       }
-      if (isConfirmPhrase) { setInputValue(''); void confirmPendingRecordChange(); return; }
-      toast.error('Please say confirm, modify, or cancel first.');
-      if (voiceReplyRef.current || conversationModeRef.current) {
-        void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
+      if (isConfirmPhrase) { showUserMsg(); void confirmPendingRecordChange(); return; }
+      if (localChange && !confirmSavingRef.current) {
+        // A new clear expense replaces the old unconfirmed card instead of
+        // being blocked by it (the old card may be scrolled out of view,
+        // which made Send look dead with the text stuck in the box).
+        // Nothing was saved for the old card, so nothing is lost.
+        setPendingRecordChange(null);
+        pendingRecordChangeRef.current = null;
+        toast.success('Previous unconfirmed entry replaced with the new one.');
+      } else {
+        showBlockedReply(confirmSavingRef.current
+          ? 'Saving the previous entry. Your message is above — wait a second and tap Send again.'
+          : 'Please confirm, modify, or cancel the entry below first. Your message is above — tap Send again after that.');
+        toast.error('Please confirm, modify, or cancel the entry below first.');
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
+        }
+        // Bring the waiting card into view so the block is visible.
+        window.setTimeout(() => {
+          scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+        }, 50);
+        return;
       }
-      return;
     }
     const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
     if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
-      setInputValue('');
+      showUserMsg();
       toast.success('Already saved.');
       if (voiceReplyRef.current || conversationModeRef.current) void speakReply('Already saved.');
       return;
     }
 
-    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
-    const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
-      .slice(-MAX_HISTORY_MESSAGES);
-    setMessages(currentMessages);
-    setInputValue('');
+    // Instant local confirmation card for clear text expenses/income
+    // ("Zepto 254", "Curd 10 rs", "Received 5000 salary"): shown
+    // synchronously, BEFORE any await/network — no
+    // monthly-limit check, history persist, session, or AI call may delay
+    // or block it. The limit is re-checked at confirm/save time, and chat
+    // history is persisted fire-and-forget.
+    if (localChange) {
+      originalPendingRef.current = localChange;
+      const change = applyLearnedDefaults(localChange, outgoingText);
+      const pendingChange: PendingRecordChange = {
+        ...change,
+        accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+      };
+      const assistantMsg: Message = {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        content: `Review this ${pendingChange.mode === 'create_income' ? 'income' : 'expense'} entry below. Nothing has been saved yet; confirm to add it.`,
+      };
+      showUserMsg();
+      setMessages((previous) => [...previous, assistantMsg].slice(-MAX_HISTORY_MESSAGES));
+      setPendingRecordChange(pendingChange);
+      pendingRecordChangeRef.current = pendingChange;
+      void persistWithNotice(userMsg, user.id);
+      void persistWithNotice(assistantMsg, user.id);
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        void speakReply(buildConfirmationSpeech(pendingChange));
+      }
+      return;
+    }
+
+    showUserMsg();
     setIsLoading(true);
 
 
     // Basic offline AI: local rules + saved data, no internet needed.
-    if (!navigator.onLine) {
+    // Clear expense/income text never reaches here — it already showed
+    // the same Review card as online above, and only Confirm saves it
+    // (via the offline queue). This branch must NEVER save directly:
+    // the old code saved here with the first number in the text, a UTC
+    // date, and a silently chosen account, breaking the consent promise
+    // that every AI record is confirmed before saving.
+    if (!getOnline()) {
       const text = outgoingText.toLowerCase();
       const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
-      const today = new Date(); const iso = (d: Date) => d.toISOString().slice(0, 10);
-      const month = iso(today).slice(0, 7);
-      const amount = Number((text.replace(/,/g, '').match(/(?:₹|rs\.?|rupees?)?\s*(\d+(?:\.\d+)?)/) || [])[1] || 0);
-      const date = /yesterday/.test(text) ? iso(new Date(Date.now() - 86400000)) : iso(today);
-      const paymentMode = /cash/.test(text) ? 'Cash' : /card/.test(text) ? 'Card' : 'UPI';
-      const catMap: [RegExp, string][] = [[/grocer|vegetable|milk|rice/, 'Groceries'], [/food|lunch|dinner|breakfast|hotel|restaurant|tea|coffee/, 'Food'], [/petrol|diesel|fuel/, 'Petrol'], [/rent/, 'Rent'], [/recharge|mobile|jio|airtel/, 'Recharge'], [/electric|current bill/, 'Electricity'], [/travel|bus|train|auto|taxi|cab/, 'Transport'], [/medicine|medical|hospital/, 'Healthcare'], [/shop|cloth|dress/, 'Shopping'], [/salary/, 'Salary']];
-      const category = (catMap.find(([re]) => re.test(text)) || [null, 'Other'])[1] as string;
+      // Local calendar date (IST on the user's phone), never UTC.
+      const todayIso = localIsoDate();
+      const month = todayIso.slice(0, 7);
       let reply = '';
       const monthExpenses = financialData.expenses.filter((e) => e.date.startsWith(month));
       const monthIncome = financialData.income.filter((e) => e.date.startsWith(month));
-      if (amount > 0 && /(received|salary|income|got|credited)/.test(text)) {
-        const ok = await addIncome({ amount, date, category: category === 'Salary' ? 'Salary' : 'Custom', customCategory: category === 'Salary' ? undefined : category, paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData.accounts) });
-        reply = ok ? `Saved offline: ${category} income ${inr(amount)}. It will sync when internet returns.` : 'Could not save offline income.';
-      } else if (amount > 0 && /(spent|spend|paid|pay|bought|buy|expense)/.test(text)) {
-        const ok = await addExpense({ amount, date, category, subcategory: 'General', paymentMode: paymentMode as never, notes: outgoingText, accountId: getDefaultAccountId(financialData.accounts) });
-        reply = ok ? `Saved offline: ${category} expense ${inr(amount)} by ${paymentMode}. It will sync when internet returns.` : 'Could not save offline expense.';
+      const looksLikeEntry = /\d/.test(text)
+        && /(spent|spend|paid|pay|bought|buy|expense|received|salary|income|credited|earned)/.test(text);
+      if (looksLikeEntry) {
+        // The proper parser could not read this confidently, so ask for
+        // a clearer line instead of guessing an amount and saving it.
+        reply = 'I could not read that entry clearly, so nothing was saved. Try a short line like “Zepto 254”, “Spent 250 groceries”, or “Received 5000 salary” — you will review it before saving.';
       } else if (/(spent|spend|expense)/.test(text)) {
-        const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === iso(today)) : monthExpenses;
+        const list = /today/.test(text) ? financialData.expenses.filter((e) => e.date === todayIso) : monthExpenses;
         reply = `You spent ${inr(list.reduce((a, e) => a + e.amount, 0))} ${/today/.test(text) ? 'today' : 'this month'} (${list.length} entries, from saved offline data).`;
       } else if (/income|salary|earned/.test(text)) {
         reply = `Income this month: ${inr(monthIncome.reduce((a, e) => a + e.amount, 0))} (saved offline data).`;
@@ -1143,48 +1598,109 @@ export const FloatingAIAssistant = () => {
       } else if (/investment/.test(text)) {
         reply = `Investments current value: ${inr(financialData.investments.reduce((a, i) => a + (i.currentValue || 0), 0))} (offline).`;
       } else {
-        reply = 'You are offline. Basic AI can help: “Spent 250 groceries”, “Received 5000 salary”, “How much spent this month?”, “Budget remaining?”, “Account balance?”';
+        reply = 'You are offline. Basic AI can help: “Spent 250 groceries”, “Received 5000 salary”, “How much spent this month?”, “Budget remaining?”, “Account balance?” Entries are always shown for review before saving.';
       }
-      setMessages([...currentMessages, { id: crypto.randomUUID(), role: 'assistant', content: reply }]);
+      setMessages((previous) => [...previous, { id: crypto.randomUUID(), role: 'assistant' as const, content: reply }].slice(-MAX_HISTORY_MESSAGES));
       setIsLoading(false);
       if (voiceReplyRef.current || conversationModeRef.current) void speakReply(reply);
       return;
     }
 
     let assistantContent = '';
+    let pendingChangeForSpeech: PendingRecordChange | null = null;
+    const assistantId = crypto.randomUUID();
+    let clearChatTimeout: (() => void) | null = null;
+    // Empty/error/timeout reply to a short expense statement still shows the
+    // Review card from a local parse instead of "couldn't generate".
+    const showLocalExpenseCard = (): boolean => {
+      if (pendingChangeForSpeech) return false;
+      const localChange = parseLocalExpenseStatement(outgoingText);
+      if (!localChange) return false;
+      originalPendingRef.current = localChange;
+      const change = applyLearnedDefaults(localChange, outgoingText);
+      pendingChangeForSpeech = {
+        ...change,
+        accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+      };
+      setPendingRecordChange(pendingChangeForSpeech);
+      pendingRecordChangeRef.current = pendingChangeForSpeech;
+      assistantContent = 'Review this expense entry below. Nothing has been saved yet; confirm to add it.';
+      setMessages((prev) => (prev.some((message) => message.id === assistantId)
+        ? prev.map((message) => message.id === assistantId ? { ...message, content: assistantContent } : message)
+        : [...prev, { id: assistantId, role: 'assistant' as const, content: assistantContent }].slice(-MAX_HISTORY_MESSAGES)));
+      return true;
+    };
 
     try {
       void persistWithNotice(userMsg, user.id);
-      if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
-        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used. AI replies are paused until your limit resets.`);
-      }
-      const [expenseLimit, sessionResult] = await Promise.all([
-        isExplicitExpenseCreationRequest(userMsg.content) ? getMonthlyExpenseLimitReached() : Promise.resolve(null),
-        supabase.auth.getSession(),
-      ]);
+      const expenseLimit = isExplicitExpenseCreationRequest(userMsg.content)
+        ? await getMonthlyExpenseLimitReached()
+        : null;
       if (expenseLimit !== null) {
-        await appendExpenseLimitMessage(expenseLimit, user.id);
+        void appendExpenseLimitMessage(expenseLimit, user.id);
         return;
       }
-      const { data: sessionData } = sessionResult;
+      // Clear text expense formats do not depend on the AI response format:
+      // show the confirmation card immediately. This also avoids token use,
+      // empty replies, plain-text confirmations, and timeouts for entries
+      // such as "Zepto 254" or "Paid 254 to Zeptonow via GPay".
+      if (showLocalExpenseCard()) {
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply(buildConfirmationSpeech(pendingChangeForSpeech as PendingRecordChange));
+        }
+        void persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        return;
+      }
+      if (tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit) {
+        throw new Error(`Monthly AI token limit reached: ${tokenUsage.used.toLocaleString()} of ${tokenUsage.limit.toLocaleString()} tokens used this month (IST). Upgrade in Subscription for more AI tokens, or AI replies start again on ${nextIstMonthStartLabel()}.`);
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData?.session?.access_token;
       if (!accessToken) throw new Error('Please sign in to use AI assistant');
 
-      const resp = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          action: 'chat',
-          voice: voiceReplyRef.current || conversationModeRef.current,
-          language: chatLanguage,
-          messages: limitContext(currentMessages).map(({ role, content }) => ({ role, content })),
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        }),
-      });
+      // 30s timeout so a hung AI call cannot spin forever; one retry on a
+      // network drop / gateway 5xx (short expense statements skip the retry
+      // and fall back to the local Review card in the catch below).
+      const fetchChat = async () => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 30_000);
+        clearChatTimeout = () => window.clearTimeout(timer);
+        try {
+          return await fetch(CHAT_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: 'chat',
+              voice: voiceReplyRef.current || conversationModeRef.current,
+              language: chatLanguage,
+              messages: limitContext(currentMessages).map(({ role, content }) => ({ role, content })),
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            }),
+            signal: controller.signal,
+          });
+        } catch (fetchError) {
+          window.clearTimeout(timer);
+          throw fetchError;
+        }
+      };
+      let resp: Response;
+      try {
+        resp = await fetchChat();
+        if ([502, 503, 504].includes(resp.status) && !parseLocalExpenseStatement(outgoingText)) {
+          await resp.body?.cancel().catch(() => undefined);
+          clearChatTimeout?.();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          resp = await fetchChat();
+        }
+      } catch (fetchError) {
+        if (parseLocalExpenseStatement(outgoingText)) throw fetchError;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        resp = await fetchChat();
+      }
 
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
@@ -1209,8 +1725,6 @@ export const FloatingAIAssistant = () => {
 
       const decoder = new TextDecoder();
       let buffer = '';
-      let pendingChangeForSpeech: PendingRecordChange | null = null;
-      const assistantId = crypto.randomUUID();
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1245,11 +1759,11 @@ export const FloatingAIAssistant = () => {
               const rawChange = delta.pendingRecordChange as PendingRecordChange;
               originalPendingRef.current = rawChange;
               const change = applyLearnedDefaults(rawChange, outgoingText);
-              pendingChangeForSpeech = change;
-              setPendingRecordChange({
+              pendingChangeForSpeech = {
                 ...change,
-                ...(['create_expense','create_income','edit_expense','edit_income','create_savings_contribution','create_investment_contribution'].includes(change.mode) ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
-              });
+                ...(ACCOUNT_MODES.includes(change.mode) ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
+              };
+              setPendingRecordChange(pendingChangeForSpeech);
             }
             if (content) {
               assistantContent += content;
@@ -1268,6 +1782,33 @@ export const FloatingAIAssistant = () => {
         }
       }
 
+      if (assistantContent && !pendingChangeForSpeech) {
+        const parsedChange = parsePlainTextConfirmation(assistantContent, outgoingText);
+        if (parsedChange) {
+          originalPendingRef.current = parsedChange;
+          const change = applyLearnedDefaults(parsedChange, outgoingText);
+          pendingChangeForSpeech = {
+            ...change,
+            accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
+          };
+          setPendingRecordChange(pendingChangeForSpeech);
+          pendingRecordChangeRef.current = pendingChangeForSpeech;
+          assistantContent = pendingChangeForSpeech.mode === 'create_income'
+            ? 'Review this income entry below. Nothing has been saved yet; confirm to add it.'
+            : 'Review this expense entry below. Nothing has been saved yet; confirm to add it.';
+          setMessages((prev) => prev.map((message) => message.id === assistantId
+            ? { ...message, content: assistantContent }
+            : message));
+        }
+      }
+
+      // Forced tool sometimes returns empty content with no tool call, which
+      // the server reports as "I couldn't generate a response".
+      if (!pendingChangeForSpeech
+        && (!assistantContent.trim() || /couldn'?t generate a response/i.test(assistantContent))) {
+        showLocalExpenseCard();
+      }
+
       if (assistantContent) {
         if (voiceReplyRef.current || conversationModeRef.current) {
           if (pendingChangeForSpeech) {
@@ -1276,11 +1817,20 @@ export const FloatingAIAssistant = () => {
             void speakReply(assistantContent);
           }
         }
-        await persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        void persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
       }
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'Unknown error';
       const isTokenLimit = /monthly.{0,40}limit|ai tokens?|tokens? remain/i.test(errorMessage);
+      // Timeout / network / service error on a short expense statement:
+      // show the local Review card instead of an error message.
+      if (!isTokenLimit && showLocalExpenseCard()) {
+        if (voiceReplyRef.current || conversationModeRef.current) {
+          void speakReply(buildConfirmationSpeech(pendingChangeForSpeech as PendingRecordChange));
+        }
+        void persistWithNotice({ id: assistantId, role: 'assistant', content: assistantContent }, user.id);
+        return;
+      }
       const errorMessageEntry: Message = {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -1288,17 +1838,41 @@ export const FloatingAIAssistant = () => {
           ? `⚠️ ${errorMessage}`
           : errorMessage === 'Failed to fetch'
           ? 'Sorry, I could not reach the AI service. The ai-assistant Supabase function may not be deployed. Please try again after deployment.'
+          : /abort/i.test(errorMessage)
+          ? 'AI took too long to reply. Please try again.'
           : `Sorry, I encountered an error: ${errorMessage}. Please try again.`,
       };
       setMessages(prev => [...prev, errorMessageEntry].slice(-MAX_HISTORY_MESSAGES));
-      await persistWithNotice(errorMessageEntry, user.id);
+      void persistWithNotice(errorMessageEntry, user.id);
     } finally {
+      clearChatTimeout?.();
       setIsLoading(false);
     }
   };
 
+  // Send must NEVER fail silently. Any unexpected throw in the send path
+  // (parser, learned defaults, account lookup…) is logged and shown as a
+  // toast, and busy flags are cleared so the next tap works. Previously a
+  // throw here became an unhandled rejection: text stuck in the box, no
+  // message, no card, no error — Send looked dead.
+  const handleSendMessage = async (textOverride?: string) => {
+    try {
+      await handleSendMessageInner(textOverride);
+    } catch (error) {
+      console.error('[Xpenzy AI] Send failed:', error);
+      setIsLoading(false);
+      setIsHistoryLoading(false);
+      toast.error(error instanceof Error && error.message
+        ? `Could not send: ${error.message}. Please tap Send again.`
+        : 'Could not send. Please tap Send again.');
+    }
+  };
+
   const confirmPendingRecordChange = async () => {
-    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    // isLoading must not block confirming a ready card: a stuck busy flag
+    // from an earlier AI call would make Confirm/Cancel look dead. The
+    // confirmSaving lock below is the real double-save guard.
+    if (!pendingRecordChangeRef.current || !user || confirmSavingRef.current) return;
     stopSpeaking();
     const change = pendingRecordChangeRef.current;
     const supportedModes: PendingRecordChange['mode'][] = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_savings_goal', 'create_savings_contribution', 'create_investment_holding', 'create_investment_contribution', 'create_budget', 'edit_budget'];
@@ -1345,9 +1919,23 @@ export const FloatingAIAssistant = () => {
       return;
     }
 
+    const accountRequiredModes = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_investment_contribution'];
+    const savingsKeptId = change.mode === 'create_savings_contribution'
+      ? financialData.savings.find((goal) => goal.id === change.targetId)?.kept_account_id ?? change.accountId : null;
+    if ((accountRequiredModes.includes(change.mode) && !change.accountId)
+      || (change.mode === 'create_savings_contribution' && !savingsKeptId)) {
+      toast.error('Select an account on the review card. Add a bank, cash or wallet account first if needed.');
+      return;
+    }
+    // Lock instantly (synchronously, before any await) so double-taps and
+    // voice/typed confirms during the save are ignored.
+    if (!beginConfirmSave()) return;
     setIsLoading(true);
+    // Confirming offline saves through the offline queue in
+    // FinancialContext; the success wording must say so plainly.
+    const savedOffline = !getOnline();
     try {
-      if (change.mode === 'create_expense') {
+      if (change.mode === 'create_expense' && getOnline()) {
         const expenseLimit = await getMonthlyExpenseLimitReached();
         if (expenseLimit !== null) {
           setPendingRecordChange(null);
@@ -1355,7 +1943,7 @@ export const FloatingAIAssistant = () => {
           return;
         }
       }
-      if (change.mode === 'create_savings_goal') {
+      if (change.mode === 'create_savings_goal' && getOnline()) {
         const savingsGoalLimit = await getActiveSavingsGoalLimitReached();
         if (savingsGoalLimit !== null) {
           setPendingRecordChange(null);
@@ -1369,31 +1957,22 @@ export const FloatingAIAssistant = () => {
           category: change.category.trim(), limit_amount: change.amount,
           period: change.budgetPeriod!, icon: change.budgetType === 'investment' ? '📈' : change.budgetType === 'savings' ? '🎯' : '💰',
           linked_type: change.budgetType!, linked_id: change.budgetType === 'expenses' ? null : change.targetId!,
-          year: change.year, month: change.month, week: change.week, user_id: user.id,
+          year: change.year, month: change.month, week: change.week, current: 0,
         };
         if (change.mode === 'edit_budget') {
-          const { data, error } = await supabase.from('budget_categories').update(budgetValues)
-            .eq('id', change.id!).eq('user_id', user.id).select('id').maybeSingle();
-          if (error) throw error;
-          if (!data) throw new Error('That budget is no longer available. No changes were saved.');
-        } else {
-          const { error } = await supabase.from('budget_categories').insert(budgetValues);
-          if (error) throw error;
+          if (!(await updateBudget(change.id!, budgetValues as any))) throw new Error('Could not update that budget.');
+        } else if (!(await addBudget(budgetValues as any))) {
+          throw new Error('Could not create that budget.');
         }
-        await refreshBudgets();
       } else if (change.mode === 'create_income') {
         const category = change.category.trim();
-        const { error } = await supabase.from('income_entries').insert({
-          amount: change.amount,
-          category,
-          custom_category: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? null : category,
-          date: change.date,
-          payment_mode: change.paymentMode,
-          notes: change.notes.trim(),
-          user_id: user.id,
+        const saved = await addIncome({
+          amount: change.amount, category: category as any,
+          customCategory: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? undefined : category,
+          date: change.date, paymentMode: change.paymentMode as any,
+          notes: change.notes.trim(), accountId: change.accountId ?? null,
         });
-        if (error) throw error;
-        await refreshIncome();
+        if (!saved) throw new Error('Could not save that income.');
       } else if (change.mode === 'create_expense') {
         const saved = await addExpense({
           amount: change.amount,
@@ -1405,11 +1984,15 @@ export const FloatingAIAssistant = () => {
           accountId: change.accountId ?? null,
         });
         if (!saved) {
-          const expenseLimit = await getMonthlyExpenseLimitReached();
-          if (expenseLimit !== null) {
-            setPendingRecordChange(null);
-            await appendExpenseLimitMessage(expenseLimit, user.id);
+          if (getOnline()) {
+            const expenseLimit = await getMonthlyExpenseLimitReached();
+            if (expenseLimit !== null) {
+              setPendingRecordChange(null);
+              await appendExpenseLimitMessage(expenseLimit, user.id);
+              return;
+            }
           }
+          toast.error('Could not save that expense. Nothing was saved — please confirm again.');
           return;
         }
       } else if (change.mode === 'create_savings_goal') {
@@ -1428,52 +2011,48 @@ export const FloatingAIAssistant = () => {
           return;
         }
       } else if (change.mode === 'create_savings_contribution') {
+        const aiGoal = financialData.savings.find((goal) => goal.id === change.targetId);
+        const aiKeptId = aiGoal?.kept_account_id ?? change.accountId ?? null;
         const saved = await addSavingsTransaction({
           savings_goal_id: change.targetId!, amount: change.amount, date: change.date,
-          notes: change.notes.trim(), user_id: user.id,
-        });
+          notes: change.notes.trim(), account_id: aiKeptId,
+          destination_account_id: aiKeptId,
+          from_account_id: aiGoal?.kept_account_id && change.accountId && change.accountId !== aiGoal.kept_account_id
+            ? change.accountId : null,
+          user_id: user.id,
+        } as any);
         if (!saved) return;
       } else if (change.mode === 'create_investment_holding') {
-        const customType = change.investmentType === 'Custom' ? change.customType!.trim() : null;
-        const { error } = await supabase.from('investment_entries').insert({
-          type: customType || change.investmentType!, name: change.name!.trim(), initial_invested: 0,
-          invested: 0, current: 0, date: change.date, notes: change.notes.trim(), custom_type: customType, user_id: user.id,
+        const customType = change.investmentType === 'Custom' ? change.customType!.trim() : undefined;
+        const saved = await addInvestment({
+          type: (customType || change.investmentType!) as any, name: change.name!.trim(),
+          initial_invested: 0, invested: 0, current: 0, date: change.date,
+          notes: change.notes.trim(), customType,
         });
-        if (error) throw error;
-        await refreshInvestmentTransactions();
+        if (!saved) throw new Error('Could not create that investment holding.');
       } else if (change.mode === 'create_investment_contribution') {
-        const { error } = await supabase.from('investment_transactions').insert({
+        await addInvestmentTransaction({
           investment_id: change.targetId!, amount: change.amount, date: change.date,
-          notes: change.notes.trim(), profit_loss: 0, user_id: user.id,
-        });
-        if (error) throw error;
-        await refreshInvestmentTransactions();
+          notes: change.notes.trim(), account_id: change.accountId ?? null, profit_loss: 0,
+        } as any);
       } else if (!change.id) {
         throw new Error('The record to edit could not be identified. No changes were saved.');
       } else if (change.mode === 'edit_income') {
         const category = change.category.trim();
-        const { data, error } = await supabase.from('income_entries').update({
-          amount: change.amount,
-          category,
-          custom_category: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? null : category,
-          date: change.date,
-          payment_mode: change.paymentMode,
-          notes: change.notes.trim(),
-        }).eq('id', change.id).eq('user_id', user.id).select('id').maybeSingle();
-        if (error) throw error;
-        if (!data) throw new Error('That income record is no longer available. No changes were saved.');
-        await refreshIncome();
+        const updated = await updateIncome(change.id, {
+          amount: change.amount, category: category as any,
+          customCategory: INCOME_CATEGORIES.includes(category as (typeof INCOME_CATEGORIES)[number]) ? undefined : category,
+          date: change.date, paymentMode: change.paymentMode as any,
+          notes: change.notes.trim(), accountId: change.accountId ?? null,
+        });
+        if (!updated) throw new Error('Could not update that income record.');
       } else {
-        const { data, error } = await supabase.from('expense_entries').update({
-          amount: change.amount,
-          category: change.category.trim(),
-          date: change.date,
-          payment_mode: change.paymentMode,
-          notes: change.notes.trim(),
-        }).eq('id', change.id).eq('user_id', user.id).select('id').maybeSingle();
-        if (error) throw error;
-        if (!data) throw new Error('That expense record is no longer available. No changes were saved.');
-        await refreshExpenses();
+        const updated = await updateExpense(change.id, {
+          amount: change.amount, category: change.category.trim(),
+          date: change.date, paymentMode: change.paymentMode as any,
+          notes: change.notes.trim(), accountId: change.accountId ?? null,
+        });
+        if (!updated) throw new Error('Could not update that expense record.');
       }
 
       const successText = change.mode === 'create_income'
@@ -1485,7 +2064,10 @@ export const FloatingAIAssistant = () => {
         create_investment_holding: 'investment holding', create_investment_contribution: 'investment contribution',
         create_budget: 'budget', edit_budget: 'budget',
       };
-      const finalSuccessText = change.mode === 'create_budget' || change.mode === 'edit_budget'
+      const savedAccountSuffix = ACCOUNT_MODES.includes(change.mode)
+        ? ` Account: ${accountLabelFor(change.accountId)}.`
+        : '';
+      const finalSuccessText = (change.mode === 'create_budget' || change.mode === 'edit_budget'
         ? `${change.mode === 'edit_budget' ? 'Updated' : 'Created'} your ${change.budgetPeriod} ${change.budgetType === 'investment' ? 'investment' : change.budgetType === 'savings' ? 'savings' : 'expense'} budget for ${change.category} to INR ${change.amount.toLocaleString('en-IN')}.`
         : change.mode === 'create_income' || change.mode.startsWith('edit_')
         ? successText
@@ -1493,32 +2075,48 @@ export const FloatingAIAssistant = () => {
           ? `Created the ${change.name} savings goal with a target of INR ${Number(change.target).toLocaleString('en-IN')}.`
           : change.mode === 'create_investment_holding'
             ? `Created the ${change.investmentType === 'Custom' ? change.customType : change.investmentType} investment holding ${change.name}.`
-            : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`;
+            : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`) + savedAccountSuffix
+        + (savedOffline && transactionModes.includes(change.mode) ? ' Saved in phone · will sync when internet returns.' : '');
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       learnFromConfirmed(change);
+      pendingRecordChangeRef.current = null;
       setPendingRecordChange(null);
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
       if (voiceReplyRef.current || conversationModeRef.current) {
+        const spokenAccountName = ACCOUNT_MODES.includes(change.mode) ? accountNameFor(change.accountId) : undefined;
+        const spokenAccount: Record<ChatLanguage, string> = !ACCOUNT_MODES.includes(change.mode)
+          ? { en: '', ta: '', hi: '', te: '' }
+          : spokenAccountName
+            ? { en: ` Account ${spokenAccountName}.`, ta: ` கணக்கு ${spokenAccountName}.`, hi: ` खाता ${spokenAccountName}।`, te: ` ఖాతా ${spokenAccountName}.` }
+            : { en: ' Account not specified.', ta: ' கணக்கு குறிப்பிடப்படவில்லை.', hi: ' खाता नहीं चुना गया।', te: ' ఖాతా ఎంచుకోలేదు.' };
         const spokenByLanguage: Record<ChatLanguage, string> = {
-          en: `Saved. ${change.category || change.name || changeLabels[change.mode]} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} rupees.`,
-          ta: `சேமிக்கப்பட்டது. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} ரூபாய்.`,
-          hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।`,
-          te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.`,
+          en: `Saved. ${change.category || change.name || changeLabels[change.mode]} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} rupees.${spokenAccount.en}`,
+          ta: `சேமிக்கப்பட்டது. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} ரூபாய்.${spokenAccount.ta}`,
+          hi: `सेव हो गया। ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} रुपये।${spokenAccount.hi}`,
+          te: `సేవ్ అయింది. ${change.category || change.name || ''} ${Number(change.amount || change.target || 0).toLocaleString('en-IN')} రూపాయలు.${spokenAccount.te}`,
         };
-        void speakReply(spokenByLanguage[chatLanguageRef.current]);
+        const offlineSpoken: Record<ChatLanguage, string> = savedOffline && transactionModes.includes(change.mode)
+          ? { en: ' Saved in phone. It will sync when internet returns.', ta: ' போனில் சேமிக்கப்பட்டது. இணையம் வந்ததும் sync ஆகும்.', hi: ' फोन में सेव हो गया। इंटरनेट आने पर sync होगा।', te: ' ఫోన్‌లో సేవ్ అయింది. ఇంటర్నెట్ వచ్చినప్పుడు sync అవుతుంది.' }
+          : { en: '', ta: '', hi: '', te: '' };
+        void speakReply(spokenByLanguage[chatLanguageRef.current] + offlineSpoken[chatLanguageRef.current]);
       }
-      await persistWithNotice(confirmation, user.id);
-      toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`);
+      void persistWithNotice(confirmation, user.id);
+      toast.success(change.mode.startsWith('edit_') ? 'Record updated' : `${changeLabels[change.mode]} saved`,
+        ACCOUNT_MODES.includes(change.mode)
+          ? { description: `Account: ${accountLabelFor(change.accountId)}${savedOffline && transactionModes.includes(change.mode) ? ' · Saved in phone · will sync' : ''}` }
+          : undefined);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save the change.');
     } finally {
+      endConfirmSave();
       setIsLoading(false);
     }
   };
 
   const cancelPendingRecordChange = async () => {
-    if (!pendingRecordChangeRef.current || !user || isLoading) return;
+    if (!pendingRecordChangeRef.current || !user || confirmSavingRef.current) return;
     stopSpeaking();
+    pendingRecordChangeRef.current = null;
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
     setMessages((previous) => [...previous, message].slice(-MAX_HISTORY_MESSAGES));
@@ -1531,11 +2129,11 @@ export const FloatingAIAssistant = () => {
       };
       void speakReply(canceledByLanguage[chatLanguageRef.current]);
     }
-    await persistWithNotice(message, user.id);
+    void persistWithNotice(message, user.id);
   };
 
   const saveTransactionDraft = async () => {
-    if (!transactionDraft || !user) return;
+    if (!transactionDraft || !user || confirmSavingRef.current) return;
     const { transactionType, amount, date, category, paymentMode, description } = transactionDraft;
     if (transactionType === 'unknown') {
       toast.error('Choose the correct section before saving.');
@@ -1561,7 +2159,14 @@ export const FloatingAIAssistant = () => {
       toast.error('Description must be 500 characters or fewer.');
       return;
     }
+    if (!draftAccountId) {
+      toast.error('Select an account. Add a bank, cash or wallet account first if needed.');
+      return;
+    }
 
+    // Lock instantly (synchronously, before any await) so a double-tap on
+    // Confirm cannot insert the screenshot transaction twice.
+    if (!beginConfirmSave()) return;
     try {
       if (transactionType === 'expense') {
         const saved = await addExpense({
@@ -1579,48 +2184,36 @@ export const FloatingAIAssistant = () => {
           return;
         }
       } else if (transactionType === 'income') {
-        const { error } = await supabase.from('income_entries').insert({
-          amount,
-          date,
-          category: category.trim(),
-          custom_category: INCOME_CATEGORIES.includes(category.trim() as (typeof INCOME_CATEGORIES)[number]) ? null : category.trim(),
-          payment_mode: paymentMode,
-          notes: description.trim(),
-          account_id: draftAccountId,
-          user_id: user.id,
+        const saved = await addIncome({
+          amount, date, category: category.trim() as any,
+          customCategory: INCOME_CATEGORIES.includes(category.trim() as (typeof INCOME_CATEGORIES)[number]) ? undefined : category.trim(),
+          paymentMode: paymentMode as any, notes: description.trim(), accountId: draftAccountId,
         });
-        if (error) throw error;
-        await refreshIncome();
+        if (!saved) throw new Error('Could not save that income.');
       } else if (transactionType === 'savings') {
         if (!selectedTargetId || !financialData.savings.some((goal) => goal.id === selectedTargetId && goal.status !== 'completed')) {
           toast.error('Choose an active savings goal for this deposit.');
           return;
         }
-        const { error } = await supabase.from('savings_transactions').insert({
-          savings_goal_id: selectedTargetId,
-          amount,
-          date,
-          notes: description.trim(),
-          user_id: user.id,
-        });
-        if (error) throw error;
-        await refreshSavingsTransactions();
+        const screenshotGoal = financialData.savings.find((goal) => goal.id === selectedTargetId);
+        const screenshotKeptId = screenshotGoal?.kept_account_id ?? draftAccountId;
+        const saved = await addSavingsTransaction({
+          savings_goal_id: selectedTargetId, amount, date,
+          notes: description.trim(), account_id: screenshotKeptId,
+          destination_account_id: screenshotKeptId,
+          from_account_id: screenshotGoal?.kept_account_id && draftAccountId && draftAccountId !== screenshotGoal.kept_account_id
+            ? draftAccountId : null,
+        } as any);
+        if (!saved) throw new Error('Could not save that savings deposit.');
       } else {
         if (!selectedTargetId || !financialData.investments.some((investment) => investment.id === selectedTargetId)) {
           toast.error('Choose an investment holding for this contribution.');
           return;
         }
-        const { error } = await supabase.from('investment_transactions').insert({
-          investment_id: selectedTargetId,
-          amount,
-          date,
-          notes: description.trim(),
-          account_id: draftAccountId,
-          profit_loss: 0,
-          user_id: user.id,
-        });
-        if (error) throw error;
-        await refreshInvestmentTransactions();
+        await addInvestmentTransaction({
+          investment_id: selectedTargetId, amount, date,
+          notes: description.trim(), account_id: draftAccountId, profit_loss: 0,
+        } as any);
       }
 
       const targetName = transactionType === 'savings'
@@ -1634,6 +2227,7 @@ export const FloatingAIAssistant = () => {
         `- **Date:** ${new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`,
         ...(category.trim() ? [`- **Category:** ${category.trim()}`] : []),
         ...(transactionType === 'expense' || transactionType === 'income' ? [`- **Payment method:** ${paymentMode}`] : []),
+        `- **Account:** ${accountLabelFor(draftAccountId)}`,
         ...(targetName ? [`- **${transactionType === 'savings' ? 'Savings goal' : 'Investment'}:** ${targetName}`] : []),
         ...(description.trim() ? [`- **Description:** ${description.trim()}`] : []),
       ].join('\n');
@@ -1643,31 +2237,50 @@ export const FloatingAIAssistant = () => {
         content: savedDetails,
       };
       setMessages((previous) => [...previous, assistantMessage].slice(-MAX_HISTORY_MESSAGES));
+      if (voiceReplyRef.current || conversationModeRef.current) {
+        const spokenAccountName = accountNameFor(draftAccountId);
+        const spokenByLanguage: Record<ChatLanguage, string> = {
+          en: `Saved. ${category.trim() || transactionType} ${amount.toLocaleString('en-IN')} rupees.${spokenAccountName ? ` Account ${spokenAccountName}.` : ' Account not specified.'}`,
+          ta: `சேமிக்கப்பட்டது. ${category.trim()} ${amount.toLocaleString('en-IN')} ரூபாய்.${spokenAccountName ? ` கணக்கு ${spokenAccountName}.` : ' கணக்கு குறிப்பிடப்படவில்லை.'}`,
+          hi: `सेव हो गया। ${category.trim()} ${amount.toLocaleString('en-IN')} रुपये।${spokenAccountName ? ` खाता ${spokenAccountName}।` : ' खाता नहीं चुना गया।'}`,
+          te: `సేవ్ అయింది. ${category.trim()} ${amount.toLocaleString('en-IN')} రూపాయలు.${spokenAccountName ? ` ఖాతా ${spokenAccountName}.` : ' ఖాతా ఎంచుకోలేదు.'}`,
+        };
+        void speakReply(spokenByLanguage[chatLanguageRef.current]);
+      }
       await persistWithNotice(assistantMessage, user.id);
-      toast.success(`${transactionType[0].toUpperCase()}${transactionType.slice(1)} transaction saved.`);
+      toast.success(`${transactionType[0].toUpperCase()}${transactionType.slice(1)} transaction saved.`, { description: `Account: ${accountLabelFor(draftAccountId)}` });
       setTransactionDraft(null);
       setSelectedTargetId('');
     } catch (error) {
       console.error('Could not save AI transaction draft:', error);
       toast.error(error instanceof Error ? `Could not save transaction: ${error.message}` : 'Could not save transaction.');
+    } finally {
+      endConfirmSave();
     }
   };
 
   return (
     <>
-      {!isOpen && (
+      {/* Hide the launcher while the keyboard is open so it never floats
+          over the chart/content; the open chat card itself stays. */}
+      {!isOpen && !keyboardOpen && (
         <Button
           onClick={() => setIsOpen(true)}
+          data-tour="ai"
           aria-label="Open Xpenzy AI assistant"
-          className="fixed bottom-28 right-4 w-12 h-12 rounded-full bg-gradient-primary shadow-glow hover:scale-110 transition-all duration-200 z-40"
-          size="icon"
+          // Labelled pill (not icon-only) with a 48px touch target. Sits
+          // clear of the bottom nav + safe area; AppLayout reserves
+          // matching bottom padding so page content scrolls out from
+          // under it instead of being covered.
+          className="fixed bottom-[calc(7rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center gap-2 rounded-full bg-gradient-primary px-4 text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95"
         >
-          <Sparkles className="w-6 h-6" />
+          <Sparkles className="h-5 w-5 shrink-0" aria-hidden />
+          Ask AI
         </Button>
       )}
 
       {isOpen && (
-        <Card className="fixed bottom-24 right-4 z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
+        <Card className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
           <CardHeader className="space-y-0 p-3 pb-2 border-b border-border">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -1695,7 +2308,7 @@ export const FloatingAIAssistant = () => {
                     {isClearingMemories ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                   </Button>
                 )}
-                <Button variant="ghost" size="icon" aria-label="Close Xpenzy AI assistant" onClick={() => setIsOpen(false)} className="h-8 w-8">
+                <Button variant="ghost" size="icon" aria-label="Close Xpenzy AI assistant" onClick={() => setIsOpen(false)} className="h-11 w-11 shrink-0">
                   <X className="w-4 h-4" />
                 </Button>
               </div>
@@ -1798,7 +2411,7 @@ export const FloatingAIAssistant = () => {
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   When you ask a question, Xpenzy sends your question, up to 20 recent chat messages (capped at an estimated 6,000 tokens), current-month financial summaries, and up to 40 recent income and expense records to the configured Gemini API. If you attach a payment screenshot or record a voice message, it is sent to Gemini to read/transcribe and is not stored by Xpenzy; extracted transaction details are only saved after you review and confirm them. Your chat history is saved to your Xpenzy account in Supabase. Xpenzy may also remember stable, non-sensitive preferences and facts you mention to personalize future answers; it does not train Gemini on your chats. Use the trash icon to clear these memories. Every AI-created income, expense, savings, investment, and budget record, plus edits to income or expense records, requires your confirmation before it is saved.
                 </p>
-                <Button type="button" size="sm" onClick={() => setHasAcceptedDataUse(true)}>Continue to AI</Button>
+                <Button type="button" size="sm" onClick={() => { setHasAcceptedDataUse(true); grantAiDataUseConsent(userId); }}>Continue to AI</Button>
               </div>
             )}
               {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
@@ -1819,11 +2432,11 @@ export const FloatingAIAssistant = () => {
                   </div>
                 ))}
                 {pendingRecordChange && (
-                  <section className="space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5" aria-label="Confirm financial record change">
+                  <section className={cn('space-y-1.5 rounded-xl border border-amber-500/40 bg-background p-2 sm:space-y-2.5 sm:p-2.5', isConfirmSaving && 'pointer-events-none opacity-80')} aria-label="Confirm financial record change" aria-busy={isConfirmSaving}>
                     <div>
                       <h3 className="text-sm font-semibold leading-5">{{ en: 'Review before saving', ta: 'சேமிப்பதற்கு முன் சரிபார்க்கவும்', hi: 'सेव करने से पहले देखें', te: 'సేవ్ చేయడానికి ముందు చూడండి' }[chatLanguage]}</h3>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
-                        {pendingRecordChange.mode === 'create_expense'
+                        {pendingRecordChange.mode === 'create_expense' || pendingRecordChange.mode === 'create_income'
                           ? { en: 'Nothing is saved until you confirm.', ta: 'நீங்கள் உறுதி செய்யும் வரை எதுவும் சேமிக்கப்படாது.', hi: 'आपके कन्फर्म करने तक कुछ भी सेव नहीं होगा।', te: 'మీరు కన్ఫర్మ్ చేసే వరకు ఏదీ సేవ్ కాదు.' }[chatLanguage]
                           : pendingRecordChange.mode === 'edit_budget'
                           ? 'Proposed budget update. Nothing will change until you confirm.'
@@ -1877,7 +2490,11 @@ export const FloatingAIAssistant = () => {
                           id="ai-entry-account"
                           accounts={financialData.accounts}
                           value={pendingRecordChange.accountId}
-                          onChange={(accountId) => setPendingRecordChange((current) => current ? { ...current, accountId } : current)}
+                          onChange={(accountId) => {
+                            const next = pendingRecordChangeRef.current ? { ...pendingRecordChangeRef.current, accountId } : null;
+                            pendingRecordChangeRef.current = next;
+                            setPendingRecordChange(next);
+                          }}
                           compact
                         />
                       )}
@@ -1957,19 +2574,33 @@ export const FloatingAIAssistant = () => {
                       </label>
                       )}
                     </div>
+                    {ACCOUNT_MODES.includes(pendingRecordChange.mode) && (
+                      <button
+                        type="button"
+                        disabled={financialData.accounts.length === 0}
+                        onClick={() => document.getElementById('ai-entry-account')?.focus()}
+                        className="w-full rounded-md bg-muted/60 p-2 text-left text-xs disabled:cursor-default"
+                        aria-label={financialData.accounts.length ? 'Account — tap to select or change' : undefined}
+                      >
+                        <span className="font-semibold">{{ en: 'Account:', ta: 'கணக்கு:', hi: 'खाता:', te: 'ఖాతా:' }[chatLanguage]}</span>{' '}
+                        {reviewAccountLabelFor(pendingRecordChange.accountId)}
+                      </button>
+                    )}
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isLoading}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
-                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isLoading}>
-                        {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}
+                      <Button type="button" variant="outline" className="h-9 flex-1 text-sm" onClick={() => { void cancelPendingRecordChange(); }} disabled={isConfirmSaving}>{{ en: 'Cancel', ta: 'ரத்து', hi: 'रद्द करें', te: 'రద్దు' }[chatLanguage]}</Button>
+                      <Button type="button" className="h-9 flex-1 text-sm" onClick={() => { void confirmPendingRecordChange(); }} disabled={isConfirmSaving} aria-busy={isConfirmSaving}>
+                        {isConfirmSaving
+                          ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{{ en: 'Saving…', ta: 'சேமிக்கிறது…', hi: 'सेव हो रहा है…', te: 'సేవ్ అవుతోంది…' }[chatLanguage]}</>
+                          : <>{isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{{ en: 'Confirm and save', ta: 'உறுதி செய்து சேமி', hi: 'कन्फर्म करके सेव करें', te: 'కన్ఫర్మ్ చేసి సేవ్ చేయండి' }[chatLanguage]}</>}
                       </Button>
                     </div>
                   </section>
                 )}
                 {transactionDraft && (
-                  <section className="rounded-xl border border-primary/25 bg-background p-3" aria-label="Review transaction draft">
+                  <section className={cn('rounded-xl border border-primary/25 bg-background p-3', isConfirmSaving && 'pointer-events-none opacity-80')} aria-label="Review transaction draft" aria-busy={isConfirmSaving}>
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold">Review transaction</h3>
-                      <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setTransactionDraft(null); setSelectedTargetId(''); }}>Discard</Button>
+                      <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { if (!confirmSavingRef.current) { setTransactionDraft(null); setSelectedTargetId(''); } }} disabled={isConfirmSaving}>Discard</Button>
                     </div>
                     <div className="space-y-2.5">
                       <label className="block space-y-1 text-xs font-medium text-muted-foreground">
@@ -2082,8 +2713,17 @@ export const FloatingAIAssistant = () => {
                           className="h-9"
                         />
                       </label>
-                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isLoading || transactionDraft.transactionType === 'unknown'}>
-                        Confirm and save
+                      <button
+                        type="button"
+                        disabled={financialData.accounts.length === 0}
+                        onClick={() => document.getElementById('ai-draft-account')?.focus()}
+                        className="w-full rounded-md bg-muted/60 p-2 text-left text-xs disabled:cursor-default"
+                        aria-label={financialData.accounts.length ? 'Account — tap to select or change' : undefined}
+                      >
+                        <span className="font-semibold">Account:</span> {reviewAccountLabelFor(draftAccountId)}
+                      </button>
+                      <Button type="button" className="w-full" onClick={() => { void saveTransactionDraft(); }} disabled={isConfirmSaving || transactionDraft.transactionType === 'unknown'} aria-busy={isConfirmSaving}>
+                        {isConfirmSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : 'Confirm and save'}
                       </Button>
                       <p className="text-[11px] leading-relaxed text-muted-foreground">Check the amount, section, and date. Savings and investment deposits require an existing goal or holding.</p>
                     </div>
@@ -2148,12 +2788,12 @@ export const FloatingAIAssistant = () => {
                       }
                     }}
                     className="min-w-0 flex-1"
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading}
+                    disabled={!hasAcceptedDataUse}
                   />
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/*,.heic,.heif"
                     className="hidden"
                     aria-label="Upload payment screenshot"
                     disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || Boolean(pendingRecordChange)}
@@ -2186,12 +2826,13 @@ export const FloatingAIAssistant = () => {
                     <ImagePlus className="h-4 w-4" />
                   </Button>
                   <Button
+                    type="button"
                     onClick={() => { void handleSendMessage(); }}
                     size="icon"
                     aria-label={imageDataUrl ? 'Read screenshot' : 'Send question'}
-                    disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || (!inputValue.trim() && !imageDataUrl)}
+                    disabled={!hasAcceptedDataUse || (!inputValue.trim() && !imageDataUrl)}
                   >
-                    {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                    {isLoading && !inputValue.trim() ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl && !inputValue.trim() ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                   </Button>
                 </div>
                 {!hasAcceptedDataUse && (

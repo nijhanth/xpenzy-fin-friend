@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
-import { database } from '@/lib/database';
+import { loadNotesOfflineFirst } from '@/lib/notesCache';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-type ReminderOption = { id: string; title: string; amount: number | string; is_completed: boolean };
+type ReminderOption = {
+  id: string;
+  title: string;
+  amount?: number | string | null;
+  is_completed: boolean;
+  repeat_monthly?: boolean | null;
+};
 
-const formatAmount = (amount: number | string) => new Intl.NumberFormat('en-IN', {
+const formatAmount = (amount?: number | string | null) => new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',
   maximumFractionDigits: 2,
@@ -16,13 +22,14 @@ export const ReminderCompletionField = ({
   onChange,
   disabled = false,
   refreshKey,
-  completionMode = 'offer',
   excludedReminderIds,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   refreshKey?: string | boolean;
+  // Accepted for older call sites; completion now follows one rule for
+  // every payment type, so there is no per-form mode anymore.
   completionMode?: 'complete' | 'offer';
   excludedReminderIds?: ReadonlySet<string>;
 }) => {
@@ -30,7 +37,7 @@ export const ReminderCompletionField = ({
 
   useEffect(() => {
     let cancelled = false;
-    void database.notes.getAll().then((items) => {
+    void loadNotesOfflineFirst().then((items) => {
       if (!cancelled) {
         setReminders(items.filter((item) => item.id === value || !excludedReminderIds?.has(item.id)));
       }
@@ -49,15 +56,13 @@ export const ReminderCompletionField = ({
           <SelectItem value="none">No related reminder</SelectItem>
           {reminders.map((reminder) => (
             <SelectItem key={reminder.id} value={reminder.id}>
-              {reminder.title} · {formatAmount(reminder.amount)} · {reminder.is_completed ? 'Completed' : 'Active'}
+              {reminder.title} · {formatAmount(reminder.amount)} · {reminder.is_completed ? 'Completed' : reminder.repeat_monthly ? 'Monthly' : 'Active'}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {completionMode === 'complete'
-          ? 'Saving this expense will mark the selected reminder complete.'
-          : 'After saving, you can mark the selected reminder complete.'}
+        Saving this marks the reminder paid. A monthly reminder moves to next month. You can undo from the message after saving.
       </p>
     </div>
   );

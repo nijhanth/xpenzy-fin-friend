@@ -41,7 +41,7 @@ const DrawerContent = React.forwardRef<
     <DrawerPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[10px] border bg-background",
+        "fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto max-h-[calc(var(--vv-height,100dvh)-env(safe-area-inset-top)-1rem)] pb-[env(safe-area-inset-bottom)] w-full max-w-none min-w-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-t-[10px] border bg-background",
         className
       )}
       {...props}

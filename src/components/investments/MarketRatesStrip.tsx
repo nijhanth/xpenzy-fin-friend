@@ -13,7 +13,7 @@ interface MarketRates {
 const inr = (value: number, digits = 2) =>
   value.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
-function Sparkline({ series, positive, active }: { series: number[]; positive: boolean; active: boolean }) {
+function Sparkline({ series, positive, active, lineColor }: { series: number[]; positive: boolean; active: boolean; lineColor?: string }) {
   if (!series || series.length < 2) return <div className="h-10 w-24 shrink-0 sm:w-32" aria-hidden />;
   const min = Math.min(...series);
   const max = Math.max(...series);
@@ -23,16 +23,18 @@ function Sparkline({ series, positive, active }: { series: number[]; positive: b
     const y = 34 - ((value - min) / range) * 30;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
-  const color = positive ? '#34d399' : '#f87171';
+  const color = lineColor ?? (positive ? '#34d399' : '#f87171');
+  const lastY = 34 - ((series[series.length - 1] - min) / range) * 30;
   return (
-    <svg viewBox="0 0 100 38" preserveAspectRatio="none" className="h-10 w-24 shrink-0 sm:w-36" style={{ filter: `drop-shadow(0 4px 10px ${positive ? 'rgba(52,211,153,.45)' : 'rgba(248,113,113,.4)'})` }} aria-hidden>
-      <polygon points={`0,38 ${points.join(' ')} 100,38`} fill={color} opacity="0.14" />
+    <svg viewBox="0 0 100 38" preserveAspectRatio="none" className="h-10 w-24 shrink-0 sm:w-36" style={{ filter: `drop-shadow(0 4px 10px ${color}66)` }} aria-hidden>
+      <polygon points={`0,38 ${points.join(' ')} 100,38`} fill={color} opacity="0.16" />
       <polyline points={points.join(' ')} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" pathLength={100} strokeDasharray={100} className={active ? 'market-sparkline' : undefined} key={active ? 'active' : 'idle'} />
+      <circle cx="99" cy={lastY.toFixed(1)} r="2.2" fill={color} stroke="#ffffff" strokeWidth="0.8" />
     </svg>
   );
 }
 
-function RateCard({ label, value, sub, change, changePercent, series, goldValue, active }: {
+function RateCard({ label, value, sub, change, changePercent, series, goldValue, lineColor, active }: {
   label: string;
   value: string;
   sub?: string;
@@ -40,6 +42,7 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue,
   changePercent: number | null;
   series: number[];
   goldValue?: boolean;
+  lineColor?: string;
   active: boolean;
 }) {
   const positive = (changePercent ?? 0) >= 0;
@@ -56,7 +59,7 @@ function RateCard({ label, value, sub, change, changePercent, series, goldValue,
         )}
         {sub && <p className="mt-0.5 text-xs tabular-nums text-white/70">{sub}</p>}
       </div>
-      <Sparkline series={series} positive={positive} active={active} />
+      <Sparkline series={series} positive={positive} active={active} lineColor={lineColor} />
     </article>
   );
 }
@@ -133,10 +136,10 @@ export function MarketRatesStrip() {
             value={`₹${inr(rates.gold.perGram24k, 0)}`}
             sub={`22K ₹${inr(rates.gold.perGram22k, 0)} · 18K ₹${inr(rates.gold.perGram18k, 0)}`}
             change={null}
-            changePercent={rates.gold.changePercent} goldValue
+            changePercent={rates.gold.changePercent} goldValue lineColor="#fbbf24"
             series={rates.gold.series} active={activeCard === 2}
           />
-          <RateCard label="Silver / gram" value={`₹${inr(rates.silver.perGram)}`} change={null} changePercent={rates.silver.changePercent} series={rates.silver.series} active={activeCard === 3} />
+          <RateCard label="Silver / gram" value={`₹${inr(rates.silver.perGram)}`} change={null} changePercent={rates.silver.changePercent} lineColor="#e2e8f0" series={rates.silver.series} active={activeCard === 3} />
         </div>
       ) : (
         <div className="flex gap-4 px-4 py-5" role="status" aria-label="Loading market rates">
