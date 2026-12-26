@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { formatDisplayDate } from '@/lib/dateFormat';
-import { useNotifications } from '@/hooks/useNotifications';
 import { 
   User, 
   Moon, 
@@ -19,7 +18,14 @@ import {
   Loader2,
   ImagePlus,
   Camera,
+  Play,
+  Star,
 } from 'lucide-react';
+import { REPLAY_TOUR_EVENT } from '@/lib/newUserTour';
+import { getOnline, isNetworkError, probeConnectivity, useOnline } from '@/lib/connectivity';
+import { loadCachedSettings, saveCachedSettings, withSettingsTimeout } from '@/lib/settingsCache';
+import { enqueueOp, pendingCount } from '@/lib/offlineQueue';
+import { formatBackupCounts, getBackupCounts, missingBackupSections, totalBackupCount } from '@/lib/backupIntegrity';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { UserMenu } from '@/components/ui/user-menu';
@@ -29,7 +35,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { LegalDialog, type LegalPageType } from '@/components/ui/legal-dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
@@ -37,17 +43,43 @@ import { Label } from '@/components/ui/label';
 import { database } from '@/lib/database';
 import { useToast } from '@/hooks/use-toast';
 import type { useAppUpdate } from '@/hooks/useAppUpdate';
+import { CURRENT_WHATS_NEW } from '@/lib/whatsNew';
+import { OPEN_APP_UPDATES_EVENT, consumeAppUpdatesFocus } from '@/lib/appUpdateNotification';
 import { Security } from './Security';
+import { EmailAutoAdd } from '@/components/settings/EmailAutoAdd';
 import { CARD_COLORS, CARD_PAGE_LABELS, cardStyleFromConfig, getCardConfig, resetCardConfig, setCardConfig, type CardPage } from '@/lib/cardColors';
 import { isGoogleDriveConfigured, uploadBackupToDrive, downloadLatestBackupFromDrive } from '@/lib/googleDriveBackup';
+import { driveBackupReminderState, normalizeDrivePeriod } from '@/lib/driveBackupReminder';
 import { AccountManagement } from '@/components/settings/AccountManagement';
+import { DeleteAccountDialog } from '@/components/settings/DeleteAccountDialog';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
+import { ReviewXpenzy } from '@/components/reviews/ReviewXpenzy';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { usePrivacy } from '@/contexts/PrivacyContext';
 import { maskEmail, maskName } from '@/lib/security';
 import { useTheme } from 'next-themes';
+import { useLanguage, languageOptions } from '@/i18n/language';
+import { readLoadDiagnostic } from '@/lib/loadDiagnostics';
 
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+// On touch devices the keyboard covers the lower half of the dialog;
+// keep the focused field visible inside the scrollable body.
+const scrollFocusedFieldIntoView = (event: React.FocusEvent) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches('input, textarea, select')) return;
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+};
 interface SettingsProps {
   appUpdate: ReturnType<typeof useAppUpdate>;
   onNavigate?: (screen: string) => void;
@@ -57,29 +89,82 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const { user } = useAuth();
   const { preferences } = usePrivacy();
   const { theme, resolvedTheme, setTheme } = useTheme();
+  const { t, language, setLanguage } = useLanguage();
   const { resetFinancialData, data: financialData } = useFinancial();
-  const [accountsOpen, setAccountsOpen] = useState(false);
+  const online = useOnline();
+  const [accountsOpen, setAccountsOpen] = useState(() => {
+    // New-user tour step 2 highlights Add Account inside this section.
+    try {
+      if (sessionStorage.getItem('xpenzy:tour-open-accounts') === '1') {
+        sessionStorage.removeItem('xpenzy:tour-open-accounts');
+        return true;
+      }
+    } catch { /* ignore */ }
+    return false;
+  });
+  useEffect(() => {
+    const openAccounts = () => setAccountsOpen(true);
+    window.addEventListener('xpenzy:tour-open-accounts', openAccounts);
+    return () => window.removeEventListener('xpenzy:tour-open-accounts', openAccounts);
+  }, []);
+  // App-update notification tap / deep link
+  // (/app?screen=settings&section=app-updates): land on the App
+  // updates card, not the top of Settings. Retries cover the page
+  // still settling (screen-change scroll-to-top runs first).
+  useEffect(() => {
+    let timers: number[] = [];
+    const scrollToAppUpdates = () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers = [350, 900].map((delay) => window.setTimeout(() => {
+        document.getElementById('app-updates')
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, delay));
+    };
+    if (consumeAppUpdatesFocus()) scrollToAppUpdates();
+    const onOpenAppUpdates = () => {
+      consumeAppUpdatesFocus();
+      scrollToAppUpdates();
+    };
+    window.addEventListener(OPEN_APP_UPDATES_EVENT, onOpenAppUpdates);
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      window.removeEventListener(OPEN_APP_UPDATES_EVENT, onOpenAppUpdates);
+    };
+  }, []);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
   const [, setColorTick] = useState(0);
   const [cardDrafts, setCardDrafts] = useState<Record<string, ReturnType<typeof getCardConfig>>>({});
-  const [drivePeriod, setDrivePeriod] = useState(() => localStorage.getItem('xpenzy-drive-backup-period') || 'weekly');
+  const [drivePeriod, setDrivePeriod] = useState(() => normalizeDrivePeriod(localStorage.getItem('xpenzy-drive-backup-period')));
   const [lastDriveBackup, setLastDriveBackup] = useState(() => localStorage.getItem('xpenzy-last-drive-backup'));
   const [driveAccount, setDriveAccount] = useState(() => localStorage.getItem('xpenzy-drive-account'));
   const [restorePreview, setRestorePreview] = useState<any>(null);
+  const [restoreSource, setRestoreSource] = useState<{ kind: string; fileName?: string; fileDate?: string | null; driveAccount?: string | null } | null>(null);
+  const [restoreResult, setRestoreResult] = useState<any>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  // Backup requested while phone-only changes are still unsynced: warn
+  // first, let the user cancel or knowingly continue without them.
+  const [pendingExportWarning, setPendingExportWarning] = useState<{ action: 'download' | 'drive'; count: number } | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const userId = user?.id;
   const { toast } = useToast();
-  const { requestPermission } = useNotifications();
   
-  const [pushNotifications, setPushNotifications] = useState(true);
-  const [aiMemoryEnabled, setAiMemoryEnabled] = useState(true);
-  const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>([]);
+  // Notification settings live in ONE surface: the Notifications
+  // card below (NotificationSettings). A second push_notifications
+  // state/handler used to sit here, loaded and cached but never
+  // shown or honoured by the push sender — removed in Batch 4.
+  const [aiMemoryEnabled, setAiMemoryEnabled] = useState(() => loadCachedSettings(user?.id).aiMemoryEnabled ?? true);
+  const [aiMemories, setAiMemories] = useState<Array<{ id: string; memory: string }>>(() => loadCachedSettings(user?.id).aiMemories ?? []);
+  const [cachedDisplayName, setCachedDisplayName] = useState(() => loadCachedSettings(user?.id).displayName || '');
   const [isUpdatingAIMemory, setIsUpdatingAIMemory] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  // Settings must never block on the network: cached/local values render
+  // immediately and server values only refresh them in the background.
+  const [isLoading, setIsLoading] = useState(false);
   
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [cropSrc, setCropSrc] = useState<string | null>(null);
@@ -91,7 +176,12 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [passwordFieldError, setPasswordFieldError] = useState<{ fieldId: string; message: string } | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileInitialName, setProfileInitialName] = useState('');
+  const profileLockRef = useRef(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
+  const [showDeleteAccountDialog, setShowDeleteAccountDialog] = useState(false);
   const [legalDialog, setLegalDialog] = useState<LegalPageType | null>(null);
   const [isResettingData, setIsResettingData] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
@@ -114,44 +204,80 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     };
     img.src = cropSrc;
   }, [cropSrc, cropZoom, cropX, cropY]);
-  const { status: updateStatus, history, historyError, checkForUpdates, applyUpdate } = appUpdate;
+  const { status: updateStatus, history, historyError, whatsNew, lastCheckedAt, checkForUpdates, applyUpdate } = appUpdate;
 
-  // Load user preferences
+  // Load user preferences: cache first (fully usable offline), then a
+  // verified-connectivity background refresh. A network failure offline
+  // is expected and must not toast "could not be fully loaded".
   useEffect(() => {
-    const loadPreferences = async () => {
-      try {
-        const prefs = await database.userPreferences.get();
-        if (prefs) {
-          if (!localStorage.getItem('vite-ui-theme')) setTheme(prefs.theme === 'dark' ? 'dark' : 'light');
-          setPushNotifications(prefs.push_notifications);
-          setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
-        }
+    if (!userId) return;
+    let cancelled = false;
+    const cached = loadCachedSettings(userId);
+    if (cached.aiMemoryEnabled !== undefined) setAiMemoryEnabled(cached.aiMemoryEnabled);
+    if (cached.aiMemories) setAiMemories(cached.aiMemories);
+    if (cached.displayName) setCachedDisplayName(cached.displayName);
 
-        const { data: memories, error: memoriesError } = await supabase
-          .from('ai_user_memories')
-          .select('id, memory')
-          .eq('user_id', userId!)
-          .order('created_at', { ascending: false });
-        if (memoriesError) throw memoriesError;
-        setAiMemories(memories || []);
-      } catch (error) {
-        console.error('Error loading preferences and AI memories:', error);
-        toast({
-          title: 'Settings could not be fully loaded',
-          description: error instanceof Error ? error.message : 'Please try again.',
-          variant: 'destructive',
+    const refresh = async () => {
+      // getOnline() can be stale-true when the network just dropped;
+      // verify before touching Supabase so offline opens stay silent.
+      if (!(await probeConnectivity(true)) || cancelled) return;
+      const [prefsResult, memoriesResult] = await Promise.allSettled([
+        withSettingsTimeout(database.userPreferences.get()),
+        withSettingsTimeout((async () => {
+          const { data, error } = await supabase
+            .from('ai_user_memories')
+            .select('id, memory')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return data || [];
+        })()),
+      ]);
+      if (cancelled) return;
+      if (prefsResult.status === 'fulfilled' && prefsResult.value) {
+        const prefs = prefsResult.value;
+        if (!localStorage.getItem('vite-ui-theme')) setTheme(prefs.theme === 'dark' ? 'dark' : 'light');
+        setAiMemoryEnabled(prefs.ai_memory_enabled ?? true);
+        saveCachedSettings(userId, {
+          aiMemoryEnabled: prefs.ai_memory_enabled ?? true,
         });
-      } finally {
-        setIsLoading(false);
+      } else if (prefsResult.status === 'rejected' && !isNetworkError(prefsResult.reason)) {
+        console.error('Error loading preferences:', prefsResult.reason);
       }
+      if (memoriesResult.status === 'fulfilled') {
+        setAiMemories(memoriesResult.value);
+        saveCachedSettings(userId, { aiMemories: memoriesResult.value });
+      } else if (!isNetworkError(memoriesResult.reason)) {
+        console.error('Error loading AI memories:', memoriesResult.reason);
+      }
+      setIsLoading(false);
     };
-    if (userId) void loadPreferences();
-  }, [setTheme, toast, userId]);
+    void refresh();
+    return () => { cancelled = true; };
+    // Re-run when connectivity returns so cached values refresh themselves.
+  }, [setTheme, userId, online]);
+
+  const needsInternet = async (what: string) => {
+    if (await probeConnectivity(true)) return false;
+    toast({ title: 'Needs internet', description: `${what} needs internet. Connect and try again. Nothing was changed.`, variant: 'destructive' });
+    return true;
+  };
 
   const updatePreference = async (key: string, value: any) => {
+    if (key === 'ai_memory_enabled') saveCachedSettings(userId, { aiMemoryEnabled: value });
+    if (!getOnline()) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: { [key]: value } });
+      toast({ title: 'Saved offline', description: 'Setting saved on this device. It will sync when internet returns.' });
+      return;
+    }
     try {
       await database.userPreferences.upsert({ [key]: value });
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'preference', action: 'rpc', payload: { [key]: value } });
+        toast({ title: 'Saved offline', description: 'Setting saved on this device. It will sync when internet returns.' });
+        return;
+      }
       console.error('Error updating preference:', error);
       toast({
         title: "Error",
@@ -167,28 +293,19 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     await updatePreference('theme', newTheme);
   };
 
-  const handlePushNotificationsChange = async (value: boolean) => {
-    if (value) {
-      // Request browser notification permission
-      const granted = await requestPermission();
-      if (!granted) {
-        toast({
-          title: "Permission Required",
-          description: "Please allow notifications in your browser settings",
-          variant: "destructive",
-        });
-        return;
-      }
-    }
-    setPushNotifications(value);
-    await updatePreference('push_notifications', value);
-  };
-
   const handleAIMemoryChange = async (value: boolean) => {
     setIsUpdatingAIMemory(true);
     try {
+      if (!getOnline()) {
+        enqueueOp({ entity: 'preference', action: 'rpc', payload: { ai_memory_enabled: value } });
+        setAiMemoryEnabled(value);
+        saveCachedSettings(userId, { aiMemoryEnabled: value });
+        toast({ title: 'Saved offline', description: 'AI memory setting will sync when internet returns.' });
+        return;
+      }
       await database.userPreferences.upsert({ ai_memory_enabled: value });
       setAiMemoryEnabled(value);
+      saveCachedSettings(userId, { aiMemoryEnabled: value });
       toast({
         title: value ? 'AI memory enabled' : 'AI memory disabled',
         description: value
@@ -196,6 +313,13 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           : 'Xpenzy AI will stop saving and using personal memories.',
       });
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'preference', action: 'rpc', payload: { ai_memory_enabled: value } });
+        setAiMemoryEnabled(value);
+        saveCachedSettings(userId, { aiMemoryEnabled: value });
+        toast({ title: 'Saved offline', description: 'AI memory setting will sync when internet returns.' });
+        return;
+      }
       console.error('Error updating AI memory preference:', error);
       toast({
         title: 'Could not update AI memory setting',
@@ -211,10 +335,22 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     if (!user?.id || aiMemories.length === 0) return;
     if (!window.confirm('Delete all saved AI memories? This will not delete your chat history or financial records.')) return;
 
+    if (!getOnline()) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: {}, meta: { kind: 'clearAiMemories' } });
+      setAiMemories([]);
+      saveCachedSettings(userId, { aiMemories: [] });
+      toast({ title: 'Saved offline', description: 'AI memories will be deleted when internet returns.' });
+      return;
+    }
     setIsUpdatingAIMemory(true);
     const { error } = await supabase.from('ai_user_memories').delete().eq('user_id', user.id);
     setIsUpdatingAIMemory(false);
-    if (error) {
+    if (error && isNetworkError(error)) {
+      enqueueOp({ entity: 'preference', action: 'rpc', payload: {}, meta: { kind: 'clearAiMemories' } });
+      setAiMemories([]);
+      saveCachedSettings(userId, { aiMemories: [] });
+      toast({ title: 'Saved offline', description: 'AI memories will be deleted when internet returns.' });
+    } else if (error) {
       toast({
         title: 'Could not delete AI memories',
         description: error.message,
@@ -222,19 +358,50 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       });
     } else {
       setAiMemories([]);
+      saveCachedSettings(userId, { aiMemories: [] });
       toast({ title: 'AI memories deleted' });
     }
   };
 
   const handleEditProfile = async () => {
+    if (profileLockRef.current) return;
+    profileLockRef.current = true;
+    setIsSavingProfile(true);
+    try {
+      await saveProfile();
+    } finally {
+      profileLockRef.current = false;
+      setIsSavingProfile(false);
+    }
+  };
+
+  const saveProfile = async () => {
+    if (!getOnline()) {
+      enqueueOp({ entity: 'profile', action: 'rpc', payload: { displayName } });
+      setCachedDisplayName(displayName);
+      saveCachedSettings(userId, { displayName });
+      setShowEditProfile(false);
+      toast({ title: 'Saved offline', description: 'Name saved on this device. It will sync when internet returns.' });
+      return;
+    }
     try {
       await database.profile.update(displayName);
+      setCachedDisplayName(displayName);
+      saveCachedSettings(userId, { displayName });
       setShowEditProfile(false);
       toast({
         title: "Success",
         description: "Profile updated successfully",
       });
     } catch (error) {
+      if (isNetworkError(error)) {
+        enqueueOp({ entity: 'profile', action: 'rpc', payload: { displayName } });
+        setCachedDisplayName(displayName);
+        saveCachedSettings(userId, { displayName });
+        setShowEditProfile(false);
+        toast({ title: 'Saved offline', description: 'Name saved on this device. It will sync when internet returns.' });
+        return;
+      }
       console.error('Error updating profile:', error);
       toast({
         title: "Error",
@@ -247,6 +414,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
   const confirmCropAndUpload = async () => {
     if (!cropSrc || !user?.id) return;
+    if (await needsInternet('Profile photo upload')) return;
     setIsUploadingAvatar(true);
     try {
       const img = new Image();
@@ -370,6 +538,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
   const handleRemoveAvatar = async () => {
     if (!user?.id) return;
+    if (await needsInternet('Profile photo remove')) return;
     setIsUploadingAvatar(true);
     try {
       const { error: updateError } = await supabase.auth.updateUser({
@@ -415,33 +584,33 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       return;
     }
 
+    const failPassword = (fieldId: string, message: string) => {
+      setPasswordFieldError({ fieldId, message });
+      window.setTimeout(() => {
+        const element = document.getElementById(fieldId);
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element?.focus({ preventScroll: true });
+      }, 50);
+    };
+    setPasswordFieldError(null);
+    if (!currentPassword) {
+      failPassword('current-password', 'Enter your current password.');
+      return;
+    }
     if (newPassword.length < 8 || newPassword.length > 128) {
-      toast({
-        title: 'Invalid new password',
-        description: 'Use a password between 8 and 128 characters.',
-        variant: 'destructive',
-      });
+      failPassword('new-password', 'Use a password between 8 and 128 characters.');
       return;
     }
-
     if (newPassword !== confirmNewPassword) {
-      toast({
-        title: 'Passwords do not match',
-        description: 'Enter the same new password in both fields.',
-        variant: 'destructive',
-      });
+      failPassword('confirm-new-password', 'Enter the same new password in both fields.');
       return;
     }
-
     if (currentPassword === newPassword) {
-      toast({
-        title: 'Choose a different password',
-        description: 'Your new password must be different from your current password.',
-        variant: 'destructive',
-      });
+      failPassword('new-password', 'Your new password must be different from your current password.');
       return;
     }
 
+    if (await needsInternet('Change password')) return;
     setIsChangingPassword(true);
     try {
       const { error: verificationError } = await supabase.auth.signInWithPassword({
@@ -450,11 +619,8 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       });
 
       if (verificationError) {
-        toast({
-          title: 'Current password could not be verified',
-          description: 'Check your current password and try again.',
-          variant: 'destructive',
-        });
+        setPasswordFieldError({ fieldId: 'current-password', message: 'Check your current password and try again.' });
+        document.getElementById('current-password')?.focus();
         return;
       }
 
@@ -478,46 +644,59 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
 
-  const handleExportData = async () => {
+  const runExport = async (action: 'download' | 'drive', pending: number) => {
+    if (isExporting) return;
+    setIsExporting(true);
     try {
-      const data = await database.dataExport.exportAllData();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `xpenzy-backup-${new Date().toISOString().split('T')[0]}.json`;
-      a.click();
-      toast({
-        title: "Success",
-        description: "Backup downloaded. Keep this file safe.",
-      });
+      // Throws if ANY part could not be read — no partial file, no
+      // false "Success". The pending count is stamped into the file.
+      const data = await database.dataExport.exportAllData(pending);
+      const countsText = formatBackupCounts(data.counts || getBackupCounts(data));
+      const pendingNote = pending > 0 ? ` ${pending} unsynced phone change${pending === 1 ? '' : 's'} NOT included.` : '';
+      if (action === 'download') {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `xpenzy-backup-${istToday()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast({
+          title: 'Backup downloaded',
+          description: `${countsText}.${pendingNote} Keep this file safe.`,
+        });
+      } else {
+        const file = await uploadBackupToDrive(data);
+        const now = new Date().toISOString();
+        localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(file.driveAccount || localStorage.getItem('xpenzy-drive-account'));
+        toast({ title: 'Saved to Google Drive', description: `${file.name || 'Xpenzy backup uploaded.'} ${countsText}.${pendingNote}` });
+      }
     } catch (error) {
       console.error('Error exporting data:', error);
       toast({
-        title: "Error",
-        description: "Failed to download backup",
-        variant: "destructive",
+        title: action === 'drive' ? 'Google Drive backup failed' : 'Backup failed',
+        description: error instanceof Error ? error.message : 'Backup was NOT created. Please try again.',
+        variant: 'destructive',
       });
-    }
+    } finally { setIsExporting(false); }
   };
 
-
-
-  const handleDriveBackup = async () => {
-    try {
-      const data = await database.dataExport.exportAllData();
-      const file = await uploadBackupToDrive(data);
-      const now = new Date().toISOString();
-      localStorage.setItem('xpenzy-last-drive-backup', now); setLastDriveBackup(now); setDriveAccount(localStorage.getItem('xpenzy-drive-account'));
-      toast({ title: 'Saved to Google Drive', description: file.name || 'Xpenzy backup uploaded.' });
-    } catch (error) {
-      toast({ title: 'Google Drive backup failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
-    }
+  const requestExport = async (action: 'download' | 'drive') => {
+    if (await needsInternet(action === 'drive' ? 'Google Drive backup' : 'Backup download')) return;
+    const pending = pendingCount();
+    if (pending > 0) { setPendingExportWarning({ action, count: pending }); return; }
+    await runExport(action, 0);
   };
+  const handleExportData = () => void requestExport('download');
+  const handleDriveBackup = () => void requestExport('drive');
+
   const handleDriveRestore = async () => {
+    if (await needsInternet('Google Drive restore')) return;
     try {
-      const { backup } = await downloadLatestBackupFromDrive();
+      const { backup, name, createdTime, driveAccount: account } = await downloadLatestBackupFromDrive();
       if (!backup || (!Array.isArray(backup.expenses) && !Array.isArray(backup.income))) throw new Error('Latest Drive file is not an Xpenzy backup');
+      setRestoreResult(null);
+      setRestoreSource({ kind: 'Google Drive', fileName: name, fileDate: createdTime, driveAccount: account });
       setRestorePreview(backup);
     } catch (error) {
       toast({ title: 'Google Drive restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
@@ -531,26 +710,27 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     try {
       const parsed = JSON.parse(await file.text());
       if (!parsed || (!Array.isArray(parsed.expenses) && !Array.isArray(parsed.income))) throw new Error('Not an Xpenzy backup file');
+      setRestoreResult(null);
+      setRestoreSource({ kind: 'Backup file', fileName: file.name, fileDate: new Date(file.lastModified).toISOString() });
       setRestorePreview(parsed);
     } catch {
       toast({ title: 'Invalid backup file', description: 'Choose the JSON file downloaded from Xpenzy backup.', variant: 'destructive' });
     }
   };
   const confirmRestore = async () => {
-    if (!restorePreview) return;
+    if (await needsInternet('Backup restore')) return;
+    if (!restorePreview || isRestoring) return;
     setIsRestoring(true);
     try {
       const result: any = await database.dataExport.restoreBackup(restorePreview);
-      setRestorePreview(null);
-      const failed = Object.entries(result).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0);
-      toast({ title: failed ? 'Backup restored with some skipped rows' : 'Backup restored',
-        description: failed ? `${failed} rows skipped. ${result._firstError || ''} Close and reopen app.` : 'Close and reopen the app to see restored data.' });
+      setRestoreResult(result);
     } catch (error) {
       toast({ title: 'Restore failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
     } finally { setIsRestoring(false); }
   };
 
   const handleResetAllData = async () => {
+    if (await needsInternet('Reset financial data')) return;
     if (!user?.email) {
       toast({
         title: 'Unable to verify your account',
@@ -590,7 +770,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
       setResetPassword('');
       toast({
         title: "Financial data reset",
-        description: "Your accounts, transactions, savings, investments, budgets, notes, and AI history have been deleted.",
+        description: "Your accounts, transactions, savings, investments, budgets, reminders, and AI history have been deleted.",
       });
     } catch (error) {
       console.error('Error resetting data:', error);
@@ -604,18 +784,36 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     }
   };
 
+  const restoreFailedCount = restoreResult
+    ? Object.entries(restoreResult).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0)
+    : 0;
+  const restoreUnlinkedCount = Number(restoreResult?._unlinkedRows || 0);
+  const restoreClean = restoreFailedCount === 0 && restoreUnlinkedCount === 0;
+  const restoreTotal = restoreResult
+    ? Object.entries(restoreResult)
+      .filter(([k]) => !k.startsWith('_') && !k.endsWith('_failed') && !k.endsWith('_unlinked'))
+      .reduce((sum, [, v]: any) => sum + Number(v), 0)
+    : 0;
+  const closeRestoreDialog = () => { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); };
+
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6">
+    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6 lg:grid lg:max-w-6xl lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0 lg:pb-10 [&>*]:min-w-0">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
+      <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] lg:col-span-2 bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Settings</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('settings')}</h1>
           
         </div>
       </div>
 
+      {!online && (
+        <p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm lg:col-span-2">
+          Offline — showing settings saved on this device. Changes here save on this phone and sync when internet returns.
+        </p>
+      )}
+
       {/* Profile Section */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm lg:col-span-2">
         <CardContent className="p-4">
           <div className="flex items-center gap-4">
             <div className="relative shrink-0">
@@ -655,7 +853,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             />
             <div className="flex-1">
               <p className="font-medium text-foreground">
-                {user?.user_metadata?.display_name || 'User'}
+                {cachedDisplayName || user?.user_metadata?.display_name || 'User'}
               </p>
               <p className="break-all text-sm text-muted-foreground">
                 {user?.email || ''}
@@ -665,7 +863,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               variant="ghost" 
               size="icon"
               onClick={() => {
-                setDisplayName(user?.user_metadata?.display_name || '');
+                const initialName = cachedDisplayName || user?.user_metadata?.display_name || '';
+                setDisplayName(initialName);
+                setProfileInitialName(initialName);
                 setShowEditProfile(true);
               }}
             >
@@ -675,30 +875,56 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </CardContent>
       </Card>
 
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setAccountsOpen(!accountsOpen)} aria-expanded={accountsOpen}
           className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
-          <div><p className="font-medium">Accounts</p>
+          <div><p className="font-medium">{t('accounts')}</p>
           <p className="text-sm text-muted-foreground">{financialData.accounts.filter((a) => a.isActive).length} active account{financialData.accounts.filter((a) => a.isActive).length === 1 ? '' : 's'} · bank, wallet, cash</p></div>
           <span className="text-lg text-muted-foreground">{accountsOpen ? '⌃' : '›'}</span>
         </button>
         {accountsOpen && <div className="mt-2"><AccountManagement /></div>}
       </div>
 
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setSecurityOpen(!securityOpen)} aria-expanded={securityOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-5 w-5" /></span>
-            <div><p className="font-medium">Security</p><p className="text-sm text-muted-foreground">App Lock, change password, sign out devices</p></div>
+            <div><p className="font-medium">{t('security')}</p><p className="text-sm text-muted-foreground">App Lock, change password, sign out devices</p></div>
           </div>
           <span className="text-lg text-muted-foreground">{securityOpen ? '⌃' : '›'}</span>
         </button>
         {securityOpen && <div className="mt-2"><Security embedded onChangePassword={() => setShowChangePassword(true)} /></div>}
       </div>
+      <div className="overflow-hidden rounded-[24px] border border-border/70 bg-card shadow-sm">
+        <button type="button" onClick={() => setLanguageOpen(!languageOpen)} aria-expanded={languageOpen}
+          className="flex w-full items-center justify-between gap-3 p-4 text-left active:scale-[0.99]">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Languages className="h-5 w-5" /></span>
+            <div className="min-w-0"><p className="font-medium">{t('language')}</p><p className="text-sm text-muted-foreground">{t('languageHint')}</p></div>
+          </div>
+          <span className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
+            {languageOptions.find((o) => o.value === language)?.native}
+            <span className="text-lg">{languageOpen ? '⌃' : '›'}</span>
+          </span>
+        </button>
+        {languageOpen && (
+          <div className="border-t border-border/60 p-2" role="listbox" aria-label={t('language')}>
+            {languageOptions.map((o) => (
+              <button key={o.value} type="button" role="option" aria-selected={language === o.value}
+                onClick={() => { setLanguage(o.value); setLanguageOpen(false); }}
+                className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm ${language === o.value ? 'bg-primary/10 font-semibold text-primary' : 'text-foreground'}`}>
+                <span>{o.native}</span>
+                {language === o.value && <Check className="h-4 w-4 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <EmailAutoAdd onOpenWaiting={() => onNavigate?.('waiting')} />
       <div className="rounded-[24px] border border-border/70 bg-card p-4 shadow-sm">
         <div className="flex items-center gap-3">
           {(resolvedTheme || theme) === 'dark' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          <div><p className="font-medium">Appearance</p><p className="text-sm text-muted-foreground">Auto follows your mobile</p></div>
+          <div><p className="font-medium">{t('appearance')}</p><p className="text-sm text-muted-foreground">Auto follows your mobile</p></div>
         </div>
         <div className="mt-3 grid grid-cols-3 gap-2">
           {([['light','☀️ Light'],['dark','🌙 Dark'],['system','📱 Auto']] as const).map(([value,label]) => (
@@ -706,7 +932,15 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           ))}
         </div>
       </div>
-      <div>
+      <button type="button" data-tour="replay-tour" onClick={() => window.dispatchEvent(new Event(REPLAY_TOUR_EVENT))}
+        className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Play className="h-5 w-5" /></span>
+          <div><p className="font-medium">Replay tour</p><p className="text-sm text-muted-foreground">See the new user tour again</p></div>
+        </div>
+        <span className="text-lg text-muted-foreground">›</span>
+      </button>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setColorsOpen(!colorsOpen)} aria-expanded={colorsOpen} className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm">
           <div><p className="font-medium">Card colours</p><p className="text-sm text-muted-foreground">Choose top card colour for each page</p></div>
           <span className="text-lg text-muted-foreground">{colorsOpen ? '⌃' : '›'}</span>
@@ -813,7 +1047,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           {['UPI', 'Cash', 'Card', 'Bank Transfer', 'Net Banking'].map((mode) => <option key={mode} value={mode}>{mode}</option>)}
         </select>
       </div>
-      <div>
+      <div className="lg:col-span-2">
         <button type="button" onClick={() => setNotificationsOpen(!notificationsOpen)} aria-expanded={notificationsOpen}
           className="flex w-full items-center justify-between gap-3 rounded-[24px] border border-border/70 bg-card p-4 text-left shadow-sm active:scale-[0.99]">
           <div><p className="font-medium">Notifications</p>
@@ -823,8 +1057,26 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         {notificationsOpen && <div className="mt-2"><NotificationSettings /></div>}
       </div>
 
+      <div className="lg:col-span-2">
+        <button type="button" onClick={() => setReviewOpen(!reviewOpen)} aria-expanded={reviewOpen}
+          className="relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0a1f18] via-[#0d2b20] to-[#07130f] p-4 text-left text-white shadow-lg shadow-emerald-950/20 ring-1 ring-emerald-300/20 transition active:scale-[0.99]">
+          <span aria-hidden className="pointer-events-none absolute -top-14 right-10 h-32 w-32 rounded-full bg-amber-400/20 blur-3xl" />
+          <div className="relative flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-500 shadow-lg shadow-amber-500/30"><Star className="h-5 w-5 fill-emerald-950 text-emerald-950" /></span>
+            <div><p className="font-poppins font-bold">Review Xpenzy</p>
+            <p className="text-sm text-emerald-50/70">Tap stars and write your review</p></div>
+          </div>
+          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-lg text-amber-200">{reviewOpen ? '⌃' : '›'}</span>
+        </button>
+        {reviewOpen && (
+          <div className="mt-2">
+            <ReviewXpenzy displayName={cachedDisplayName || user?.user_metadata?.display_name || 'Xpenzy user'} />
+          </div>
+        )}
+      </div>
+
       {/* AI Personalization */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm lg:col-span-2">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <Sparkles className="w-5 h-5" />
@@ -848,7 +1100,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
-              <p className="font-medium">Saved memories ({aiMemories.length})</p>
+              <p className="font-medium">Saved memories ({aiMemories.length}){!online ? ' · last known' : ''}</p>
             </div>
             <Button
               variant="outline"
@@ -865,7 +1117,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
 
       {/* Privacy & Data */}
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm lg:col-span-2">
         <button type="button" onClick={() => setDataOpen(!dataOpen)} aria-expanded={dataOpen} className="flex w-full items-center justify-between gap-3 p-4 text-left">
           <span className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Shield className="h-5 w-5" /></span>
@@ -876,13 +1128,39 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
         </button>
         {dataOpen && (<CardContent className="space-y-3 pt-0">
           <div className="rounded-2xl bg-muted/50 p-3 text-sm">
-            <p className="font-medium">Google Drive backup</p>
+            <p className="font-medium">Google Drive backup (manual)</p>
+            <p className="mt-0.5 text-muted-foreground">Backup happens only when you tap Backup to Google Drive — Xpenzy cannot upload silently. Choose a reminder below and the app will remind you here and on the home screen when a backup is due.</p>
             <p className="mt-0.5 text-muted-foreground">{driveAccount ? `Connected account: ${driveAccount}` : 'No Google account connected yet.'}</p>
             <p className="mt-0.5 text-muted-foreground">{lastDriveBackup ? `Last backup: ${new Date(lastDriveBackup).toLocaleString('en-IN')}` : 'Not backed up to Drive yet. Tap Backup to Google Drive to start.'}</p>
+            {(() => {
+              const reminder = driveBackupReminderState({
+                period: drivePeriod, lastBackupAt: lastDriveBackup,
+                driveConnected: Boolean(driveAccount), now: new Date(),
+              });
+              if (reminder.due) {
+                return (
+                  <div className="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                    <p className="font-medium">Drive backup is due</p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      {reminder.daysSinceLastBackup === null
+                        ? 'No Drive backup is recorded for this account yet.'
+                        : `Last Drive backup was ${reminder.daysSinceLastBackup} day${reminder.daysSinceLastBackup === 1 ? '' : 's'} ago.`}
+                    </p>
+                    <Button variant="outline" className="mt-2 h-11 w-full justify-start" disabled={!isGoogleDriveConfigured() || isExporting} onClick={() => void handleDriveBackup()}>
+                      <Upload className="w-4 h-4 mr-3" /> Backup to Google Drive now
+                    </Button>
+                  </div>
+                );
+              }
+              if (drivePeriod !== 'off' && reminder.nextDueAt) {
+                return <p className="mt-0.5 text-muted-foreground">Next backup reminder: {reminder.nextDueAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>;
+              }
+              return null;
+            })()}
             <div className="mt-2 flex items-center gap-2">
               <span className="text-muted-foreground">Remind me:</span>
-              <select value={drivePeriod} aria-label="Drive backup period" className="h-10 rounded-xl border border-border bg-background px-2"
-                onChange={(e) => { setDrivePeriod(e.target.value); localStorage.setItem('xpenzy-drive-backup-period', e.target.value); }}>
+              <select value={drivePeriod} aria-label="Drive backup reminder period" className="h-10 rounded-xl border border-border bg-background px-2"
+                onChange={(e) => { const period = normalizeDrivePeriod(e.target.value); setDrivePeriod(period); localStorage.setItem('xpenzy-drive-backup-period', period); }}>
                 <option value="off">Off</option><option value="daily">Daily</option>
                 <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
               </select>
@@ -892,22 +1170,25 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
             variant="outline" 
             className="w-full justify-start h-12"
             onClick={handleExportData}
+            disabled={isExporting}
           >
             <Download className="w-4 h-4 mr-3" />
-            Download backup
+            {isExporting ? 'Preparing backup…' : 'Download backup'}
           </Button>
           <input ref={restoreInputRef} type="file" accept="application/json,.json" className="hidden" onChange={handleRestoreFile} aria-label="Choose backup file" />
           <Button variant="outline" className="w-full justify-start h-12" onClick={() => restoreInputRef.current?.click()}>
             <Upload className="w-4 h-4 mr-3" />
             Restore backup
           </Button>
-          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()} onClick={() => void handleDriveBackup()}>
+          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured() || isExporting} onClick={() => void handleDriveBackup()}>
             <Upload className="w-4 h-4 mr-3" />
             {isGoogleDriveConfigured() ? 'Backup to Google Drive' : 'Google Drive backup (setup pending)'}
           </Button>
-          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()} onClick={() => void handleDriveRestore()}>
+          <Button variant="outline" className="w-full justify-start h-12" disabled={!isGoogleDriveConfigured()}
+            title={isGoogleDriveConfigured() ? 'Restore from Google Drive' : 'Google Drive is not set up yet'}
+            onClick={() => void handleDriveRestore()}>
             <Download className="w-4 h-4 mr-3" />
-            Restore from Google Drive
+            {isGoogleDriveConfigured() ? 'Restore from Google Drive' : 'Restore from Google Drive (setup pending)'}
           </Button>
           
           {([
@@ -941,17 +1222,27 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
 
           <div className="rounded-xl border border-destructive/30 p-4">
             <p className="font-medium text-foreground">Delete account</p>
-            <Button variant="destructive" className="mt-3 w-full justify-start h-12" asChild>
-              <a href={`mailto:support@xpenzy.in?subject=${encodeURIComponent('Delete my Xpenzy account')}&body=${encodeURIComponent(`Please delete my Xpenzy account (${user?.email || 'my account email'}) and all my data. I understand this cannot be undone.`)}`}>
-                <Trash2 className="w-4 h-4 mr-3" />
-                Request account deletion
-              </a>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Permanently delete your login and all your data. We confirm with a code emailed to you.
+            </p>
+            <Button
+              variant="destructive"
+              className="mt-3 w-full justify-start h-12"
+              onClick={() => setShowDeleteAccountDialog(true)}
+            >
+              <Trash2 className="w-4 h-4 mr-3" />
+              Delete account
             </Button>
           </div>
+          <DeleteAccountDialog
+            open={showDeleteAccountDialog}
+            onOpenChange={setShowDeleteAccountDialog}
+            email={user?.email}
+          />
         </CardContent>)}
       </Card>
 
-      <Card className="min-w-0 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
+      <Card id="app-updates" className="min-w-0 scroll-mt-24 lg:col-span-2 overflow-hidden rounded-[24px] border-border/70 bg-card shadow-sm">
         <CardHeader>
           <CardTitle className="text-lg font-semibold flex items-center gap-2">
             <RefreshCw className="w-5 h-5" />
@@ -970,7 +1261,9 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               </div>
               <div>
                 <p className="text-sm font-semibold text-foreground">
-                  {updateStatus === 'available'
+                  {!online
+                    ? 'App updates need internet'
+                    : updateStatus === 'available'
                     ? 'A new Xpenzy update is ready'
                     : updateStatus === 'updating'
                       ? 'Updating Xpenzy…'
@@ -995,51 +1288,221 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 </p>
               </div>
             </div>
-            {updateStatus === 'available' ? (
-              <Button onClick={applyUpdate} className="shrink-0">
-                <Download className="mr-2 h-4 w-4" aria-hidden />
-                Update now
-              </Button>
-            ) : updateStatus === 'updating' ? (
-              <Button disabled className="shrink-0">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-                Restarting…
-              </Button>
-            ) : updateStatus === 'current' || updateStatus === 'error' ? (
-              <Button variant="outline" onClick={() => { void checkForUpdates(); }} className="shrink-0">
-                <RefreshCw className="mr-2 h-4 w-4" aria-hidden />
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:shrink-0">
+              <Button
+                variant="outline"
+                onClick={() => { void checkForUpdates(); }}
+                disabled={!online || updateStatus === 'checking' || updateStatus === 'updating'}
+                className="h-11 w-full sm:w-auto sm:flex-none"
+              >
+                {updateStatus === 'checking'
+                  ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+                  : <RefreshCw className="mr-2 h-4 w-4" aria-hidden />}
                 {updateStatus === 'error' ? 'Try again' : 'Check for updates'}
               </Button>
-            ) : null}
+              {updateStatus === 'available' ? (
+                <Button onClick={applyUpdate} className="h-11 w-full sm:w-auto sm:flex-none">
+                  <Download className="mr-2 h-4 w-4" aria-hidden />
+                  Refresh &amp; update
+                </Button>
+              ) : updateStatus === 'updating' ? (
+                <Button disabled className="h-11 w-full sm:w-auto sm:flex-none">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+                  Restarting…
+                </Button>
+              ) : null}
+            </div>
           </div>
-
+          <div className="rounded-2xl bg-muted/50 px-4 py-3 text-sm">
+            <p className="font-semibold text-foreground">
+              Current version {CURRENT_WHATS_NEW.version}
+              <span className="font-normal text-muted-foreground"> · build {__APP_BUILD_ID__}</span>
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Updated {new Date(__APP_BUILD_DATE__).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}
+              {lastCheckedAt
+                ? ` · Last checked ${new Date(lastCheckedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}`
+                : ' · Updates are checked automatically when the app opens'}
+            </p>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            When a new update is ready, Xpenzy sends one notification if
+            notifications are allowed on this phone. Tap it to come here.
+          </p>
+          <div>
+            <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+              What&apos;s new{updateStatus === 'available' ? ' in the update' : ''}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Version {whatsNew.version} · {whatsNew.date} — {whatsNew.title}
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {whatsNew.items.map((item) => (
+                <li key={item} className="flex gap-2 text-sm text-muted-foreground">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {history.length > 1 && (
+            <p className="text-xs text-muted-foreground">
+              Previous versions on this phone: {history.filter((e,i,a)=>a.findIndex(x=>x.version===e.version)===i).slice(1, 4).map((entry) => `${entry.version} (${new Date(entry.installedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })})`).join(' · ')}
+            </p>
+          )}
+          {historyError && (
+            <p className="text-xs text-muted-foreground">Update history could not be saved on this phone.</p>
+          )}
+          {(() => {
+            const diagnostic = readLoadDiagnostic();
+            if (!diagnostic) return null;
+            const first = diagnostic.failures[0];
+            return (
+              <p className="text-xs text-muted-foreground">
+                Last data load issue: {new Date(diagnostic.at).toLocaleString('en-IN')}
+                {first ? ` · ${first.collection}${first.code ? ` (${first.code})` : ''}: ${first.message}` : ''}
+              </p>
+            );
+          })()}
         </CardContent>
       </Card>
 
-      <p className="pt-2 text-center text-xs text-muted-foreground">Xpenzy · Version {__APP_VERSION__}</p>
+      <p className="pt-2 text-center lg:col-span-2 text-xs text-muted-foreground">Xpenzy · Version {CURRENT_WHATS_NEW.version}</p>
 
-      <Dialog open={Boolean(restorePreview)} onOpenChange={(open) => { if (!open) setRestorePreview(null); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Restore this backup?</DialogTitle>
-          <DialogDescription>Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.</DialogDescription></DialogHeader>
-          {restorePreview && (
-            <div className="space-y-3 text-sm">
-              <p>Expenses: <strong>{restorePreview.expenses?.length || 0}</strong> · Income: <strong>{restorePreview.income?.length || 0}</strong></p>
-              <p>Budgets: <strong>{restorePreview.budgets?.length || 0}</strong> · Savings goals: <strong>{restorePreview.savings?.length || 0}</strong> · Investments: <strong>{restorePreview.investments?.length || 0}</strong></p>
-              <p>Accounts: <strong>{restorePreview.accounts?.length || 0}</strong> · Notes: <strong>{restorePreview.notes?.length || 0}</strong></p>
-              {restorePreview.exportedAt && <p className="text-muted-foreground">Backup date: {new Date(restorePreview.exportedAt).toLocaleDateString('en-IN')}</p>}
-              <Button className="h-12 w-full" disabled={isRestoring} onClick={() => void confirmRestore()}>
-                {isRestoring ? 'Restoring…' : 'Yes, restore backup'}
-              </Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <AlertDialog open={Boolean(pendingExportWarning)} onOpenChange={(open) => { if (!open) setPendingExportWarning(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Some changes are not synced yet</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingExportWarning?.count} change{pendingExportWarning?.count === 1 ? '' : 's'} saved on this phone
+              {pendingExportWarning?.count === 1 ? ' has' : ' have'} not reached your account yet, so
+              {pendingExportWarning?.count === 1 ? ' it' : ' they'} will NOT be in this backup.
+              Best: connect to the internet, wait for sync to finish, then back up.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel — sync first</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              const warning = pendingExportWarning;
+              setPendingExportWarning(null);
+              if (warning) void runExport(warning.action, warning.count);
+            }}>
+              Continue without them
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-      <Dialog open={Boolean(cropSrc)} onOpenChange={(open) => { if (!open && cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Crop profile photo</DialogTitle>
-          <DialogDescription>Drag photo to position your face in the circle, zoom if needed.</DialogDescription></DialogHeader>
+      <FormDialog
+        open={Boolean(restorePreview)}
+        onClose={closeRestoreDialog}
+        title={restoreResult ? (restoreClean ? 'Backup restored' : 'Backup restored — please check') : 'Restore this backup?'}
+        description={restoreResult
+          ? `${restoreTotal} item${restoreTotal === 1 ? '' : 's'} restored into ${user?.email || 'your account'}. Close and reopen the app to see everything.`
+          : 'Entries will be added to your account. If this backup is from the same account with data already present, duplicates will be created. Best used on a new/empty account.'}
+        onSave={() => restoreResult ? closeRestoreDialog() : confirmRestore()}
+        saveLabel={restoreResult ? 'Done' : 'Yes, restore backup'}
+        savingLabel="Restoring…"
+        hideCancel={Boolean(restoreResult)}
+        saving={isRestoring}
+        size="md"
+      >
+          {restoreResult ? (() => {
+            const failed = Object.entries(restoreResult).filter(([k]) => k.endsWith('_failed')).reduce((sum, [, v]: any) => sum + Number(v), 0);
+            const unlinked = Number(restoreResult._unlinkedRows || 0);
+            const restoredTotal = Object.entries(restoreResult)
+              .filter(([k]) => !k.startsWith('_') && !k.endsWith('_failed') && !k.endsWith('_unlinked'))
+              .reduce((sum, [, v]: any) => sum + Number(v), 0);
+            const clean = failed === 0 && unlinked === 0;
+            return (
+              <>
+                <div className="space-y-3 text-sm">
+                  {unlinked > 0 && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      {unlinked} entr{unlinked === 1 ? 'y was' : 'ies were'} saved WITHOUT their account / goal link,
+                      because that account or goal was not in this backup. The amounts are saved —
+                      open those entries and choose the account or goal again.
+                    </p>
+                  )}
+                  {failed > 0 && (
+                    <p className="rounded-xl bg-destructive/10 p-3 text-destructive">
+                      {failed} item{failed === 1 ? '' : 's'} could not be saved and {failed === 1 ? 'was' : 'were'} skipped.
+                      {restoreResult._firstError ? ` First problem: ${restoreResult._firstError}` : ''}
+                    </p>
+                  )}
+                  {clean && <p className="text-muted-foreground">Everything in this backup file was restored with its links intact.</p>}
+                </div>
+              </>
+            );
+          })() : restorePreview && (() => {
+            const counts = getBackupCounts(restorePreview);
+            const missing = missingBackupSections(restorePreview);
+            const excludedPending = Number(restorePreview.excludedPendingOfflineCount || 0);
+            return (
+              <>
+                <div className="space-y-3 text-sm">
+                  <div className="space-y-1 rounded-xl bg-muted/50 p-3">
+                    {restoreSource && <p>Source: <strong>{restoreSource.kind}</strong></p>}
+                    {restoreSource?.fileName && <p>File: <strong className="break-all">{restoreSource.fileName}</strong></p>}
+                    {restoreSource?.fileDate && <p>File date: {new Date(restoreSource.fileDate).toLocaleString('en-IN')}</p>}
+                    {restorePreview.exportedAt && <p>Backup made: {new Date(restorePreview.exportedAt).toLocaleString('en-IN')}</p>}
+                    {restoreSource?.kind === 'Google Drive' && (
+                      <p>Google Drive account: <strong>{restoreSource.driveAccount || 'could not be read'}</strong></p>
+                    )}
+                    <p>Backup belongs to: <strong>{restorePreview.user?.email || 'not recorded in this backup'}</strong></p>
+                    <p>Will restore into: <strong>{user?.email || 'your signed-in account'}</strong></p>
+                  </div>
+                  {restorePreview.user?.email && user?.email
+                    && restorePreview.user.email.toLowerCase() !== user.email.toLowerCase() && (
+                    <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      ⚠ Different account: this backup belongs to <strong>{restorePreview.user.email}</strong>,
+                      but you are signed in as <strong>{user.email}</strong>. Restoring adds that
+                      account&apos;s entries into your account — profile name and app settings will
+                      also be replaced. Continue only if that is what you want.
+                    </p>
+                  )}
+                  {!restorePreview.user?.email && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      This backup does not record which account it belongs to. Check the file
+                      name and date above before restoring into {user?.email || 'your account'}.
+                    </p>
+                  )}
+                  <p><strong>{totalBackupCount(counts)} items</strong> in this backup:</p>
+                  <p className="text-muted-foreground">{formatBackupCounts(counts)}</p>
+                  <p className="text-muted-foreground">
+                    Profile name and app settings from the backup will replace your current ones.
+                    Your login, password and subscription will not change.
+                  </p>
+                  {missing.length > 0 && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      Not in this backup file: {missing.join(', ')}. Those will stay as they are now.
+                    </p>
+                  )}
+                  {excludedPending > 0 && (
+                    <p className="rounded-xl bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                      When this backup was made, {excludedPending} change{excludedPending === 1 ? '' : 's'} on that phone
+                      had not synced yet and {excludedPending === 1 ? 'is' : 'are'} NOT in this file.
+                    </p>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+      </FormDialog>
+
+      <FormDialog
+        open={Boolean(cropSrc)}
+        onClose={() => { if (cropSrc) { URL.revokeObjectURL(cropSrc); setCropSrc(null); } }}
+        title="Crop profile photo"
+        description="Drag photo to position your face in the circle, zoom if needed."
+        onSave={() => confirmCropAndUpload()}
+        saveLabel="Use this photo"
+        savingLabel="Uploading…"
+        saving={isUploadingAvatar}
+        dirty={cropZoom !== 1 || cropX !== 50 || cropY !== 50}
+        size="sm"
+      >
           {cropSrc && (
             <div className="space-y-4">
               <div className="relative mx-auto h-56 w-56 touch-none overflow-hidden rounded-full border-4 border-primary/20"
@@ -1058,35 +1521,31 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 <input type="range" min="0" max="100" value={cropX} onChange={(e) => setCropX(Number(e.target.value))} className="w-full" aria-label="Move left right" /></div>
               <div><Label>Move up / down</Label>
                 <input type="range" min="0" max="100" value={cropY} onChange={(e) => setCropY(Number(e.target.value))} className="w-full" aria-label="Move up down" /></div>
-              <Button className="h-12 w-full" disabled={isUploadingAvatar} onClick={() => void confirmCropAndUpload()}>
-                {isUploadingAvatar ? 'Uploading…' : 'Use this photo'}
-              </Button>
             </div>
           )}
-        </DialogContent>
-      </Dialog>
+      </FormDialog>
 
       {/* Privacy & Security Settings */}
 
-      <Dialog
+      <FormDialog
         open={showChangePassword}
-        onOpenChange={(open) => {
-          setShowChangePassword(open);
-          if (!open && !isChangingPassword) {
-            setCurrentPassword('');
-            setNewPassword('');
-            setConfirmNewPassword('');
-          }
+        onClose={() => {
+          setShowChangePassword(false);
+          setCurrentPassword('');
+          setNewPassword('');
+          setConfirmNewPassword('');
+          setPasswordFieldError(null);
         }}
+        title="Change password"
+        description="Enter your current password, then choose a new password with 8 to 128 characters."
+        onSubmit={handleChangePassword}
+        saveLabel="Update password"
+        saving={isChangingPassword}
+        dirty={Boolean(currentPassword || newPassword || confirmNewPassword)}
+        size="sm"
+        noValidate
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Change password</DialogTitle>
-            <DialogDescription>
-              Enter your current password, then choose a new password with 8 to 128 characters.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleChangePassword} className="space-y-4">
+        <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="current-password">Current password</Label>
               <Input
@@ -1099,6 +1558,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 maxLength={128}
                 disabled={isChangingPassword}
               />
+              {passwordFieldError?.fieldId === 'current-password' && <p role="alert" className="text-xs font-medium text-destructive">{passwordFieldError.message}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="new-password">New password</Label>
@@ -1113,6 +1573,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 maxLength={128}
                 disabled={isChangingPassword}
               />
+              {passwordFieldError?.fieldId === 'new-password' && <p role="alert" className="text-xs font-medium text-destructive">{passwordFieldError.message}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="confirm-new-password">Confirm new password</Label>
@@ -1127,35 +1588,24 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 maxLength={128}
                 disabled={isChangingPassword}
               />
+              {passwordFieldError?.fieldId === 'confirm-new-password' && <p role="alert" className="text-xs font-medium text-destructive">{passwordFieldError.message}</p>}
             </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setShowChangePassword(false)}
-                disabled={isChangingPassword}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isChangingPassword}>
-                {isChangingPassword && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
-                Update password
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       {/* Edit Profile Dialog */}
-      <Dialog open={showEditProfile} onOpenChange={setShowEditProfile}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Profile</DialogTitle>
-            <DialogDescription>
-              Update your display name
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
+      <FormDialog
+        open={showEditProfile}
+        onClose={() => setShowEditProfile(false)}
+        title="Edit Profile"
+        description="Update your display name"
+        onSave={() => handleEditProfile()}
+        saveLabel="Save Changes"
+        saving={isSavingProfile}
+        dirty={displayName !== profileInitialName}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="flex flex-col items-center gap-3">
               <Avatar className="h-20 w-20">
                 <AvatarImage
@@ -1205,31 +1655,23 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
                 placeholder="Enter your name"
               />
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowEditProfile(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleEditProfile}>
-              Save Changes
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </FormDialog>
 
       {/* Reset Data Confirmation Dialog */}
       <AlertDialog
         open={showResetDialog}
         onOpenChange={(open) => {
+          if (!open && isResettingData) return;
           setShowResetDialog(open);
-          if (!open && !isResettingData) setResetPassword('');
+          if (!open) setResetPassword('');
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Reset your financial data?</AlertDialogTitle>
             <AlertDialogDescription>
-              This cannot be undone. It permanently deletes your accounts and opening balances, transactions, savings goals, investments, budgets, notes, account transfers, and AI chat history and memories. Your login, profile, and app preferences will remain. To reset privacy display preferences instead, use Privacy &amp; Security below.
+              This cannot be undone. It permanently deletes your accounts and opening balances, transactions, savings goals, investments, budgets, reminders, account transfers, and AI chat history and memories. Your login, profile, and app preferences will remain. To reset privacy display preferences instead, use Privacy &amp; Security below.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-2">
@@ -1265,7 +1707,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <p className="pb-2 pt-1 text-center text-xs text-muted-foreground">Xpenzy Version 1.0 · © 2027 Xpenzy</p>
+      <p className="pb-2 pt-1 text-center lg:col-span-2 text-xs text-muted-foreground">Xpenzy Version 1.0 · © 2027 Xpenzy</p>
     </div>
   );
 };

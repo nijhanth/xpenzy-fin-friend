@@ -35,11 +35,13 @@ export interface SavingsGoal {
   used_amount?: number;
   status?: 'active' | 'completed';
   completed_date?: string | null;
+  /** Account where this goal's money is kept (allocation inside that account). */
+  kept_account_id?: string | null;
 }
 
 export interface InvestmentEntry {
   id: string;
-  type: 'Mutual Fund' | 'Stocks' | 'FD' | 'Crypto' | 'Gold' | 'Silver' | 'Real Estate' | 'Custom';
+  type: 'Mutual Fund' | 'Stocks' | 'Equity' | 'ETF' | 'RD' | 'FD' | 'Crypto' | 'Gold' | 'Silver' | 'Real Estate' | 'Custom';
   name: string;
   initial_invested: number;
   invested: number;
@@ -51,7 +53,7 @@ export interface InvestmentEntry {
   created_at?: string | null;
 }
 
-export type InvestmentAssetEventType = 'opening' | 'purchase' | 'sale' | 'valuation';
+export type InvestmentAssetEventType = 'opening' | 'purchase' | 'sale' | 'valuation' | 'dividend';
 export type InvestmentCompoundingFrequency = 'daily' | 'monthly' | 'quarterly' | 'semiannual' | 'annual' | 'at_maturity';
 
 export interface InvestmentAssetDetails {
@@ -60,6 +62,21 @@ export interface InvestmentAssetDetails {
   unit_label: string;
   purity: string | null;
   is_legacy_tracking: boolean;
+  asset_kind?: 'equity' | 'etf' | 'rd' | null;
+  symbol?: string | null;
+  exchange?: string | null;
+  broker?: string | null;
+  portfolio_name?: string | null;
+  price_source?: 'live' | 'manual' | null;
+  bank_name?: string | null;
+  last_four?: string | null;
+  monthly_amount?: number | null;
+  tenure_months?: number | null;
+  annual_rate?: number | null;
+  maturity_date?: string | null;
+  maturity_amount?: number | null;
+  status?: 'active' | 'closed' | null;
+  default_account_id?: string | null;
 }
 
 export interface InvestmentAssetEvent {
@@ -101,7 +118,11 @@ export interface SavingsTransaction {
   notes?: string;
   user_id?: string;
   linked_note_id?: string | null;
+  /** Legacy source / kept account (kept for compatibility). */
   account_id?: string | null;
+  from_account_id?: string | null;
+  destination_account_id?: string | null;
+  account_transfer_id?: string | null;
 }
 
 export type FinancialAccountType = 'savings' | 'current' | 'salary' | 'cash' | 'wallet' | 'other';
@@ -118,6 +139,50 @@ export interface FinancialAccount {
   openingBalanceDate: string;
   isActive: boolean;
   isDefault: boolean;
+  /** Server created_at when known (history backfill display). */
+  createdAt?: string | null;
+}
+
+export type AccountHistoryCategory = 'balance' | 'edit' | 'deleted';
+
+export type AccountHistoryEventType =
+  | 'created' | 'balance_changed' | 'edited' | 'archived' | 'deleted'
+  | 'restored' | 'default_set' | 'default_removed';
+
+export interface AccountHistoryChange {
+  field: string;
+  label: string;
+  oldValue: string | number | boolean | null;
+  newValue: string | number | boolean | null;
+}
+
+export interface AccountHistoryDetails {
+  changes?: AccountHistoryChange[];
+  openingBalance?: { oldValue: number | null; newValue: number | null };
+  openingBalanceDate?: { oldValue: string | null; newValue: string | null };
+  restart?: boolean;
+  linkedEntries?: number | null;
+  hardDeleted?: boolean;
+  backfilled?: boolean;
+  snapshot?: Record<string, unknown>;
+}
+
+/** One row of the common account history (all accounts, one timeline). */
+export interface AccountHistoryEvent {
+  id: string;
+  accountId: string | null;
+  accountName: string;
+  bankName?: string | null;
+  lastFour?: string | null;
+  eventType: AccountHistoryEventType;
+  category: AccountHistoryCategory;
+  details: AccountHistoryDetails;
+  reason?: string | null;
+  clientEventId?: string | null;
+  source: 'app' | 'backfill' | 'local' | 'synthesized';
+  createdAt: string;
+  /** Local copy not yet matched by a server row (offline / pre-migration). */
+  pending?: boolean;
 }
 
 export interface AccountTransfer {
@@ -147,6 +212,15 @@ export interface BudgetCategory {
   linked_id?: string;
 }
 
+export interface LendBorrowEntry {
+  id:string; direction:'lend'|'borrow'; person_name:string; principal:number;
+  account_id:string; entry_date:string; due_date:string|null; note:string|null;
+  reminder_enabled:boolean; reminder_id:string|null; created_at?:string; updated_at?:string;
+}
+export interface LendBorrowPayment {
+  id:string; entry_id:string; amount:number; account_id:string;
+  payment_date:string; note:string|null; operation_id?:string|null; created_at?:string;
+}
 export interface FinancialData {
   income: IncomeEntry[];
   expenses: ExpenseEntry[];
@@ -159,4 +233,6 @@ export interface FinancialData {
   budgets: BudgetCategory[];
   accounts: FinancialAccount[];
   transfers: AccountTransfer[];
+  lendBorrowEntries?: LendBorrowEntry[];
+  lendBorrowPayments?: LendBorrowPayment[];
 }

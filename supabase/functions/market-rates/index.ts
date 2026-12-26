@@ -20,22 +20,34 @@ const SYMBOLS = {
 const TROY_OUNCE_GRAMS = 31.1034768;
 const CACHE_MS = 5 * 60 * 1000;
 let cache: { at: number; body: string } | null = null;
+const quoteCache = new Map<string, { at: number; body: string }>();
+
+async function fetchSeries(symbol: string, range: string) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=15m&range=${range}`;
+  const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!response.ok) return { json: null, series: [] as number[] };
+  const json = await response.json();
+  const closes = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
+  const series = Array.isArray(closes)
+    ? closes.filter((value: unknown) => typeof value === "number" && Number.isFinite(value)).slice(-40)
+    : [];
+  return { json, series };
+}
 
 async function fetchQuote(symbol: string) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=15m&range=1d`;
-  const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-  if (!response.ok) throw new Error(`Quote failed for ${symbol}: ${response.status}`);
-  const json = await response.json();
+  const { json, series: intradaySeries } = await fetchSeries(symbol, "1d");
   const meta = json?.chart?.result?.[0]?.meta;
   const price = Number(meta?.regularMarketPrice);
   if (!Number.isFinite(price) || price <= 0) throw new Error(`No price for ${symbol}`);
   const previousClose = Number(meta?.chartPreviousClose ?? meta?.previousClose);
   const change = Number.isFinite(previousClose) && previousClose > 0 ? price - previousClose : null;
   const changePercent = change !== null ? (change / previousClose) * 100 : Number(meta?.regularMarketChangePercent);
-  const closes = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
-  const series = Array.isArray(closes)
-    ? closes.filter((value: unknown) => typeof value === "number" && Number.isFinite(value)).slice(-40)
-    : [];
+  // Gold/silver futures return no intraday closes on weekends/holidays
+  // (range=1d has an empty quote), which left their cards with no graph.
+  // Fall back to the last 5 days so every swipe card always has a sparkline.
+  const series = intradaySeries.length >= 2
+    ? intradaySeries
+    : (await fetchSeries(symbol, "5d")).series;
   return {
     price,
     change,
@@ -47,6 +59,41 @@ async function fetchQuote(symbol: string) {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+
+  // Equity/ETF Current Market Price (Live): delayed indicative quote for
+  // one NSE/BSE symbol, e.g. POST { symbol: "YESBANK", exchange: "NSE" }.
+  if (req.method === "POST") {
+    try {
+      const payload = await req.json().catch(() => null);
+      const symbol = String(payload?.symbol ?? "").trim().toUpperCase();
+      const exchange = String(payload?.exchange ?? "NSE").trim().toUpperCase();
+      if (!/^[A-Z0-9&.-]{1,20}$/.test(symbol) || /\d{6,}/.test(symbol)
+        || !["NSE", "BSE", "NSE/BSE"].includes(exchange)) {
+        return new Response(JSON.stringify({ error: "Enter a valid Stock Symbol and Exchange." }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const yahooSymbol = `${symbol}.${exchange === "BSE" ? "BO" : "NS"}`;
+      const cached = quoteCache.get(yahooSymbol);
+      if (cached && Date.now() - cached.at < CACHE_MS) {
+        return new Response(cached.body, { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+      const quote = await fetchQuote(yahooSymbol);
+      const body = JSON.stringify({
+        symbol, exchange, price: quote.price, change: quote.change,
+        changePercent: quote.changePercent, delayed: true,
+        asOf: new Date(quote.marketTime ?? Date.now()).toISOString(),
+        note: "Delayed indicative price. Not for trading.",
+      });
+      quoteCache.set(yahooSymbol, { at: Date.now(), body });
+      return new Response(body, { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    } catch (error) {
+      console.error("stock quote failed:", error);
+      return new Response(JSON.stringify({ error: "Live price is unavailable for this symbol. Use Manual." }), {
+        status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+  }
 
   if (cache && Date.now() - cache.at < CACHE_MS) {
     return new Response(cache.body, {

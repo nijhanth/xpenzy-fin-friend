@@ -1,12 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
-import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, CartesianGrid, Tooltip } from 'recharts';
-import { PiggyBank, Target, Plus, TrendingUp, Award, Wallet, History, CheckCircle2, Sparkles, WalletCards, CalendarDays, Trash2, MoreHorizontal, ArrowDownToLine, ArrowUpFromLine, CircleCheck } from 'lucide-react';
+import { Target, Plus, Award, Wallet, History, WalletCards, Trash2, MoreHorizontal, ArrowDownToLine, ArrowUpFromLine, CircleCheck, Pencil } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { FormDialog } from '@/components/ui/form-dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,61 +26,42 @@ import { useAuth } from '@/contexts/AuthContext';
 import { SavingsForm } from '@/components/forms/SavingsForm';
 import { SavingsTransactionForm } from '@/components/forms/SavingsTransactionForm';
 import { GoalSpendingForm } from '@/components/forms/GoalSpendingForm';
-import { GoalWithdrawalForm } from '@/components/forms/GoalWithdrawalForm';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { useToast } from '@/hooks/use-toast';
+import { getNearestSavingsGoals } from '@/lib/nearestSavingsGoal';
+import { PAID_PLANS_NOT_OPEN, READ_ONLY_SAVINGS_COPY } from '@/lib/planLimits';
+import { savedInGoalsTotal, savingsAddedInRange } from '@/lib/addedMoney';
+import { goalAllocations, netWorthSnapshot } from '@/lib/moneySelectors';
 
-// Trade-style tooltip for savings trend
-const SavingsTrendTooltip = ({ active, payload, label }: any) => {
-  if (active && payload && payload.length) {
-    return (
-      <div className="bg-card/95 backdrop-blur-sm border border-border rounded-lg p-3 shadow-xl">
-        <p className="text-xs text-muted-foreground mb-1">{label}</p>
-        <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-savings" />
-          <span className="text-lg font-bold text-savings">{formatCurrency(payload[0].value)}</span>
-        </div>
-        {payload[0].payload.change !== undefined && (
-          <p className={`text-xs mt-1 ${payload[0].payload.change >= 0 ? 'text-success' : 'text-expense'}`}>
-            {payload[0].payload.change >= 0 ? '+' : ''}{formatCurrency(payload[0].payload.change)} from previous
-          </p>
-        )}
-      </div>
-    );
-  }
-  return null;
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 };
 
-const savingsTips = [
-  "Set up automatic transfers to your savings account",
-  "Use the 50/30/20 budgeting rule",
-  "Cut down on subscription services you don't use",
-  "Cook more meals at home instead of ordering out",
-  "Compare prices before making big purchases"
-];
-
+// On touch devices the keyboard covers the lower half of the dialog;
+// keep the focused field visible inside the scrollable body.
+const scrollFocusedFieldIntoView = (event: React.FocusEvent) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches('input, textarea, select')) return;
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  window.setTimeout(() => target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+};
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', maximumFractionDigits: 0,
 }).format(amount);
-const formatCompactCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', notation: 'compact', maximumFractionDigits: 1,
-}).format(amount);
-const subtractCalendarMonths = (date: Date, months: number) => {
-  const result = new Date(date);
-  const day = result.getDate();
-  result.setDate(1);
-  result.setMonth(result.getMonth() - months);
-  result.setDate(Math.min(day, new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate()));
-  return result;
-};
 const isBalanceReconciliation = (notes?: string) => notes?.startsWith('Existing balance adjustment:') ?? false;
 const isExistingBalanceAllocation = (notes?: string) => notes?.startsWith('Existing balance allocation:') ?? false;
 type GoalActivityType = 'contribution' | 'withdrawal' | 'adjustment' | 'allocation' | 'spending';
 const goalActivityLabel = (type: GoalActivityType) => ({
   contribution: 'Added to goal',
-  withdrawal: 'Withdrawn to bank',
+  withdrawal: 'Withdrawn to account',
   adjustment: 'Existing balance recorded',
   allocation: 'Existing savings assigned',
   spending: 'Spent from goal',
@@ -119,6 +99,11 @@ export const Savings = () => {
   }, [user?.id]);
   const [goalAmountTarget, setGoalAmountTarget] = useState<{ id: string; name: string; current: number } | null>(null);
   const [goalAmountDraft, setGoalAmountDraft] = useState('0');
+  const [goalAmountInitial, setGoalAmountInitial] = useState('0');
+  const [isSavingGoalAmount, setIsSavingGoalAmount] = useState(false);
+  const [goalAmountError, setGoalAmountError] = useState('');
+  const [goalAmountAccountId, setGoalAmountAccountId] = useState<string | null>(null);
+  const goalAmountLockRef = React.useRef(false);
   const [assignmentToRemove, setAssignmentToRemove] = useState<{ id: string; name: string; amount: number } | null>(null);
   const [spendingGoalId, setSpendingGoalId] = useState<string | null>(null);
   const [withdrawalGoalId, setWithdrawalGoalId] = useState<string | null>(null);
@@ -134,20 +119,18 @@ export const Savings = () => {
   } | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<string | null>(null);
   const [expandedGoals, setExpandedGoals] = useState<Set<string>>(new Set());
-  const [timePeriod, setTimePeriod] = useState<'7d' | '30d' | '3m' | '6m' | '1y' | 'all'>('30d');
+  const [goalToClose, setGoalToClose] = useState<{ id: string; name: string; netSaved: number } | null>(null);
+  const [goalToDelete, setGoalToDelete] = useState<{ id: string; name: string } | null>(null);
   const getGoalUsedAmount = (goalId: string) => data.expenses
     .filter(expense => expense.goalId === goalId)
     .reduce((total, expense) => total + Number(expense.amount || 0), 0);
   
-  // Lifetime: total ever saved across all goals (active + completed)
-  const currentGoalBalances = data.savings.reduce((sum, goal) => sum + Number(goal.current || 0), 0);
-  const lifetimeAddMoneyContributions = data.savingsTransactions
-    .filter(transaction => Number(transaction.amount || 0) > 0 && !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes))
-    .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
-  const totalUsedFromGoals = data.savings.reduce((sum, goal) => sum + getGoalUsedAmount(goal.id), 0);
+  // Shared definition (addedMoney): goal current balances minus
+  // goal-linked spending, incl. existing assignments + completed goals.
+  const savingsBalance = savedInGoalsTotal(data);
 
   // Active-only buckets — KPI/circle should reflect only active goals
-  const activeGoals = data.savings.filter(g => (g.status ?? 'active') === 'active');
+  const activeGoals = Array.from(new Map(data.savings.filter(g => (g.status ?? 'active') === 'active').map(goal => [goal.id, goal])).values());
   const manageableGoalIds = useMemo(() => {
     if (!savingsLimitLoaded || savingsGoalLimit === null) return new Set<string>();
     const orderedGoals = [...activeGoals].sort((a, b) => {
@@ -158,21 +141,19 @@ export const Savings = () => {
   }, [activeGoals, savingsGoalLimit, savingsLimitLoaded]);
   const hasRestrictedActiveGoals = savingsLimitLoaded && savingsGoalLimit !== null && activeGoals.length > savingsGoalLimit;
   const hasReachedSavingsGoalLimit = savingsLimitLoaded && savingsGoalLimit !== null && activeGoals.length >= savingsGoalLimit;
-  const activeGoalAllocation = activeGoals.reduce((sum, g) => sum + g.current, 0);
   const activeTargets = activeGoals.reduce((sum, g) => sum + g.target, 0);
-  const activeUsed = activeGoals.reduce((sum, goal) => sum + getGoalUsedAmount(goal.id), 0);
-  const activeRemainingSaved = Math.max(0, activeGoalAllocation - activeUsed);
+  const activeRemainingSaved = savedInGoalsTotal({ savings: activeGoals, expenses: data.expenses });
   const overallProgress = activeTargets > 0 ? Math.min((activeRemainingSaved / activeTargets) * 100, 100) : 0;
   const hasActiveGoals = activeGoals.length > 0;
   const today = new Date();
   const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-  const monthlyContributions = data.savingsTransactions
-    .filter(transaction => transaction.date?.startsWith(currentMonthKey) && !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes))
-    .reduce((sum, transaction) => sum + transaction.amount, 0);
+  const currentMonthEnd = `${currentMonthKey}-${String(new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
+  // Net added (additions − withdrawals + starting balances), same
+  // selector Home cash-left uses, so the two always reconcile.
+  const monthlyContributions = savingsAddedInRange(data, `${currentMonthKey}-01`, currentMonthEnd);
   const completedGoalsCount = data.savings.filter(goal => (goal.status ?? 'active') === 'completed').length;
 
   // Account balances are the source of truth for available cash; goal assignments earmark part of it.
-  const savingsBalance = Math.max(0, currentGoalBalances - totalUsedFromGoals);
   const accountBalances = useMemo(() => getAccountBalances(data), [data]);
   const estimatedBankBalance = data.accounts
     .filter(account => account.isActive)
@@ -183,7 +164,11 @@ export const Savings = () => {
   const totalExistingBalanceAllocated = data.savingsTransactions
     .filter(transaction => isExistingBalanceAllocation(transaction.notes))
     .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-  const availableBankBalance = Math.max(0, estimatedBankBalance - totalExistingBalanceAllocated);
+  const snapshot = netWorthSnapshot(data);
+  const allocations = goalAllocations(data);
+  const allocationForGoal = (goalId: string) => allocations.find(a => a.goalId === goalId);
+  // Free = accounts - all goal allocation (goals live inside accounts).
+  const availableBankBalance = Math.max(0, snapshot.freeBalance);
   const editedSavingsTransaction = editingTransaction
     ? data.savingsTransactions.find(transaction => transaction.id === editingTransaction)
     : undefined;
@@ -205,121 +190,44 @@ export const Savings = () => {
   const currentGoalExistingAllocation = goalAmountTarget ? getExistingAllocationForGoal(goalAmountTarget.id) : 0;
   const goalAmountLimit = currentGoalExistingAllocation + availableBankBalance;
 
-  const openGoalAmountDialog = (goal: { id: string; name: string; current: number }) => {
+  const openGoalAmountDialog = (goal: { id: string; name: string; current: number; kept_account_id?: string | null }) => {
     setGoalAmountTarget(goal);
-    setGoalAmountDraft(String(getExistingAllocationForGoal(goal.id)));
+    setGoalAmountAccountId(goal.kept_account_id ?? allocationForGoal(goal.id)?.keptAccountId
+      ?? data.accounts.find(a => a.isActive && a.isDefault)?.id ?? null);
+    const existing = String(getExistingAllocationForGoal(goal.id));
+    setGoalAmountDraft(existing);
+    setGoalAmountInitial(existing);
+    setGoalAmountError('');
   };
   const saveExistingGoalAmount = async () => {
-    if (!goalAmountTarget) return;
+    if (!goalAmountTarget || goalAmountLockRef.current) return;
     const amount = Number(goalAmountDraft);
-    if (!Number.isFinite(amount) || amount < 0 || amount > goalAmountLimit) return;
-    const now = new Date();
-    const allocationDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const saved = await allocateExistingSavingsBalance(goalAmountTarget.id, amount, allocationDate);
-    if (!saved) return;
-    setGoalAmountTarget(null);
+    if (goalAmountDraft.trim() === '' || !Number.isFinite(amount) || amount < 0 || amount > goalAmountLimit) {
+      setGoalAmountError(`Enter an amount between ₹0 and ${formatCurrency(goalAmountLimit)}.`);
+      window.setTimeout(() => {
+        const element = document.getElementById('existing-goal-amount');
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        element?.focus({ preventScroll: true });
+      }, 50);
+      return;
+    }
+    setGoalAmountError('');
+    goalAmountLockRef.current = true;
+    setIsSavingGoalAmount(true);
+    try {
+      if (!goalAmountAccountId) { setGoalAmountError('Choose where this savings money is kept.'); return; }
+      const saved = await allocateExistingSavingsBalance(goalAmountTarget.id, amount, istToday(), goalAmountAccountId);
+      if (!saved) return;
+      setGoalAmountTarget(null);
+    } finally {
+      goalAmountLockRef.current = false;
+      setIsSavingGoalAmount(false);
+    }
   };
 
   // Circle displays active progress
   const totalSavings = activeRemainingSaved;
   const totalTargets = activeTargets;
-
-  // Generate savings trend from transactions with time period filter
-  const savingsTrend = useMemo(() => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const transactions = data.savingsTransactions
-      .filter(transaction => !isBalanceReconciliation(transaction.notes))
-      .filter(transaction => transaction.date && transaction.date <= today.toISOString().slice(0, 10))
-      .sort((a, b) => a.date.localeCompare(b.date));
-    const startDate = new Date(today);
-
-    switch (timePeriod) {
-      case '7d':
-        startDate.setDate(startDate.getDate() - 6);
-        break;
-      case '30d':
-        startDate.setDate(startDate.getDate() - 29);
-        break;
-      case '3m':
-        startDate.setTime(subtractCalendarMonths(startDate, 3).getTime());
-        break;
-      case '6m':
-        startDate.setTime(subtractCalendarMonths(startDate, 6).getTime());
-        break;
-      case '1y':
-        startDate.setTime(subtractCalendarMonths(startDate, 12).getTime());
-        break;
-      case 'all': {
-        const firstDate = transactions[0]?.date || data.savings
-          .map(goal => goal.date)
-          .filter(Boolean)
-          .sort()[0];
-        if (firstDate) {
-          const [year, month, day] = firstDate.split('-').map(Number);
-          startDate.setFullYear(year, month - 1, day);
-        }
-        break;
-      }
-    }
-    const startDateKey = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-${String(startDate.getDate()).padStart(2, '0')}`;
-
-    if (transactions.length === 0) {
-      // No recorded movements: show the empty state instead of plotting goal
-      // target dates as if money moved on those days.
-      return [];
-    }
-
-    const baseline = transactions
-      .filter(transaction => transaction.date < startDateKey)
-      .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
-    const periodTransactions = transactions.filter(transaction => transaction.date >= startDateKey);
-    const monthlyGrouping = !['7d', '30d'].includes(timePeriod);
-    const buckets = new Map<string, number>();
-    periodTransactions.forEach(transaction => {
-      const key = monthlyGrouping ? transaction.date.slice(0, 7) : transaction.date;
-      buckets.set(key, (buckets.get(key) || 0) + Number(transaction.amount || 0));
-    });
-
-    let cumulative = baseline;
-    let previousAmount = baseline;
-    const trendData = [{
-      date: startDateKey,
-      displayDate: 'Start',
-      amount: baseline,
-      daily: 0,
-      change: 0,
-    }];
-    [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).forEach(([key, amount]) => {
-      cumulative += amount;
-      const date = monthlyGrouping ? `${key}-01` : key;
-      trendData.push({
-        date,
-        displayDate: monthlyGrouping
-          ? new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-          : new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
-        amount: cumulative,
-        daily: amount,
-        change: cumulative - previousAmount,
-      });
-      previousAmount = cumulative;
-    });
-    if (trendData.length === 1 && baseline > 0) {
-      trendData.push({
-        date: today.toISOString().slice(0, 10),
-        displayDate: 'Now',
-        amount: baseline,
-        daily: 0,
-        change: 0,
-      });
-    }
-
-    return trendData;
-  }, [data.savings, data.savingsTransactions, timePeriod]);
-
-  const trendStartAmount = savingsTrend[0]?.amount ?? 0;
-  const trendCurrentAmount = savingsTrend[savingsTrend.length - 1]?.amount ?? 0;
-  const trendChange = trendCurrentAmount - trendStartAmount;
 
   const handleEdit = (entryId: string) => {
     setEditingEntry(entryId);
@@ -425,130 +333,116 @@ export const Savings = () => {
     if (!assignmentToRemove) return;
     const now = new Date();
     const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const removed = await allocateExistingSavingsBalance(assignmentToRemove.id, 0, date);
+    const keptId = data.savings.find(g => g.id === assignmentToRemove.id)?.kept_account_id
+      ?? data.accounts.find(a => a.isActive && a.isDefault)?.id ?? null;
+    const removed = await allocateExistingSavingsBalance(assignmentToRemove.id, 0, date, keptId);
     if (removed) setAssignmentToRemove(null);
   };
 
-  const goalProgress = activeGoals.map((goal) => {
-    const net = Math.max(0, goal.current - getGoalUsedAmount(goal.id));
-    return { goal, net, pct: goal.target > 0 ? Math.min(100, (net / goal.target) * 100) : 0, remaining: Math.max(0, goal.target - net) };
-  }).sort((a, b) => b.pct - a.pct);
-  const nearestGoal = goalProgress.find((g) => g.pct < 100) || goalProgress[0];
-  const ringColors = ['#2563eb', '#f59e0b', '#059669', '#8b5cf6', '#ec4899', '#0891b2'];
-  const monthlySaved = (() => {
-    const months: { label: string; amount: number }[] = [];
-    const now = new Date();
-    let cumulative = 0;
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      cumulative += data.savingsTransactions
-        .filter((t) => String(t.date).startsWith(key) && Number(t.amount) > 0)
-        .reduce((sum, t) => sum + Number(t.amount), 0);
-      months.push({ label: d.toLocaleDateString('en-IN', { month: 'short' }), amount: cumulative });
-    }
-    return months;
-  })();
-  const maxSaved = Math.max(1, ...monthlySaved.map((m) => m.amount));
+  // Shared with AI tips: least remaining, earliest target date, then %.
+  // A tie on remaining + target date returns both goals.
+  const nearestGoals = getNearestSavingsGoals(data, today);
+  const nearestEstimateText = (entry: (typeof nearestGoals)[number]) => {
+    if (entry.remaining <= 0) return 'Goal complete. Well done!';
+    const base = `Only ${formatCurrency(entry.remaining)} left`;
+    const { estimate } = entry;
+    if (!estimate.months) return base;
+    const months = `${estimate.months} month${estimate.months === 1 ? '' : 's'}`;
+    return estimate.basis === 'recurring'
+      ? `${base} · at ${formatCurrency(estimate.monthlyRate)}/month for this goal, about ${months}`
+      : `${base} · based on last addition ${formatCurrency(estimate.monthlyRate)}, about ${months}`;
+  };
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-8 animate-fade-in sm:p-4">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-2.5 overflow-x-clip p-3 pb-8 animate-fade-in sm:p-4">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Savings</h1>
-            <p className="mt-0.5 text-[13px] text-white/70">{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'} · {formatCurrency(monthlyContributions)} added this month</p>
+            <p className="mt-0.5 text-[13px] text-white/70">{activeGoals.length} active {activeGoals.length === 1 ? 'goal' : 'goals'} · {monthlyContributions >= 0 ? `${formatCurrency(monthlyContributions)} added this month` : `${formatCurrency(Math.abs(monthlyContributions))} withdrawn net this month`}</p>
           </div>
-          <Button className="h-11 shrink-0 rounded-full bg-sky-500 px-4 font-semibold text-white hover:bg-sky-400" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
+          <Button data-tour="add-goal" className="h-11 shrink-0 rounded-full bg-sky-500 px-4 font-semibold text-white hover:bg-sky-400" onClick={() => setIsFormOpen(true)} disabled={hasReachedSavingsGoalLimit}>
             <Plus className="mr-1 h-4 w-4" /> New goal
           </Button>
         </div>
-        <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Saved in goals</p>
+        <p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-white/60">Allocated to goals · inside accounts</p>
         <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{formatCurrency(savingsBalance)}</p>
+        <p className="mt-1 text-xs text-white/75">
+          Accounts {formatCurrency(snapshot.accountsBalance)} · Free balance {formatCurrency(snapshot.freeBalance)}
+          {snapshot.unmappedGoalMoney > 0 ? ` · ${formatCurrency(snapshot.unmappedGoalMoney)} not assigned to an account yet` : ''}
+        </p>
+        {snapshot.goalsExceedAccounts && (
+          <p className="mt-1 text-xs font-semibold text-amber-200">Goals are more than account balances. Assign each goal to where it is kept, or add the missing account/opening balance.</p>
+        )}
       </section>
 
-      <Dialog open={Boolean(goalAmountTarget)} onOpenChange={(open) => { if (!open) setGoalAmountTarget(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Assign existing savings{goalAmountTarget ? ` to ${goalAmountTarget.name}` : ''}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
+      <FormDialog
+        open={Boolean(goalAmountTarget)}
+        onClose={() => setGoalAmountTarget(null)}
+        title={`Assign existing savings${goalAmountTarget ? ` to ${goalAmountTarget.name}` : ''}`}
+        onSave={() => saveExistingGoalAmount()}
+        saveLabel="Save assignment"
+        saveClassName="bg-savings text-white"
+        saving={isSavingGoalAmount}
+        dirty={goalAmountDraft !== goalAmountInitial}
+        size="sm"
+      >
+        <div className="space-y-4">
             <div className="rounded-lg bg-muted/50 p-3 text-sm">
-              <p className="font-medium">Unallocated bank balance: {formatCurrency(availableBankBalance)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">This is based on your active bank accounts. {formatCurrency(totalExistingBalanceAllocated)} is already assigned to savings goals. Assigning existing money does not change account balances.</p>
+              <p className="font-medium">Free balance (accounts − goals): {formatCurrency(snapshot.freeBalance)}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Goal money is already inside your accounts. Assigning it only names where it is kept — account balances and net worth do not change.</p>
             </div>
             <div className="space-y-2">
               <label htmlFor="existing-goal-amount" className="text-sm font-medium">Existing savings assigned to this goal</label>
               <Input
                 id="existing-goal-amount"
                 type="number"
+                inputMode="decimal"
                 min="0"
                 max={goalAmountLimit}
                 step="1"
                 value={goalAmountDraft === '0' ? '' : goalAmountDraft}
                 onChange={(event) => setGoalAmountDraft(event.target.value)}
               />
-              <p className="text-xs text-muted-foreground">Up to {formatCurrency(goalAmountLimit)} can be assigned to this goal. This only earmarks existing money; it won’t add a transaction or change the bank balance.</p>
+              {goalAmountError && <p role="alert" className="text-xs font-medium text-destructive">{goalAmountError}</p>}
+              <p className="text-xs text-muted-foreground">Up to {formatCurrency(goalAmountLimit)} can be assigned to this goal.</p>
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setGoalAmountTarget(null)}>Cancel</Button>
-            <Button onClick={saveExistingGoalAmount} disabled={!goalAmountTarget || Number(goalAmountDraft) < 0 || Number(goalAmountDraft) > goalAmountLimit}>Save assignment</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <div className="space-y-2">
+              <label htmlFor="existing-goal-account" className="text-sm font-medium">Where is this money kept? (required)</label>
+              <select id="existing-goal-account" value={goalAmountAccountId || ''}
+                onChange={(event) => setGoalAmountAccountId(event.target.value || null)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                <option value="">Select kept-in account</option>
+                {data.accounts.filter(a => a.isActive).map(account => (
+                  <option key={account.id} value={account.id}>{account.name} · {account.bankName}{account.lastFour ? ` · ••${account.lastFour}` : ''}</option>
+                ))}
+              </select>
+              {data.accounts.filter(a => a.isActive).length === 0 && (
+                <p className="text-xs font-semibold text-destructive">Add a bank/cash account in Settings → Accounts first.</p>
+              )}
+            </div>
+        </div>
+      </FormDialog>
 
-      {nearestGoal && (
-        <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
-          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">Nearest goal</p>
-          <p className="mt-1 text-lg font-extrabold">{nearestGoal.goal.name} {Math.round(nearestGoal.pct)}% done</p>
-          <div className="my-3 h-2.5 overflow-hidden rounded-full bg-white/20">
-            <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-700" style={{ width: `${nearestGoal.pct}%` }} />
-          </div>
-          <p className="text-[13px] opacity-90">
-            {nearestGoal.remaining > 0
-              ? `Only ${formatCurrency(nearestGoal.remaining)} left${monthlyContributions > 0 ? ` · at ${formatCurrency(monthlyContributions)}/month, about ${Math.max(1, Math.ceil(nearestGoal.remaining / monthlyContributions))} month${Math.ceil(nearestGoal.remaining / monthlyContributions) === 1 ? '' : 's'}` : ''}`
-              : 'Goal complete. Well done!'}
+      {nearestGoals.length > 0 && (
+        <section className="overflow-hidden rounded-[24px] border border-amber-400/40 p-4 text-white shadow-lg" style={cardGradient}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+            🎯 {nearestGoals.length > 1 ? `${nearestGoals.length} nearest goals` : 'Nearest goal'}
           </p>
+          <div className={nearestGoals.length > 1 ? 'mt-2 grid min-w-0 gap-4 sm:grid-cols-2' : 'mt-1 min-w-0'}>
+            {nearestGoals.map((entry) => (
+              <div key={entry.goal.id} className="min-w-0">
+                <p className="break-words text-lg font-extrabold">{entry.goal.name} {Math.round(entry.pct)}% done</p>
+                <div className="my-2.5 h-2.5 overflow-hidden rounded-full bg-white/20">
+                  <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-700" style={{ width: `${entry.pct}%` }} />
+                </div>
+                <p className="text-[13px] opacity-90">{nearestEstimateText(entry)}</p>
+                {entry.targetDate && <p className="mt-0.5 text-xs opacity-75">Target date: {formatDisplayDate(entry.targetDate)}</p>}
+              </div>
+            ))}
+          </div>
         </section>
       )}
-
-      {goalProgress.length > 0 && (
-        <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-          <CardContent className="p-4">
-            <h2 className="text-[17px] font-bold">Goal rings</h2>
-            <div className="mt-3 flex gap-4 overflow-x-auto pb-1">
-              {goalProgress.slice(0, 6).map(({ goal, net, pct }, i) => (
-                <div key={goal.id} className="shrink-0 text-center">
-                  <svg viewBox="0 0 90 90" className="h-20 w-20 -rotate-90">
-                    <circle cx="45" cy="45" r="36" fill="none" stroke="hsl(var(--muted))" strokeWidth="10" />
-                    <circle cx="45" cy="45" r="36" fill="none" stroke={ringColors[i % ringColors.length]} strokeWidth="10"
-                      strokeLinecap="round" strokeDasharray={`${(pct / 100) * 226} 226`} className="transition-all duration-700" />
-                  </svg>
-                  <p className="-mt-12 text-sm font-extrabold">{Math.round(pct)}%</p>
-                  <p className="mt-7 max-w-[84px] truncate text-[13px] font-semibold">{goal.name}</p>
-                  <p className="text-[11px] text-muted-foreground">{formatCurrency(net)} / {formatCurrency(goal.target)}</p>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card className="rounded-[24px] border-border/70 bg-card shadow-sm">
-        <CardContent className="p-4">
-          <h2 className="text-[17px] font-bold">Savings growth</h2>
-          <p className="text-xs text-muted-foreground">Last 6 months · {formatCurrency(monthlyContributions)} added this month</p>
-          <svg viewBox="0 0 320 110" className={`mt-2 w-full ${savingsBalance ? "" : "h-16"}`} aria-hidden>
-            <path d={`M10,${100 - (monthlySaved[0].amount / maxSaved) * 84} ${monthlySaved.map((m, i) => `L${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} L310,104 L10,104 Z`} fill="rgba(37,99,235,.16)" />
-            <polyline fill="none" stroke="#2563eb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
-              points={monthlySaved.map((m, i) => `${10 + i * 60},${100 - (m.amount / maxSaved) * 84}`).join(' ')} />
-          </svg>
-          <div className="flex justify-between text-[11px] text-muted-foreground">
-            {monthlySaved.map((m, i) => <span key={`${m.label}-${i}`}>{m.label}</span>)}
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Savings Goals */}
       <Card className="border-border/80 bg-gradient-card shadow-sm">
@@ -562,18 +456,18 @@ export const Savings = () => {
         <CardContent className="px-3 pb-4 sm:px-6">
           {hasRestrictedActiveGoals && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
             <p className="font-semibold">Some savings goals are read-only on your current plan.</p>
-            <p className="mt-1 text-muted-foreground">Upgrade to Premium to manage restricted goals. You can still view their history, withdraw money, or delete them.</p>
+            <p className="mt-1 text-muted-foreground">{READ_ONLY_SAVINGS_COPY} {PAID_PLANS_NOT_OPEN}</p>
           </div>}
           {hasReachedSavingsGoalLimit && !hasRestrictedActiveGoals && <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-foreground sm:p-4">
             <p className="font-semibold">You’ve reached your active savings goal limit of {savingsGoalLimit}.</p>
-            <p className="mt-1 text-muted-foreground">Upgrade to Premium to create more goals.</p>
+            <p className="mt-1 text-muted-foreground">{PAID_PLANS_NOT_OPEN} Close or delete an active goal to free a slot for a new one. Your existing goals stay fully editable.</p>
           </div>}
           {activeGoals.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
               {activeGoals.map((goal) => {
                 const canManageGoal = savingsLimitLoaded && (savingsGoalLimit === null || manageableGoalIds.has(goal.id));
                 const used = getGoalUsedAmount(goal.id);
-                const netSaved = Math.max(0, goal.current - used);
+                const netSaved = savedInGoalsTotal({ savings: [goal], expenses: data.expenses });
                 const progress = goal.target > 0 ? (netSaved / goal.target) * 100 : 0;
                 const remaining = Math.max(0, goal.target - netSaved);
 
@@ -583,48 +477,61 @@ export const Savings = () => {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-semibold leading-tight text-foreground">{goal.name}</h3>{!canManageGoal && savingsLimitLoaded && <Badge variant="outline" className="border-amber-500/40 text-amber-700">Read-only</Badge>}</div>
                         <p className="mt-1 text-sm text-muted-foreground">{formatCurrency(netSaved)} <span className="text-xs">of {formatCurrency(goal.target)} saved</span></p>
+                        {goal.date && <p className="mt-0.5 text-xs text-muted-foreground">Target date: {formatDisplayDate(goal.date)}</p>}
+                        {(() => {
+                          const allocation = allocationForGoal(goal.id);
+                          const keptNames = allocation ? [...allocation.byAccount.keys()]
+                            .map(id => data.accounts.find(a => a.id === id)?.name || 'Archived account') : [];
+                          return allocation && allocation.unmapped > 0 ? (
+                            <p className="mt-0.5 text-xs font-semibold text-amber-600">
+                              {formatCurrency(allocation.unmapped)} not assigned to an account yet.{' '}
+                              <button type="button" className="underline" onClick={() => openGoalAmountDialog(goal)}>Assign where kept</button>
+                            </p>
+                          ) : keptNames.length ? (
+                            <p className="mt-0.5 text-xs text-muted-foreground">Kept in {keptNames.join(', ')}</p>
+                          ) : null;
+                        })()}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         {canManageGoal && <Button
                           variant="default"
                           onClick={() => handleAddMoney(goal.id, goal.name)}
-                          className="h-11 bg-savings px-3 text-white hover:bg-savings/90"
+                          className="h-11 bg-savings px-3 text-white hover:bg-savings/90" aria-label={`Add money to ${goal.name}`}
                         >
                           <Wallet className="h-4 w-4 sm:mr-1" />
-                          <span className="hidden sm:inline">Add money</span>
+                          <span>Add money</span>
                         </Button>}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="outline" size="icon" className="h-11 w-11" aria-label={`More actions for ${goal.name}`}>
+                            <Button variant="outline" size="icon" className="h-11 w-11" aria-label={`Actions for ${goal.name}`}>
                               <MoreHorizontal className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-56">
-                            {canManageGoal && <DropdownMenuItem onSelect={() => openGoalAmountDialog(goal)}>
-                              <WalletCards className="mr-2 h-4 w-4" />Assign existing savings
-                            </DropdownMenuItem>}
-                            {canManageGoal && <DropdownMenuItem onSelect={() => setSpendingGoalId(goal.id)}>
+                            <DropdownMenuItem className="min-h-11" onSelect={() => toggleGoalHistory(goal.id)}>
+                              <History className="mr-2 h-4 w-4" />{expandedGoals.has(goal.id) ? 'Hide history' : 'History'}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="min-h-11" disabled={netSaved <= 0} onSelect={() => setWithdrawalGoalId(goal.id)}>
+                              <ArrowUpFromLine className="mr-2 h-4 w-4" />Withdraw to account
+                            </DropdownMenuItem>
+                            {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => setSpendingGoalId(goal.id)}>
                               <ArrowDownToLine className="mr-2 h-4 w-4" />Spend from goal
                             </DropdownMenuItem>}
-                            <DropdownMenuItem disabled={netSaved <= 0} onSelect={() => setWithdrawalGoalId(goal.id)}>
-                              <ArrowUpFromLine className="mr-2 h-4 w-4" />Withdraw to bank
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => toggleGoalHistory(goal.id)}>
-                              <History className="mr-2 h-4 w-4" />{expandedGoals.has(goal.id) ? 'Hide history' : 'View history'}
-                            </DropdownMenuItem>
-                            {canManageGoal && <DropdownMenuItem onSelect={() => markGoalCompleted(goal.id)} className="text-success focus:text-success">
+                            {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => openGoalAmountDialog(goal)}>
+                              <WalletCards className="mr-2 h-4 w-4" />Assign existing savings
+                            </DropdownMenuItem>}
+                            {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => handleEdit(goal.id)}>
+                              <Pencil className="mr-2 h-4 w-4" />Edit goal
+                            </DropdownMenuItem>}
+                            {canManageGoal && <DropdownMenuItem className="min-h-11 text-success focus:text-success" onSelect={() => setGoalToClose({ id: goal.id, name: goal.name, netSaved })}>
                               <CircleCheck className="mr-2 h-4 w-4" />Close goal
                             </DropdownMenuItem>}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem className="min-h-11 text-destructive focus:text-destructive" onSelect={() => setGoalToDelete({ id: goal.id, name: goal.name })}>
+                              <Trash2 className="mr-2 h-4 w-4" />Delete goal
+                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                        <EditDeleteMenu
-                          onEdit={() => handleEdit(goal.id)}
-                          onDelete={() => handleDelete(goal.id)}
-                          canEdit={canManageGoal}
-                          itemName="savings goal"
-                          deleteTitle="Delete Savings Goal"
-                          deleteDescription="This permanently deletes the goal and its contribution history. Expenses linked to it remain in your expense records but are no longer counted toward this goal. Goal totals and savings trends will change."
-                        />
                       </div>
                     </div>
                     <Progress value={Math.min(progress, 100)} className="h-2.5" />
@@ -632,7 +539,6 @@ export const Savings = () => {
                       <span className="font-medium text-muted-foreground">{Math.round(progress)}% complete</span>
                       <span className="text-muted-foreground">{formatCurrency(remaining)} remaining <span className="hidden sm:inline">• Used: {formatCurrency(used)}</span></span>
                     </div>
-                    {netSaved > 0 && <p className="text-xs text-muted-foreground">Closing archives this goal; {formatCurrency(netSaved)} remains assigned. Withdraw or spend it before reusing this goal name.</p>}
 
                     {/* Transaction History */}
                     {expandedGoals.has(goal.id) && (
@@ -650,7 +556,12 @@ export const Savings = () => {
                                   <div className="flex-1">
                                     <span className="font-medium">{goalActivityLabel(activity.type)}</span>
                                     <p className="text-muted-foreground">{formatDisplayDate(activity.date)}</p>
-                                    {activity.transaction?.account_id && <p className="text-muted-foreground">{data.accounts.find(account => account.id === activity.transaction?.account_id)?.name || 'Archived account'}</p>}
+                                    {(activity.transaction?.destination_account_id || activity.transaction?.account_id) && <p className="text-muted-foreground">
+                                      {activity.transaction?.from_account_id && activity.transaction.from_account_id !== activity.transaction.destination_account_id
+                                        ? `${data.accounts.find(a => a.id === activity.transaction?.from_account_id)?.name || 'Account'} → `
+                                        : 'Kept in '}
+                                      {data.accounts.find(account => account.id === (activity.transaction?.destination_account_id || activity.transaction?.account_id))?.name || 'Archived account'}
+                                    </p>}
                                     {activity.notes && (
                                       <p className="text-muted-foreground text-xs mt-1">{activity.notes}</p>
                                     )}
@@ -732,7 +643,7 @@ export const Savings = () => {
             <div className="space-y-3">
               {data.savings.filter(g => (g.status ?? 'active') === 'completed').map(goal => {
                 const activity = getSavingsGoalActivity(goal.id);
-                const withdrawable = Math.max(0, Number(goal.current || 0) - getGoalUsedAmount(goal.id));
+                const withdrawable = savedInGoalsTotal({ savings: [goal], expenses: data.expenses });
                 return (
                   <div key={goal.id} className="rounded-xl border border-success/20 bg-success/5 p-3 sm:p-4">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -754,9 +665,9 @@ export const Savings = () => {
                           {expandedGoals.has(goal.id) ? 'Hide history' : 'View history'}
                         </Button>
                         <Button variant="outline" className="h-11 w-full" onClick={() => setWithdrawalGoalId(goal.id)} disabled={withdrawable <= 0}>
-                          Withdraw to bank
+                          Withdraw to account
                         </Button>
-                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Upgrade to Premium or free an active goal slot before restoring this goal.' : undefined}>Restore goal</Button>
+                        <Button variant="outline" className="h-11 w-full" onClick={() => restoreGoal(goal.id)} disabled={hasReachedSavingsGoalLimit} title={hasReachedSavingsGoalLimit ? 'Close or delete an active goal to free a slot before restoring this goal. Upgrade in Subscription for more goals.' : undefined}>Restore goal</Button>
                         <EditDeleteMenu
                           onEdit={() => undefined}
                           onDelete={() => handleDelete(goal.id)}
@@ -801,122 +712,7 @@ export const Savings = () => {
           </CardContent>
         </Card>
       )}
-      {/* Savings Trend - Trade Style */}
-      <Card className="relative overflow-hidden border-border/80 bg-card shadow-sm">
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-savings/5 via-transparent to-transparent" />
-        <CardHeader className="relative space-y-4 pb-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
-          <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-lg font-bold text-foreground">
-              <span className="rounded-lg bg-savings/10 p-2"><TrendingUp className="h-4 w-4 text-savings" /></span>
-              Savings goal trend
-            </CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">Track your recorded savings over time</p>
-          </div>
-          <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 pb-1 sm:mx-0 sm:justify-end sm:pb-0" role="group" aria-label="Savings trend date range">
-            {([
-              ['7d', '7D'],
-              ['30d', '30D'],
-              ['3m', '3M'],
-              ['6m', '6M'],
-              ['1y', '1Y'],
-              ['all', 'All'],
-            ] as const).map(([period, label]) => (
-              <Button
-                key={period}
-                type="button"
-                variant={timePeriod === period ? 'default' : 'ghost'}
-                size="sm"
-                aria-pressed={timePeriod === period}
-                className={`h-9 min-w-11 shrink-0 px-3 text-xs ${timePeriod === period ? 'bg-savings text-white shadow-sm hover:bg-savings/90' : 'text-muted-foreground hover:text-foreground'}`}
-                onClick={() => setTimePeriod(period)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-        </CardHeader>
-        <CardContent className="relative space-y-3 pt-0">
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0 rounded-xl border border-border/70 bg-background/70 p-3">
-              <p className="text-[11px] text-muted-foreground">Recorded savings</p>
-              <p className="mt-1 truncate text-base font-semibold tabular-nums text-foreground">{formatCurrency(trendCurrentAmount)}</p>
-            </div>
-            <div className="min-w-0 rounded-xl border border-border/70 bg-background/70 p-3">
-              <p className="text-[11px] text-muted-foreground">Change in range</p>
-              <p className={`mt-1 truncate text-base font-semibold tabular-nums ${trendChange >= 0 ? 'text-savings' : 'text-expense'}`}>
-                {trendChange > 0 ? '+' : ''}{formatCurrency(trendChange)}
-              </p>
-            </div>
-          </div>
-          {savingsTrend.length > 0 ? (
-            <div className="h-56 w-full sm:h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={savingsTrend} margin={{ top: 12, right: 8, left: -16, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="savingsGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="hsl(217 91% 60%)" stopOpacity={0.4} />
-                      <stop offset="50%" stopColor="hsl(217 91% 60%)" stopOpacity={0.15} />
-                      <stop offset="100%" stopColor="hsl(217 91% 60%)" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid 
-                    strokeDasharray="3 3" 
-                    stroke="hsl(var(--border))" 
-                    opacity={0.3}
-                    vertical={false}
-                  />
-                  <XAxis 
-                    dataKey="displayDate" 
-                    axisLine={false} 
-                    tickLine={false}
-                    tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                    dy={6}
-                    minTickGap={20}
-                    tickMargin={8}
-                  />
-                  <YAxis 
-                    axisLine={false} 
-                    tickLine={false}
-                    tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
-                    tickFormatter={(value) => formatCompactCurrency(Number(value))}
-                    width={52}
-                  />
-                  <Tooltip content={<SavingsTrendTooltip />} />
-                  <Area
-                    type="monotone"
-                    dataKey="amount"
-                    stroke="hsl(217 91% 60%)"
-                    strokeWidth={2.5}
-                    fill="url(#savingsGradient)"
-                    dot={false}
-                    activeDot={{ 
-                      r: 6, 
-                      fill: 'hsl(217 91% 60%)', 
-                      stroke: 'white', 
-                      strokeWidth: 2,
-                      className: 'drop-shadow-lg'
-                    }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground sm:h-56">
-              <div className="text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-muted/50">
-                  <TrendingUp className="h-6 w-6 opacity-50" />
-                </div>
-                <p className="font-medium">No trend data for this range</p>
-                <p className="mt-1 px-4 text-xs">Add a savings contribution to start tracking your progress.</p>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-
-      
-      <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} showLanguageSelector />
+      <AIInsightsCard title="AI savings tips" focus="savings" autoGenerate isDataLoading={isFinancialLoading} currentScreen="savings" />
       <SavingsForm 
         open={isFormOpen} 
         onClose={() => {
@@ -925,6 +721,45 @@ export const Savings = () => {
         }}
         editingId={editingEntry}
       />
+
+      <AlertDialog open={Boolean(goalToClose)} onOpenChange={(open) => { if (!open) setGoalToClose(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close {goalToClose?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {goalToClose && (goalToClose.netSaved > 0
+                ? `Closing archives this goal; ${formatCurrency(goalToClose.netSaved)} remains assigned. Withdraw or spend it before reusing this goal name. You can restore the goal later from Completed Goals.`
+                : 'Closing archives this goal. You can restore it later from Completed Goals.')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (goalToClose) void markGoalCompleted(goalToClose.id); setGoalToClose(null); }}>
+              Close goal
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={Boolean(goalToDelete)} onOpenChange={(open) => { if (!open) setGoalToDelete(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Savings Goal</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes {goalToDelete?.name} and its contribution history. Expenses linked to it remain in your expense records but are no longer counted toward this goal. Goal totals and savings trends will change.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => { if (goalToDelete) void handleDelete(goalToDelete.id); setGoalToDelete(null); }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={Boolean(assignmentToRemove)} onOpenChange={(open) => { if (!open) setAssignmentToRemove(null); }}>
         <AlertDialogContent>
@@ -969,11 +804,20 @@ export const Savings = () => {
         onClose={() => setSpendingGoalId(null)}
         goalId={spendingGoalId ?? ''}
       />
-      <GoalWithdrawalForm
-        open={Boolean(withdrawalGoalId)}
-        onClose={() => setWithdrawalGoalId(null)}
-        goalId={withdrawalGoalId ?? ''}
-      />
+      {withdrawalGoalId && (() => {
+        const withdrawalGoal = data.savings.find(goal => goal.id === withdrawalGoalId);
+        if (!withdrawalGoal) return null;
+        return (
+          <SavingsTransactionForm
+            open
+            mode="withdraw"
+            onClose={() => setWithdrawalGoalId(null)}
+            savingsGoalId={withdrawalGoal.id}
+            savingsGoalName={withdrawalGoal.name}
+            availableBalance={savedInGoalsTotal({ savings: [withdrawalGoal], expenses: data.expenses })}
+          />
+        );
+      })()}
       <ExpenseForm
         open={Boolean(editingGoalExpenseId)}
         onClose={() => setEditingGoalExpenseId(null)}
