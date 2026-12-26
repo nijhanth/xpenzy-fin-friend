@@ -212,15 +212,15 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
           const near = !reached && row.limit !== null && row.limit > 0 && row.used !== null && row.used / row.limit >= 0.9;
           return (
             <li key={row.label} className="px-3.5 py-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium text-foreground">
                   {row.label}
                   {row.periodLabel && <span className="text-xs font-normal text-muted-foreground">{row.periodLabel}{row.periodLabel === 'this month' ? ' (IST)' : ''}</span>}
                   {row.pending > 0 && <span className="text-xs font-normal text-muted-foreground">incl. {row.pending} offline</span>}
                   {reached && <Badge variant="destructive" className="shrink-0">Limit reached</Badge>}
                   {near && <Badge className="shrink-0 bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300">Near limit</Badge>}
                 </span>
-                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                <span className="ml-auto shrink-0 text-right text-sm tabular-nums text-muted-foreground">
                   {row.used !== null && row.limit !== null ? (
                     <>
                       <strong className={reached ? 'text-destructive' : 'text-foreground'}>{row.used.toLocaleString('en-IN')}</strong>
