@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { logSecurityEvent } from '@/lib/security';
+import { useAuth } from '@/contexts/AuthContext';
 
 interface PrivacyPreferences {
   showFullEmail: boolean;
@@ -36,35 +37,39 @@ export const usePrivacy = () => {
 };
 
 export const PrivacyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
   const [preferences, setPreferences] = useState<PrivacyPreferences>(defaultPreferences);
   const [isInitialized, setIsInitialized] = useState(false);
 
+  // Per account: consent choices (data collection, showing full
+  // email/phone/name) must never carry over to the next user on this
+  // phone. Legacy unscoped key is deleted unread.
   useEffect(() => {
-    // Load preferences from secure storage
-    const loadPreferences = () => {
-      try {
-        const stored = localStorage.getItem('privacy-preferences');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          setPreferences({ ...defaultPreferences, ...parsed });
-          logSecurityEvent('privacy_preferences_loaded');
-        }
-      } catch (error) {
-        logSecurityEvent('privacy_preferences_load_error', { error: error.message });
-      } finally {
-        setIsInitialized(true);
-      }
-    };
-
-    loadPreferences();
-  }, []);
+    try { localStorage.removeItem('privacy-preferences'); } catch { /* ignore */ }
+    if (!user?.id) {
+      setPreferences(defaultPreferences);
+      setIsInitialized(true);
+      return;
+    }
+    try {
+      const stored = localStorage.getItem(`privacy-preferences:${user.id}`);
+      setPreferences(stored
+        ? { ...defaultPreferences, ...JSON.parse(stored) }
+        : defaultPreferences);
+      if (stored) logSecurityEvent('privacy_preferences_loaded');
+    } catch (error) {
+      logSecurityEvent('privacy_preferences_load_error', { error: error.message });
+    } finally {
+      setIsInitialized(true);
+    }
+  }, [user?.id]);
 
   const updatePreferences = (updates: Partial<PrivacyPreferences>) => {
     const newPreferences = { ...preferences, ...updates };
     setPreferences(newPreferences);
     
     try {
-      localStorage.setItem('privacy-preferences', JSON.stringify(newPreferences));
+      if (user?.id) localStorage.setItem(`privacy-preferences:${user.id}`, JSON.stringify(newPreferences));
       logSecurityEvent('privacy_preferences_updated', { updates });
     } catch (error) {
       logSecurityEvent('privacy_preferences_save_error', { error: error.message });

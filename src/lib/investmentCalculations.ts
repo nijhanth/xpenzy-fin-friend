@@ -21,6 +21,9 @@ export interface InvestmentAssetMetrics {
   unrealizedProfitLoss: number;
   totalProfitLoss: number;
   totalAcquisitionCost: number;
+  /** Cash put in minus sale/redemption proceeds received (not market growth). */
+  netContributions: number;
+  /** Overall (not per-year) return on totalAcquisitionCost. */
   returnPercentage: number;
   valuationDate: string | null;
   currentUnitPrice: number | null;
@@ -28,8 +31,62 @@ export interface InvestmentAssetMetrics {
 
 export interface InvestmentAssetPeriodMetrics {
   investedChange: number;
+  /** Change in total profit (unrealised + realised) over the period. */
   profitLoss: number;
+  /** Net cash added over the period: purchases minus sale proceeds. */
+  netContributionsChange: number;
 }
+
+export interface InvestmentProfitSummary {
+  /** Current value minus the invested basis still held. */
+  unrealizedProfitLoss: number;
+  /** Profit/loss already locked in by sales/redemptions. */
+  realizedProfitLoss: number;
+  /** The one profit definition used everywhere: unrealised + realised. */
+  totalProfitLoss: number;
+  /** Invested basis still held (denominator for the unrealised part). */
+  remainingInvestedBasis: number;
+  /** Everything ever put in, incl. redeemed/sold basis (return denominator). */
+  totalInvestedBasis: number;
+  /** Overall return, NOT per year: totalProfitLoss / totalInvestedBasis. */
+  overallReturnPercentage: number;
+}
+
+/**
+ * Single definition of investment profit for the whole app:
+ *   unrealised = current value - invested basis still held
+ *   total      = unrealised + realised (from sales/redemptions)
+ *   overall return % = total / total invested basis (incl. redeemed/sold),
+ *                      overall since start, never annualised/per-year.
+ * Example: remaining invested 100k, current 110k, realised 5k
+ *          -> unrealised 10k, total 15k.
+ */
+export function summarizeInvestmentProfit(input: {
+  remainingInvestedBasis: number;
+  currentValue: number;
+  realizedProfitLoss: number;
+  totalInvestedBasis?: number;
+}): InvestmentProfitSummary {
+  const remainingInvestedBasis = roundMoney(Number(input.remainingInvestedBasis || 0));
+  const unrealizedProfitLoss = roundMoney(Number(input.currentValue || 0) - remainingInvestedBasis);
+  const realizedProfitLoss = roundMoney(Number(input.realizedProfitLoss || 0));
+  const totalProfitLoss = roundMoney(unrealizedProfitLoss + realizedProfitLoss);
+  const totalInvestedBasis = roundMoney(
+    input.totalInvestedBasis !== undefined && input.totalInvestedBasis > 0
+      ? input.totalInvestedBasis
+      : remainingInvestedBasis,
+  );
+  return {
+    unrealizedProfitLoss,
+    realizedProfitLoss,
+    totalProfitLoss,
+    remainingInvestedBasis,
+    totalInvestedBasis,
+    overallReturnPercentage: totalInvestedBasis > 0 ? totalProfitLoss / totalInvestedBasis * 100 : 0,
+  };
+}
+
+const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
 const frequencyPeriods: Record<InvestmentCompoundingFrequency, number> = {
   daily: 365,
@@ -64,8 +121,6 @@ const compoundValue = (principal: number, lot: InvestmentLot, asOfDate: string) 
   return principal * (1 + lot.annualInterestRate / 100 / periods) ** (periods * years);
 };
 
-const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
-
 export function calculateInvestmentAssetMetrics(
   investment: Pick<InvestmentEntry, 'type' | 'invested' | 'current'>,
   details: InvestmentAssetDetails,
@@ -83,12 +138,20 @@ export function calculateInvestmentAssetMetrics(
   let remainingQuantity = 0;
   let remainingBasis = 0;
   let totalAcquisitionCost = 0;
+  let netContributions = 0;
   let realizedProfitLoss = 0;
   let latestUnitPrice: number | null = null;
   let valuationDate: string | null = null;
   const fdLots: InvestmentLot[] = [];
 
   for (const event of orderedEvents) {
+    if (event.event_type === 'dividend') {
+      const amount = Number(event.total_value);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid dividend amount.');
+      realizedProfitLoss += amount;
+      netContributions -= amount;
+      continue;
+    }
     if (event.event_type === 'valuation') {
       if (event.unit_price === null || !Number.isFinite(event.unit_price) || event.unit_price < 0) {
         throw new Error('A valuation must include a valid non-negative unit price.');
@@ -111,6 +174,7 @@ export function calculateInvestmentAssetMetrics(
       if ((event.notes || '').includes('__xpenzy_property_spending__:improvement')) {
         remainingBasis += amount;
         totalAcquisitionCost += amount;
+        netContributions += amount;
         if (remainingQuantity > 0) latestUnitPrice = (latestUnitPrice ?? 0) + amount / remainingQuantity;
       } else {
         realizedProfitLoss -= amount;
@@ -134,13 +198,15 @@ export function calculateInvestmentAssetMetrics(
       remainingQuantity += quantity;
       remainingBasis += acquisitionCost;
       totalAcquisitionCost += acquisitionCost;
+      // Opening cost basis is an old holding, not cash added now.
+      if (event.event_type === 'purchase') netContributions += acquisitionCost;
       if (event.unit_price !== null) latestUnitPrice = event.unit_price;
 
-      if (investment.type === 'FD' && event.annual_interest_rate !== null
+      if ((investment.type === 'FD' || investment.type === 'RD') && event.annual_interest_rate !== null
         && event.compounding_frequency && event.maturity_date) {
         const rate = Number(event.annual_interest_rate);
         if (!Number.isFinite(rate) || rate < 0 || event.maturity_date < event.date) {
-          throw new Error('Enter a valid FD interest rate and maturity date.');
+          throw new Error('Enter a valid interest rate and maturity date.');
         }
         fdLots.push({
           quantity,
@@ -163,19 +229,21 @@ export function calculateInvestmentAssetMetrics(
       throw new Error('Enter valid sale proceeds, fees, and taxes.');
     }
     const basisRemoved = remainingQuantity === 0 ? 0 : remainingBasis * (quantity / remainingQuantity);
-    realizedProfitLoss += quantity * unitPrice - fees - taxes - basisRemoved;
+    const saleProceeds = quantity * unitPrice - fees - taxes;
+    realizedProfitLoss += saleProceeds - basisRemoved;
+    netContributions -= saleProceeds;
     remainingBasis -= basisRemoved;
     remainingQuantity -= quantity;
     latestUnitPrice = unitPrice;
 
-    if (investment.type === 'FD') {
+    if (investment.type === 'FD' || investment.type === 'RD') {
       const quantityRatio = remainingQuantity / (remainingQuantity + quantity);
       for (const lot of fdLots) lot.quantity *= quantityRatio;
     }
   }
 
   let currentValue = latestUnitPrice === null ? 0 : remainingQuantity * latestUnitPrice;
-  if (investment.type === 'FD') {
+  if (investment.type === 'FD' || investment.type === 'RD') {
     const activeFds = fdLots.filter(lot => lot.quantity > 1e-8);
     const projectedValue = activeFds.reduce((sum, lot) => sum + compoundValue(lot.quantity, lot, asOfDate), 0);
     const tradeEvents = orderedEvents.filter(event => event.event_type === 'purchase' || event.event_type === 'sale' || event.event_type === 'opening');
@@ -192,21 +260,29 @@ export function calculateInvestmentAssetMetrics(
     }
   }
 
+  if (investment.type === 'RD' && details.maturity_amount && details.maturity_date
+    && asOfDate >= details.maturity_date && remainingQuantity > 0) {
+    currentValue = Math.max(currentValue, Number(details.maturity_amount));
+  }
   const invested = roundMoney(remainingBasis);
   currentValue = roundMoney(currentValue);
-  const unrealizedProfitLoss = roundMoney(currentValue - invested);
-  const realized = roundMoney(realizedProfitLoss);
-  const totalProfitLoss = roundMoney(realized + unrealizedProfitLoss);
+  const summary = summarizeInvestmentProfit({
+    remainingInvestedBasis: invested,
+    currentValue,
+    realizedProfitLoss,
+    totalInvestedBasis: totalAcquisitionCost,
+  });
 
   return {
     invested,
     currentValue,
     remainingQuantity: Math.max(0, remainingQuantity),
-    realizedProfitLoss: realized,
-    unrealizedProfitLoss,
-    totalProfitLoss,
+    realizedProfitLoss: summary.realizedProfitLoss,
+    unrealizedProfitLoss: summary.unrealizedProfitLoss,
+    totalProfitLoss: summary.totalProfitLoss,
     totalAcquisitionCost: roundMoney(totalAcquisitionCost),
-    returnPercentage: totalAcquisitionCost > 0 ? totalProfitLoss / totalAcquisitionCost * 100 : 0,
+    netContributions: roundMoney(netContributions),
+    returnPercentage: summary.overallReturnPercentage,
     valuationDate,
     currentUnitPrice: latestUnitPrice,
   };
@@ -223,7 +299,10 @@ export function calculateInvestmentAssetPeriodMetrics(
   const current = calculateInvestmentAssetMetrics(investment, details, events, periodEnd);
   return {
     investedChange: roundMoney(current.invested - previous.invested),
+    // Change in (unrealised + realised): a sale alone moves profit from
+    // unrealised to realised, so it adds ~0 here instead of double-counting.
     profitLoss: roundMoney(current.totalProfitLoss - previous.totalProfitLoss),
+    netContributionsChange: roundMoney(current.netContributions - previous.netContributions),
   };
 }
 

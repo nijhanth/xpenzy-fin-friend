@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { database } from '@/lib/database';
 import { showPushNotification, requestNotificationPermission } from '@/lib/pwa';
+import { loadNotificationPrefs } from '@/lib/notificationCenter';
+import { notificationSoundDisplayOptions, playNotificationChime } from '@/lib/notificationSound';
 
 export interface NotificationPreferences {
   push_notifications: boolean;
@@ -71,8 +73,13 @@ export const useNotifications = () => {
       return;
     }
 
-    // Use PWA push notifications
+    // Use PWA push notifications, honouring the sound choice:
+    // app = Xpenzy chime (WebAudio) + silent OS notification while
+    // visible, mobile = phone default, silent = no sound.
     try {
+      const sound = loadNotificationPrefs().sound;
+      const visible = document.visibilityState === 'visible';
+      playNotificationChime(sound, options?.tag || title);
       await showPushNotification(title, {
         body: options?.body,
         icon: '/icon-192x192.png',
@@ -80,7 +87,8 @@ export const useNotifications = () => {
         tag: options?.tag,
         requireInteraction: options?.requireInteraction,
         ...options,
-      });
+        ...notificationSoundDisplayOptions(sound, visible),
+      } as NotificationOptions);
     } catch (error) {
       console.error('Error showing notification:', error);
     }

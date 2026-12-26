@@ -13,6 +13,95 @@
   transform: translate(-50%, -50%) !important;
 }
 
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+}
+
+/* Add/Edit popups must fit the phone: no left-right movement, and never
+   slide under the iPhone Dynamic Island / home indicator.
+   Covers Radix Dialog/AlertDialog and custom role=dialog sheets.
+   Full-screen sheets (.max-w-none, e.g. Budget Add/Copy) pad their own
+   header with the safe area instead. */
+[role="dialog"]:not(.max-w-none):not([data-calculator-keypad]), [role="alertdialog"]:not(.max-w-none) {
+  box-sizing: border-box;
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(var(--vv-height, 100dvh) - var(--sat) - var(--sab) - 1.5rem);
+  overflow-x: hidden !important;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+[role="dialog"] *, [role="alertdialog"] * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+/* Focused fields keep clear of pinned dialog header/footer and the
+   keyboard when scrolled into view. */
+input, textarea, select, [contenteditable="true"] {
+  scroll-margin-top: 96px;
+  scroll-margin-bottom: 32px;
+}
+[role="dialog"] :is(input, select, textarea),
+[role="alertdialog"] :is(input, select, textarea) {
+  max-width: 100%;
+}
+[role="dialog"] :is(img, video, canvas, svg),
+[role="alertdialog"] :is(img, video, canvas, svg) {
+  max-width: 100%;
+}
+
+/* Native date/time/file fields: iOS and Android give them a large intrinsic
+   minimum width, so inside a phone-width dialog (or a two-column grid) they
+   clip on the right or push the dialog sideways. Force them to shrink to
+   their container; tapping still opens the native picker. */
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"],
+input[type="month"],
+input[type="week"],
+input[type="file"] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+input[type="date"]::-webkit-date-and-time-value,
+input[type="time"]::-webkit-date-and-time-value,
+input[type="datetime-local"]::-webkit-date-and-time-value,
+input[type="month"]::-webkit-date-and-time-value,
+input[type="week"]::-webkit-date-and-time-value {
+  min-width: 0;
+  margin: 0;
+  text-align: left;
+}
+input[type="date"]::-webkit-datetime-edit,
+input[type="time"]::-webkit-datetime-edit,
+input[type="datetime-local"]::-webkit-datetime-edit,
+input[type="month"]::-webkit-datetime-edit,
+input[type="week"]::-webkit-datetime-edit {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="month"]::-webkit-calendar-picker-indicator,
+input[type="week"]::-webkit-calendar-picker-indicator {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 0.25rem;
+}
+input[type="file"]::file-selector-button {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @layer utilities {
   .scrollbar-hide {
     -ms-overflow-style: none;
@@ -27,6 +116,31 @@
 
 @layer base {
   html, body { overflow-x: clip; max-width: 100%; }
+  /* Real-app feel: no pinch zoom, no double-tap zoom, no rubber-band
+     page bounce. pan-x/pan-y keep normal scrolling (incl. horizontal
+     card strips); elements with their own touch-action (sliders,
+     scroll areas) are unaffected. Desktop browser zoom (Ctrl +/wheel)
+     still works for accessibility. */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
+  }
+  body {
+    touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* iOS Safari auto-zooms when a focused field is under 16px.
+     Force 16px on mobile only; larger display inputs keep their size. */
+  @media (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+    textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+    select {
+      font-size: 16px !important;
+    }
+  }
   :root {
     /* Background & Base */
     --background: 80 14% 97%;
@@ -399,4 +513,74 @@
 .wallet-icon-wiggle { animation: wallet-icon-wiggle 2.6s ease-in-out infinite; transform-origin: center; }
 @media (prefers-reduced-motion: reduce) {
   .wallet-icon-wiggle { animation: none; }
+}
+
+@keyframes xpenzy-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.landing-page *{animation:none!important;transition:none!important}}
+
+/* Premium animated ad banner (Free users, Home) — subtle, never disturbing */
+@property --ad-gold-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+@keyframes ad-gold-spin { to { --ad-gold-angle: 360deg; } }
+@keyframes ad-soft-glow {
+  0%, 100% { box-shadow: 0 18px 40px rgba(0,0,0,.10), 0 0 0 1px rgba(212,175,55,.25), 0 6px 24px rgba(212,175,55,.18); }
+  50% { box-shadow: 0 18px 44px rgba(0,0,0,.12), 0 0 0 1px rgba(212,175,55,.45), 0 8px 34px rgba(212,175,55,.34); }
+}
+@keyframes ad-shine-sweep {
+  0%, 55% { transform: translateX(-160%) skewX(-18deg); opacity: 0; }
+  65% { opacity: 1; }
+  85%, 100% { transform: translateX(260%) skewX(-18deg); opacity: 0; }
+}
+@keyframes ad-image-zoom { from { transform: scale(1); } to { transform: scale(1.06); } }
+@keyframes ad-view-shine {
+  0%, 60% { transform: translateX(-180%) skewX(-20deg); }
+  90%, 100% { transform: translateX(320%) skewX(-20deg); }
+}
+@keyframes ad-enter { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.ad-premium {
+  position: relative;
+  border: 3px solid transparent;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    conic-gradient(from var(--ad-gold-angle), #b8860b, #f6e27a, #d4af37, #fff3c4, #b8860b, #f6e27a, #d4af37) border-box;
+  animation: ad-enter .55s ease both, ad-gold-spin 7s linear infinite, ad-soft-glow 4.5s ease-in-out infinite;
+}
+.dark .ad-premium {
+  background:
+    linear-gradient(#111111, #111111) padding-box,
+    conic-gradient(from var(--ad-gold-angle), #8a6508, #f6e27a, #d4af37, #fff3c4, #8a6508, #f6e27a, #d4af37) border-box;
+}
+.ad-premium-shine { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; z-index: 2; }
+.ad-premium-shine::after {
+  content: ''; position: absolute; top: -10%; bottom: -10%; left: 0; width: 42%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,.38), rgba(246,226,122,.28), transparent);
+  animation: ad-shine-sweep 5.5s ease-in-out infinite;
+}
+.ad-premium-img { animation: ad-image-zoom 9s ease-in-out infinite alternate; will-change: transform; }
+.ad-premium-view { position: relative; overflow: hidden; background: linear-gradient(120deg, #c79a1b, #f6e27a 55%, #d4af37); box-shadow: 0 4px 14px rgba(212,175,55,.45); }
+.ad-premium-view::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 45%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,.75), transparent);
+  animation: ad-view-shine 3.8s ease-in-out infinite;
+}
+.ad-premium-dot-active { box-shadow: 0 0 8px rgba(212,175,55,.8); }
+@media (prefers-reduced-motion: reduce) {
+  .ad-premium, .ad-premium-shine::after, .ad-premium-img, .ad-premium-view::after { animation: none !important; }
+}
+
+/* Reminder due/overdue highlight: one gentle pulse when the notified
+   card first lands in view, then it stays as a static border/badge. */
+@keyframes reminder-focus-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+  35% { box-shadow: 0 0 0 6px rgba(244, 63, 94, .28); }
+  70% { box-shadow: 0 0 0 3px rgba(245, 158, 11, .30); }
+}
+.reminder-focus-pulse { animation: reminder-focus-pulse 1.15s ease-in-out 2; }
+@media (prefers-reduced-motion: reduce) {
+  .reminder-focus-pulse { animation: none !important; }
+}
+
+/* Desktop: proper app width, compact cards, no stretched mobile UI */
+@media (min-width:1024px){
+  main .max-w-6xl{max-width:72rem}
+  main .max-w-7xl{max-width:80rem}
 }

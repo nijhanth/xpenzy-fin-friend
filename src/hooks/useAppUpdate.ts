@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CURRENT_WHATS_NEW, fetchWhatsNew, type WhatsNew } from '@/lib/whatsNew';
+import {
+  closeAppUpdateNotification,
+  notifyAppUpdateAvailable,
+} from '@/lib/appUpdateNotification';
+import { loadNotificationPrefs } from '@/lib/notificationCenter';
 
 type UpdateStatus = 'checking' | 'current' | 'available' | 'updating' | 'error' | 'unsupported';
 const UPDATE_HISTORY_KEY = 'xpenzy-app-update-history-v1';
@@ -65,7 +71,31 @@ export const useAppUpdate = () => {
   const [status, setStatus] = useState<UpdateStatus>('checking');
   const [history, setHistory] = useState<AppUpdateHistoryEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [whatsNew, setWhatsNew] = useState<WhatsNew>(CURRENT_WHATS_NEW);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
+
+  // One notification per waiting update (permission/quiet-hours/
+  // dedupe inside notifyAppUpdateAvailable); tap opens Settings →
+  // App updates. Release notes come from the server copy so the
+  // notification names the NEW version, not the running one.
+  const notifyWaitingUpdate = useCallback(async (
+    registration: ServiceWorkerRegistration,
+  ) => {
+    if (!registration.waiting) {
+      // 'installed' can fire a tick before registration.waiting is
+      // visible; re-check once so the notification is not missed.
+      await new Promise((resolve) => { window.setTimeout(resolve, 600); });
+      if (!registration.waiting) return;
+    }
+    const notes = await fetchWhatsNew();
+    setWhatsNew(notes);
+    const prefs = loadNotificationPrefs();
+    await notifyAppUpdateAvailable(registration, notes, __APP_BUILD_ID__, {
+      quietHours: prefs.quietHours,
+      sound: prefs.sound,
+    });
+  }, []);
 
   useEffect(() => {
     try {
@@ -75,7 +105,7 @@ export const useAppUpdate = () => {
 
       const validHistory = parsedHistory.filter(isUpdateHistoryEntry);
       const currentVersion = {
-        version: __APP_VERSION__,
+        version: CURRENT_WHATS_NEW.version,
         buildId: __APP_BUILD_ID__,
         buildDate: __APP_BUILD_DATE__,
       };
@@ -85,7 +115,7 @@ export const useAppUpdate = () => {
           ? { ...currentEntry, ...currentVersion }
           : { ...currentVersion, installedAt: new Date().toISOString() },
         ...validHistory.filter((entry) => entry.buildId !== currentVersion.buildId),
-      ].slice(0, MAX_UPDATE_HISTORY);
+      ].filter((e,i,a)=>a.findIndex(x=>x.version===e.version)===i).slice(0, MAX_UPDATE_HISTORY);
 
       localStorage.setItem(UPDATE_HISTORY_KEY, JSON.stringify(nextHistory));
       setHistory(nextHistory);
@@ -128,11 +158,20 @@ export const useAppUpdate = () => {
       } else {
         setStatus('current');
       }
+      setLastCheckedAt(new Date().toISOString());
+      if (registration.waiting) {
+        // New version downloaded and waiting: notify once (if
+        // notifications are allowed) and show its release notes.
+        await notifyWaitingUpdate(registration);
+      } else {
+        // Release notes for the waiting version (bundled copy after update).
+        void fetchWhatsNew().then(setWhatsNew);
+      }
     } catch (error) {
       console.error('Failed to check for app updates:', error);
       setStatus('error');
     }
-  }, []);
+  }, [notifyWaitingUpdate]);
 
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) {
@@ -146,7 +185,9 @@ export const useAppUpdate = () => {
     const handleWorkerStateChange = () => {
       if (!installingWorker || cancelled) return;
       if (installingWorker.state === 'installed') {
-        setStatus(activeRegistration?.waiting || activeRegistration?.active ? 'available' : 'current');
+        const available = Boolean(activeRegistration?.waiting || activeRegistration?.active);
+        setStatus(available ? 'available' : 'current');
+        if (available && activeRegistration) void notifyWaitingUpdate(activeRegistration);
       } else if (installingWorker.state === 'activated') {
         setStatus('current');
       } else if (installingWorker.state === 'redundant') {
@@ -210,7 +251,7 @@ export const useAppUpdate = () => {
       registrationRef.current?.removeEventListener('updatefound', handleUpdateFound);
       installingWorker?.removeEventListener('statechange', handleWorkerStateChange);
     };
-  }, [checkForUpdates]);
+  }, [checkForUpdates, notifyWaitingUpdate]);
 
   const applyUpdate = useCallback(() => {
     const waitingWorker = registrationRef.current?.waiting;
@@ -220,6 +261,7 @@ export const useAppUpdate = () => {
     }
 
     setStatus('updating');
+    void closeAppUpdateNotification(registrationRef.current);
     let finished = false;
     let activationReloadTimeout: number | undefined;
     const cleanup = () => {
@@ -268,5 +310,5 @@ export const useAppUpdate = () => {
     }
   }, [checkForUpdates]);
 
-  return { status, history, historyError, checkForUpdates, applyUpdate };
+  return { status, history, historyError, whatsNew, lastCheckedAt, checkForUpdates, applyUpdate };
 };
