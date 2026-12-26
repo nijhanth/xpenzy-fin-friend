@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { FinanceLogo } from '@/components/ui/finance-logo';
 import { PlanComparison } from '@/components/subscriptions/PlanComparison';
+import { LandingReviews } from '@/components/reviews/LandingReviews';
 import { fetchLiveFestivalOffer, fetchRegularPlanPrices, festivalOfferPrice, formatOfferEndDate, type FestivalOffer } from '@/lib/festivalOffer';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import { trackVisit, captureLead } from '@/lib/visitorSource';
@@ -408,6 +409,8 @@ const Landing = () => {
         </div>
       </section>
 
+      <LandingReviews />
+
       <section className="py-14 sm:py-20">
         <div className="container mx-auto max-w-3xl px-4 sm:px-6">
           <h2 className="mb-8 text-center text-3xl font-bold font-poppins">Questions</h2>
@@ -491,6 +494,7 @@ const Landing = () => {
               <ul className="space-y-2 text-muted-foreground">
                 <li><a href="#features" className="hover:text-foreground transition-colors">Features</a></li>
                 <li><a href="#plans" className="hover:text-foreground transition-colors">Plans & pricing</a></li>
+                <li><a href="#reviews" className="hover:text-foreground transition-colors">User reviews</a></li>
                 <li><Link to="/auth?mode=signup" className="hover:text-foreground transition-colors">Get started free</Link></li>
                 <li><Link to="/auth?mode=signin" className="hover:text-foreground transition-colors">Sign in</Link></li>
                 <li><Link to="/about" className="hover:text-foreground transition-colors">About Xpenzy</Link></li>

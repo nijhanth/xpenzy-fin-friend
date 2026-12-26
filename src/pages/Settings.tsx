@@ -19,6 +19,7 @@ import {
   ImagePlus,
   Camera,
   Play,
+  Star,
 } from 'lucide-react';
 import { REPLAY_TOUR_EVENT } from '@/lib/newUserTour';
 import { getOnline, isNetworkError, probeConnectivity, useOnline } from '@/lib/connectivity';
@@ -52,6 +53,7 @@ import { driveBackupReminderState, normalizeDrivePeriod } from '@/lib/driveBacku
 import { AccountManagement } from '@/components/settings/AccountManagement';
 import { DeleteAccountDialog } from '@/components/settings/DeleteAccountDialog';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
+import { ReviewXpenzy } from '@/components/reviews/ReviewXpenzy';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { usePrivacy } from '@/contexts/PrivacyContext';
@@ -130,6 +132,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
     };
   }, []);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
@@ -1052,6 +1055,24 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
           <span className="text-lg text-muted-foreground">{notificationsOpen ? '⌃' : '›'}</span>
         </button>
         {notificationsOpen && <div className="mt-2"><NotificationSettings /></div>}
+      </div>
+
+      <div className="lg:col-span-2">
+        <button type="button" onClick={() => setReviewOpen(!reviewOpen)} aria-expanded={reviewOpen}
+          className="relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0a1f18] via-[#0d2b20] to-[#07130f] p-4 text-left text-white shadow-lg shadow-emerald-950/20 ring-1 ring-emerald-300/20 transition active:scale-[0.99]">
+          <span aria-hidden className="pointer-events-none absolute -top-14 right-10 h-32 w-32 rounded-full bg-amber-400/20 blur-3xl" />
+          <div className="relative flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-500 shadow-lg shadow-amber-500/30"><Star className="h-5 w-5 fill-emerald-950 text-emerald-950" /></span>
+            <div><p className="font-poppins font-bold">Review Xpenzy</p>
+            <p className="text-sm text-emerald-50/70">Tap stars and write your review</p></div>
+          </div>
+          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-lg text-amber-200">{reviewOpen ? '⌃' : '›'}</span>
+        </button>
+        {reviewOpen && (
+          <div className="mt-2">
+            <ReviewXpenzy displayName={cachedDisplayName || user?.user_metadata?.display_name || 'Xpenzy user'} />
+          </div>
+        )}
       </div>
 
       {/* AI Personalization */}
