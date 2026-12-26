@@ -1,25 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Lightbulb, Loader2, TrendingUp } from 'lucide-react';
-import { Line, LineChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Lightbulb } from 'lucide-react';
+import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis } from 'recharts';
+import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { supabase } from '@/integrations/supabase/client';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { currentInvestmentsValue, currentSavingsInGoals } from '@/lib/moneySelectors';
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const toDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-const isRssStory = (value: unknown): value is RssStory =>
-  typeof value === 'object'
-  && value !== null
-  && (!('headline' in value) || typeof value.headline === 'string')
-  && (!('sourceTitle' in value) || typeof value.sourceTitle === 'string')
-  && (!('publisherUrl' in value) || typeof value.publisherUrl === 'string')
-  && (!('sourceUrl' in value) || typeof value.sourceUrl === 'string');
-type Source = { title: string; url: string };
-type RssStory = { headline?: string; sourceTitle?: string; publisherUrl?: string; sourceUrl?: string };
 type Language = 'en' | 'hi' | 'ta' | 'te';
-type PortfolioSeriesFilter = 'both' | 'actual' | 'expected';
 type RecordTip =
   | { kind: 'income_surplus'; amount: number }
   | { kind: 'expenses_over_income'; amount: number }
@@ -90,25 +79,24 @@ const localCopy = {
   },
 } as const;
 
-export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinancialLoading?: boolean }) => {
+export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading = false }: { isFinancialLoading?: boolean }) => {
   const { data } = useFinancial();
   const now = new Date();
   const year = now.getFullYear();
   const currentMonth = now.getMonth();
   const todayKey = toDateKey(now);
   const annualReturn = 0;
-  const [latestHeadline, setLatestHeadline] = useState('');
   const [language, setLanguage] = useState<Language>('en');
-  const [portfolioSeriesFilter, setPortfolioSeriesFilter] = useState<PortfolioSeriesFilter>('both');
+  const [chartInView, setChartInView] = useState(false);
+  const [chartRun, setChartRun] = useState(0);
+  const chartRef = useRef<HTMLDivElement>(null);
   const copy = localCopy[language];
-  const [sources, setSources] = useState<Source[]>([]);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [expandedTip, setExpandedTip] = useState<number | null>(0);
 
   const incomeProjection = useMemo(() => {
     const months = Array.from({ length: currentMonth + 1 }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`);
     const sumMonth = (entries: Array<{ date?: string; amount: number | string }>, month: string) => entries
-      .filter(entry => entry.date?.startsWith(month))
+      .filter(entry => entry.date?.startsWith(month) && entry.date <= todayKey)
       .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
     const monthTotals = months.map(month => ({
       income: sumMonth(data.income, month),
@@ -125,19 +113,17 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
       averageMonthlySurplus,
       expectedMonthlyContribution: averageMonthlySurplus,
     };
-  }, [data.income, data.expenses, year, currentMonth]);
+  }, [data.income, data.expenses, year, currentMonth, todayKey]);
 
   const portfolioData = useMemo(() => {
-    const currentSavingsValue = data.savings.reduce(
-      (total, goal) => total + Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0)),
-      0,
-    );
-    const currentInvestmentValue = data.investments.reduce((total, investment) => total + Number(investment.current || 0), 0);
+    // Goal date is the target date (often next year), not start date.
+    const currentSavingsValue = currentSavingsInGoals(data.savings, data.expenses);
+    const currentInvestmentValue = currentInvestmentsValue(data.investments);
     const currentPortfolioValue = currentSavingsValue + currentInvestmentValue;
     const months = Array.from({ length: 12 }, (_, index) => {
       const end = index === currentMonth ? todayKey : toDateKey(new Date(year, index + 1, 0));
       const investmentStarted = data.investments.some(item => item.date <= end) || data.investmentTransactions.some(item => item.date <= end);
-      const savingsStarted = data.savings.some(goal => goal.date <= end) || data.savingsTransactions.some(item => item.date <= end);
+      const savingsStarted = data.savingsTransactions.some(item => item.date <= end) || (index === currentMonth && currentSavingsValue > 0);
       const investmentValue = investmentStarted ? data.investments.reduce((total, investment) => {
         if (investment.date > end) return total;
         const transactions = data.investmentTransactions.filter(item => item.investment_id === investment.id && item.date <= end);
@@ -146,13 +132,12 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
         return total + invested + gainLoss;
       }, 0) : 0;
       const savingsValue = savingsStarted ? data.savings.reduce((total, goal) => {
-        if (goal.date > end) return total;
         const transactions = data.savingsTransactions.filter(item => item.savings_goal_id === goal.id);
         const transactionsAfterMonth = transactions
-          .filter(item => item.date > end)
+          .filter(item => item.date > end && item.date <= todayKey)
           .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const expensesAfterMonth = data.expenses
-          .filter(item => item.goalId === goal.id && item.date > end)
+          .filter(item => item.goalId === goal.id && item.date > end && item.date <= todayKey)
           .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const currentGoalBalance = Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0));
         return total + Math.max(0, currentGoalBalance - transactionsAfterMonth + expensesAfterMonth);
@@ -178,6 +163,33 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
     return months;
   }, [data.savings, data.savingsTransactions, data.expenses, data.investments, data.investmentTransactions, year, currentMonth, todayKey, annualReturn, incomeProjection.expectedMonthlyContribution]);
 
+  const actualValue = [...portfolioData].reverse().find(item => item.actual != null)?.actual ?? 0;
+  const expectedDecember = portfolioData[11]?.expected ?? actualValue;
+  const reachedPercent = expectedDecember > 0 ? Math.min(100, Math.max(0, Math.round((actualValue / expectedDecember) * 100))) : 0;
+  const monthlyContribution = incomeProjection.expectedMonthlyContribution;
+  const trackBadge = actualValue <= 0 && monthlyContribution <= 0
+    ? { label: '● Add records', className: 'bg-muted text-muted-foreground' }
+    : monthlyContribution > 0
+      ? { label: '▲ On track', className: 'bg-green-100 text-green-800 dark:bg-green-500/15 dark:text-green-300' }
+      : monthlyContribution < 0
+        ? { label: '▼ Needs attention', className: 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300' }
+        : { label: '● Steady', className: 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300' };
+
+  useEffect(() => {
+    const node = chartRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') { setChartInView(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setChartInView(true);
+        setChartRun(run => run + 1);
+      } else {
+        setChartInView(false);
+      }
+    }, { threshold: 0.35 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
   const recordTips = useMemo(() => {
     const income = incomeProjection.totalIncome;
     const expenses = incomeProjection.totalExpenses;
@@ -190,8 +202,8 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
     const incompleteGoal = data.savings.find(goal => Number(goal.target || 0) > Number(goal.current || 0));
     if (incompleteGoal) suggestions.push({ kind: 'savings_goal', name: incompleteGoal.name, saved: Number(incompleteGoal.current || 0), target: Number(incompleteGoal.target || 0) });
     if (data.investments.length || data.savings.length) {
-      const savings = data.savings.reduce((sum, item) => sum + Math.max(0, Number(item.current || 0) - Number(item.used_amount || 0)), 0);
-      const investments = data.investments.reduce((sum, item) => sum + Number(item.current || 0), 0);
+      const savings = currentSavingsInGoals(data.savings, data.expenses);
+      const investments = currentInvestmentsValue(data.investments);
       suggestions.push({ kind: 'portfolio', savings, investments });
     }
     if (incomeProjection.expectedMonthlyContribution > 0) {
@@ -199,67 +211,48 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
     }
     if (!suggestions.length) suggestions.push({ kind: 'no_records' });
     return suggestions.slice(0, 3);
-  }, [incomeProjection, data.savings, data.investments]);
+  }, [incomeProjection, data.savings, data.investments, data.expenses]);
 
   const translateRecordTip = (tip: RecordTip) =>
     (copy.tips[tip.kind] as (value: RecordTip) => string)(tip);
 
-  useEffect(() => {
-    if (isFinancialLoading) return;
-    let cancelled = false;
-    const load = async () => {
-      setIsLoading(true);
-      setErrorMessage('');
-      try {
-        const { data: response, error } = await supabase.functions.invoke('ai-assistant', { body: { action: 'india_economy_news_rss' } });
-        if (error) throw error;
-        if (!Array.isArray(response?.stories)) throw new Error('The RSS response was empty.');
-        if (cancelled) return;
-        const stories = response.stories.filter(isRssStory);
-        setLatestHeadline(stories[0]?.headline || '');
-        setSources(stories.flatMap((story): Source[] => {
-          const url = story.publisherUrl || story.sourceUrl;
-          return story.sourceTitle && url && /^https:\/\//.test(url)
-            ? [{ title: story.sourceTitle, url }]
-            : [];
-        }));
-      } catch (error) {
-        if (!cancelled) {
-          setErrorMessage(error instanceof Error ? error.message : 'Could not load news headlines.');
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
+  const tipTitle = (tip: RecordTip) => {
+    const titles: Record<Language, Record<RecordTip['kind'], string>> = {
+      en: { income_surplus: '💚 Good surplus', expenses_over_income: '⚠️ Watch spending', cash_flow_missing: '➕ Add income', savings_goal: '🎯 Goal progress', portfolio: '📈 Your portfolio', expected_contribution: '🌱 Monthly growth', no_records: '✨ Start tracking' },
+      hi: { income_surplus: '💚 अच्छी बचत', expenses_over_income: '⚠️ खर्च पर ध्यान दें', cash_flow_missing: '➕ आय जोड़ें', savings_goal: '🎯 लक्ष्य प्रगति', portfolio: '📈 आपका पोर्टफोलियो', expected_contribution: '🌱 मासिक वृद्धि', no_records: '✨ रिकॉर्ड शुरू करें' },
+      ta: { income_surplus: '💚 நல்ல மீதி', expenses_over_income: '⚠️ செலவைக் கவனியுங்கள்', cash_flow_missing: '➕ வருமானம் சேர்க்கவும்', savings_goal: '🎯 இலக்கு முன்னேற்றம்', portfolio: '📈 உங்கள் போர்ட்ஃபோலியோ', expected_contribution: '🌱 மாத வளர்ச்சி', no_records: '✨ பதிவு தொடங்குங்கள்' },
+      te: { income_surplus: '💚 మంచి మిగులు', expenses_over_income: '⚠️ ఖర్చు గమనించండి', cash_flow_missing: '➕ ఆదాయం జోడించండి', savings_goal: '🎯 లక్ష్య పురోగతి', portfolio: '📈 మీ పోర్ట్‌ఫోలియో', expected_contribution: '🌱 నెలవారీ వృద్ధి', no_records: '✨ నమోదు ప్రారంభించండి' },
     };
-    void load();
-    return () => { cancelled = true; };
-  }, [isFinancialLoading]);
+    return tip.kind === 'savings_goal' ? `🎯 ${tip.name}` : titles[language][tip.kind];
+  };
+  const tipBorder = ['border-l-green-500', 'border-l-[#d4af37]', 'border-l-sky-500'];
 
-  return <Card className="overflow-hidden border-border bg-card shadow-card">
-    <CardHeader>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="flex items-center gap-2 text-base font-semibold sm:text-lg"><TrendingUp className="h-5 w-5 shrink-0 text-investment" /> Portfolio: actual vs expected <Badge variant="secondary">{year}</Badge></CardTitle>
-        <div className="flex items-center gap-2">
-          <label htmlFor="portfolio-series-filter" className="shrink-0 text-xs font-medium text-muted-foreground">Show</label>
-          <Select value={portfolioSeriesFilter} onValueChange={value => setPortfolioSeriesFilter(value as PortfolioSeriesFilter)}>
-            <SelectTrigger id="portfolio-series-filter" className="h-9 w-full sm:w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="both">Actual + expected</SelectItem>
-              <SelectItem value="actual">Actual only</SelectItem>
-              <SelectItem value="expected">Expected only</SelectItem>
-            </SelectContent>
-          </Select>
+
+  return <Card className="overflow-hidden rounded-[24px] border border-[#e3e8e3] bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.28),transparent_45%),linear-gradient(145deg,#ffffff,#f4f7f4)] shadow-[0_18px_40px_rgba(0,0,0,0.14)] dark:border-[rgba(212,175,55,0.5)] dark:bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.30),transparent_45%),linear-gradient(145deg,#171717,#050505)] dark:shadow-[0_18px_40px_rgba(0,0,0,0.5)]">
+    <CardContent className="p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Portfolio</p>
+          <h2 className="mt-0.5 text-[20px] font-black text-foreground">Savings + Investments</h2>
         </div>
+        <span className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${trackBadge.className}`}>{trackBadge.label}</span>
       </div>
-      <p className="text-xs text-muted-foreground">Actual value includes savings goal balances and investment holdings. The expected line uses income after expenses, assuming any surplus is retained in savings or investments.</p>
-    </CardHeader>
-    <CardContent>
-      <div className="-mx-1 min-w-0 max-w-full overflow-x-auto overscroll-x-contain sm:mx-0" role="region" aria-label="Portfolio actual vs expected chart; scroll horizontally to view all months" tabIndex={0}>
-        <div className="h-64 min-w-0" style={{ minWidth: portfolioData.length > 6 ? 480 : '100%' }}>
-          <ResponsiveContainer width="100%" height="100%"><LineChart data={portfolioData} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-            <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.45} vertical={false} />
-            <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} />
-            <YAxis axisLine={false} tickLine={false} width={52} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} tickFormatter={value => `₹${(Number(value) / 1000).toFixed(0)}k`} />
+      <p className="mt-3 text-[34px] font-black leading-none text-foreground">{formatCurrency(actualValue)}</p>
+      <p className="mt-2 text-xs text-muted-foreground">Expected by Dec {year}: {formatCurrency(expectedDecember)} · {reachedPercent}% reached</p>
+      <div className="mt-3 h-3 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={reachedPercent} aria-valuemin={0} aria-valuemax={100} aria-label="Portfolio progress to expected December value">
+        <div className="h-full rounded-full bg-gradient-to-r from-green-600 to-[#f5d76e] transition-[width] duration-1000 ease-out" style={{ width: chartInView ? `${reachedPercent}%` : '0%' }} />
+      </div>
+      <div ref={chartRef} className="mt-2 h-44 min-w-0" role="img" aria-label={`Portfolio actual ${formatCurrency(actualValue)}, expected by December ${formatCurrency(expectedDecember)}`}>
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart key={chartRun} data={portfolioData} margin={{ top: 10, right: 8, left: 8, bottom: 0 }}>
+            <defs>
+              <linearGradient id="portfolioActualFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#22c55e" stopOpacity={0.35} />
+                <stop offset="100%" stopColor="#22c55e" stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.35} vertical={false} />
+            <XAxis dataKey="month" ticks={['Jan', 'Jun', 'Dec']} axisLine={false} tickLine={false} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} />
             <Tooltip
               allowEscapeViewBox={{ x: false, y: false }}
               wrapperStyle={{ maxWidth: 'calc(100% - 8px)' }}
@@ -267,33 +260,44 @@ export const HomeFinancialOutlook = ({ isFinancialLoading = false }: { isFinanci
               labelStyle={{ marginBottom: 4, fontWeight: 600 }}
               formatter={(value, name) => [value == null ? 'No data' : formatCurrency(Number(value)), name === 'actual' ? 'Actual' : 'Expected']}
             />
-            {portfolioSeriesFilter !== 'expected' && <Line type="monotone" dataKey="actual" name="actual" stroke="hsl(var(--investment))" strokeWidth={2.5} connectNulls={false} dot={{ r: 4 }} activeDot={{ r: 8 }} />}
-            {portfolioSeriesFilter !== 'actual' && <Line type="monotone" dataKey="expected" name="expected" stroke="hsl(var(--primary))" strokeWidth={2.5} strokeDasharray="7 5" connectNulls={false} dot={{ r: 4 }} activeDot={{ r: 8 }} />}
-          </LineChart></ResponsiveContainer>
-        </div>
+            <Area type="monotone" dataKey="actual" name="actual" stroke="#16a34a" strokeWidth={3.5} fill="url(#portfolioActualFill)" connectNulls={false} dot={false} activeDot={{ r: 6 }} isAnimationActive={chartInView} animationDuration={1200} animationEasing="ease-out" />
+            <Line type="monotone" dataKey="expected" name="expected" stroke="#d4af37" strokeWidth={2.5} strokeDasharray="6 6" connectNulls={false} dot={false} activeDot={{ r: 5 }} isAnimationActive={chartInView} animationDuration={1200} animationEasing="ease-out" />
+          </ComposedChart>
+        </ResponsiveContainer>
       </div>
-      {portfolioData.length > 6 && <p className="mt-2 text-center text-[11px] text-muted-foreground sm:hidden">Swipe the chart sideways to view every month.</p>}
-      <div className="mt-3 flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-        {portfolioSeriesFilter !== 'expected' && <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 bg-investment" /> Actual savings + investments</span>}
-        {portfolioSeriesFilter !== 'actual' && <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 border-t-2 border-dashed border-primary" /> Expected scenario</span>}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-green-50 px-3.5 py-2.5 text-xs dark:bg-white/5">
+        <span>🟢 Actual <strong>{formatCurrency(actualValue)}</strong></span>
+        <span>🟡 Expected <strong>{formatCurrency(expectedDecember)}</strong></span>
       </div>
-      <p className="mt-2 text-center text-[11px] text-muted-foreground">For elapsed months, the expected line follows recorded balances. Future months change by about {formatCurrency(incomeProjection.expectedMonthlyContribution)} per month, based on average income less expenses, assuming 0% portfolio growth.</p>
+      {monthlyContribution !== 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month that you add from income after expenses — money you add, not market growth (0% return assumed).</p>}
       <div className="mt-5 border-t border-border/70 pt-4">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground"><Lightbulb className="h-4 w-4 text-primary" /> {copy.tipsTitle}</h3>
-        {latestHeadline && <p className="mt-2 text-sm text-muted-foreground">{copy.latest}{latestHeadline}</p>}
-        {!latestHeadline && !isLoading && !errorMessage && <p className="mt-2 text-sm text-muted-foreground">{copy.noHeadline}</p>}
-        <div className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-muted-foreground">{copy.disclaimer}</div>
-        {isLoading && <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {copy.loading}</div>}
-        {errorMessage && <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><AlertTriangle className="h-4 w-4 text-amber-500" /> {copy.error} ({errorMessage})</p>}
-        {recordTips.length > 0 && <ul className="mt-3 space-y-2 text-sm text-foreground">{recordTips.map((tip, index) => <li key={index} className="flex gap-2"><span className="text-primary">•</span><span>{translateRecordTip(tip)}</span></li>)}</ul>}
-        {sources.length > 0 && <div className="mt-4 border-t border-border/70 pt-3"><p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Web sources</p><ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">{sources.map((source, index) => <li key={`${source.url}-${index}`}><a href={source.url} target="_blank" rel="noreferrer" className="text-xs text-primary underline-offset-4 hover:underline">{source.title}</a></li>)}</ul></div>}
-        <p className="mt-3 text-center text-[11px] text-muted-foreground">{copy.averageIncome} {formatCurrency(incomeProjection.totalIncome / incomeProjection.activeMonths)}. {copy.averageSurplus} {formatCurrency(incomeProjection.averageMonthlySurplus)}.</p>
-        <div className="mt-4 flex items-center justify-end gap-3 border-t border-border/70 pt-3">
-          <label htmlFor="finance-tip-language" className="text-xs font-medium text-muted-foreground">{copy.translate}</label>
-          <Select value={language} onValueChange={value => setLanguage(value as Language)}>
-            <SelectTrigger id="finance-tip-language" className="h-9 w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>{languages.map(option => <SelectItem key={option.code} value={option.code}>{option.label}</SelectItem>)}</SelectContent>
-          </Select>
+        <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Smart Tips</p>
+        <h3 className="mt-0.5 flex items-center gap-2 text-[20px] font-black text-foreground"><Lightbulb className="h-5 w-5 text-[#b8860b] dark:text-[#d4af37]" /> For you</h3>
+        <p className="mt-0.5 text-xs text-muted-foreground">{copy.tipsTitle}</p>
+        <div className="mt-3 space-y-2.5">
+          {recordTips.slice(0, 3).map((tip, index) => {
+            const expanded = expandedTip === index;
+            return (
+              <button key={index} type="button" onClick={() => setExpandedTip(expanded ? null : index)} aria-expanded={expanded} className={`w-full rounded-2xl border border-border/60 border-l-4 ${tipBorder[index % 3]} bg-white/70 px-3.5 py-3 text-left shadow-sm transition hover:bg-white dark:bg-white/5 dark:hover:bg-white/10`}>
+                <span className="flex items-start justify-between gap-3">
+                  <span className="text-sm font-bold text-foreground">{tipTitle(tip)}</span>
+                  <ChevronDown className={`mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                </span>
+                <span className={`mt-0.5 block text-[13px] leading-relaxed text-muted-foreground ${expanded ? '' : 'line-clamp-2'}`}>{translateRecordTip(tip)}</span>
+                <span className="mt-1.5 block text-xs font-bold text-green-700 dark:text-green-300">{expanded ? 'Show less' : 'Read more'}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted/50 px-3.5 py-2.5">
+          <p className="text-[11px] text-muted-foreground">{copy.averageIncome} {formatCurrency(incomeProjection.totalIncome / incomeProjection.activeMonths)} · {incomeProjection.activeMonths} mo. {copy.averageSurplus} {formatCurrency(incomeProjection.averageMonthlySurplus)} · {incomeProjection.activeMonths} mo.</p>
+          <div className="flex items-center gap-2">
+            <label htmlFor="finance-tip-language" className="text-xs font-medium text-muted-foreground">{copy.translate}</label>
+            <Select value={language} onValueChange={value => setLanguage(value as Language)}>
+              <SelectTrigger id="finance-tip-language" className="h-9 w-32"><SelectValue /></SelectTrigger>
+              <SelectContent>{languages.map(option => <SelectItem key={option.code} value={option.code}>{option.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
     </CardContent>

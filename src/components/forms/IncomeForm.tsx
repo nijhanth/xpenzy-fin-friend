@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from 'react';
+import { useLanguage } from '@/i18n/language';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -19,12 +19,28 @@ const incomeSchema = z.object({
   date: z.string().min(1, 'Date is required'),
   category: z.enum(['Salary', 'Freelance', 'Gift', 'Investment', 'Business', 'Custom']),
   paymentMode: z.enum(['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking']),
-  accountId: z.string().nullable().optional(),
+  accountId: z.string({ required_error: 'Select an account. Create a bank, cash or wallet account first if needed.' }).min(1, 'Select an account. Create a bank, cash or wallet account first if needed.'),
   notes: z.string().optional().default(''),
   customCategory: z.string().optional()
+}).superRefine((values, context) => {
+  if (values.category === 'Custom' && !values.customCategory?.trim()) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['customCategory'], message: 'Enter a name for this category.' });
+  }
 });
 
 type IncomeFormData = z.infer<typeof incomeSchema>;
+
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+
 
 interface IncomeFormProps {
   open: boolean;
@@ -33,6 +49,7 @@ interface IncomeFormProps {
 }
 
 export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId }) => {
+  const { t } = useLanguage();
   const { addIncome, updateIncome, data } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
@@ -42,10 +59,10 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     resolver: zodResolver(incomeSchema),
     defaultValues: {
       amount: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: istToday(),
       category: 'Salary',
       paymentMode: 'UPI',
-      accountId: null,
+      accountId: '',
       notes: '',
       customCategory: ''
     }
@@ -61,7 +78,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
           date: existingEntry.date,
           category: existingEntry.category as any,
           paymentMode: existingEntry.paymentMode as any,
-          accountId: existingEntry.accountId ?? null,
+          accountId: existingEntry.accountId ?? '',
           notes: existingEntry.notes,
           customCategory: existingEntry.customCategory || ''
         });
@@ -69,10 +86,10 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     } else if (!editingId) {
       form.reset({
         amount: 0,
-        date: new Date().toISOString().split('T')[0],
+        date: istToday(),
         category: 'Salary',
         paymentMode: 'UPI',
-        accountId: getDefaultAccountId(data.accounts),
+        accountId: getDefaultAccountId(data.accounts) ?? '',
         notes: '',
         customCategory: '',
       });
@@ -89,7 +106,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
       date: formData.date,
       category: finalCategory,
       paymentMode: formData.paymentMode,
-      accountId: formData.accountId ?? null,
+      accountId: formData.accountId,
       notes: formData.notes || '',
       customCategory: formData.category === 'Custom' ? formData.customCategory : undefined
     };
@@ -123,23 +140,39 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
     }
   };
 
+  const isSaving = form.formState.isSubmitting;
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const firstInvalid = document.querySelector<HTMLElement>('[role="dialog"] [aria-invalid="true"]');
+      firstInvalid?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      firstInvalid?.focus({ preventScroll: true });
+    }, 50);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto sm:max-w-[425px]">
-        <DialogHeader>
-          <DialogTitle>{isEditing ? 'Edit Income' : 'Add Income'}</DialogTitle>
-        </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={isEditing ? `${t('edit')} ${t('income')}` : t('addIncome')}
+      onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
+      saveLabel={isEditing ? 'Update Income' : 'Add Income'}
+      saveClassName="bg-gradient-income"
+      saving={isSaving}
+      dirty={form.formState.isDirty}
+      size="sm"
+    >
+      <Form {...form}>
+        <div className="space-y-4">
             <FormField
               control={form.control}
               name="amount"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Amount (₹)</FormLabel>
+                  <FormLabel>{t('amount')} (₹)</FormLabel>
                   <FormControl>
                     <Input
                       type="number"
+                      inputMode="decimal"
                       placeholder="Enter amount"
                       {...field}
                       value={field.value || ''}
@@ -156,7 +189,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="date"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Date</FormLabel>
+                  <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>
@@ -170,8 +203,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="category"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Category</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <FormLabel>{t('category')}</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder="Select category" />
@@ -213,7 +246,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Payment Mode</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder="Select payment mode" />
@@ -237,9 +270,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="accountId"
               render={({ field }) => (
                 <FormItem>
-                  <FormControl>
-                    <AccountPicker id="income-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
-                  </FormControl>
+                  <AccountPicker id="income-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={form.watch('date')} />
+                  <FormMessage />
                 </FormItem>
               )}
             />
@@ -249,7 +281,7 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               name="notes"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Notes (Optional)</FormLabel>
+                  <FormLabel>{t('notes')} ({t('optional')})</FormLabel>
                   <FormControl>
                     <Textarea placeholder="Add any notes..." {...field} />
                   </FormControl>
@@ -258,17 +290,8 @@ export const IncomeForm: React.FC<IncomeFormProps> = ({ open, onClose, editingId
               )}
             />
 
-            <div className="flex justify-end space-x-2">
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" className="bg-gradient-income" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? 'Saving…' : isEditing ? 'Update Income' : 'Add Income'}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </Form>
+    </FormDialog>
   );
 };

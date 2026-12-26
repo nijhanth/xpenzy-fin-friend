@@ -25,12 +25,13 @@ interface NoteFormProps {
   initialData?: any;
 }
 
-const categories = ['Bills', 'EMI', 'Subscription', 'Insurance', 'Tax', 'Other'];
+const categories = ['Bills', 'EMI', 'Subscription', 'Insurance', 'Investment', 'Tax', 'Other'];
 const priorities = ['low', 'medium', 'high'];
 const reminders = ['1 day before', '3 days before', '1 week before', '2 weeks before'];
 
 export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => {
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: initialData?.title || '',
     amount: initialData?.amount || '',
@@ -38,21 +39,44 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
     category: initialData?.category || 'Other',
     priority: initialData?.priority || 'medium',
     reminder: initialData?.reminder || '3 days before',
+    repeat: initialData?.repeat_monthly === true ? 'monthly' : 'once',
     notes: initialData?.notes || '',
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    if (!formData.title.trim()) return setError('Enter a title, e.g. Netflix or Electricity Bill.');
     const amount = Number(formData.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return;
-    if (!formData.category) return;
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Enter an amount greater than ₹0.');
+    if (!formData.category) return setError('Choose a category.');
 
+    setError(null);
     setSaving(true);
     try {
+      const { repeat, ...rest } = formData;
+      const dueDate = format(formData.due_date, 'yyyy-MM-dd');
+      // Only send repeat fields when monthly, or when turning an existing
+      // monthly reminder off. One-time reminders omit them entirely, so
+      // they save even before the repeat-monthly DB migration runs.
+      const wasMonthly = initialData?.repeat_monthly === true;
+      const repeatFields = repeat === 'monthly'
+        ? {
+            repeat_monthly: true,
+            // Keep the original anchor day when the due date was not
+            // changed (a clamped 28 Feb must still return to 31 Mar).
+            repeat_anchor_day: wasMonthly && initialData?.due_date?.slice(0, 10) === dueDate
+              ? (initialData.repeat_anchor_day ?? formData.due_date.getDate())
+              : formData.due_date.getDate(),
+          }
+        : wasMonthly
+          ? { repeat_monthly: false, repeat_anchor_day: null }
+          : {};
       await onSubmit({
-      ...formData,
-      amount,
-      due_date: format(formData.due_date, 'yyyy-MM-dd'),
+        ...rest,
+        amount,
+        due_date: dueDate,
+        ...repeatFields,
       });
     } finally {
       setSaving(false);
@@ -60,14 +84,14 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex min-h-0 max-h-[calc(100dvh-6rem)] flex-col">
+    <form onSubmit={handleSubmit} noValidate className="flex min-h-0 max-h-[calc(100dvh-6rem)] flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
       <div className="space-y-2">
         <Label htmlFor="title">Title</Label>
         <Input
           id="title"
           className="h-12 rounded-xl text-base"
-          placeholder="e.g., Netflix, Electricity Bill"
+          placeholder="e.g., Netflix, Electricity Bill, Nippon MF SIP"
           value={formData.title}
           onChange={(e) => setFormData({ ...formData, title: e.target.value })}
           required
@@ -184,6 +208,31 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
       </div>
 
       <div className="space-y-2">
+        <Label>Repeat</Label>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Repeat">
+          {[
+            { id: 'once', label: 'One time' },
+            { id: 'monthly', label: 'Every month' },
+          ].map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={formData.repeat === option.id}
+              onClick={() => setFormData({ ...formData, repeat: option.id })}
+              className={`min-h-11 rounded-xl border px-2 text-sm font-semibold transition-colors ${formData.repeat === option.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted/60'}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {formData.repeat === 'monthly'
+            ? 'For SIP, EMI or rent. When you mark it paid, the due date moves to next month.'
+            : 'After you mark it paid, this reminder is done.'}
+        </p>
+      </div>
+
+      <div className="space-y-2">
         <Label htmlFor="notes">Notes (Optional)</Label>
         <Textarea
           id="notes"
@@ -196,11 +245,12 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
       </div>
       </div>
 
+      {error && <p role="alert" className="shrink-0 px-4 pt-2 text-sm text-destructive sm:px-5">{error}</p>}
       <div className="sticky bottom-0 flex shrink-0 gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:gap-3 sm:px-5">
-        <Button type="button" variant="outline" onClick={onCancel} className="h-12 flex-1 rounded-xl text-base font-bold">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={saving} className="h-12 flex-1 rounded-xl text-base font-bold">
           Cancel
         </Button>
-        <Button type="submit" disabled={saving || !formData.category || !formData.amount || Number(formData.amount) <= 0} className="h-12 flex-1 rounded-xl bg-gradient-primary text-base font-bold">
+        <Button type="submit" disabled={saving} aria-busy={saving} className="h-12 flex-1 rounded-xl bg-gradient-primary text-base font-bold">
           {saving ? 'Saving…' : initialData ? 'Save changes' : 'Save reminder'}
         </Button>
       </div>

@@ -4,42 +4,116 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useConnectivityState } from "@/lib/connectivity";
+import { useLastQueueDrainedAt, usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
 import Index from "./pages/Index";
 import Landing from "./pages/Landing";
+import { trackVisit } from "@/lib/visitorSource";
 import NotFound from "./pages/NotFound";
 import Admin from "./pages/Admin";
 import { PrivacyPolicy, TermsAndConditions, RefundPolicy } from "./pages/Legal";
+import { AboutPage, ContactPage, GuidePage, GuidesPage } from "./pages/PublicPages";
 import { Auth } from "./pages/Auth";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { PrivacyProvider } from "@/contexts/PrivacyContext";
+import { LanguageProvider } from "@/i18n/language";
 import { FinancialProvider } from "@/contexts/FinancialContext";
 import { useNoteReminders } from "./hooks/useNoteReminders";
+import { loadNotificationPrefs } from "@/lib/notificationCenter";
+import { installNotificationSoundUnlock, normalizeNotificationSound, playNotificationChime } from "@/lib/notificationSound";
 import { useAppLock } from "./hooks/useAppLock";
 import { AppLockScreen } from "./components/ui/app-lock-screen";
+import { PendingSyncDialog } from "@/components/PendingSyncDialog";
+import { parsePasswordRecoveryLink } from "@/lib/passwordRecovery";
+import { installKeyboardFieldVisibility } from "@/lib/keyboardVisibility";
 
 const queryClient = new QueryClient();
 
 const NotificationProvider = ({ children }: { children: React.ReactNode }) => {
   useNoteReminders();
+  useEffect(() => {
+    // Audio needs a user gesture first; prime on first tap/keypress.
+    installNotificationSoundUnlock();
+    // Push received while the app is open: the service worker shows
+    // a silent notification and asks us to play the selected Xpenzy
+    // tone, so the phone default and app tone never ring together.
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'xpenzy:notification-sound') return;
+      const sound = event.data.soundChoice
+        ? normalizeNotificationSound(event.data.soundChoice)
+        : loadNotificationPrefs().sound;
+      playNotificationChime(sound, String(event.data.tag || 'push'));
+    };
+    navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
+  }, []);
   return <>{children}</>;
 };
 
 const AppLockWrapper = ({ children }: { children: React.ReactNode }) => {
   const { isLocked, hasPin, loading } = useAppLock();
-  const [unlocked, setUnlocked] = useState(false);
 
-  // If the app is locked and user hasn't unlocked it yet
-  if (!loading && hasPin && isLocked && !unlocked) {
-    return <AppLockScreen onUnlock={() => setUnlocked(true)} />;
+  // Never flash the app's data while the lock state is still being
+  // read, and let the shared lock state alone decide: a one-time
+  // "unlocked" flag here would block every later auto/manual lock in
+  // the same session. Locking is a PIN gate only, not a sign-out.
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+  if (hasPin && isLocked) {
+    return <AppLockScreen />;
   }
 
   return <>{children}</>;
 };
 
+const OfflineScreen = () => (
+  <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-3 p-6 text-center">
+    <div className="text-4xl" aria-hidden="true">🌿</div>
+    <h1 className="text-xl font-bold">Xpenzy</h1>
+    <p className="max-w-sm text-sm text-muted-foreground">
+      You are offline. Connect to the internet and sign in once — after that,
+      Xpenzy opens offline with your last saved data.
+    </p>
+    <button
+      type="button"
+      onClick={() => window.location.reload()}
+      className="min-h-12 rounded-full bg-primary px-6 font-semibold text-primary-foreground"
+    >
+      Retry
+    </button>
+  </div>
+);
+
 const AppRoutes = () => {
   const { user, loading } = useAuth();
   const location = useLocation();
+  useEffect(()=>{ if(!location.pathname.startsWith('/app')&&!location.pathname.startsWith('/admin')) void trackVisit(); },[location.pathname]);
+  const connectivity = useConnectivityState();
+  const online = connectivity !== 'offline';
+  const pendingSync = usePendingSyncCount();
+  const queueState = useQueueSyncState();
+  const lastDrainedAt = useLastQueueDrainedAt();
+  // Brief "Synced ✓" after the queue drains through a real sync, so the
+  // banner does not just vanish and leave "did it save?" unanswered.
+  const [showSynced, setShowSynced] = useState(false);
+  const [pendingSyncOpen, setPendingSyncOpen] = useState(false);
+  useEffect(() => {
+    if (!lastDrainedAt || pendingSync > 0 || connectivity === 'offline') {
+      setShowSynced(false);
+      return;
+    }
+    const remaining = 3500 - (Date.now() - lastDrainedAt);
+    if (remaining <= 0) { setShowSynced(false); return; }
+    setShowSynced(true);
+    const timer = window.setTimeout(() => setShowSynced(false), remaining);
+    return () => window.clearTimeout(timer);
+  }, [lastDrainedAt, pendingSync, connectivity]);
 
   if (loading) {
     return (
@@ -51,17 +125,57 @@ const AppRoutes = () => {
 
   const currentPath = location.pathname;
   const authMode = new URLSearchParams(location.search).get('mode');
-  if (user && (currentPath === '/' || currentPath === '/auth')) {
+  // A password-reset email link creates a recovery session. It must land
+  // on "set new password", not be redirected into the app as a login.
+  const recoveryLink = parsePasswordRecoveryLink(location.search, location.hash);
+  // Signed out + offline: a clear screen with Retry, not a sign-in form
+  // that can only fail (or a blank redirect loop).
+  if (!user && !online && (currentPath === '/app' || currentPath === '/auth')) {
+    return <OfflineScreen />;
+  }
+  if (user && (currentPath === '/' || (currentPath === '/auth' && !recoveryLink.isRecovery))) {
     return <Navigate to="/app" replace />;
   }
   if (!user && currentPath === '/app') {
     return <Navigate to="/" replace />;
   }
-  if (!user && currentPath === '/auth' && !authMode) {
+  if (!user && currentPath === '/auth' && !authMode && !recoveryLink.isRecovery) {
     return <Navigate to="/" replace />;
   }
 
   return (
+    <>
+      {/* Offline banner only on *verified* offline (two failed probes).
+          Launch starts 'unknown': no banner flash while checking, and a
+          pending queue online/unknown reads "Syncing", never offline. */}
+      {(connectivity === 'offline' || pendingSync > 0 || showSynced) && (() => {
+        const bannerText = connectivity === 'offline'
+          ? pendingSync > 0
+            ? `Saved in phone · will sync when online · ${pendingSync} change${pendingSync === 1 ? '' : 's'} waiting`
+            : 'You are offline — showing last saved data. Anything you save will sync later.'
+          : pendingSync > 0
+            ? queueState === 'error'
+              ? `${pendingSync} change${pendingSync === 1 ? '' : 's'} could not sync yet — saved in phone`
+              : `Syncing ${pendingSync} change${pendingSync === 1 ? '' : 's'}…`
+            : 'Synced ✓';
+        const bannerClass = `fixed inset-x-0 top-0 z-[100] w-full px-4 pb-1.5 pt-[calc(env(safe-area-inset-top)+0.375rem)] text-center text-xs font-semibold text-white ${connectivity === 'offline' || queueState === 'error' ? 'bg-amber-500' : 'bg-emerald-600'}`;
+        // Tap opens the Pending sync list (retry / edit / discard each
+        // waiting change). The brief "Synced ✓" stays a plain status.
+        return pendingSync > 0 || connectivity === 'offline' ? (
+          <button
+            type="button"
+            aria-live="polite"
+            aria-label={`${bannerText}. Tap to see pending sync changes.`}
+            onClick={() => setPendingSyncOpen(true)}
+            className={`${bannerClass} min-h-8 cursor-pointer`}
+          >
+            {bannerText} · Tap to view
+          </button>
+        ) : (
+          <div role="status" aria-live="polite" className={bannerClass}>{bannerText}</div>
+        );
+      })()}
+      <PendingSyncDialog open={pendingSyncOpen} onOpenChange={setPendingSyncOpen} />
     <Routes>
       <Route path="/" element={typeof window !== "undefined" && window.location.hostname.startsWith("admin.") ? <Navigate to="/admin" replace /> : <Landing />} />
       <Route path="/app" element={
@@ -71,6 +185,10 @@ const AppRoutes = () => {
       } />
       <Route path="/auth" element={<Auth onAuthSuccess={() => window.location.href = "/app"} />} />
       <Route path="/admin" element={user ? <Admin /> : <Navigate to="/auth?mode=signin" replace />} />
+      <Route path="/about" element={<AboutPage />} />
+      <Route path="/contact" element={<ContactPage />} />
+      <Route path="/guides" element={<GuidesPage />} />
+      <Route path="/guides/:slug" element={<GuidePage />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/terms" element={<TermsAndConditions />} />
       <Route path="/refund" element={<RefundPolicy />} />
@@ -78,12 +196,19 @@ const AppRoutes = () => {
       {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
       <Route path="*" element={<NotFound />} />
     </Routes>
+    </>
   );
 };
 
-const App = () => (
+const App = () => {
+  // Keep the focused field visible above the phone keyboard on
+  // every page/dialog, and publish the visual viewport size for
+  // dialog sizing (see lib/keyboardVisibility).
+  useEffect(() => installKeyboardFieldVisibility(), []);
+  return (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
+      <LanguageProvider>
       <PrivacyProvider>
         <FinancialProvider>
           <NotificationProvider>
@@ -99,8 +224,10 @@ const App = () => (
           </NotificationProvider>
         </FinancialProvider>
       </PrivacyProvider>
+      </LanguageProvider>
     </AuthProvider>
   </QueryClientProvider>
-);
+  );
+};
 
 export default App;

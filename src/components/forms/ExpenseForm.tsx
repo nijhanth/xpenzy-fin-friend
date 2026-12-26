@@ -1,4 +1,5 @@
 
+import { useLanguage } from '@/i18n/language';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -23,7 +24,7 @@ const expenseSchema = z.object({
   date: z.string().min(1, 'Date is required'),
   category: z.string().min(1, 'Category is required'),
   paymentMode: z.enum(['Cash', 'UPI', 'Card', 'Bank Transfer', 'Net Banking']),
-  accountId: z.string().nullable().optional(),
+  accountId: z.string({ required_error: 'Select an account. Create a bank, cash or wallet account first if needed.' }).min(1, 'Select an account. Create a bank, cash or wallet account first if needed.'),
   notes: z.string().optional().default(''),
   customCategory: z.string().optional().default(''),
   goalId: z.string().nullable().optional()
@@ -43,11 +44,13 @@ interface ExpenseFormProps {
 
 
 export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editingId }) => {
+  const { t } = useLanguage();
   const { addExpense, updateExpense, updateBudget, data, markGoalCompleted } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
   const [completionPrompt, setCompletionPrompt] = React.useState<{ goalId: string; goalName: string } | null>(null);
   const [relatedReminderId, setRelatedReminderId] = React.useState('');
+  const [completingGoal, setCompletingGoal] = React.useState(false);
   const submitLock = useRef(false);
 
   const form = useForm<ExpenseFormData>({
@@ -57,7 +60,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       date: new Date().toISOString().split('T')[0],
       category: undefined,
       paymentMode: 'UPI',
-      accountId: getDefaultAccountId(data.accounts),
+      accountId: getDefaultAccountId(data.accounts) ?? '',
       notes: '',
       customCategory: '',
       goalId: null
@@ -71,7 +74,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   // categories (same list as Quick Add), plus "Custom".
   const categoryOptions = useMemo(() => {
     if (!expenseDate) {
-      return [...mergeExpenseCategories(data.expenses.map((entry) => entry.category), []), 'Custom'];
+      return [...new Set([...mergeExpenseCategories(data.expenses.map((entry) => entry.category), []), 'Custom'])];
     }
 
     const expenseDateObj = new Date(expenseDate);
@@ -114,14 +117,14 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     const recentCategories = [...data.expenses]
       .sort((a, b) => (b.date > a.date ? 1 : -1))
       .map((entry) => entry.category);
-    return [
+    return [...new Set([
       ...mergeExpenseCategories(
         [...budgetCategories, ...(existingCategory ? [existingCategory] : []), ...recentCategories],
         budgetCategories,
         16,
       ),
       'Custom',
-    ];
+    ])];
   }, [data.budgets, data.expenses, expenseDate, editingId]);
 
   // Budget info for the selected category in the expense date's period only,
@@ -178,7 +181,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
           date: existingEntry.date,
           category: existingEntry.customCategory ? 'Custom' : existingEntry.category,
           paymentMode: existingEntry.paymentMode as any,
-          accountId: existingEntry.accountId ?? null,
+          accountId: existingEntry.accountId ?? '',
           notes: existingEntry.notes,
           customCategory: existingEntry.customCategory || '',
           goalId: existingEntry.goalId ?? null
@@ -190,7 +193,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         date: new Date().toISOString().split('T')[0],
         category: undefined,
         paymentMode: 'UPI',
-        accountId: getDefaultAccountId(data.accounts),
+        accountId: getDefaultAccountId(data.accounts) ?? '',
         notes: '',
         customCategory: '',
         goalId: null
@@ -255,7 +258,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       category: formData.category === 'Custom' ? formData.customCategory?.trim() || 'Custom' : formData.category,
       subcategory: 'General', // Default subcategory since we removed the field
       paymentMode: formData.paymentMode,
-      accountId: formData.accountId ?? null,
+      accountId: formData.accountId,
       notes: formData.notes || '',
       customCategory: formData.category === 'Custom' ? formData.customCategory : undefined,
       goalId: formData.goalId || null,
@@ -309,10 +312,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onClose}>
+      <Dialog open={open} onOpenChange={(next) => { if (!next && !form.formState.isSubmitting) onClose(); }}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[425px]">
         <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4">
-          <DialogTitle>{isEditing ? 'Edit Expense' : 'Add Expense'}</DialogTitle>
+          <DialogTitle>{isEditing ? `${t('edit')} ${t('expense')}` : t('addExpense')}</DialogTitle>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
@@ -322,7 +325,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="amount"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Amount (₹)</FormLabel>
+                  <FormLabel>{t('amount')} (₹)</FormLabel>
                   <FormControl>
                     <Input
                       type="number"
@@ -342,7 +345,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="date"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Date</FormLabel>
+                  <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
                     <Input type="date" {...field} />
                   </FormControl>
@@ -356,7 +359,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="category"
               render={({ field }) => (
                 <FormItem>
-              <FormLabel>Category</FormLabel>
+              <FormLabel>{t('category')}</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
@@ -456,9 +459,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="accountId"
               render={({ field }) => (
                 <FormItem>
-                  <FormControl>
-                    <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
-                  </FormControl>
+                  <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={expenseDate} />
+                  <FormMessage />
                 </FormItem>
               )}
             />
@@ -468,7 +470,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="notes"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Notes (Optional)</FormLabel>
+                  <FormLabel>{t('notes')} ({t('optional')})</FormLabel>
                   <FormControl>
                     <Textarea placeholder="Add any notes..." {...field} />
                   </FormControl>
@@ -505,7 +507,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                         </FormControl>
                         <SelectContent className="bg-background border-border z-50">
                           <SelectItem value="__none__">No goal linked</SelectItem>
-                          {activeGoals.map(g => (
+                          {activeGoals.filter(g => g.id).map(g => (
                             <SelectItem key={g.id} value={g.id}>
                               {g.name}
                             </SelectItem>
@@ -538,10 +540,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
             </div>
 
             <div className="sticky bottom-0 flex shrink-0 justify-end gap-2 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none" onClick={onClose} disabled={form.formState.isSubmitting}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-gradient-expense" disabled={form.formState.isSubmitting}>
+              <Button type="submit" className="h-11 flex-[1.4] bg-gradient-expense sm:flex-none" disabled={form.formState.isSubmitting} aria-busy={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? 'Saving…' : isEditing ? 'Update Expense' : 'Add Expense'}
               </Button>
             </div>
@@ -553,7 +555,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     {/* Goal completion prompt */}
     <Dialog
       open={!!completionPrompt}
-      onOpenChange={(isOpen) => !isOpen && setCompletionPrompt(null)}
+      onOpenChange={(isOpen) => !isOpen && !completingGoal && setCompletionPrompt(null)}
     >
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
@@ -563,19 +565,27 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="gap-2 sm:gap-2">
-          <Button variant="outline" onClick={() => setCompletionPrompt(null)}>
-            No
+          <Button variant="outline" className="h-11 flex-1" onClick={() => setCompletionPrompt(null)} disabled={completingGoal}>
+            Cancel
           </Button>
           <Button
-            className="bg-success text-white hover:bg-success/90"
+            className="h-11 flex-[1.4] bg-success text-white hover:bg-success/90"
+            disabled={completingGoal}
+            aria-busy={completingGoal}
             onClick={async () => {
-              if (completionPrompt) {
-                await markGoalCompleted(completionPrompt.goalId);
+              if (completingGoal) return;
+              setCompletingGoal(true);
+              try {
+                if (completionPrompt) {
+                  await markGoalCompleted(completionPrompt.goalId);
+                }
+                setCompletionPrompt(null);
+              } finally {
+                setCompletingGoal(false);
               }
-              setCompletionPrompt(null);
             }}
           >
-            Yes, mark completed
+            {completingGoal ? 'Marking…' : 'Yes, mark completed'}
           </Button>
         </DialogFooter>
       </DialogContent>

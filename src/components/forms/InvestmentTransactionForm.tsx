@@ -2,8 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { FormDialog } from '@/components/ui/form-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -21,12 +20,27 @@ const transactionSchema = z.object({
   profit_loss: z.number().default(0),
   account_id: z.string().nullable().optional()
 }).superRefine((data, context) => {
+  if (data.amount > 0 && !data.account_id) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['account_id'], message: 'Select Paid from account. Create a bank, cash or wallet account first if needed.' });
+  }
   if (data.amount === 0 && data.profit_loss === 0) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: 'Add a contribution or enter this month’s profit/loss' });
   }
 });
 
 type TransactionFormData = z.infer<typeof transactionSchema>;
+
+// India-only app: "today" is the IST calendar day, never the UTC day
+// (UTC flips at 5:30am IST, so early-morning entries got yesterday's date).
+const istToday = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+
 
 interface InvestmentTransactionFormProps {
   open: boolean;
@@ -47,19 +61,20 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
 }) => {
   const { data, addInvestmentTransaction, updateInvestmentTransaction } = useFinancial();
   const [relatedReminderId, setRelatedReminderId] = useState('');
+  const initialReminderIdRef = useRef('');
   const submitLock = useRef(false);
   const remindersUsedElsewhere = useMemo(() => new Set([
     ...data.expenses.filter(item => item.id !== editingId && item.linkedNoteId).map(item => item.linkedNoteId as string),
     ...data.savingsTransactions.filter(item => item.linked_note_id).map(item => item.linked_note_id as string),
-    ...data.investmentTransactions.filter(item => item.id !== editingId && item.linked_note_id).map(item => item.linked_note_id as string),
-    ...data.investments.filter(item => item.linked_note_id).map(item => item.linked_note_id as string),
+    // Investment contributions/holdings do not occupy a reminder: the same
+    // MF reminder links every month's contribution as history.
   ]), [data.expenses, data.savingsTransactions, data.investmentTransactions, data.investments, editingId]);
 
   const form = useForm<TransactionFormData>({
     resolver: zodResolver(transactionSchema),
     defaultValues: {
       amount: 0,
-      date: initialDate || new Date().toISOString().split('T')[0],
+      date: initialDate || istToday(),
       notes: '',
       profit_loss: 0,
       account_id: getDefaultAccountId(data.accounts)
@@ -67,11 +82,12 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
   });
 
   useEffect(() => {
-    if (open && !editingId) setRelatedReminderId('');
+    if (open && !editingId) { setRelatedReminderId(''); initialReminderIdRef.current = ''; }
     if (editingId && open) {
       const transaction = data.investmentTransactions.find(t => t.id === editingId);
       if (transaction) {
         setRelatedReminderId(transaction.linked_note_id || '');
+        initialReminderIdRef.current = transaction.linked_note_id || '';
         form.reset({
           amount: transaction.amount,
           date: transaction.date,
@@ -83,7 +99,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
     } else if (open && !editingId) {
       form.reset({
         amount: 0,
-        date: initialDate || new Date().toISOString().split('T')[0],
+        date: initialDate || istToday(),
         notes: '',
         profit_loss: 0,
         account_id: getDefaultAccountId(data.accounts)
@@ -97,7 +113,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
     try {
       if (editingId) {
         const existingTransaction = data.investmentTransactions.find(transaction => transaction.id === editingId);
-        const saved = await updateInvestmentTransaction(editingId, { ...formData, account_id: formData.account_id ?? null, linked_note_id: relatedReminderId || null });
+        const saved = await updateInvestmentTransaction(editingId, { ...formData, account_id: formData.amount > 0 ? formData.account_id ?? null : null, linked_note_id: relatedReminderId || null });
         if (!saved) return;
         if (relatedReminderId && relatedReminderId !== existingTransaction?.linked_note_id) {
           void offerReminderCompletion(relatedReminderId);
@@ -107,7 +123,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
           investment_id: investmentId,
           amount: formData.amount,
           date: formData.date,
-          account_id: formData.account_id ?? null,
+          account_id: formData.amount > 0 ? formData.account_id ?? null : null,
           linked_note_id: relatedReminderId || null,
           notes: formData.notes || (formData.amount > 0 ? `Monthly contribution to ${investmentName}` : `Monthly performance update for ${investmentName}`),
           profit_loss: formData.profit_loss
@@ -122,18 +138,29 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
     }
   };
 
+  const isSaving = form.formState.isSubmitting;
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const firstInvalid = document.querySelector<HTMLElement>('[role="dialog"] [aria-invalid="true"]');
+      firstInvalid?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      firstInvalid?.focus({ preventScroll: true });
+    }, 50);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[425px]">
-        <DialogHeader className="shrink-0 px-5 pt-5">
-          <DialogTitle>
-            {editingId ? 'Edit Monthly Update' : `Monthly Update · ${investmentName}`}
-          </DialogTitle>
-        </DialogHeader>
-        
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      title={editingId ? 'Edit Monthly Update' : `Monthly Update · ${investmentName}`}
+      onSubmit={form.handleSubmit(onSubmit, focusFirstError)}
+      saveLabel={editingId ? 'Save update' : 'Save monthly update'}
+      saveClassName="bg-investment text-white"
+      saving={isSaving}
+      dirty={form.formState.isDirty || relatedReminderId !== initialReminderIdRef.current}
+      size="sm"
+    >
+      <Form {...form}>
+        <div className="space-y-4">
             <FormField
               control={form.control}
               name="amount"
@@ -143,6 +170,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
                   <FormControl>
                     <Input
                       type="number"
+                      inputMode="decimal"
                       placeholder="0"
                       {...field}
                       value={field.value || ''}
@@ -164,7 +192,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
                 <FormItem>
                   <FormLabel>Update date</FormLabel>
                   <FormControl>
-                    <Input type="date" max={new Date().toISOString().split('T')[0]} {...field} />
+                    <Input type="date" max={istToday()} {...field} />
                   </FormControl>
                   <FormMessage />
                   <p className="text-xs text-muted-foreground">Choose a date in the month you’re updating. Past dates are supported for entering history.</p>
@@ -177,10 +205,9 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
               name="account_id"
               render={({ field }) => (
                 <FormItem>
-                  <FormControl>
-                    <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} />
-                  </FormControl>
-                  {data.accounts.length > 0 && <p className="text-xs text-muted-foreground">Select the account funding this contribution. Don’t also record the same money as an account transfer.</p>}
+                  <AccountPicker id="investment-transaction-account" accounts={data.accounts} value={field.value} onChange={field.onChange} label="Paid from account (required for new money)" required showWhenEmpty entryDate={form.watch('date')} />
+                  <FormMessage />
+                  <p className="text-xs text-muted-foreground">New money must come from an account: that balance reduces and this investment increases. Profit/loss-only update needs no account.</p>
                 </FormItem>
               )}
             />
@@ -194,6 +221,7 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
                   <FormControl>
                     <Input
                       type="number"
+                      inputMode="decimal"
                       placeholder="Enter profit (+) or loss (-)"
                       {...field}
                       value={field.value || ''}
@@ -237,18 +265,8 @@ export const InvestmentTransactionForm: React.FC<InvestmentTransactionFormProps>
 
             <ReminderCompletionField value={relatedReminderId} onChange={setRelatedReminderId} refreshKey={open} excludedReminderIds={remindersUsedElsewhere} />
 
-            </div>
-            <div className="sticky bottom-0 flex shrink-0 justify-end gap-2 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
-              <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
-                Cancel
-              </Button>
-              <Button type="submit" className="min-h-11 bg-investment text-white" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? 'Saving…' : editingId ? 'Save update' : 'Save monthly update'}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </Form>
+    </FormDialog>
   );
 };
