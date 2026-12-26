@@ -189,7 +189,7 @@ export const Subscription = () => {
 
               <div>
                 <p className="text-sm font-medium text-foreground">Your usage</p>
-                <p className="mb-2 text-xs text-muted-foreground">Used / limit for each feature on your {planName} plan.</p>
+                <p className="mb-2 text-xs text-muted-foreground">Used / limit for your account on the {planName} plan.</p>
                 {user && <PlanUsage plan={subscription.plan} userId={user.id} localCounts={localCounts} />}
               </div>
 

@@ -30,7 +30,8 @@ import {
 import {
   dedupeReminderCards, findAutoDuplicate, visibleReminderId, type DisplayReminder,
 } from '@/lib/recurringReminderMerge';
-import { deleteRecurringRuleById, repairRecurringReminders, skipRecurringOccurrenceById } from '@/lib/recurringExpenseService';
+import { deleteRecurringRuleById, loadRecurringRules, repairRecurringReminders, restorePreviousRecurringOccurrenceById, skipRecurringOccurrenceById } from '@/lib/recurringExpenseService';
+import { bringBackDateForRule } from '@/lib/recurringExpenses';
 import { requestOpenRecurring } from '@/lib/recurringNavigation';
 
 type Note = {
@@ -133,6 +134,9 @@ export const Notes = () => {
   const [deletingAuto, setDeletingAuto] = useState(false);
   const [closeAutoNote, setCloseAutoNote] = useState<DisplayReminder<Note> | null>(null);
   const [closingAuto, setClosingAuto] = useState(false);
+  // ruleId -> skipped date that can come back (Netflix Jan closed -> Feb).
+  const [bringBackByRule, setBringBackByRule] = useState<Record<string, string>>({});
+  const [restoringRuleId, setRestoringRuleId] = useState<string | null>(null);
   const [pendingManualDuplicate, setPendingManualDuplicate] = useState<{ data: any; auto: Note } | null>(null);
   const repairRanRef = useRef(false);
   const cardRefs = useRef(new Map<string, HTMLElement>());
@@ -140,9 +144,22 @@ export const Notes = () => {
   const plainPulseDoneRef = useRef(false);
   const { data: financialData, refreshExpenses, updateExpense, updateSavingsTransaction, updateInvestmentTransaction, updateInvestmentEntry } = useFinancial();
 
+  const loadBringBackDates = useCallback(async () => {
+    try {
+      const { rules } = await loadRecurringRules();
+      const map: Record<string, string> = {};
+      for (const rule of rules) {
+        const bringBack = bringBackDateForRule(rule);
+        if (bringBack) map[rule.id] = bringBack;
+      }
+      setBringBackByRule(map);
+    } catch { /* card simply shows no Bring back button */ }
+  }, []);
+
   const loadNotes = useCallback(async (showLoading = false) => {
     if (!getOnline()) {
       setNotes(applyNoteQueue(loadCachedNotes()) as Note[]);
+      await loadBringBackDates();
       setLoading(false);
       return;
     }
@@ -156,6 +173,7 @@ export const Notes = () => {
       const data = await database.notes.getAll();
       const merged = applyNoteQueue(data as any) as Note[];
       setNotes(merged);
+      await loadBringBackDates();
       saveCachedNotes(merged as any);
     } catch (error: any) {
       const cached = applyNoteQueue(loadCachedNotes()) as Note[];
@@ -164,7 +182,7 @@ export const Notes = () => {
     } finally {
       if (showLoading) setLoading(false);
     }
-  }, []);
+  }, [loadBringBackDates]);
 
   useEffect(() => {
     saveCachedNotes(notes as any);
@@ -299,16 +317,50 @@ export const Notes = () => {
     }
   };
 
+  const handleBringBackAuto = async (note: DisplayReminder<Note>) => {
+    if (!note.recurring_rule_id || restoringRuleId) return;
+    setRestoringRuleId(note.recurring_rule_id);
+    try {
+      const saved = await restorePreviousRecurringOccurrenceById(
+        note.recurring_rule_id,
+        note.due_date?.slice(0, 10),
+      );
+      toast.success(`“${saved.name}” brought back`, {
+        description: `Due ${formatDisplayDate(saved.nextDate)} again. It will auto-add on that date.`,
+      });
+      await loadNotes();
+    } catch (error: any) {
+      toast.error('Could not bring it back', { description: error.message });
+    } finally {
+      setRestoringRuleId(null);
+    }
+  };
+
   const handleCloseAutoThisMonth = async () => {
     if (!closeAutoNote?.recurring_rule_id || closingAuto) return;
+    const closedNote = closeAutoNote;
     setClosingAuto(true);
     try {
       const saved = await skipRecurringOccurrenceById(
-        closeAutoNote.recurring_rule_id,
-        closeAutoNote.due_date?.slice(0, 10),
+        closedNote.recurring_rule_id,
+        closedNote.due_date?.slice(0, 10),
       );
       toast.success(`“${saved.name}” closed for this time`, {
-        description: `No expense auto-added for ${formatDisplayDate(closeAutoNote.due_date)}. Next date: ${formatDisplayDate(saved.nextDate)}.`,
+        description: `No expense auto-added for ${formatDisplayDate(closedNote.due_date)}. Next date: ${formatDisplayDate(saved.nextDate)}. Closed by mistake? Tap Undo, or Bring back on the card later.`,
+        duration: 10000,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void restorePreviousRecurringOccurrenceById(saved.id, saved.nextDate)
+              .then(async (restored) => {
+                toast.success(`“${restored.name}” brought back`, {
+                  description: `Due ${formatDisplayDate(restored.nextDate)} again.`,
+                });
+                await loadNotes();
+              })
+              .catch((error: any) => toast.error('Could not undo', { description: error.message }));
+          },
+        },
       });
       setCloseAutoNote(null);
       await loadNotes();
@@ -859,10 +911,28 @@ export const Notes = () => {
                           {note.recurring_rule_id ? (
                             <div className="space-y-2">
                               <p className="text-xs text-muted-foreground">Auto-adds on {formatDisplayDate(note.due_date)}, then moves to the next date by itself. No need to mark it paid.</p>
+                              {note.recurring_rule_id && bringBackByRule[note.recurring_rule_id] && (
+                                <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                                  {formatDisplayDate(bringBackByRule[note.recurring_rule_id])} was closed/skipped and will not auto-add. Closed by mistake? Bring it back.
+                                </p>
+                              )}
                               <div className="grid grid-cols-2 gap-2 sm:flex">
                                 <Button variant="outline" onClick={() => requestOpenRecurring(note.recurring_rule_id)} className="min-h-11 w-full px-2 text-xs sm:w-auto sm:px-3 sm:text-sm">
                                   View recurring
                                 </Button>
+                                {!note.is_completed && note.recurring_rule_id && bringBackByRule[note.recurring_rule_id] && (
+                                  <Button
+                                    variant="secondary"
+                                    onClick={() => handleBringBackAuto(note)}
+                                    disabled={restoringRuleId === note.recurring_rule_id}
+                                    aria-busy={restoringRuleId === note.recurring_rule_id}
+                                    className="min-h-11 w-full px-2 text-xs sm:w-auto sm:px-3 sm:text-sm"
+                                  >
+                                    {restoringRuleId === note.recurring_rule_id
+                                      ? 'Bringing back…'
+                                      : `Bring back ${formatDisplayDate(bringBackByRule[note.recurring_rule_id])}`}
+                                  </Button>
+                                )}
                                 {!note.is_completed && (
                                   <Button variant="secondary" onClick={() => setCloseAutoNote(note)} className="min-h-11 w-full px-2 text-xs sm:w-auto sm:px-3 sm:text-sm">
                                     Close this month
@@ -1189,7 +1259,7 @@ export const Notes = () => {
             <DialogTitle>Close this month?</DialogTitle>
             <DialogDescription>
               {closeAutoNote ? <>“{closeAutoNote.title}” · {currency(closeAutoNote.amount)} · due {formatDisplayDate(closeAutoNote.due_date)}. </> : null}
-              This skips only this one date — no expense will auto-add for it. The recurring expense continues from its next date. Use this only if you already paid it another way or do not want this month added.
+              This skips only this one date — no expense will auto-add for it. The recurring expense continues from its next date. Use this only if you already paid it another way or do not want this month added. Closed by mistake? Undo is on the next message and Bring back stays on the card.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">

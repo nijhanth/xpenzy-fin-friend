@@ -10,10 +10,12 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.6',
-  date: '25 Dec 2026',
-  title: 'AI chat fix',
+  version: '1.0.7',
+  date: '26 Dec 2026',
+  title: 'Recurring undo + usage clarity',
   items: [
+    'Reminders: closed a recurring month by mistake? Bring back that date from the card, or tap Undo right after closing.',
+    'Subscription: Your usage now clearly marks extra access on your account, so it matches the plan cards.',
     'AI chat: your sent message now always appears, even for the second expense right after saving the first.',
     'New free Money guides, About, and Contact pages — no sign-up needed to read.',
     'Privacy Policy now explains ads and advertising cookies clearly.',

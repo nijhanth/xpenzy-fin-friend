@@ -7,6 +7,7 @@ import { configurableFeatureGroups } from '@/components/subscriptions/PlanCompar
 import { supabase } from '@/integrations/supabase/client';
 import { loadQueueForUser } from '@/lib/offlineQueue';
 import { PAID_PLANS_NOT_OPEN, istMonthRange, pendingCreateCount } from '@/lib/planLimits';
+import { hasExtraAccess } from '@/lib/planUsageAccess';
 
 // "Your usage" on the Subscription page: used / limit for every plan
 // feature, using the effective limit (per-user override first, then the
@@ -33,6 +34,10 @@ interface UsageRow {
   limitLabel: string;
   periodLabel: string;
   included: boolean;
+  /** Override gives this account more than the plan row (owner /
+   *  grandfathered) — label it "for you" so it cannot be read as
+   *  the plan's normal limit. */
+  extraAccess: boolean;
 }
 
 const PERIOD_LABELS: Record<string, string> = {
@@ -54,7 +59,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
     const load = async () => {
       try {
         const { startIso: monthStart, endIso: monthEnd } = istMonthRange();
-        const [featuresResult, assignmentsResult, overridesResult, expenseCount, incomeCount, aiUsage, notesCount] = await Promise.all([
+        const [featuresResult, assignmentsResult, overridesResult, expenseCount, incomeCount, aiUsage, notesCount, recurringCount] = await Promise.all([
           supabase.from('subscription_features').select('feature_key, name, availability').eq('is_active', true).order('sort_order').order('name'),
           supabase.from('subscription_plan_features')
             .select('feature_key, is_included, is_enabled, counting_method, monthly_limit, record_limit, is_unlimited')
@@ -66,6 +71,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
           supabase.from('income_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
           supabase.from('ai_token_usage').select('total_tokens').eq('user_id', userId).gte('created_at', monthStart).lt('created_at', monthEnd),
           supabase.from('notes').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+          supabase.from('recurring_expense_rules' as never).select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('is_active', true),
         ]);
         if (!active) return;
         if (featuresResult.error) throw featuresResult.error;
@@ -110,7 +116,10 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
           Income: incomeCount.error ? null : (incomeCount.count ?? 0) + pendingIncome,
           'AI Tokens': aiUsage.error ? null : (aiUsage.data ?? []).reduce((sum, row) => sum + Math.max(0, row.total_tokens || 0), 0),
           Reminders: notesCount.error ? null : (notesCount.count ?? 0) + pendingNotes,
+          Recurring: recurringCount.error ? null : recurringCount.count ?? 0,
         };
+        // Owner/admin unlimited overrides are labelled per-row via
+        // hasExtraAccess below ("Unlimited for you" + banner).
 
         const nextRows = configurableFeatureGroups.flatMap(({ label, keys }) => {
           const feature = features.find((item) => keys.includes(item.feature_key))
@@ -121,6 +130,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
           const assignment = assignments.find((item) => item.feature_key === feature.feature_key);
           const override = overrides.find((item) => keys.includes(item.feature_key));
           const included = Boolean(override?.is_enabled ?? assignment?.is_enabled ?? assignment?.is_included);
+          const extraAccess = hasExtraAccess(assignment, override);
           const counting = assignment?.counting_method ?? 'none';
           const unlimited = Boolean(override?.is_unlimited ?? assignment?.is_unlimited);
           const rawLimit = counting === 'monthly'
@@ -135,9 +145,9 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
             : !included
               ? 'Not included'
               : counting === 'none'
-                ? 'Included'
+                ? extraAccess ? 'Included for you' : 'Included'
                 : limit === null
-                  ? 'Unlimited'
+                  ? extraAccess ? 'Unlimited for you' : 'Unlimited'
                   : `${limit.toLocaleString('en-IN')}`;
           return [{
             label,
@@ -147,6 +157,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
             limitLabel,
             periodLabel: PERIOD_LABELS[counting] ?? '',
             included,
+            extraAccess,
           }];
         });
         setRows(nextRows);
@@ -185,8 +196,16 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
     );
   }
 
+  const planName = plan === 'free' ? 'Free' : plan === 'standard' ? 'Standard' : 'Premium';
+  const anyExtraAccess = rows.some((row) => row.extraAccess);
+
   return (
     <div>
+      {anyExtraAccess && (
+        <p className="mb-2 rounded-xl border border-emerald-600/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200" role="note">
+          Extra access is active on your account, so rows marked “for you” can go above the normal {planName} plan limits. The plan cards below show the normal {planName} limits for everyone.
+        </p>
+      )}
       <ul className="divide-y divide-border/60 rounded-2xl border border-border/70">
         {rows.map((row) => {
           const reached = row.limit !== null && row.used !== null && row.used >= row.limit;
@@ -205,7 +224,7 @@ export const PlanUsage = ({ plan, userId, localCounts }: PlanUsageProps) => {
                   {row.used !== null && row.limit !== null ? (
                     <>
                       <strong className={reached ? 'text-destructive' : 'text-foreground'}>{row.used.toLocaleString('en-IN')}</strong>
-                      {' / '}{row.limit.toLocaleString('en-IN')} used
+                      {' / '}{row.limit.toLocaleString('en-IN')} used{row.extraAccess ? ' · your limit' : ''}
                     </>
                   ) : row.used !== null ? (
                     <><strong className="text-foreground">{row.used.toLocaleString('en-IN')}</strong> used · {row.limitLabel}</>

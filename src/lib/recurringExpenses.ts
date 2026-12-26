@@ -106,6 +106,49 @@ export const advanceAfterOccurrences = (
   ? nextRecurringDate(occurrences[occurrences.length - 1], rule.frequency, rule.anchorDay, rule.anchorMonth)
   : rule.nextDate;
 
+/** Previous occurrence date (inverse of nextRecurringDate, anchor kept). */
+export const previousRecurringDate = (
+  date: string,
+  frequency: RecurringFrequency,
+  anchorDay?: number | null,
+  anchorMonth?: number | null,
+): string => {
+  if (!isDateKey(date)) return date;
+  const [year, month, day] = parts(date);
+  if (frequency === 'weekly') {
+    const prev = new Date(Date.UTC(year, month - 1, day - 7));
+    return key(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate());
+  }
+  const anchor = Math.min(31, Math.max(1, Math.round(Number(anchorDay) || day)));
+  if (frequency === 'monthly') {
+    const monthIndex = month - 2; // previous month as a 0-based index
+    const prevYear = year + Math.floor(monthIndex / 12);
+    const prevMonth = ((monthIndex % 12) + 12) % 12 + 1;
+    return key(prevYear, prevMonth, Math.min(anchor, daysInMonth(prevYear, prevMonth)));
+  }
+  const targetMonth = Math.min(12, Math.max(1, Math.round(Number(anchorMonth) || month)));
+  return key(year - 1, targetMonth, Math.min(anchor, daysInMonth(year - 1, targetMonth)));
+};
+
+/**
+ * Date that "Close this month" skipped, if it can safely come back.
+ * Only when the previous occurrence was never auto-added (it is after
+ * lastRunDate) and is not before the rule started. Example: Netflix
+ * paid 24-12, Jan closed by mistake, next 24-02 -> bring back 24-01.
+ * Normal next 24-01 after 24-12 ran -> previous is the paid date, so
+ * null and no button shows (bringing it back would duplicate it).
+ */
+export const bringBackDateForRule = (
+  rule: Pick<RecurringExpenseRule, 'nextDate' | 'frequency' | 'anchorDay' | 'anchorMonth' | 'startDate' | 'lastRunDate' | 'isActive'>,
+): string | null => {
+  if (!rule.isActive || !isDateKey(rule.nextDate)) return null;
+  const prev = previousRecurringDate(rule.nextDate, rule.frequency, rule.anchorDay, rule.anchorMonth);
+  if (!isDateKey(prev) || prev >= rule.nextDate) return null;
+  if (isDateKey(rule.startDate) && prev < rule.startDate) return null;
+  if (rule.lastRunDate && isDateKey(rule.lastRunDate) && prev <= rule.lastRunDate) return null;
+  return prev;
+};
+
 /**
  * Coalescing runner for due-recurring processing.
  *

@@ -1,6 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import {
-  advanceAfterOccurrences, createCoalescingRunner, dueOccurrences, istTodayKey,
+  advanceAfterOccurrences, bringBackDateForRule, createCoalescingRunner, dueOccurrences, istTodayKey,
   nextRecurringDate, normalizeLocalRule, type RecurringExpenseRule,
 } from '@/lib/recurringExpenses';
 import { REMINDERS_CHANGED_EVENT } from '@/lib/reminderCompletion';
@@ -441,6 +441,32 @@ export const skipRecurringOccurrenceById = async (
     ...rule,
     nextDate: nextRecurringDate(rule.nextDate, rule.frequency, rule.anchorDay, rule.anchorMonth),
   });
+  window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
+  return saved;
+};
+
+/**
+ * Undo "Close this month": bring the skipped occurrence back.
+ * Netflix example: next 24-02 after Jan was closed by mistake ->
+ * next returns to 24-01, so Jan auto-adds on its date again.
+ * Guarded by expectedNextDate and bringBackDateForRule, so a date
+ * that already auto-added can never be brought back as a duplicate.
+ */
+export const restorePreviousRecurringOccurrenceById = async (
+  ruleId: string,
+  expectedNextDate?: string | null,
+): Promise<RecurringExpenseRule> => {
+  const { rules } = await loadRecurringRules();
+  const rule = rules.find((item) => item.id === ruleId);
+  if (!rule) throw new Error('This recurring expense was not found. It may have been deleted.');
+  if (expectedNextDate && rule.nextDate !== expectedNextDate) {
+    throw new Error('This recurring date already changed. Please check the new date and try again.');
+  }
+  const bringBack = bringBackDateForRule(rule);
+  if (!bringBack) {
+    throw new Error('There is no skipped date to bring back. The previous date was already added.');
+  }
+  const saved = await saveRecurringRule({ ...rule, nextDate: bringBack });
   window.dispatchEvent(new Event(REMINDERS_CHANGED_EVENT));
   return saved;
 };
