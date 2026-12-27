@@ -2,6 +2,12 @@
 export async function onRequestPost({request,env}:any){
  try{
   const b=await request.json(); const cf=request.cf||{}; const ua=request.headers.get('user-agent')||'';
+  // Bot filter: crawlers/headless/automation never become visitor rows.
+  // Cloudflare verified-bot / bot score used when present; IP never stored.
+  const bm=cf.botManagement||{};
+  const botUa=/bot|crawl|spider|slurp|headless|phantom|puppeteer|playwright|selenium|webdriver|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot|facebookexternalhit|whatsapp|telegrambot|discordbot|twitterbot|linkedinbot|applebot|bingpreview|google-inspectiontool|adsbot|mediapartners-google|apis-google|feedfetcher|python-requests|curl\/|wget|axios|node-fetch|go-http-client|java\/|libwww|scrapy|semrush|ahrefs|mj12|dotbot|petalbot|bytespider|gptbot|claudebot|ccbot/i;
+  if(!ua||botUa.test(ua)||bm.verifiedBot===true||(typeof bm.score==='number'&&bm.score>0&&bm.score<30))
+   return new Response(null,{status:204});
   const device=/iPad|Tablet/i.test(ua)?'Tablet':/Mobi|Android|iPhone/i.test(ua)?'Mobile':'Desktop';
   const browser=/Edg\//.test(ua)?'Edge':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':/Firefox\//.test(ua)?'Firefox':'Other';
   const os=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac OS/.test(ua)?'macOS':'Other';
