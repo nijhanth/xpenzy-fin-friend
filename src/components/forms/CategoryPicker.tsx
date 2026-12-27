@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  CATEGORY_ICONS, CATEGORY_TAXONOMY, COMMON_CATEGORY_VALUES, categoryValue, resolveCategory,
+  CATEGORY_ICONS, CATEGORY_TAXONOMY, categoryValue, resolveCategory,
   type CategoryMain, type CategorySelection,
 } from '@/lib/categoryTaxonomy';
 
@@ -24,13 +24,14 @@ interface Props {
   placeholder?: string;
 }
 
-export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, recentValues = [], placeholder = 'Select category' }) => {
+export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, placeholder = 'Select category' }) => {
   const { user } = useAuth();
   const storageKey = `xpenzy-custom-categories:${user?.id || 'guest'}`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [custom, setCustom] = useState<CategoryMain[]>([]);
-  const [selectedMain, setSelectedMain] = useState('');
+  const [expandedMain, setExpandedMain] = useState('');
+  const [pending, setPending] = useState<CategorySelection | null>(null);
   const [creating, setCreating] = useState<'sub' | 'main' | null>(null);
   const [editingCustom, setEditingCustom] = useState<CategorySelection | null>(null);
   const [customName, setCustomName] = useState(query);
@@ -54,15 +55,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   }, [custom]);
 
   const selected = value ? resolveCategory(value, subcategory, custom) : null;
-  const activeMain = all.find((main) => main.name === selectedMain) || all.find((main) => main.name === selected?.main) || all[0];
-
-  const recent = useMemo(() => {
-    const seen = new Set<string>();
-    return [...recentValues, ...COMMON_CATEGORY_VALUES]
-      .map((item) => item ? resolveCategory(item, undefined, custom) : null)
-      .filter((item): item is CategorySelection => !!item && !seen.has(item.value) && !!seen.add(item.value))
-      .slice(0, 8);
-  }, [recentValues, custom]);
+  const activeMain = all.find((main) => main.name === expandedMain) || all.find((main) => main.name === pending?.main) || all.find((main) => main.name === selected?.main) || all[0];
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -74,8 +67,13 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   }, [query, all]);
 
   const choose = (selection: CategorySelection) => {
-    onChange(selection);
-    setSelectedMain(selection.main);
+    setPending(selection);
+    setExpandedMain(selection.main);
+    setCreating(null);
+  };
+  const done = () => {
+    if (!pending) return;
+    onChange(pending);
     setOpen(false);
     setQuery('');
     setCreating(null);
@@ -112,6 +110,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
     }
     setCustom(next); setEditingCustom(null);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* selection still saves in record */ }
+    setQuery('');
     choose(selection);
   };
 
@@ -130,19 +129,19 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   };
   const editCustom = (item: CategorySelection) => {
     setEditingCustom(item);
-    setSelectedMain(item.main);
+    setExpandedMain(item.main);
     setCreating(item.sub === 'General' ? 'main' : 'sub');
     setCustomName(item.sub === 'General' ? item.main : item.sub);
     setCustomIcon(item.icon);
     setCustomColor(item.color);
   };
 
-  const row = (item: CategorySelection) => (
-    <div key={item.value} className="flex min-h-12 w-full min-w-0 items-center rounded-xl hover:bg-muted">
-      <button type="button" onClick={() => choose(item)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+  const row = (item: CategorySelection, showPath = false) => (
+    <div key={item.value} className={`flex min-h-[52px] w-full min-w-0 items-center rounded-xl ${pending?.value === item.value ? 'bg-primary/10 ring-1 ring-primary' : 'hover:bg-muted'}`}>
+      <button type="button" onClick={() => choose(item)} className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <CategoryIcon icon={item.icon} color={item.color} />
-        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{item.sub}</span><span className="block truncate text-xs text-muted-foreground">{item.main}</span></span>
-        {selected?.value === item.value && <Check className="h-5 w-5 shrink-0 text-primary" />}
+        <span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold leading-snug">{showPath ? `${item.main} > ${item.sub}` : item.sub}</span>{!showPath && <span className="block break-words text-xs text-muted-foreground">{item.main}</span>}</span>
+        {pending?.value === item.value && <Check className="h-5 w-5 shrink-0 text-primary" />}
       </button>
       {item.custom && (
         <>
@@ -155,7 +154,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
 
   return (
     <div className="w-full min-w-0">
-      <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); if (selected) setSelectedMain(selected.main); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; setOpen(nextOpen); if (nextOpen) { setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {selected ? <CategoryIcon icon={selected.icon} color={selected.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm font-semibold ${selected ? '' : 'text-muted-foreground'}`}>{selected?.sub || placeholder}</span>
@@ -174,37 +173,51 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
             </div>
           </div>
 
-          <div className="max-h-[min(52dvh,430px)] overflow-y-auto overscroll-contain p-2">
+          <div className="max-h-[min(52dvh,430px)] overflow-x-hidden overflow-y-auto overscroll-contain p-2">
             {query.trim() ? (
-              results.length ? results.map(row) : <p className="px-2 py-5 text-center text-sm text-muted-foreground">No category found</p>
+              results.length ? results.map((item) => row(item, true)) : <p className="px-2 py-5 text-center text-sm text-muted-foreground">No category found. Clear search, open a main category, then create custom inside it.</p>
             ) : (
-              <>
-                <p className="px-2 pb-1 pt-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Recent & common</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2">{recent.map(row)}</div>
-                <p className="px-2 pb-2 pt-4 text-xs font-bold uppercase tracking-wide text-muted-foreground">Main categories</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {all.map((main) => (
-                    <button key={main.name} type="button" onClick={() => setSelectedMain(main.name)} aria-pressed={activeMain.name === main.name} className={`flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border px-1 py-2 text-center ${activeMain.name === main.name ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border'}`}>
-                      <CategoryIcon icon={main.icon} color={main.color} className="h-9 w-9" />
-                      <span className="line-clamp-2 text-[11px] font-semibold leading-tight">{main.name}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="px-2 pb-1 pt-4 text-xs font-bold uppercase tracking-wide text-muted-foreground">{activeMain.name}</p>
-                <div>{activeMain.subs.map((sub) => row({ main: activeMain.name, sub: sub.name, value: categoryValue(activeMain.name, sub.name), icon: sub.icon, color: sub.color, custom: !!(activeMain.custom || sub.custom) }))}</div>
-              </>
+              <div className="space-y-2">
+                {all.map((main) => {
+                  const expanded = expandedMain === main.name;
+                  return (
+                    <section key={main.name} className={`overflow-hidden rounded-2xl border ${expanded ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-background'}`}>
+                      <button type="button" aria-expanded={expanded} onClick={() => setExpandedMain(expanded ? '' : main.name)} className="flex min-h-[60px] w-full min-w-0 items-center gap-3 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <CategoryIcon icon={main.icon} color={main.color} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words text-sm font-bold leading-snug">{main.name}</span>
+                          <span className="block text-xs text-muted-foreground">{main.subs.length} subcategories</span>
+                        </span>
+                        <ChevronRight className={`h-5 w-5 shrink-0 transition-transform ${expanded ? 'rotate-90 text-primary' : 'text-muted-foreground'}`} />
+                      </button>
+                      {expanded && (
+                        <div className="border-t border-primary/20 bg-background/80 px-2 py-2">
+                          <div className="ml-3 border-l-2 border-primary/25 pl-2">
+                            {main.subs.map((sub) => row({ main: main.name, sub: sub.name, value: categoryValue(main.name, sub.name), icon: sub.icon, color: sub.color, custom: !!(main.custom || sub.custom) }))}
+                          </div>
+                          <Button type="button" variant="outline" className="mt-2 h-12 w-full whitespace-normal break-words" onClick={() => { setCreating('sub'); setCustomName(''); }}>
+                            <Plus className="mr-1 h-4 w-4 shrink-0" /><span>Create custom in {main.name}</span>
+                          </Button>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+                <Button type="button" variant="ghost" className="h-12 w-full whitespace-normal" onClick={() => { setCreating('main'); setCustomName(''); }}>
+                  <Plus className="mr-1 h-4 w-4" />Create custom main category
+                </Button>
+              </div>
             )}
           </div>
 
           <div className="border-t bg-background p-2">
             {!creating ? (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Button type="button" variant="outline" className="h-11 min-w-0 whitespace-normal" onClick={() => { setCreating('sub'); setCustomName(query.trim()); }}>
-                  <Plus className="mr-1 h-4 w-4 shrink-0" /><span>Custom in {activeMain.name}</span>
-                </Button>
-                <Button type="button" variant="outline" className="h-11 whitespace-normal" onClick={() => { setCreating('main'); setCustomName(''); }}>
-                  <Plus className="mr-1 h-4 w-4" />Custom main
-                </Button>
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="min-w-0 flex-1 px-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Selected</p>
+                  <p className="break-words text-sm font-semibold leading-snug">{pending ? `${pending.main} > ${pending.sub}` : 'Open a main category and select a subcategory'}</p>
+                </div>
+                <Button type="button" className="h-12 shrink-0 px-6" disabled={!pending} onClick={done}>Done</Button>
               </div>
             ) : (
               <div className="space-y-2">
