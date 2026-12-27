@@ -49,6 +49,8 @@ import { useToast } from '@/hooks/use-toast';
 import { format, startOfWeek, endOfWeek, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { database } from '@/lib/database';
+import { categoryDisplay } from '@/lib/categoryTaxonomy';
+import { CategoryIcon } from '@/components/forms/CategoryPicker';
 import { isTempId, usePendingEntryIds } from '@/lib/offlineQueue';
 
 const categoryEmoji = (name: string) => {
@@ -736,13 +738,13 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                   <h3 className="sticky top-0 z-10 border-b border-border/50 bg-muted/70 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-muted-foreground backdrop-blur sm:px-5">{group.label}</h3>
                   <ul className="divide-y divide-border/60">
                   {group.entries.map((entry) => {
-                const title = entry.notes?.trim() || entry.category;
+                const title = entry.notes?.trim() || categoryDisplay(entry.category, entry.subcategory).label;
                 const accountName = entry.accountId
                   ? data.accounts.find((a) => a.id === entry.accountId)?.name
                   : undefined;
                 const metadata = [
                   entry.date > todayKey ? 'Scheduled — not in totals' : '',
-                  title !== entry.category ? entry.category : '',
+                  categoryDisplay(entry.category, entry.subcategory).detail,
                   shortPaymentMode(entry.paymentMode),
                   accountName || '',
                 ].filter(Boolean).join(' · ');
@@ -768,7 +770,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${categoryTone(entry.category)}`}
                         aria-hidden
                       >
-                        {categoryEmoji(entry.category)}
+                        <CategoryIcon icon={categoryDisplay(entry.category, entry.subcategory).icon} color={categoryDisplay(entry.category, entry.subcategory).color} className="h-9 w-9" />
                       </span>
                     )}
                     <button
@@ -868,8 +870,8 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         rows={viewingEntry ? [
           { label: 'Amount', value: `₹${viewingEntry.amount.toLocaleString('en-IN')}` },
           { label: 'Date', value: formatDisplayDate(viewingEntry.date) },
-          { label: 'Category', value: viewingEntry.category },
-          { label: 'Subcategory', value: viewingEntry.subcategory || '' },
+          { label: 'Category', value: categoryDisplay(viewingEntry.category, viewingEntry.subcategory).detail },
+          { label: 'Subcategory', value: categoryDisplay(viewingEntry.category, viewingEntry.subcategory).label },
           { label: 'Custom category', value: viewingEntry.customCategory || '' },
           { label: 'Payment mode', value: viewingEntry.paymentMode },
           { label: 'Account', value: (() => { const account = data.accounts.find((item) => item.id === viewingEntry.accountId); return account ? `${account.name}${account.bankName ? ` · ${account.bankName}` : ''}${account.lastFour ? ` · ••${account.lastFour}` : ''}` : ''; })() },

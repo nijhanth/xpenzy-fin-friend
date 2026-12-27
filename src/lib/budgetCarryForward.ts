@@ -10,6 +10,7 @@ import {
 } from './budgetTotals';
 import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney';
 import { isPreOpeningHistory } from './financialAccounts';
+import { categoryMatchesBudget } from './categoryTaxonomy';
 
 /**
  * Budget carry-forward planning numbers.
@@ -314,8 +315,7 @@ export function matchedEntriesForBudget(
   return data.expenses
     .filter((expense) => isDateInInterval(expense.date, interval)
       && !isPreOpeningHistory(data.accounts, expense.accountId, expense.date)
-      && (normalizeBudgetName(expense.category) === normalizeBudgetName(budget.category)
-        || normalizeBudgetName(expense.customCategory) === normalizeBudgetName(budget.category)))
+      && categoryMatchesBudget(expense.category, (expense as any).subcategory, expense.customCategory, budget.category))
     .map((expense) => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0), date: expense.date }));
 }
 

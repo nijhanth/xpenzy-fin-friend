@@ -1,4 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { categoryDisplay } from '@/lib/categoryTaxonomy';
 import { useCardGradient } from '@/lib/cardColors';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -341,7 +342,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       .sort((a, b) => b.value - a.value);
   };
   const expensesByCategory = useMemo(
-    () => breakdown(filteredData.expenses.map(e => ({ name: e.category, amount: e.amount }))),
+    () => breakdown(filteredData.expenses.map(e => ({ name: categoryDisplay(e.category, e.subcategory).detail, amount: e.amount }))),
     [filteredData.expenses]);
   const incomeByCategory = useMemo(
     () => breakdown(filteredData.income.map(i => ({ name: i.customCategory || i.category, amount: i.amount }))),
@@ -512,8 +513,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const expenseRows = useMemo(
     () => sortedExpenses.map(expense => [
       formatDisplayDate(expense.date),
-      expense.category,
-      expense.subcategory || '',
+      categoryDisplay(expense.category, expense.subcategory).detail,
+      categoryDisplay(expense.category, expense.subcategory).label,
       expense.paymentMode,
       currency(expense.amount),
       expense.notes || '',
@@ -650,8 +651,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           ['Date', 'Category', 'Subcategory', 'Payment Mode', 'Amount (INR)', 'Notes'],
           ...sortedExpenses.map(expense => [
             formatDisplayDate(expense.date),
-            expense.category,
-            expense.subcategory || '',
+            categoryDisplay(expense.category, expense.subcategory).detail,
+            categoryDisplay(expense.category, expense.subcategory).label,
             expense.paymentMode,
             expense.amount,
             expense.notes || '',

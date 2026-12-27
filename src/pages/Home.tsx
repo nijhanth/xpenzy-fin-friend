@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { categoryDisplay, categoryMatchesBudget } from '@/lib/categoryTaxonomy';
 import { PieChart, Pie, Cell, AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
 import { TrendingUp, TrendingDown, PiggyBank, Plus, CandlestickChart, Wallet, ArrowUpRight, ArrowDownRight, Lightbulb } from 'lucide-react';
 import { StatCard } from '@/components/ui/stat-card';
@@ -130,7 +131,7 @@ export const Home = () => {
     const monthExpenses = data.expenses.filter(item => item.date?.startsWith(monthPrefix));
     const expenseTotal = monthExpenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
     const byCategory = monthExpenses.reduce<Record<string, number>>((groups, item) => {
-      const category = item.category || 'Other';
+      const category = categoryDisplay(item.category, item.subcategory).detail;
       groups[category] = (groups[category] || 0) + Number(item.amount || 0);
       return groups;
     }, {});
@@ -158,14 +159,14 @@ export const Home = () => {
     }
 
     const overBudget = data.budgets.map(budget => {
-      const spent = monthExpenses.filter(expense => expense.category.toLowerCase() === budget.category.toLowerCase()).reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+      const spent = monthExpenses.filter(expense => categoryMatchesBudget(expense.category, expense.subcategory, expense.customCategory, budget.category)).reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
       return { ...budget, spent };
     }).filter(budget => budget.limit_amount > 0).sort((a, b) => (b.spent / b.limit_amount) - (a.spent / a.limit_amount))[0];
     if (overBudget) {
       const remaining = overBudget.limit_amount - overBudget.spent;
       tips.push(remaining >= 0
-        ? `${overBudget.category} has ${formatRupees(remaining)} left in its budget. Keep an eye on it for the rest of the month.`
-        : `${overBudget.category} is ${formatRupees(Math.abs(remaining))} over its budget. Consider lowering this category’s remaining-month spend.`);
+        ? `${categoryDisplay(overBudget.category).label} has ${formatRupees(remaining)} left in its budget. Keep an eye on it for the rest of the month.`
+        : `${categoryDisplay(overBudget.category).label} is ${formatRupees(Math.abs(remaining))} over its budget. Consider lowering this category’s remaining-month spend.`);
     } else {
       tips.push('Set a monthly limit for your biggest expense category to catch overspending earlier.');
     }
