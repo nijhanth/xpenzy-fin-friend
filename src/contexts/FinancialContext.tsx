@@ -14,7 +14,7 @@ import { appendLocalAccountHistory, diffAccountEvents, linkedAccountEntryCount, 
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { PlanLimitDialogHost, planLimitHeadline, showPlanLimitReached } from '@/components/subscriptions/PlanLimitDialog';
-import { allocationsForExpense, hasOverspendMarker, overspendMarker } from '@/lib/overspend';
+import { allocationsForExpense, expenseAvailableBalance, hasOverspendMarker, overspendMarker } from '@/lib/overspend';
 import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey, istMonthRange, nextIstMonthStartLabel, pendingCreateCount } from '@/lib/planLimits';
 
 interface FinancialContextType {
@@ -2219,6 +2219,17 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const addExpense = async (expense: Omit<ExpenseEntry, 'id'>) => {
     const { overspendAllocations = [], ...expenseOnly } = expense;
+    // Every entry path (split, AI, Waiting Approval, quick add, local
+    // recurring) stops here instead of silently going minus. The full
+    // Add/Edit expense form is where the extra amount gets mapped.
+    if (expense.accountId && !expense.goalId && !overspendAllocations.length) {
+      const available = expenseAvailableBalance(dataRef.current, expense.accountId, expense.date);
+      const extra = Math.round((Number(expense.amount || 0) - available) * 100) / 100;
+      if (extra > 0.005) {
+        toast({ variant: 'destructive', title: `Extra ₹${extra.toLocaleString('en-IN')} needs mapping`, description: 'This account does not have enough free money. Open Add expense and choose where the extra came from — nothing was saved.' });
+        return undefined;
+      }
+    }
     if (overspendAllocations.some(a => !getOnline() && (a.kind === 'borrowed' || a.kind === 'credit_card'))) {
       toast({ variant: 'destructive', title: 'Internet needed', description: 'Borrowed/credit-card mapping needs internet. Connect and try again.' });
       return undefined;
@@ -3347,6 +3358,16 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const updateExpense = async (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => {
     const { overspendAllocations, ...expenseOnly } = expense;
     const oldExpense = dataRef.current.expenses.find(e => e.id === id);
+    const unchangedOrLower = oldExpense && Number(expense.amount ?? oldExpense.amount) <= Number(oldExpense.amount)
+      && (expense.accountId ?? oldExpense.accountId) === oldExpense.accountId;
+    if (!unchangedOrLower && expense.accountId && !expense.goalId && !overspendAllocations?.length) {
+      const available = expenseAvailableBalance(dataRef.current, expense.accountId, expense.date || oldExpense?.date || '', id);
+      const extra = Math.round((Number(expense.amount || 0) - available) * 100) / 100;
+      if (extra > 0.005) {
+        toast({ variant: 'destructive', title: `Extra ₹${extra.toLocaleString('en-IN')} needs mapping`, description: 'Edit this expense in the full form and choose where the extra came from — nothing was changed.' });
+        return undefined;
+      }
+    }
     const oldAllocations = allocationsForExpense(dataRef.current, isTempId(id) ? id.slice('offline-'.length) : id);
     const hasMappingChange = overspendAllocations !== undefined || oldAllocations.length > 0;
     if (overspendAllocations?.some(a => !getOnline() && (a.kind === 'borrowed' || a.kind === 'credit_card'))) {

@@ -18,6 +18,7 @@ import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, pars
 import { getOnline } from '@/lib/connectivity';
 import { istMonthRange, nextIstMonthStartLabel } from '@/lib/planLimits';
 import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
+import { resolveCategory } from '@/lib/categoryTaxonomy';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -1976,8 +1977,8 @@ export const FloatingAIAssistant = () => {
       } else if (change.mode === 'create_expense') {
         const saved = await addExpense({
           amount: change.amount,
-          category: change.category.trim(),
-          subcategory: 'General',
+          category: resolveCategory(change.category.trim()).value,
+          subcategory: resolveCategory(change.category.trim()).sub,
           date: change.date,
           paymentMode: change.paymentMode,
           notes: change.notes.trim(),
@@ -2048,7 +2049,7 @@ export const FloatingAIAssistant = () => {
         if (!updated) throw new Error('Could not update that income record.');
       } else {
         const updated = await updateExpense(change.id, {
-          amount: change.amount, category: change.category.trim(),
+          amount: change.amount, category: resolveCategory(change.category.trim()).value, subcategory: resolveCategory(change.category.trim()).sub,
           date: change.date, paymentMode: change.paymentMode as any,
           notes: change.notes.trim(), accountId: change.accountId ?? null,
         });
@@ -2172,8 +2173,8 @@ export const FloatingAIAssistant = () => {
         const saved = await addExpense({
           amount,
           date,
-          category: category.trim(),
-          subcategory: 'General',
+          category: resolveCategory(category.trim()).value,
+          subcategory: resolveCategory(category.trim()).sub,
           paymentMode,
           notes: description.trim(),
           accountId: draftAccountId,

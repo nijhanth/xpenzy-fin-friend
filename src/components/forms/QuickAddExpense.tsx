@@ -13,6 +13,7 @@ import { completeLinkedReminder } from '@/lib/reminderCompletion';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { mergeExpenseCategories, PAYMENT_MODES, type PaymentMode } from '@/lib/expenseCategories';
+import { resolveCategory } from '@/lib/categoryTaxonomy';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const LAST_CAT_KEY = 'xpenzy:last-category';
@@ -124,8 +125,8 @@ export const QuickAddExpense = ({ open, onOpenChange }: Props) => {
       const added = await addExpense({
         amount: value,
         date,
-        category: category.trim(),
-        subcategory: 'General',
+        category: resolveCategory(category.trim()).value,
+        subcategory: resolveCategory(category.trim()).sub,
         paymentMode,
         notes: note.trim(),
         accountId,

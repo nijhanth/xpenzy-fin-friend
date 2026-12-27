@@ -515,6 +515,11 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               </section>
             )}
 
+            {/credit card (bill|payment)|card bill/i.test(`${watchedCategory} ${watchedNotes}`) && (data.lendBorrowEntries || []).some(e => e.person_name.startsWith('Credit Card')) && (
+              <p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                This looks like a credit-card bill payment. The card expense was already counted, so pay it from Lend &amp; Borrow → Paid back. Adding it here again will count the expense twice.
+              </p>
+            )}
             <FormField
               control={form.control}
               name="notes"

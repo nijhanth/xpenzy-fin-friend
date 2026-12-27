@@ -32,6 +32,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   const [custom, setCustom] = useState<CategoryMain[]>([]);
   const [selectedMain, setSelectedMain] = useState('');
   const [creating, setCreating] = useState<'sub' | 'main' | null>(null);
+  const [editingCustom, setEditingCustom] = useState<CategorySelection | null>(null);
   const [customName, setCustomName] = useState(query);
   const [customIcon, setCustomIcon] = useState('Sparkles');
   const [customColor, setCustomColor] = useState(COLOR_CHOICES[0]);
@@ -84,6 +85,15 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
     const name = customName.trim();
     if (!name) return;
     let next = [...custom];
+    if (editingCustom) {
+      // Rename/merge: old picker entry is replaced, not duplicated.
+      // Existing records keep their saved name and still resolve.
+      next = next.map((main) => {
+        if (main.name.toLowerCase() !== editingCustom.main.toLowerCase()) return main;
+        if (main.custom && editingCustom.sub === 'General') return null;
+        return { ...main, subs: main.subs.filter((s) => s.name.toLowerCase() !== editingCustom.sub.toLowerCase()) };
+      }).filter((main): main is CategoryMain => !!main && (main.custom || main.subs.length > 0));
+    }
     let selection: CategorySelection;
     if (creating === 'main') {
       const main: CategoryMain = { name, icon: customIcon, color: customColor, custom: true, subs: [{ name: 'General', icon: customIcon, color: customColor, custom: true }] };
@@ -100,7 +110,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
       }
       selection = { main: mainName, sub: name, value: categoryValue(mainName, name), icon: customIcon, color: customColor, custom: true };
     }
-    setCustom(next);
+    setCustom(next); setEditingCustom(null);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* selection still saves in record */ }
     choose(selection);
   };
@@ -119,6 +129,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
     persistCustom(next);
   };
   const editCustom = (item: CategorySelection) => {
+    setEditingCustom(item);
     setSelectedMain(item.main);
     setCreating(item.sub === 'General' ? 'main' : 'sub');
     setCustomName(item.sub === 'General' ? item.main : item.sub);
