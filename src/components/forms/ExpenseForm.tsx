@@ -19,6 +19,8 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
 import { CategoryPicker } from '@/components/forms/CategoryPicker';
 import { categoryMatchesBudget, resolveCategory } from '@/lib/categoryTaxonomy';
+import { accountFreeBalance, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAvailable, validateAllocations } from '@/lib/overspend';
+import type { OverspendAllocation, OverspendSourceKind } from '@/types/financial';
 
 const expenseSchema = z.object({
   amount: z.number().min(1, 'Amount must be greater than 0'),
@@ -47,12 +49,16 @@ interface ExpenseFormProps {
 
 export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editingId }) => {
   const { t } = useLanguage();
-  const { addExpense, updateExpense, updateBudget, data, markGoalCompleted } = useFinancial();
+  const { addExpense, updateExpense, updateBudget, data, markGoalCompleted, addAccount, addSavingsGoal } = useFinancial();
   const { toast } = useToast();
   const isEditing = !!editingId;
   const [completionPrompt, setCompletionPrompt] = React.useState<{ goalId: string; goalName: string } | null>(null);
   const [relatedReminderId, setRelatedReminderId] = React.useState('');
   const [completingGoal, setCompletingGoal] = React.useState(false);
+  const [allocations, setAllocations] = React.useState<OverspendAllocation[]>([]);
+  const [showMapping, setShowMapping] = React.useState(false);
+  const [newAccount, setNewAccount] = React.useState({ name: '', type: 'wallet' as 'savings'|'current'|'salary'|'cash'|'wallet'|'other', balance: '' });
+  const [newGoal, setNewGoal] = React.useState({ name: '', target: '', current: '', keptAccountId: '' });
   const submitLock = useRef(false);
 
   const form = useForm<ExpenseFormData>({
@@ -71,6 +77,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   });
 
   const selectedCategory = useWatch({ control: form.control, name: 'category' });
+  const watchedAmount = useWatch({ control: form.control, name: 'amount' });
+  const watchedAccountId = useWatch({ control: form.control, name: 'accountId' });
   const expenseDate = useWatch({ control: form.control, name: 'date' });
 
   // Budget info for the selected category in the expense date's period only,
@@ -122,6 +130,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       const existingEntry = data.expenses.find(entry => entry.id === editingId);
       if (existingEntry) {
         setRelatedReminderId(existingEntry.linkedNoteId ?? '');
+        setAllocations(allocationsForExpense(data, editingId)); setShowMapping(false);
         form.reset({
           amount: existingEntry.amount,
           date: existingEntry.date,
@@ -146,7 +155,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         subcategory: '',
         goalId: null
       });
-      setRelatedReminderId('');
+      setRelatedReminderId(''); setAllocations([]); setShowMapping(false);
     }
   }, [editingId, open, data.expenses, data.accounts, form]);
 
@@ -188,6 +197,36 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     }) || null;
   }, [activeGoals, watchedCategory, watchedCustomCategory, watchedNotes, watchedGoalId]);
 
+
+  const cleanData = React.useMemo(() => dataWithoutExpenseMapping(data, editingId), [data, editingId]);
+  const availableBalance = watchedAccountId && expenseDate
+    ? expenseAvailableBalance(data, watchedAccountId, expenseDate, editingId) : 0;
+  const extraNeeded = Number.isFinite(availableBalance)
+    ? Math.max(0, Math.round((Number(watchedAmount || 0) - availableBalance) * 100) / 100) : 0;
+  const mappedTotal = allocations.reduce((sum, a) => sum + Number(a.amount || 0), 0);
+  const mappingRemaining = Math.round((extraNeeded - mappedTotal) * 100) / 100;
+  const selectedAccount = data.accounts.find(a => a.id === watchedAccountId);
+  const capacityFor = (a: OverspendAllocation) => {
+    if (a.kind === 'account' && a.accountId) return Math.max(0, accountFreeBalance(cleanData, a.accountId));
+    if (a.kind === 'savings_goal' && a.goalId) return goalAvailable(data, a.goalId, editingId);
+    if (a.kind === 'investment' && a.investmentId) return Number(cleanData.investments.find(i => i.id === a.investmentId)?.current || 0);
+    return Number.POSITIVE_INFINITY;
+  };
+  const allocationError = extraNeeded > 0 ? validateAllocations(allocations, extraNeeded)
+    || allocations.map(a => Number(a.amount) > capacityFor(a) + 0.005 ? 'One source does not have enough balance.' : null).find(Boolean)
+    || allocations.map(a => (a.kind === 'account' && !a.accountId) || (a.kind === 'savings_goal' && !a.goalId)
+      || (a.kind === 'investment' && !a.investmentId)
+      || ((a.kind === 'borrowed' || a.kind === 'credit_card') && !a.personName?.trim())
+      ? 'Choose/name every extra-money source.' : null).find(Boolean)
+    : null;
+  const openMapping = () => {
+    if (!allocations.length) {
+      const other = data.accounts.find(a => a.isActive && a.id !== watchedAccountId && accountFreeBalance(cleanData, a.id) >= extraNeeded);
+      setAllocations([{ kind: other ? 'account' : 'borrowed', amount: extraNeeded, accountId: other?.id, personName: '' }]);
+    }
+    setShowMapping(true);
+  };
+
   const saveExpense = async (formData: ExpenseFormData) => {
     if (formData.goalId) {
       const linkedGoal = data.savings.find(goal => goal.id === formData.goalId);
@@ -210,7 +249,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       notes: formData.notes || '',
       customCategory: undefined,
       goalId: formData.goalId || null,
-      linkedNoteId: relatedReminderId || null
+      linkedNoteId: relatedReminderId || null,
+      overspendAllocations: extraNeeded > 0 ? allocations : []
     };
 
     if (isEditing && editingId) {
@@ -249,6 +289,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
 
   const onSubmit = async (formData: ExpenseFormData) => {
     if (submitLock.current) return;
+    if (!formData.goalId && extraNeeded > 0 && allocationError) { openMapping(); return; }
     submitLock.current = true;
     try {
       await saveExpense(formData);
@@ -379,6 +420,100 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                 </FormItem>
               )}
             />
+
+
+            {extraNeeded > 0 && !form.watch('goalId') && (
+              <section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3" aria-label="Extra amount mapping">
+                <div>
+                  <p className="text-sm font-bold">Extra ₹{extraNeeded.toLocaleString('en-IN')} from where?</p>
+                  <p className="text-xs text-muted-foreground">{selectedAccount?.name || 'Selected account'} free balance is ₹{availableBalance.toLocaleString('en-IN')}. Map the extra amount before saving.</p>
+                </div>
+                {!showMapping && <Button type="button" className="h-11 w-full" onClick={openMapping}>Map extra amount</Button>}
+                {showMapping && <>
+                  {allocations.map((allocation, index) => (
+                    <div key={index} className="space-y-2 rounded-xl bg-background p-3">
+                      <div className="grid grid-cols-[1fr_110px] gap-2">
+                        <select aria-label="Extra money source" className="h-11 min-w-0 rounded-md border bg-background px-2 text-sm" value={allocation.kind}
+                          onChange={e => setAllocations(prev => prev.map((a,i)=>i===index?{kind:e.target.value as OverspendSourceKind,amount:a.amount}:a))}>
+                          <option value="account">Another bank / wallet</option>
+                          <option value="credit_card">Credit card</option>
+                          <option value="borrowed">Borrowed from friend</option>
+                          <option value="savings_goal">Savings goal</option>
+                          <option value="investment">Investment sale</option>
+                        </select>
+                        <Input aria-label="Mapped amount" className="h-11" type="number" min="0" step="0.01" value={allocation.amount || ''}
+                          onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,amount:Number(e.target.value)}:a))} />
+                      </div>
+                      {allocation.kind === 'account' && <select aria-label="Another account" className="h-11 w-full rounded-md border bg-background px-2 text-sm" value={allocation.accountId || ''}
+                        onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,accountId:e.target.value}:a))}>
+                        <option value="">Select account</option>
+                        {data.accounts.filter(a=>a.isActive && a.id!==watchedAccountId).map(a=><option key={a.id} value={a.id}>{a.name} · free ₹{Math.max(0,accountFreeBalance(cleanData,a.id)).toLocaleString('en-IN')}</option>)}
+                      </select>}
+                      {(allocation.kind === 'borrowed' || allocation.kind === 'credit_card') && <Input className="h-11" placeholder={allocation.kind==='credit_card'?'Card name':'Friend name'} value={allocation.personName || ''}
+                        onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,personName:e.target.value}:a))} />}
+                      {allocation.kind === 'savings_goal' && <>
+                        <select aria-label="Savings goal" className="h-11 w-full rounded-md border bg-background px-2 text-sm" value={allocation.goalId || ''}
+                          onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,goalId:e.target.value}:a))}>
+                          <option value="">Select goal</option>
+                          {activeGoals.map(g=><option key={g.id} value={g.id}>{g.name} · ₹{goalAvailable(data,g.id,editingId).toLocaleString('en-IN')} / target ₹{Number(g.target||0).toLocaleString('en-IN')}</option>)}
+                        </select>
+                        <p className="text-xs text-amber-700 dark:text-amber-300">This amount will reduce the selected savings goal.</p>
+                      </>}
+                      {allocation.kind === 'investment' && <select aria-label="Investment" className="h-11 w-full rounded-md border bg-background px-2 text-sm" value={allocation.investmentId || ''}
+                        onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,investmentId:e.target.value}:a))}>
+                        <option value="">Select investment</option>
+                        {cleanData.investments.filter(inv=>Number(inv.current)>0 && !data.investmentAssetDetails.some(d=>d.investment_id===inv.id)).map(inv=><option key={inv.id} value={inv.id}>{inv.name} · ₹{Number(inv.current).toLocaleString('en-IN')}</option>)}
+                      </select>}
+                      {allocations.length > 1 && <Button type="button" variant="ghost" className="h-10 text-destructive" onClick={()=>setAllocations(prev=>prev.filter((_,i)=>i!==index))}>Remove source</Button>}
+                    </div>
+                  ))}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button type="button" variant="outline" className="h-11" onClick={()=>setAllocations(prev=>[...prev,{kind:'borrowed',amount:Math.max(0,mappingRemaining),personName:''}])}>+ Split source</Button>
+                    <Button type="button" variant="outline" className="h-11" onClick={()=>setAllocations(prev=>prev.map((a,i)=>i===prev.length-1?{...a,amount:Math.max(0,Math.round((a.amount+mappingRemaining)*100)/100)}:a))}>Fill remaining</Button>
+                  </div>
+                  <details className="rounded-xl bg-background p-3">
+                    <summary className="min-h-11 cursor-pointer text-sm font-semibold">+ Add account</summary>
+                    <div className="mt-2 space-y-2">
+                      <Input className="h-11" placeholder="Account name" value={newAccount.name} onChange={e=>setNewAccount({...newAccount,name:e.target.value})} />
+                      <div className="grid grid-cols-2 gap-2">
+                        <select aria-label="New account type" className="h-11 rounded-md border bg-background px-2 text-sm" value={newAccount.type} onChange={e=>setNewAccount({...newAccount,type:e.target.value as typeof newAccount.type})}>
+                          <option value="wallet">Wallet</option><option value="cash">Cash</option><option value="savings">Bank savings</option><option value="current">Current</option><option value="salary">Salary</option><option value="other">Other</option>
+                        </select>
+                        <Input className="h-11" type="number" min="0" placeholder="Opening balance" value={newAccount.balance} onChange={e=>setNewAccount({...newAccount,balance:e.target.value})} />
+                      </div>
+                      <Button type="button" className="h-11 w-full" disabled={!newAccount.name.trim() || !(Number(newAccount.balance)>0)} onClick={async()=>{
+                        const created=await addAccount({name:newAccount.name.trim(),bankName:'',accountType:newAccount.type,openingBalance:Number(newAccount.balance),openingBalanceDate:expenseDate,isActive:true,isDefault:false});
+                        if(created) setAllocations(prev=>prev.map((a,i)=>i===0?{kind:'account',amount:a.amount,accountId:created.id}:a));
+                      }}>Add and select account</Button>
+                    </div>
+                  </details>
+                  <details className="rounded-xl bg-background p-3">
+                    <summary className="min-h-11 cursor-pointer text-sm font-semibold">+ Add savings goal</summary>
+                    <div className="mt-2 space-y-2">
+                      <Input className="h-11" placeholder="Goal name" value={newGoal.name} onChange={e=>setNewGoal({...newGoal,name:e.target.value})} />
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input className="h-11" type="number" min="0" placeholder="Target" value={newGoal.target} onChange={e=>setNewGoal({...newGoal,target:e.target.value})} />
+                        <Input className="h-11" type="number" min="0" placeholder="Saved amount" value={newGoal.current} onChange={e=>setNewGoal({...newGoal,current:e.target.value})} />
+                      </div>
+                      <select aria-label="Goal kept in account" className="h-11 w-full rounded-md border bg-background px-2 text-sm" value={newGoal.keptAccountId} onChange={e=>setNewGoal({...newGoal,keptAccountId:e.target.value})}>
+                        <option value="">Money kept in which account?</option>
+                        {data.accounts.filter(a=>a.isActive && a.id!==watchedAccountId).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                      <Button type="button" className="h-11 w-full" disabled={!newGoal.name.trim() || !newGoal.keptAccountId || !(Number(newGoal.current)>0)} onClick={async()=>{
+                        const created=await addSavingsGoal({name:newGoal.name.trim(),target:Number(newGoal.target)||Number(newGoal.current),current:Number(newGoal.current),date:expenseDate,notes:'',kept_account_id:newGoal.keptAccountId,status:'active'});
+                        if(created && typeof created==='object') setAllocations(prev=>prev.map((a,i)=>i===0?{kind:'savings_goal',amount:a.amount,goalId:created.id}:a));
+                      }}>Add and select goal</Button>
+                    </div>
+                  </details>
+                  <div className="rounded-xl bg-background p-3 text-sm">
+                    <p className="font-semibold">Confirm split</p>
+                    <p>{selectedAccount?.name || 'Account'} ₹{availableBalance.toLocaleString('en-IN')} + extra sources ₹{mappedTotal.toLocaleString('en-IN')} = ₹{Number(watchedAmount||0).toLocaleString('en-IN')}</p>
+                    <p className={mappingRemaining===0?'text-green-600':'text-destructive'}>{mappingRemaining===0?'Fully mapped. Bank will not go wrong minus.':`Remaining to map: ₹${mappingRemaining.toLocaleString('en-IN')}`}</p>
+                    {allocationError && <p className="text-destructive">{allocationError}</p>}
+                  </div>
+                </>}
+              </section>
+            )}
 
             <FormField
               control={form.control}

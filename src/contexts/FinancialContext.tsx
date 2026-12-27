@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { FinancialData, IncomeEntry, ExpenseEntry, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
+import { FinancialData, IncomeEntry, ExpenseEntry, OverspendAllocation, SavingsGoal, InvestmentEntry, InvestmentAssetDetails, InvestmentAssetEvent, BudgetCategory, SavingsTransaction, InvestmentTransaction, FinancialAccount, AccountTransfer } from '@/types/financial';
 import { incomeService, expenseService, savingsService, investmentService, investmentAssetDetailsService, investmentAssetEventService, budgetService, investmentTransactionService, savingsTransactionService, financialAccountService, accountTransferService, lendBorrowService, database, currentUserId } from '@/lib/database';
 import { getOnline, getConnectivityState, subscribeOnline, isNetworkError, markOnline } from '@/lib/connectivity';
 import { enqueueOp, loadQueue, loadQueueForUser, updateOp, markOpUncertain, loadIdMap, rememberIdMapping, rewriteRefs, newClientId, tempIdFor, isTempId, discardOp, editOpPayload, clearOpError, runOfflineSyncPass, describeOfflineOp, plainSyncError, type OfflineEntity, type OfflineOp } from '@/lib/offlineQueue';
@@ -14,6 +14,7 @@ import { appendLocalAccountHistory, diffAccountEvents, linkedAccountEntryCount, 
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { PlanLimitDialogHost, planLimitHeadline, showPlanLimitReached } from '@/components/subscriptions/PlanLimitDialog';
+import { allocationsForExpense, hasOverspendMarker, overspendMarker } from '@/lib/overspend';
 import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey, istMonthRange, nextIstMonthStartLabel, pendingCreateCount } from '@/lib/planLimits';
 
 interface FinancialContextType {
@@ -27,7 +28,7 @@ interface FinancialContextType {
   resetFinancialData: () => void;
   refreshAccounts: () => Promise<void>;
   refreshLendBorrow: () => Promise<void>;
-  addAccount: (account: Omit<FinancialAccount, 'id'>) => Promise<void>;
+  addAccount: (account: Omit<FinancialAccount, 'id'>) => Promise<FinancialAccount | undefined>;
   updateAccount: (id: string, account: Omit<FinancialAccount, 'id'>, options?: { reason?: string | null }) => Promise<void>;
   /** Archive when entries are linked; hard-delete only when none are. */
   deleteAccount: (id: string, reason?: string | null) => Promise<'archived' | 'deleted'>;
@@ -46,7 +47,7 @@ interface FinancialContextType {
   getActiveSavingsGoalLimitReached: () => Promise<number | null>;
   getSavingsGoalLimit: () => Promise<number | null>;
   getInvestmentLimit: () => Promise<number | null>;
-  addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => Promise<boolean>;
+  addSavingsGoal: (savings: Omit<SavingsGoal, 'id'>) => Promise<boolean | SavingsGoal>;
   addInvestment: (investment: Omit<InvestmentEntry, 'id'>, showToast?: boolean) => Promise<InvestmentEntry | undefined>;
   addInvestmentAssetDetails: (details: Omit<InvestmentAssetDetails, 'user_id'>) => Promise<boolean>;
   updateInvestmentAssetDetails: (investmentId: string, fields: Partial<Omit<InvestmentAssetDetails, 'investment_id' | 'user_id'>>) => Promise<boolean>;
@@ -1814,18 +1815,19 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       // history against that id (temp id is offline-<clientId>).
       const clientId = isTempId(local.id) ? local.id.slice('offline-'.length) : local.id;
       recordLocalAccountHistory(null, { ...account, id: clientId });
-      return;
+      return { ...account, id: local.id };
     }
     try {
       const saved = await financialAccountService.create(account);
       setData(prev => ({ ...prev, accounts: [...prev.accounts, saved] }));
       recordLocalAccountHistory(null, saved);
+      return saved;
     } catch (error) {
       if (isNetworkError(error)) {
         const local = queueCreate('account', account as any, 'Account');
         const clientId = isTempId(local.id) ? local.id.slice('offline-'.length) : local.id;
         recordLocalAccountHistory(null, { ...account, id: clientId });
-        return;
+        return { ...account, id: local.id };
       }
       console.error('Error adding financial account:', error);
       throw error;
@@ -2142,35 +2144,120 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const addExpense = async (expense: Omit<ExpenseEntry, 'id'>) => {
-    // Offline: save locally immediately. The old path first awaited a
-    // network limit check, so the form hung and nothing was saved.
-    if (!getOnline()) return queueCreate('expense', expense as any, 'Expense') as ExpenseEntry;
+
+  const overspendLockRef = React.useRef(new Set<string>());
+  const refreshOverspendData = async () => {
+    if (!getOnline()) return;
     try {
-      const monthlyLimit = await getMonthlyExpenseLimitReached();
-      if (monthlyLimit !== null) {
-        showMonthlyLimitReached('transaction', monthlyLimit);
-        return undefined;
+      const [expenses, savings, savingsTransactions, investments, investmentTransactions, transfers, lend] = await Promise.all([
+        expenseService.getAll(), savingsService.getAll(), savingsTransactionService.getAll(),
+        investmentService.getAll(), investmentTransactionService.getAll(), accountTransferService.getAll(),
+        lendBorrowService.getAll(),
+      ]);
+      setData(prev => applyQueueToData({ ...prev, expenses, savings, savingsTransactions, investments, investmentTransactions, transfers, lendBorrowEntries: lend.entries, lendBorrowPayments: lend.payments }));
+    } catch (error) { console.error('Overspend refresh failed:', error); }
+  };
+  const applyOverspendAllocations = async (expense: ExpenseEntry, allocations: OverspendAllocation[]) => {
+    const markerId = isTempId(expense.id) ? expense.id.slice('offline-'.length) : expense.id;
+    const marker = overspendMarker(markerId);
+    for (const allocation of allocations) {
+      if (allocation.kind === 'account') {
+        if (!allocation.accountId || !expense.accountId) throw new Error('Choose another account for the extra amount.');
+        await addAccountTransfer({ from_account_id: allocation.accountId, to_account_id: expense.accountId, amount: allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}` });
+      } else if (allocation.kind === 'borrowed' || allocation.kind === 'credit_card') {
+        if (!getOnline()) throw new Error('Borrowed/credit-card mapping needs internet. Connect and try again.');
+        const name = allocation.personName?.trim();
+        if (!name || !expense.accountId) throw new Error(allocation.kind === 'credit_card' ? 'Enter credit card name.' : 'Enter friend name.');
+        await lendBorrowService.save(newClientId(), null, {
+          direction: 'borrow', person_name: allocation.kind === 'credit_card' ? `Credit Card · ${name}` : name,
+          principal: allocation.amount, account_id: expense.accountId, entry_date: expense.date,
+          due_date: '', note: `Extra amount for expense ${marker}`, reminder_enabled: false,
+        });
+        await refreshLendBorrow();
+      } else if (allocation.kind === 'savings_goal') {
+        if (!allocation.goalId || !expense.accountId) throw new Error('Choose a savings goal for the extra amount.');
+        const ok = await withdrawFromSavingsGoal(allocation.goalId, allocation.amount, expense.date, `Extra amount for expense ${marker}`, expense.accountId);
+        if (!ok) throw new Error('Could not use the selected savings goal.');
+      } else if (allocation.kind === 'investment') {
+        if (!allocation.investmentId || !expense.accountId) throw new Error('Choose an investment for the extra amount.');
+        const inv = dataRef.current.investments.find(i => i.id === allocation.investmentId);
+        const investedPart = inv && Number(inv.current) > 0
+          ? Math.min(Number(inv.invested || 0), allocation.amount * Number(inv.invested || 0) / Number(inv.current))
+          : undefined;
+        const result = await withdrawFromInvestment(allocation.investmentId, allocation.amount, expense.date, expense.accountId, investedPart);
+        if (result === undefined) throw new Error('Could not sell the selected investment.');
+        if (getOnline()) {
+          const txs = await investmentTransactionService.getAll();
+          const candidate = txs.find(t => t.investment_id === allocation.investmentId && t.date === expense.date
+            && t.account_id === expense.accountId && !hasOverspendMarker(t.notes, markerId)
+            && Math.abs(Number(t.notes?.match(/proceeds=([0-9.]+)/)?.[1] || 0) - allocation.amount) < 0.01);
+          if (candidate) await investmentTransactionService.update(candidate.id, { notes: `${candidate.notes || ''} ${marker}`.trim() });
+        }
       }
-      const newExpense = await expenseService.create(expense);
-      setData(prev => ({ ...prev, expenses: [newExpense, ...prev.expenses] }));
+    }
+    await refreshOverspendData();
+  };
+  const reverseOverspendAllocations = async (expenseId: string) => {
+    const markerId = isTempId(expenseId) ? expenseId.slice('offline-'.length) : expenseId;
+    const current = dataRef.current;
+    for (const tx of (current.investmentTransactions || []).filter(t => hasOverspendMarker(t.notes, markerId))) {
+      await deleteInvestmentTransaction(tx.id);
+    }
+    for (const tx of (current.savingsTransactions || []).filter(t => hasOverspendMarker(t.notes, markerId))) {
+      if (tx.account_transfer_id) await deleteAccountTransfer(tx.account_transfer_id);
+      await deleteSavingsTransaction(tx.id);
+    }
+    for (const entry of (current.lendBorrowEntries || []).filter(e => hasOverspendMarker(e.note, markerId))) {
+      await lendBorrowService.remove(newClientId(), entry.id);
+    }
+    if ((current.lendBorrowEntries || []).some(e => hasOverspendMarker(e.note, markerId))) await refreshLendBorrow();
+    for (const transfer of current.transfers.filter(t => hasOverspendMarker(t.notes, markerId))) {
+      await deleteAccountTransfer(transfer.id);
+    }
+    await refreshOverspendData();
+  };
+
+  const addExpense = async (expense: Omit<ExpenseEntry, 'id'>) => {
+    const { overspendAllocations = [], ...expenseOnly } = expense;
+    if (overspendAllocations.some(a => !getOnline() && (a.kind === 'borrowed' || a.kind === 'credit_card'))) {
+      toast({ variant: 'destructive', title: 'Internet needed', description: 'Borrowed/credit-card mapping needs internet. Connect and try again.' });
+      return undefined;
+    }
+    const lockKey = `add:${expenseOnly.date}:${expenseOnly.amount}:${expenseOnly.accountId}:${expenseOnly.category}:${expenseOnly.notes}`;
+    if (overspendLockRef.current.has(lockKey)) return undefined;
+    overspendLockRef.current.add(lockKey);
+    try {
+      let newExpense: ExpenseEntry;
+      if (!getOnline()) {
+        newExpense = queueCreate('expense', expenseOnly as any, 'Expense') as ExpenseEntry;
+      } else {
+        const monthlyLimit = await getMonthlyExpenseLimitReached();
+        if (monthlyLimit !== null) { showMonthlyLimitReached('transaction', monthlyLimit); return undefined; }
+        newExpense = await expenseService.create(expenseOnly);
+        setData(prev => ({ ...prev, expenses: [newExpense, ...prev.expenses] }));
+      }
+      try {
+        if (overspendAllocations.length) await applyOverspendAllocations(newExpense, overspendAllocations);
+      } catch (allocationError) {
+        await reverseOverspendAllocations(newExpense.id).catch(() => undefined);
+        if (getOnline() && !isTempId(newExpense.id)) await expenseService.delete(newExpense.id).catch(() => undefined);
+        setData(prev => ({ ...prev, expenses: prev.expenses.filter(e => e.id !== newExpense.id) }));
+        throw allocationError;
+      }
       await refreshGoalAfterLinkedExpense(newExpense.goalId ?? null);
       return newExpense;
     } catch (error) {
       const limitReached = getMonthlyLimitReached(error);
-      if (limitReached) {
-        showMonthlyLimitReached(limitReached.feature, limitReached.limit);
-        return undefined;
-      }
-      if (isNetworkError(error)) return queueCreate('expense', expense as any, 'Expense') as ExpenseEntry;
+      if (limitReached) { showMonthlyLimitReached(limitReached.feature, limitReached.limit); return undefined; }
+      if (isNetworkError(error) && !overspendAllocations.length) return queueCreate('expense', expenseOnly as any, 'Expense') as ExpenseEntry;
       console.error('Error adding expense:', error);
       toast({ variant: 'destructive', title: 'Error', description: `Failed to save expense: ${plainSaveError(error)}` });
       return undefined;
-    }
+    } finally { overspendLockRef.current.delete(lockKey); }
   };
 
-  const addSavingsGoal = async (savings: Omit<SavingsGoal, 'id'>): Promise<boolean> => {
-    if (!getOnline()) { queueCreate('savingsGoal', savings as any, 'Savings goal'); return true; }
+  const addSavingsGoal = async (savings: Omit<SavingsGoal, 'id'>): Promise<boolean | SavingsGoal> => {
+    if (!getOnline()) return queueCreate('savingsGoal', savings as any, 'Savings goal') as SavingsGoal;
     try {
       const limit = await getActiveSavingsGoalLimitReached();
       if (limit !== null) {
@@ -2201,7 +2288,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         ...prev,
         savings: [newSavings, ...prev.savings]
       }));
-      return true;
+      return newSavings;
     } catch (error) {
       console.error('Error adding savings goal:', error);
       const limitReached = getSavingsGoalLimitReached(error);
@@ -2209,7 +2296,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         showPlanLimitReached({ feature: 'savings-goals', limit: limitReached });
         return false;
       }
-      if (isNetworkError(error)) { queueCreate('savingsGoal', savings as any, 'Savings goal'); return true; }
+      if (isNetworkError(error)) return queueCreate('savingsGoal', savings as any, 'Savings goal') as SavingsGoal;
       toast({ variant: 'destructive', title: 'Error', description: `Failed to save savings goal: ${plainSaveError(error)}` });
       return false;
     }
@@ -3258,33 +3345,49 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const updateExpense = async (id: string, expense: Partial<Omit<ExpenseEntry, 'id'>>) => {
-    if (!getOnline() || isTempId(id)) { queueUpdate('expense', id, expense as any, 'Expense'); return true; }
-    try {
-      const prevExpense = data.expenses.find(e => e.id === id);
-      const updatedExpense = await expenseService.update(id, expense);
-      setData(prev => ({
-        ...prev,
-        expenses: prev.expenses.map(item =>
-          item.id === id ? updatedExpense : item
-        )
-      }));
-      const goalsToRefresh = new Set<string>();
-      if (prevExpense?.goalId) goalsToRefresh.add(prevExpense.goalId);
-      if (updatedExpense.goalId) goalsToRefresh.add(updatedExpense.goalId);
-      for (const gid of goalsToRefresh) {
-        await refreshGoalAfterLinkedExpense(gid);
-      }
-      return true;
-    } catch (error) {
-      if (isNetworkError(error)) { queueUpdate('expense', id, expense as any, 'Expense'); return true; }
-      console.error('Error updating expense:', error);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Failed to update expense in database."
-      });
+    const { overspendAllocations, ...expenseOnly } = expense;
+    const oldExpense = dataRef.current.expenses.find(e => e.id === id);
+    const oldAllocations = allocationsForExpense(dataRef.current, isTempId(id) ? id.slice('offline-'.length) : id);
+    const hasMappingChange = overspendAllocations !== undefined || oldAllocations.length > 0;
+    if (overspendAllocations?.some(a => !getOnline() && (a.kind === 'borrowed' || a.kind === 'credit_card'))) {
+      toast({ variant: 'destructive', title: 'Internet needed', description: 'Borrowed/credit-card mapping needs internet. Connect and try again.' });
       return false;
     }
+    if (overspendLockRef.current.has(id)) return false;
+    overspendLockRef.current.add(id);
+    try {
+      if (hasMappingChange) await reverseOverspendAllocations(id);
+      let updatedExpense: ExpenseEntry;
+      if (!getOnline() || isTempId(id)) {
+        queueUpdate('expense', id, expenseOnly as any, 'Expense');
+        updatedExpense = { ...(oldExpense as ExpenseEntry), ...expenseOnly, id };
+        setData(prev => ({ ...prev, expenses: prev.expenses.map(item => item.id === id ? updatedExpense : item) }));
+      } else {
+        updatedExpense = await expenseService.update(id, expenseOnly);
+        setData(prev => ({ ...prev, expenses: prev.expenses.map(item => item.id === id ? updatedExpense : item) }));
+      }
+      try {
+        if (overspendAllocations?.length) await applyOverspendAllocations(updatedExpense, overspendAllocations);
+      } catch (allocationError) {
+        await reverseOverspendAllocations(id).catch(() => undefined);
+        if (oldExpense) {
+          if (getOnline() && !isTempId(id)) await expenseService.update(id, oldExpense).catch(() => undefined);
+          setData(prev => ({ ...prev, expenses: prev.expenses.map(item => item.id === id ? oldExpense : item) }));
+          if (oldAllocations.length) await applyOverspendAllocations(oldExpense, oldAllocations).catch(() => undefined);
+        }
+        throw allocationError;
+      }
+      const goalsToRefresh = new Set<string>();
+      if (oldExpense?.goalId) goalsToRefresh.add(oldExpense.goalId);
+      if (updatedExpense.goalId) goalsToRefresh.add(updatedExpense.goalId);
+      for (const gid of goalsToRefresh) await refreshGoalAfterLinkedExpense(gid);
+      return true;
+    } catch (error) {
+      if (isNetworkError(error) && !hasMappingChange) { queueUpdate('expense', id, expenseOnly as any, 'Expense'); return true; }
+      console.error('Error updating expense:', error);
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to update expense: ${plainSaveError(error)}` });
+      return false;
+    } finally { overspendLockRef.current.delete(id); }
   };
 
   const updateSavings = async (id: string, savings: Partial<Omit<SavingsGoal, 'id'>>): Promise<boolean> => {
@@ -3398,26 +3501,28 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteExpense = async (id: string) => {
-    if (!getOnline() || isTempId(id)) { queueDelete('expense', id, 'Expense'); return true; }
+    if (overspendLockRef.current.has(id)) return false;
+    overspendLockRef.current.add(id);
+    const previousExpense = dataRef.current.expenses.find(item => item.id === id);
+    const oldAllocations = allocationsForExpense(dataRef.current, isTempId(id) ? id.slice('offline-'.length) : id);
     try {
-      const previousExpense = data.expenses.find(item => item.id === id);
+      if (oldAllocations.length) await reverseOverspendAllocations(id);
+      if (!getOnline() || isTempId(id)) {
+        queueDelete('expense', id, 'Expense');
+        setData(prev => ({ ...prev, expenses: prev.expenses.filter(item => item.id !== id) }));
+        return true;
+      }
       await expenseService.delete(id);
-      setData(prev => ({
-        ...prev,
-        expenses: prev.expenses.filter(item => item.id !== id)
-      }));
+      setData(prev => ({ ...prev, expenses: prev.expenses.filter(item => item.id !== id) }));
       await refreshGoalAfterLinkedExpense(previousExpense?.goalId);
       return true;
     } catch (error) {
-      if (isNetworkError(error)) { queueDelete('expense', id, 'Expense'); return true; }
+      if (previousExpense && oldAllocations.length) await applyOverspendAllocations(previousExpense, oldAllocations).catch(() => undefined);
+      if (isNetworkError(error) && !oldAllocations.length) { queueDelete('expense', id, 'Expense'); return true; }
       console.error('Error deleting expense:', error);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Failed to delete expense from database."
-      });
+      toast({ variant: 'destructive', title: 'Error', description: `Failed to delete expense: ${plainSaveError(error)}` });
       return false;
-    }
+    } finally { overspendLockRef.current.delete(id); }
   };
 
   const deleteSavings = async (id: string) => {
