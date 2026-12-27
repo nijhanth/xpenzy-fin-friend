@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
@@ -35,6 +35,10 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   const [customName, setCustomName] = useState(query);
   const [customIcon, setCustomIcon] = useState('Sparkles');
   const [customColor, setCustomColor] = useState(COLOR_CHOICES[0]);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const customNameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open && !creating) searchRef.current?.focus(); }, [open, creating]);
+  useEffect(() => { if (creating) customNameRef.current?.focus(); }, [creating]);
 
   useEffect(() => {
     try { setCustom(JSON.parse(localStorage.getItem(storageKey) || '[]')); } catch { setCustom([]); }
@@ -101,16 +105,45 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
     choose(selection);
   };
 
+  const persistCustom = (next: CategoryMain[]) => {
+    setCustom(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* ignore */ }
+  };
+  const deleteCustom = (item: CategorySelection) => {
+    if (!window.confirm(`Delete custom category “${item.sub}”? Existing budgets and expenses using it will stay; only the picker shortcut is removed.`)) return;
+    const next = custom.map((main) => {
+      if (main.name.toLowerCase() !== item.main.toLowerCase()) return main;
+      if (main.custom && item.sub === 'General') return null;
+      return { ...main, subs: main.subs.filter((sub) => sub.name.toLowerCase() !== item.sub.toLowerCase()) };
+    }).filter((main): main is CategoryMain => !!main && (main.custom || main.subs.length > 0));
+    persistCustom(next);
+  };
+  const editCustom = (item: CategorySelection) => {
+    setSelectedMain(item.main);
+    setCreating(item.sub === 'General' ? 'main' : 'sub');
+    setCustomName(item.sub === 'General' ? item.main : item.sub);
+    setCustomIcon(item.icon);
+    setCustomColor(item.color);
+  };
+
   const row = (item: CategorySelection) => (
-    <button key={item.value} type="button" onClick={() => choose(item)} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <CategoryIcon icon={item.icon} color={item.color} />
-      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{item.sub}</span><span className="block truncate text-xs text-muted-foreground">{item.main}</span></span>
-      {selected?.value === item.value && <Check className="h-5 w-5 shrink-0 text-primary" />}
-    </button>
+    <div key={item.value} className="flex min-h-12 w-full min-w-0 items-center rounded-xl hover:bg-muted">
+      <button type="button" onClick={() => choose(item)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <CategoryIcon icon={item.icon} color={item.color} />
+        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{item.sub}</span><span className="block truncate text-xs text-muted-foreground">{item.main}</span></span>
+        {selected?.value === item.value && <Check className="h-5 w-5 shrink-0 text-primary" />}
+      </button>
+      {item.custom && (
+        <>
+          <button type="button" aria-label={`Edit custom category ${item.sub}`} title="Edit icon/colour" onClick={() => editCustom(item)} className="flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background"><Pencil className="h-4 w-4" /></button>
+          <button type="button" aria-label={`Delete custom category ${item.sub}`} title="Delete custom category" onClick={() => deleteCustom(item)} className="mr-1 flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-background"><Trash2 className="h-4 w-4" /></button>
+        </>
+      )}
+    </div>
   );
 
   return (
-    <div className="min-w-0">
+    <div className="w-full min-w-0">
       <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); if (selected) setSelectedMain(selected.main); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {selected ? <CategoryIcon icon={selected.icon} color={selected.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
@@ -125,7 +158,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
           <div className="sticky top-0 z-10 border-b bg-background p-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search rent, milk, petrol…" className="h-11 pl-9 pr-10" autoFocus />
+              <Input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder="Search rent, milk, petrol…" className="h-11 pl-9 pr-10" />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full"><X className="h-4 w-4" /></button>}
             </div>
           </div>
@@ -154,21 +187,21 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
 
           <div className="border-t bg-background p-2">
             {!creating ? (
-              <div className="grid grid-cols-2 gap-2">
-                <Button type="button" variant="outline" className="h-11 min-w-0" onClick={() => { setCreating('sub'); setCustomName(query.trim()); }}>
-                  <Plus className="mr-1 h-4 w-4 shrink-0" /><span className="truncate">Custom in {activeMain.name.split(' &')[0]}</span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Button type="button" variant="outline" className="h-11 min-w-0 whitespace-normal" onClick={() => { setCreating('sub'); setCustomName(query.trim()); }}>
+                  <Plus className="mr-1 h-4 w-4 shrink-0" /><span>Custom in {activeMain.name}</span>
                 </Button>
-                <Button type="button" variant="outline" className="h-11" onClick={() => { setCreating('main'); setCustomName(''); }}>
+                <Button type="button" variant="outline" className="h-11 whitespace-normal" onClick={() => { setCreating('main'); setCustomName(''); }}>
                   <Plus className="mr-1 h-4 w-4" />Custom main
                 </Button>
               </div>
             ) : (
               <div className="space-y-2">
-                <Input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={creating === 'main' ? 'Main category name' : `Subcategory in ${activeMain.name}`} className="h-11" autoFocus />
-                <div className="flex gap-1.5 overflow-x-auto pb-1" aria-label="Choose icon">
-                  {ICON_CHOICES.map((icon) => <button key={icon} type="button" aria-label={`Icon ${icon}`} aria-pressed={customIcon === icon} onClick={() => setCustomIcon(icon)} className={`rounded-xl ${customIcon === icon ? 'ring-2 ring-primary' : ''}`}><CategoryIcon icon={icon} color={customColor} /></button>)}
+                <Input ref={customNameRef} value={customName} onChange={(e) => setCustomName(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder={creating === 'main' ? 'Main category name' : `Subcategory in ${activeMain.name}`} className="h-11" />
+                <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8" aria-label="Choose icon">
+                  {ICON_CHOICES.map((icon) => <button key={icon} type="button" aria-label={`Icon ${icon}`} aria-pressed={customIcon === icon} onClick={() => setCustomIcon(icon)} className={`flex h-11 w-full shrink-0 items-center justify-center rounded-xl ${customIcon === icon ? 'ring-2 ring-primary' : ''}`}><CategoryIcon icon={icon} color={customColor} className="h-9 w-9" /></button>)}
                 </div>
-                <div className="flex items-center gap-2" aria-label="Choose colour">
+                <div className="flex flex-wrap items-center gap-2" aria-label="Choose colour">
                   {COLOR_CHOICES.map((color) => <button key={color} type="button" aria-label={`Colour ${color}`} aria-pressed={customColor === color} onClick={() => setCustomColor(color)} className={`h-8 w-8 rounded-full ${customColor === color ? 'ring-2 ring-foreground ring-offset-2' : ''}`} style={{ backgroundColor: color }} />)}
                 </div>
                 <div className="grid grid-cols-2 gap-2">

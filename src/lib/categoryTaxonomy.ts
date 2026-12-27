@@ -2145,13 +2145,37 @@ const LEGACY_MAIN: Record<string,string> = {
 };
 const LEGACY_SUB: Record<string,string> = { petrol:'Fuel', diesel:'Fuel', grocery:'Groceries', groceries:'Groceries', dining:'Restaurant', 'eating out':'Restaurant', recharge:'Mobile Recharge', netflix:'OTT Streaming', 'credit card':'Credit Card Bill', emi:'Personal Loan EMI' };
 
-export function resolveCategory(value?: string | null, subcategory?: string | null, custom: CategoryMain[] = []): CategorySelection {
+export function loadCustomCategories(): CategoryMain[] {
+  if (typeof window === 'undefined') return [];
+  const merged = new Map<string, CategoryMain>();
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (!key?.startsWith('xpenzy-custom-categories:')) continue;
+      const parsed = JSON.parse(window.localStorage.getItem(key) || '[]') as CategoryMain[];
+      for (const main of parsed) {
+        const existing = merged.get(norm(main.name));
+        if (!existing) { merged.set(norm(main.name), { ...main, subs: [...main.subs] }); continue; }
+        for (const sub of main.subs) {
+          const idx = existing.subs.findIndex((item) => norm(item.name) === norm(sub.name));
+          if (idx >= 0) existing.subs[idx] = sub; else existing.subs.push(sub);
+        }
+        if (main.custom) { existing.icon = main.icon; existing.color = main.color; existing.custom = true; }
+      }
+    }
+  } catch { return []; }
+  return [...merged.values()];
+}
+
+export function resolveCategory(value?: string | null, subcategory?: string | null, custom?: CategoryMain[]): CategorySelection {
+  const customList = custom ?? loadCustomCategories();
   const raw = (value || '').trim();
-  const all = [...CATEGORY_TAXONOMY, ...custom];
+  const all = [...CATEGORY_TAXONOMY, ...customList];
   const make = (m: CategoryMain, s: CategorySub): CategorySelection => ({ main:m.name, sub:s.name, value:categoryValue(m.name,s.name), icon:s.icon, color:s.color, custom:!!(m.custom||s.custom) });
   if (raw.includes('›')) {
     const [mainName, subName] = raw.split('›').map(x=>x.trim());
-    const main = all.find(m=>norm(m.name)===norm(mainName));
+    const mains = all.filter(m=>norm(m.name)===norm(mainName));
+    const main = mains.find(m=>m.subs.some(s=>norm(s.name)===norm(subName))) || mains[0];
     const sub = main?.subs.find(s=>norm(s.name)===norm(subName));
     if (main && sub) return make(main,sub);
     return { main:mainName||'Other & Emergency', sub:subName||raw, value:categoryValue(mainName||'Other & Emergency',subName||raw), icon:main?.icon||'CircleEllipsis', color:main?.color||'#64748b', custom:true };

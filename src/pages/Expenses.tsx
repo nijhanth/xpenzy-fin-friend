@@ -742,9 +742,10 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 const accountName = entry.accountId
                   ? data.accounts.find((a) => a.id === entry.accountId)?.name
                   : undefined;
+                const categoryInfo = categoryDisplay(entry.category, entry.subcategory);
                 const metadata = [
                   entry.date > todayKey ? 'Scheduled — not in totals' : '',
-                  categoryDisplay(entry.category, entry.subcategory).detail,
+                  entry.notes?.trim() ? `${categoryInfo.label} · ${categoryInfo.detail}` : categoryInfo.detail,
                   shortPaymentMode(entry.paymentMode),
                   accountName || '',
                 ].filter(Boolean).join(' · ');
@@ -951,7 +952,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
         open={isFormOpen} 
         onClose={() => {
           setIsFormOpen(false);
-          setEditingEntry(null);
+          window.setTimeout(() => setEditingEntry(null), 300);
         }}
         editingId={editingEntry}
       />

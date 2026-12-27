@@ -244,7 +244,6 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       setCompletionPrompt({ goalId: linkedGoal.id, goalName: linkedGoal.name });
     }
 
-    form.reset();
     onClose();
   };
 

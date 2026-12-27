@@ -374,7 +374,7 @@ export const RecurringSplit: React.FC = () => {
         <Button variant="outline" className="h-11 flex-1 rounded-full" onClick={() => setOpen('split')}><Users className="mr-2 h-4 w-4" />Split bill</Button>
       </div>
       <Dialog open={open === 'recurring'} onOpenChange={(next) => { if (!next && !deleteTarget && !savingRule) { setOpen(null); resetForm(); setRecurringView('list'); setFocusRuleId(null); } }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg overflow-x-hidden overflow-y-auto max-h-[90dvh]">
           <DialogHeader><DialogTitle>{recurringView === 'list' ? 'Existing recurring' : editing ? 'Edit recurring' : 'Add new recurring'}</DialogTitle></DialogHeader>
           {recurringView === 'list' ? (
             <>
@@ -424,15 +424,13 @@ export const RecurringSplit: React.FC = () => {
             <Button variant="ghost" className="h-11 px-2" disabled={savingRule} onClick={() => { resetForm(); setRecurringView('list'); }}><ArrowLeft className="mr-1 h-4 w-4" />Existing recurring</Button>
             <p className="font-medium">{editing ? `Edit “${editing.name}”` : 'Add new recurring expense'}</p>
             <Input placeholder="Name (e.g. Rent)" value={name} onChange={(e) => setName(e.target.value)} className="h-12 text-base" />
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor="recurring-amount">Amount ₹</Label>
-                <Input id="recurring-amount" placeholder="Amount ₹" calculator inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12 text-base" />
-              </div>
-              <div className="space-y-1">
-                <Label>Category</Label>
-                <CategoryPicker value={category} subcategory={subcategory} recentValues={[...data.budgets.map((b)=>b.category), ...data.expenses.map((e)=>e.category)]} onChange={(selection)=>{setCategory(selection.value); setSubcategory(selection.sub);}} />
-              </div>
+            <div className="space-y-1">
+              <Label htmlFor="recurring-amount">Amount ₹</Label>
+              <Input id="recurring-amount" placeholder="Amount ₹" calculator inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12 text-base" />
+            </div>
+            <div className="w-full min-w-0 space-y-1">
+              <Label>Category</Label>
+              <CategoryPicker value={category} subcategory={subcategory} recentValues={[...data.budgets.map((b)=>b.category), ...data.expenses.map((e)=>e.category)]} onChange={(selection)=>{setCategory(selection.value); setSubcategory(selection.sub);}} />
             </div>
             <div className="space-y-1">
               <Label>How often?</Label>
