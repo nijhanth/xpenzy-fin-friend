@@ -1511,20 +1511,15 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         const tokenNearExpiry = !session || expiresAtMs === null
           || expiresAtMs - Date.now() < 120000;
         if (tokenNearExpiry && (session || hasCachedAuthSession())) {
+          // Let supabase-js auto-refresh own token rotation. Manual
+          // refreshSession() here raced the background refresh; reuse of
+          // a rotated refresh token can revoke the session family and
+          // look like an automatic logout. getSession() waits for the
+          // in-flight refresh instead of starting a competing one.
           try {
-            const { data: refreshed, error: refreshError } =
-              await withTimeout(supabase.auth.refreshSession(), 8000);
-            if (!refreshError && refreshed.session) session = refreshed.session;
-            else if (refreshError) {
-              recordLoadDiagnostic(
-                [describeLoadError('auth_refresh', refreshError)], 1, getConnectivityState(),
-              );
-            }
-          } catch (refreshError) {
-            recordLoadDiagnostic(
-              [describeLoadError('auth_refresh', refreshError)], 1, getConnectivityState(),
-            );
-          }
+            const { data: refreshed } = await withTimeout(supabase.auth.getSession(), 8000);
+            if (refreshed.session) session = refreshed.session;
+          } catch { /* keep cached session; load guards handle it */ }
         }
         const user = session?.user ?? null;
         // Session now belongs to a different account than this load
@@ -1602,7 +1597,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           // then retry only the failed collections.
           if (!authRefreshed && failures.some(isAuthLoadError)) {
             authRefreshed = true;
-            try { await withTimeout(supabase.auth.refreshSession(), 8000); } catch { /* retry anyway */ }
+            try { await withTimeout(supabase.auth.getSession(), 8000); } catch { /* retry anyway */ }
           }
           await new Promise((resolve) => setTimeout(resolve, attempts === 1 ? 1200 : 3000));
         }
