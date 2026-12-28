@@ -52,6 +52,7 @@ import { database } from '@/lib/database';
 import { categoryDisplay } from '@/lib/categoryTaxonomy';
 import { CategoryIcon } from '@/components/forms/CategoryPicker';
 import { isTempId, usePendingEntryIds } from '@/lib/offlineQueue';
+import { linkedGoalSummary } from '@/lib/overspend';
 
 const categoryEmoji = (name: string) => {
   const n = name.toLowerCase();
@@ -877,7 +878,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
           { label: 'Payment mode', value: viewingEntry.paymentMode },
           { label: 'Account', value: (() => { const account = data.accounts.find((item) => item.id === viewingEntry.accountId); return account ? `${account.name}${account.bankName ? ` · ${account.bankName}` : ''}${account.lastFour ? ` · ••${account.lastFour}` : ''}` : ''; })() },
           { label: 'Notes', value: viewingEntry.notes?.trim() || '' },
-          { label: 'Linked goal', value: data.savings.find((goal) => goal.id === viewingEntry.goalId)?.name || '' },
+          { label: 'Linked goal', value: linkedGoalSummary(data, viewingEntry) },
           { label: 'Linked reminder', value: viewingEntry.linkedNoteId ? (reminderTitles[viewingEntry.linkedNoteId] || 'Linked reminder') : '' },
         ] : []}
         onClose={() => setViewingEntry(null)}

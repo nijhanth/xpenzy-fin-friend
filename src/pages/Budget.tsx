@@ -207,6 +207,8 @@ export const Budget = () => {
   });
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [budgetFormError, setBudgetFormError] = useState('');
+  const [showBudgetIcons, setShowBudgetIcons] = useState(false);
   const [editingBudget, setEditingBudget] = useState<BudgetCategory | null>(null);
   const [isUnbudgetedSheetOpen, setIsUnbudgetedSheetOpen] = useState(false);
   const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
@@ -493,6 +495,14 @@ export const Budget = () => {
     || (newBudget.type === 'investment' && data.investments.length === 0)
   );
 
+  const duplicateBudgetsPreview = newBudget.name ? data.budgets.filter((budget) => {
+    if (budget.id === editingBudget?.id) return false;
+    const candidate = { category: newBudget.name, limit_amount: enteredBudgetLimit, period: newBudget.period, icon: newBudget.icon, year: dialogYear, month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : dialogMonth, week: newBudget.period === 'weekly' ? dialogWeek : undefined, linked_type: newBudget.type, linked_id: newBudget.linkedId };
+    return duplicateBudgetKey(budget, { year: candidate.year, month: candidate.month, week: candidate.week }) === duplicateBudgetKey(candidate as any);
+  }) : [];
+  const duplicateBudgetPreview = duplicateBudgetsPreview[0];
+  const duplicateBudgetTotal = duplicateBudgetsPreview.reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
+
   const handleAddBudget = async () => {
     if (savingBudgetRef.current) return;
     if (missingLinkedRecord) {
@@ -505,32 +515,24 @@ export const Budget = () => {
       });
       return;
     }
-    if (!newBudget.name || !newBudget.limit) {
-      toast({
-        title: "Error",
-        description: "Please fill in all fields",
-        variant: "destructive"
-      });
+    if (!newBudget.name) {
+      setBudgetFormError('Select a category first. Your amount and month are saved in this form.');
+      return;
+    }
+    if (!newBudget.limit) {
+      setBudgetFormError('Enter the budget amount. Your category and month are saved in this form.');
       return;
     }
 
     if (!Number.isFinite(enteredBudgetLimit) || enteredBudgetLimit <= 0) {
-      toast({
-        title: "Invalid budget limit",
-        description: "Enter a budget amount greater than zero.",
-        variant: "destructive"
-      });
+      setBudgetFormError('Enter a budget amount greater than zero.');
       return;
     }
 
 
     // Additional validation for savings/investment budgets
     if ((newBudget.type === 'savings' || newBudget.type === 'investment') && !newBudget.linkedId) {
-      toast({
-        title: "Error",
-        description: `Please select a ${newBudget.type === 'savings' ? 'savings goal' : 'investment'}`,
-        variant: "destructive"
-      });
+      setBudgetFormError(`Select a ${newBudget.type === 'savings' ? 'savings goal' : 'investment'} first. Your amount and month are saved in this form.`);
       return;
     }
 
@@ -556,16 +558,17 @@ export const Budget = () => {
     // Effective-period key: a legacy undated Food budget already covers
     // this month, so creating another Food budget here is a duplicate.
     const duplicateKey = duplicateBudgetKey(budgetData);
-    const duplicate = data.budgets.find((budget) => budget.id !== editingBudget?.id
+    const duplicates = data.budgets.filter((budget) => budget.id !== editingBudget?.id
       && duplicateBudgetKey(budget, {
         year: budgetData.year ?? getYear(currentDate),
         month: budgetData.month ?? getMonth(currentDate),
         week: budgetData.week,
       }) === duplicateKey);
-    if (duplicate) {
+    if (duplicates.length) {
+      const total = duplicates.reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
       toast({
         title: 'Budget already exists',
-        description: `A ${budgetData.period} budget for ${budgetData.category} already exists for this period. Edit that budget instead of creating a duplicate.`,
+        description: `${duplicates.length} ${budgetData.period} budget${duplicates.length > 1 ? 's' : ''} for ${budgetData.category} already exist${duplicates.length > 1 ? '' : 's'} for this period, total ${formatCurrency(total)}. Edit ${duplicates.length > 1 ? 'one of those budgets' : 'that budget'} instead of creating a duplicate.`,
         variant: 'destructive',
       });
       return;
@@ -599,7 +602,7 @@ export const Budget = () => {
       setIsDialogOpen(false);
       window.setTimeout(() => {
         setEditingBudget(null);
-        setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
+        setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' }); setBudgetFormError(''); setShowBudgetIcons(false);
       }, 300);
     } finally {
       savingBudgetRef.current = false;
@@ -608,6 +611,7 @@ export const Budget = () => {
   };
 
   const handleEditBudget = (budget: BudgetCategory) => {
+    setBudgetFormError(''); setShowBudgetIcons(false);
     setEditingBudget(budget);
     setNewBudget({
       name: budget.category,
@@ -631,7 +635,10 @@ export const Budget = () => {
   const openAddBudget = () => {
     const year = selectedYear === -1 ? getYear(currentDate) : selectedYear;
     const month = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
-    setEditingBudget(null);
+    setEditingBudget(null); setBudgetFormError(''); setShowBudgetIcons(false);
+    // Fresh form on every Add open (deleted/cancelled values must not
+    // return); values are preserved only while this dialog stays open.
+    setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
     setDialogYear(year);
     setDialogMonth(month);
     setDialogWeek(selectedWeek !== -1 ? selectedWeek
@@ -1292,10 +1299,101 @@ export const Budget = () => {
                 newBudget.period === 'monthly' ? format(new Date(dialogYear, dialogMonth), 'MMMM yyyy') :
                 `Week ${dialogWeek} of ${format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}`} />
             <div className="min-h-0 flex-1 touch-pan-y space-y-2.5 overflow-y-auto overscroll-contain px-4 pb-4 pt-3 [-webkit-overflow-scrolling:touch]">
+              {newBudget.type === 'expenses' ? (
+                <div>
+                  <Label className="text-sm font-semibold">1. Category</Label>
+                  <CategoryPicker
+                    value={newBudget.name || undefined}
+                    recentValues={[...data.budgets.map((b) => b.category), ...data.expenses.map((e) => e.category)]}
+                    onChange={(selection) => { setNewBudget((prev) => ({ ...prev, name: selection.value, icon: emojiForCategory(selection.sub) })); setBudgetFormError(''); }}
+                  />
+                </div>
+              ) : newBudget.type === 'savings' ? (
+                <div>
+                  <Label className="text-sm font-semibold" htmlFor="savings-goal">1. Savings Goal</Label>
+                  {data.savings.length === 0 ? (
+                    <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
+                      No savings goals yet. Create a savings goal in Savings before adding a savings budget.
+                    </p>
+                  ) : (
+                    <Select value={newBudget.linkedId || ''} onValueChange={(value) => {
+                      const selectedGoal = data.savings.find(s => s.id === value);
+                      setNewBudget((prev) => ({ ...prev, linkedId: value, name: selectedGoal ? selectedGoal.name : '' })); setBudgetFormError('');
+                    }}>
+                      <SelectTrigger className="h-11 text-sm">
+                        <SelectValue placeholder="Select a savings goal" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-background border-border z-50">
+                        {data.savings.map((goal) => (
+                          <SelectItem key={goal.id} value={goal.id}>
+                            {goal.name} (₹{goal.current.toLocaleString()} / ₹{goal.target.toLocaleString()})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <Label className="text-sm font-semibold" htmlFor="investment">1. Investment</Label>
+                  {data.investments.length === 0 ? (
+                    <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
+                      No investments yet. Add an investment in Investments before creating an investment budget.
+                    </p>
+                  ) : (
+                    <Select value={newBudget.linkedId || ''} onValueChange={(value) => {
+                      const selectedInvestment = data.investments.find(i => i.id === value);
+                      setNewBudget((prev) => ({ ...prev, linkedId: value, name: selectedInvestment ? selectedInvestment.name : '' })); setBudgetFormError('');
+                    }}>
+                      <SelectTrigger className="h-11 text-sm">
+                        <SelectValue placeholder="Select an investment" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-background border-border z-50">
+                        {data.investments.map((investment) => (
+                          <SelectItem key={investment.id} value={investment.id}>
+                            {investment.name} ({investment.type}) - ₹{investment.current.toLocaleString()}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              )}
+              <div>
+                <Label className="text-sm font-semibold" htmlFor="limit">2. Amount (₹)</Label>
+                <Input
+                  id="limit"
+                  type="number"
+                  value={newBudget.limit}
+                  onChange={(e) => { setNewBudget((prev) => ({ ...prev, limit: e.target.value })); setBudgetFormError(''); }}
+                  placeholder="5000"
+                  min="1"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  enterKeyHint="done"
+                  onFocus={(e) => window.setTimeout(() => e.currentTarget.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250)}
+                  className="h-12 text-base"
+                />
+                {savingsGoalRemainingTarget !== undefined && selectedSavingsGoal && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Already saved {formatCurrency(Math.max(0, Number(selectedSavingsGoal.current || 0) - selectedGoalUsedAmount))} of {formatCurrency(Number(selectedSavingsGoal.target || 0))} · {formatCurrency(savingsGoalRemainingTarget)} left. Deposits in this period count toward the budget.
+                  </p>
+                )}
+                {newBudget.type === 'investment' && (
+                  <p className="mt-1 text-xs text-muted-foreground">Amount added during this period counts, including Mutual Fund statement import increase.</p>
+                )}
+              </div>
+              {newBudget.name && (
+                <p className="rounded-xl bg-primary/10 px-3 py-2 text-sm font-semibold" role="status">
+                  Selected: {newBudget.name}{newBudget.limit ? ` · ₹${Number(newBudget.limit || 0).toLocaleString('en-IN')}` : ''} · {format(new Date(dialogYear, dialogMonth), 'MMM yyyy')} · {newBudget.period}
+                </p>
+              )}
+              {duplicateBudgetPreview && <p role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium">{duplicateBudgetsPreview.length} budget{duplicateBudgetsPreview.length > 1 ? 's' : ''} already exist{duplicateBudgetsPreview.length > 1 ? '' : 's'} for {duplicateBudgetPreview.category} in this period, total {formatCurrency(duplicateBudgetTotal)}. Edit {duplicateBudgetsPreview.length > 1 ? 'one of those budgets' : 'that budget'} instead of creating a duplicate.</p>}
+              {budgetFormError && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">{budgetFormError}</p>}
               <div className={`grid gap-2 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {newBudget.period !== 'yearly' && (
                 <div>
-                  <Label className="text-xs">Month</Label>
+                  <Label className="text-xs">3. Month</Label>
                   <Select value={dialogMonth.toString()} onValueChange={(v) => {
                     const month = parseInt(v);
                     setDialogMonth(month);
@@ -1334,23 +1432,11 @@ export const Budget = () => {
                 </div>
                 )}
               </div>
-              {newBudget.period === 'monthly' && (
-              <CarryForwardCard
-                summary={addSummary}
-                targetLabel={format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}
-                targetYear={dialogYear}
-                targetMonth={dialogMonth}
-                cashNow={cashNow}
-                accountBalance={totalAccountBalance}
-                freeBalance={snapshot.freeBalance}
-                goalsAllocated={snapshot.savingsInGoals}
-              />
-              )}
               <div>
-                <Label className="text-xs" htmlFor="budget-type">Budget Type</Label>
-                <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => 
-                  setNewBudget({...newBudget, type: value, name: '', linkedId: undefined, icon: value === 'savings' ? '🎯' : value === 'investment' ? '📈' : '💰'})
-                }>
+                <Label className="text-xs" htmlFor="budget-type">Type</Label>
+                <Select value={newBudget.type} onValueChange={(value: 'expenses' | 'savings' | 'investment') => {
+                  setNewBudget((prev) => ({ ...prev, type: value, name: '', linkedId: undefined, icon: value === 'savings' ? '🎯' : value === 'investment' ? '📈' : '💰' })); setBudgetFormError(''); }}
+                >
                   <SelectTrigger className="h-11 text-sm">
                     <SelectValue />
                   </SelectTrigger>
@@ -1362,97 +1448,9 @@ export const Budget = () => {
                 </Select>
               </div>
 
-              {newBudget.type === 'expenses' ? (
-                <div>
-                  <Label className="text-xs">Category</Label>
-                  <CategoryPicker
-                    value={newBudget.name || undefined}
-                    recentValues={[...data.budgets.map((b) => b.category), ...data.expenses.map((e) => e.category)]}
-                    onChange={(selection) => setNewBudget((prev) => ({ ...prev, name: selection.value, icon: emojiForCategory(selection.sub) }))}
-                  />
-                </div>
-              ) : newBudget.type === 'savings' ? (
-                <div>
-                  <Label className="text-xs" htmlFor="savings-goal">Savings Goal</Label>
-                  {data.savings.length === 0 ? (
-                    <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
-                      No savings goals yet. Create a savings goal in Savings before adding a savings budget.
-                    </p>
-                  ) : (
-                    <Select value={newBudget.linkedId || ''} onValueChange={(value) => {
-                      const selectedGoal = data.savings.find(s => s.id === value);
-                      setNewBudget({
-                        ...newBudget,
-                        linkedId: value,
-                        name: selectedGoal ? selectedGoal.name : ''
-                      });
-                    }}>
-                      <SelectTrigger className="h-11 text-sm">
-                        <SelectValue placeholder="Select a savings goal" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-background border-border z-50">
-                        {data.savings.map((goal) => (
-                          <SelectItem key={goal.id} value={goal.id}>
-                            {goal.name} (₹{goal.current.toLocaleString()} / ₹{goal.target.toLocaleString()})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  <Label className="text-xs" htmlFor="investment">Investment</Label>
-                  {data.investments.length === 0 ? (
-                    <p role="status" className="mt-2 rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">
-                      No investments yet. Add an investment in Investments before creating an investment budget.
-                    </p>
-                  ) : (
-                    <Select value={newBudget.linkedId || ''} onValueChange={(value) => {
-                      const selectedInvestment = data.investments.find(i => i.id === value);
-                      setNewBudget({
-                        ...newBudget,
-                        linkedId: value,
-                        name: selectedInvestment ? selectedInvestment.name : ''
-                      });
-                    }}>
-                      <SelectTrigger className="h-11 text-sm">
-                        <SelectValue placeholder="Select an investment" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-background border-border z-50">
-                        {data.investments.map((investment) => (
-                          <SelectItem key={investment.id} value={investment.id}>
-                            {investment.name} ({investment.type}) - ₹{investment.current.toLocaleString()}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                </div>
-              )}
-              <div>
-                <Label className="text-xs" htmlFor="limit">Budget Limit (₹)</Label>
-                <Input
-                  id="limit"
-                  type="number"
-                  value={newBudget.limit}
-                  onChange={(e) => setNewBudget({...newBudget, limit: e.target.value})}
-                  placeholder="5000"
-                  min="1"
-                  className="h-11"
-                />
-                {savingsGoalRemainingTarget !== undefined && selectedSavingsGoal && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Already saved {formatCurrency(Math.max(0, Number(selectedSavingsGoal.current || 0) - selectedGoalUsedAmount))} of {formatCurrency(Number(selectedSavingsGoal.target || 0))} · {formatCurrency(savingsGoalRemainingTarget)} left. Deposits in this period count toward the budget.
-                  </p>
-                )}
-                {newBudget.type === 'investment' && (
-                  <p className="mt-1 text-xs text-muted-foreground">Amount added during this period counts, including Mutual Fund statement import increase.</p>
-                )}
-              </div>
               <div>
                 <Label className="text-xs" htmlFor="period">Period</Label>
-                <Select value={newBudget.period} onValueChange={(value: 'monthly' | 'weekly' | 'yearly') => setNewBudget({...newBudget, period: value})}>
+                <Select value={newBudget.period} onValueChange={(value: 'monthly' | 'weekly' | 'yearly') => setNewBudget((prev) => ({ ...prev, period: value }))}>
                   <SelectTrigger className="h-11 text-sm">
                     <SelectValue />
                   </SelectTrigger>
@@ -1465,7 +1463,7 @@ export const Budget = () => {
                 {newBudget.period === 'yearly' && (
                   <div className="mt-3">
                     <Label className="text-xs">Year starts in</Label>
-                    <Select value={String(newBudget.startMonth ?? 0)} onValueChange={(value) => setNewBudget({ ...newBudget, startMonth: Number(value) })}>
+                    <Select value={String(newBudget.startMonth ?? 0)} onValueChange={(value) => setNewBudget((prev) => ({ ...prev, startMonth: Number(value) }))}>
                       <SelectTrigger className="h-11 text-sm"><SelectValue /></SelectTrigger>
                       <SelectContent className="bg-background border-border z-50">
                         {['January','February','March','April','May','June','July','August','September','October','November','December'].map((name, index) => (
@@ -1523,9 +1521,11 @@ export const Budget = () => {
                   </div>
                 )}
               </div>
-              {(
-                <div>
-                  <Label className="text-xs">Icon</Label>
+              <div>
+                  <button type="button" aria-expanded={showBudgetIcons} onClick={() => setShowBudgetIcons((v) => !v)} className="flex min-h-11 w-full items-center justify-between rounded-xl border border-border px-3 text-left text-sm font-medium">
+                    <span>Icon: {newBudget.icon} <span className="text-muted-foreground">(auto from category)</span></span><span>{showBudgetIcons ? 'Hide' : 'Change'}</span>
+                  </button>
+                  {showBudgetIcons && (<>
                   <div className="mt-1.5 grid grid-cols-6 gap-1.5 rounded-xl border border-border bg-muted/30 p-2 sm:grid-cols-8" role="group" aria-label="Choose budget icon">
                     {budgetEmojisFor(newBudget.type).map(item => (
                       <button
@@ -1534,7 +1534,7 @@ export const Budget = () => {
                         title={item.label}
                         aria-label={item.label}
                         aria-pressed={newBudget.icon === item.emoji}
-                        onClick={() => setNewBudget({ ...newBudget, icon: item.emoji })}
+                        onClick={() => setNewBudget((prev) => ({ ...prev, icon: item.emoji }))}
                         className={`flex h-10 items-center justify-center rounded-lg text-xl transition-all ${newBudget.icon === item.emoji ? 'bg-primary/15 ring-2 ring-primary scale-105' : 'bg-background hover:bg-muted'}`}
                       >
                         {item.emoji}
@@ -1542,8 +1542,23 @@ export const Budget = () => {
                     ))}
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">Selected: {budgetEmojisFor(newBudget.type).find(item => item.emoji === newBudget.icon)?.label || 'Custom icon'}</p>
-                </div>
+                  </>)}
+              </div>
+              <details className="rounded-xl border border-border px-3 py-2">
+                <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">More options · Planning details (optional)</summary>
+              {newBudget.period === 'monthly' && (
+              <CarryForwardCard
+                summary={addSummary}
+                targetLabel={format(new Date(dialogYear, dialogMonth), 'MMMM yyyy')}
+                targetYear={dialogYear}
+                targetMonth={dialogMonth}
+                cashNow={cashNow}
+                accountBalance={totalAccountBalance}
+                freeBalance={snapshot.freeBalance}
+                goalsAllocated={snapshot.savingsInGoals}
+              />
               )}
+              </details>
             </div>
             <div className="flex shrink-0 gap-2 border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
               <Button variant="outline" className="h-11 flex-1" disabled={isSavingBudget}
@@ -1582,7 +1597,7 @@ export const Budget = () => {
               const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
               const glow = pct > 100 ? 'rgba(220,38,38,.55)' : pct >= 80 ? 'rgba(245,158,11,.5)' : 'rgba(5,150,105,.45)';
               return (
-                <div key={budget.rowKey} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
+                <div key={budget.rowKey} className="relative rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
                     {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} className="h-12 w-12 rounded-full" /> : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>}
                     <div className="min-w-0 flex-1">
@@ -1609,6 +1624,7 @@ export const Budget = () => {
                       <p className="text-[11px] text-muted-foreground">{pct.toFixed(0)}% used</p>
                     </div>
                     <EditDeleteMenu
+                      anchored
                       onEdit={() => handleEditBudget(budget)}
                       onDelete={() => handleDeleteBudget(budget.id)}
                       itemName="budget"

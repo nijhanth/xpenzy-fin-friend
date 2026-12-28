@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
+import { resolveCategory } from '@/lib/categoryTaxonomy';
 import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { AccountPicker } from '@/components/forms/AccountPicker';
@@ -100,8 +101,8 @@ export const SmartExpenseInput: React.FC = () => {
     const savedExpense = await addExpense({
       amount: data.amount,
       date: new Date().toISOString().split('T')[0],
-      category: data.category,
-      subcategory: 'General',
+      category: resolveCategory(data.category).value,
+      subcategory: resolveCategory(data.category).sub,
       paymentMode: 'UPI',
       notes: data.note,
       accountId,

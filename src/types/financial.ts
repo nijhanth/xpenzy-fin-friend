@@ -10,6 +10,18 @@ export interface IncomeEntry {
   customCategory?: string;
 }
 
+export type OverspendSourceKind = 'account' | 'credit_card' | 'borrowed' | 'savings_goal' | 'investment';
+export interface OverspendAllocation {
+  kind: OverspendSourceKind;
+  amount: number;
+  accountId?: string;
+  goalId?: string;
+  /** For a savings-goal source whose kept account is not recorded on the goal. */
+  keptAccountId?: string;
+  investmentId?: string;
+  personName?: string;
+}
+
 export interface ExpenseEntry {
   id: string;
   amount: number;
@@ -22,6 +34,8 @@ export interface ExpenseEntry {
   customCategory?: string;
   goalId?: string | null;
   linkedNoteId?: string | null;
+  /** Transient save instruction; persisted as linked source records. */
+  overspendAllocations?: OverspendAllocation[];
 }
 
 export interface SavingsGoal {

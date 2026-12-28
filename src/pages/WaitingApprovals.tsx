@@ -8,6 +8,7 @@ import { useFinancial } from '@/contexts/FinancialContext';
 import { useToast } from '@/hooks/use-toast';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { DEFAULT_EXPENSE_CATEGORIES } from '@/lib/expenseCategories';
+import { resolveCategory } from '@/lib/categoryTaxonomy';
 import {
   PendingApproval, isWaitingEnabled, loadPending, parseSmsBatch, savePending,
 } from '@/lib/waitingApprovals';
@@ -126,8 +127,8 @@ export const WaitingApprovals = () => {
       amount: item.amount,
       date: item.date,
       accountId: item.accountId ?? null,
-      category: item.category,
-      subcategory: '',
+      category: resolveCategory(item.category).value,
+      subcategory: resolveCategory(item.category).sub,
       paymentMode: item.paymentMode,
       notes,
     });
