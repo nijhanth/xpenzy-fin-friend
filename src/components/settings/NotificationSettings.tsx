@@ -139,7 +139,7 @@ export const NotificationSettings=()=>{
    try{
      const reg='serviceWorker' in navigator?await navigator.serviceWorker.ready.catch(()=>null):null;
      const soundOpts=notificationSoundDisplayOptions(prefs.sound,document.visibilityState==='visible');
-     const options={body:'Notifications are working on this device.',icon:'/icon-192x192.png',badge:'/icon-192x192.png',...soundOpts} as NotificationOptions;
+     const options={body:'Notifications are working on this device.',icon:'/icon-192x192.png',badge:'/badge-192x192.png',...soundOpts} as NotificationOptions;
      if(isAppNotificationSound(prefs.sound)) void previewNotificationSound(prefs.sound);
      if(reg) await reg.showNotification('Xpenzy test notification',options);
      else new Notification('Xpenzy test notification',options);

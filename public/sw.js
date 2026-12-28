@@ -136,7 +136,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: data.body || 'You have a new notification',
     icon: '/icon-192x192.png',
-    badge: '/icon-192x192.png',
+    badge: '/badge-192x192.png',
     tag: data.tag || 'default',
     requireInteraction: data.requireInteraction || false,
     data: data.data || {},
