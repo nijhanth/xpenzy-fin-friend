@@ -10,14 +10,14 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.11',
+  version: '1.0.12',
   date: '28 Dec 2026',
-  title: 'Clear accounts, all pages open',
+  title: 'Premium menu, smooth AI chat',
   items: [
-    'My accounts: Money now, goals inside and free to spend — clear, no long notes.',
-    'Swipe or tap month to see income, expenses, savings, investments and left for any month/year.',
-    'To receive and To pay friend amounts now show in My accounts.',
-    'Premium accounts popup, less extra bottom space, and Expenses, Budgets and More pages open reliably.',
+    'Premium compact menu icons, Windows side menu and Ask AI button.',
+    'AI chat: smooth scroll, keyboard stays fixed, header always visible.',
+    'Free plan AI limit now stops correctly at 50,000 tokens.',
+    'Pages open reliably after updates — no Something went wrong screen.',
   ],
 };
 

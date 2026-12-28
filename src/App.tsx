@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
 import { useConnectivityState } from "@/lib/connectivity";
 import { useLastQueueDrainedAt, usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
 import { trackVisit } from "@/lib/visitorSource";
@@ -12,18 +12,40 @@ import { trackVisit } from "@/lib/visitorSource";
 // parse every page (landing, admin, guides, legal, auth) first. The
 // boot shell showed "taking too long" on phones when one 3.4 MB
 // bundle had to arrive before React could mount.
-const Index = lazy(() => import("./pages/Index"));
-const Landing = lazy(() => import("./pages/Landing"));
-const NotFound = lazy(() => import("./pages/NotFound"));
-const Admin = lazy(() => import("./pages/Admin"));
-const Auth = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Auth })));
-const PrivacyPolicy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.PrivacyPolicy })));
-const TermsAndConditions = lazy(() => import("./pages/Legal").then((m) => ({ default: m.TermsAndConditions })));
-const RefundPolicy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.RefundPolicy })));
-const AboutPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.AboutPage })));
-const ContactPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.ContactPage })));
-const GuidesPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.GuidesPage })));
-const GuidePage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.GuidePage })));
+// After a deploy, an old cached shell can point at a chunk hash that
+// no longer exists: the dynamic import rejects and the whole app fell
+// to "Something went wrong" / page not opened. Reload once (fresh
+// shell + chunks) instead; a session flag stops any reload loop.
+const lazyWithRetry = <T extends ComponentType<never>>(
+  load: () => Promise<{ default: T }>,
+) => lazy(async () => {
+  try {
+    const loaded = await load();
+    sessionStorage.removeItem('xpenzy_chunk_reload');
+    return loaded;
+  } catch (error) {
+    const KEY = 'xpenzy_chunk_reload';
+    if (!sessionStorage.getItem(KEY)) {
+      sessionStorage.setItem(KEY, '1');
+      window.location.reload();
+      // Keep Suspense pending while the reload happens.
+      return new Promise<{ default: T }>(() => {});
+    }
+    throw error;
+  }
+});
+const Index = lazyWithRetry(() => import("./pages/Index"));
+const Landing = lazyWithRetry(() => import("./pages/Landing"));
+const NotFound = lazyWithRetry(() => import("./pages/NotFound"));
+const Admin = lazyWithRetry(() => import("./pages/Admin"));
+const Auth = lazyWithRetry(() => import("./pages/Auth").then((m) => ({ default: m.Auth })));
+const PrivacyPolicy = lazyWithRetry(() => import("./pages/Legal").then((m) => ({ default: m.PrivacyPolicy })));
+const TermsAndConditions = lazyWithRetry(() => import("./pages/Legal").then((m) => ({ default: m.TermsAndConditions })));
+const RefundPolicy = lazyWithRetry(() => import("./pages/Legal").then((m) => ({ default: m.RefundPolicy })));
+const AboutPage = lazyWithRetry(() => import("./pages/PublicPages").then((m) => ({ default: m.AboutPage })));
+const ContactPage = lazyWithRetry(() => import("./pages/PublicPages").then((m) => ({ default: m.ContactPage })));
+const GuidesPage = lazyWithRetry(() => import("./pages/PublicPages").then((m) => ({ default: m.GuidesPage })));
+const GuidePage = lazyWithRetry(() => import("./pages/PublicPages").then((m) => ({ default: m.GuidePage })));
 const RouteLoading = () => (
   <div className="min-h-screen bg-background flex items-center justify-center" role="status" aria-label="Loading">
     <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-primary"></div>
