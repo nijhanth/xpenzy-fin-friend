@@ -14,7 +14,7 @@ import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
-import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
+import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, findTextDate, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
 import { getOnline } from '@/lib/connectivity';
 import { istMonthRange, nextIstMonthStartLabel } from '@/lib/planLimits';
 import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
@@ -195,6 +195,7 @@ interface PendingRecordChange {
   paymentMode: string;
   notes: string;
   accountId?: string | null;
+  sourceText?: string;
   name?: string;
   target?: number;
   targetId?: string;
@@ -325,6 +326,33 @@ export const FloatingAIAssistant = () => {
   const speakingAudioRef = useRef<HTMLAudioElement | null>(null);
   const speakSessionRef = useRef(0);
   const pendingRecordChangeRef = useRef<PendingRecordChange | null>(null);
+  const queuedSendRef = useRef<string | null>(null);
+  const messagesRef = useRef<Message[]>([]);
+  // Source texts already confirmed/cancelled in this session (and persisted
+  // per account) must never be "recovered" from chat history as a new card:
+  // that recreated an already-saved expense, and the next message then
+  // modified/confirmed the stale card instead of opening its own card.
+  const normalizeSourceText = (text?: string) => (text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const handledSourceTextsRef = useRef<Set<string>>(new Set());
+  const markSourceHandled = (text?: string) => {
+    const key = normalizeSourceText(text);
+    if (!key) return;
+    handledSourceTextsRef.current.add(key);
+    try {
+      const storageKey = `xpenzy-ai-handled-${userId || 'anon'}`;
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) || '[]') as string[];
+      window.localStorage.setItem(storageKey, JSON.stringify([...new Set([...saved, key])].slice(-30)));
+    } catch { /* session guard still applies */ }
+  };
+  const isSourceHandled = (text?: string) => {
+    const key = normalizeSourceText(text);
+    if (!key) return false;
+    if (handledSourceTextsRef.current.has(key)) return true;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(`xpenzy-ai-handled-${userId || 'anon'}`) || '[]') as string[];
+      return saved.includes(key);
+    } catch { return false; }
+  };
   const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const warnedOldVoiceServerRef = useRef(false);
   const voiceAudioCacheRef = useRef(new Map<string, string>());
@@ -442,6 +470,7 @@ export const FloatingAIAssistant = () => {
   const chatLanguageRef = useRef(chatLanguage);
 
   pendingRecordChangeRef.current = pendingRecordChange;
+  messagesRef.current = messages;
   voiceNameRef.current = voiceName;
 
   // Which account money moves from/to must be visible before confirming and
@@ -707,7 +736,7 @@ export const FloatingAIAssistant = () => {
         // against a timeout and always clear the loading flag in finally.
         const query = supabase
           .from('ai_chat_messages')
-          .select('id, role, content')
+          .select('id, role, content, created_at')
           .eq('user_id', userId)
           .order('created_at', { ascending: false })
           .limit(MAX_HISTORY_MESSAGES);
@@ -726,11 +755,14 @@ export const FloatingAIAssistant = () => {
             ? previous
             : [makeWelcomeMessage(chatLanguageRef.current)]);
         } else {
-          const history = (data || []).reverse().map((message) => ({
-            id: message.id,
-            role: message.role,
-            content: message.content,
-          }));
+          const history = [...(data || [])]
+            .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))
+              || (a.role === b.role ? 0 : a.role === 'user' ? -1 : 1))
+            .map((message) => ({
+              id: message.id,
+              role: message.role,
+              content: message.content,
+            }));
           // Merge, don't overwrite: a local expense sent while history was
           // still loading must survive the history arriving afterwards.
           setMessages((previous) => {
@@ -744,12 +776,13 @@ export const FloatingAIAssistant = () => {
           // Recreate its Review card so it can be confirmed or cancelled
           // instead of sitting unanswered forever.
           const lastMessage = history[history.length - 1];
-          if (lastMessage?.role === 'user' && !pendingRecordChangeRef.current) {
+          if (lastMessage?.role === 'user' && !pendingRecordChangeRef.current && !isSourceHandled(lastMessage.content)) {
             const recovered = parseLocalExpenseStatement(lastMessage.content) ?? parseLocalIncomeStatement(lastMessage.content);
             if (recovered) {
               const change = applyLearnedDefaults(recovered, lastMessage.content);
               const pendingChange: PendingRecordChange = {
                 ...change,
+                sourceText: lastMessage.content,
                 accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
               };
               originalPendingRef.current = recovered;
@@ -1419,7 +1452,7 @@ export const FloatingAIAssistant = () => {
 
   useEffect(() => { if (transactionDraft && !draftAccountId) setDraftAccountId(getDefaultAccountId(financialData.accounts)); }, [transactionDraft, draftAccountId, financialData]);
 
-  const handleSendMessageInner = async (textOverride?: string) => {
+  const handleSendMessageInner = async (textOverride?: string, alreadyShown = false) => {
     if (imageDataUrl) {
       await extractImageTransaction();
       return;
@@ -1438,9 +1471,9 @@ export const FloatingAIAssistant = () => {
     // appended, so a second "spent ..." after a save looked like it was
     // never sent and nothing was loading.
     const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: outgoingText };
-    const currentMessages = [...messages.filter((message) => message.id !== '1'), userMsg]
+    const currentMessages = [...messagesRef.current.filter((message) => message.id !== '1'), ...(alreadyShown ? [] : [userMsg])]
       .slice(-MAX_HISTORY_MESSAGES);
-    let userMsgShown = false;
+    let userMsgShown = alreadyShown;
     const showUserMsg = () => {
       if (userMsgShown) return;
       userMsgShown = true;
@@ -1467,59 +1500,73 @@ export const FloatingAIAssistant = () => {
       setIsHistoryLoading(false);
     }
     const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
-    const isShortPhrase = phraseWords.length <= 5;
-    const isCancelPhrase = isShortPhrase && /(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)/.test(phraseWords.join(' '));
-    const isConfirmPhrase = isShortPhrase && !isCancelPhrase
-      && /(confirm|confirmed|save|unsaved|yes|yeah|okay|ok|ஆம்|சரி|हाँ|हां|అవును|సరే)/.test(phraseWords.join(' '));
+    const phrase = phraseWords.join(' ');
+    const isQuestion = outgoingText.includes('?') || /^(how|what|why|when|which|where|who|show|list|tell|give|check)\b/i.test(outgoingText);
+    const isCancelPhrase = !isQuestion && phraseWords.length <= 5
+      && /^(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)( please)?$/.test(phrase);
+    // Exact confirm only: "Where already saved?" must never confirm a card
+    // (the old substring match on "save" inside "saved" did exactly that).
+    const isConfirmPhrase = !isQuestion
+      && /^(confirm|confirm and save|confirmed|save|save it|yes|yeah|okay|ok|ஆம்|சரி|हाँ|हां|అవును|సరే)( please)?$/.test(phrase);
+    const appendAssistant = (content: string) => {
+      showUserMsg();
+      setMessages((previous) => [...previous,
+        { id: crypto.randomUUID(), role: 'assistant' as const, content }].slice(-MAX_HISTORY_MESSAGES));
+    };
     if (pendingRecordChangeRef.current) {
-      // "Confirm and save" spoken aloud must confirm the card, not go to the AI
-      // as a new request (that created the same entry again and looped).
       if (isCancelPhrase) { showUserMsg(); void cancelPendingRecordChange(); return; }
-      const modified = parseVoiceModify(outgoingText, pendingRecordChangeRef.current);
-      if (modified === 'unparsed') {
-        showUserMsg();
-        toast.error('I could not understand that change. Try: change amount to 300.');
-        if (voiceReplyRef.current || conversationModeRef.current) {
-          void speakReply('I could not understand that change. Say, for example, change amount to 300, or change date to yesterday.');
+      // A clear new expense/income is a NEW entry, never a modification of
+      // the waiting card. ("Spent 80 Dinner yesterday" used to only change
+      // the previous card's date to yesterday, with no new card shown.)
+      if (localChange) {
+        if (confirmSavingRef.current) {
+          queuedSendRef.current = outgoingText;
+          appendAssistant('Saving the previous entry first. This one will open for review right after — nothing is lost.');
+          return;
         }
-        return;
-      }
-      if (modified) {
-        showUserMsg();
-        setPendingRecordChange(modified);
-        pendingRecordChangeRef.current = modified;
-        toast.success('Updated. Please confirm.');
-        if (voiceReplyRef.current || conversationModeRef.current) void speakReply(buildConfirmationSpeech(modified, true));
-        return;
-      }
-      if (isConfirmPhrase) { showUserMsg(); void confirmPendingRecordChange(); return; }
-      if (localChange && !confirmSavingRef.current) {
-        // A new clear expense replaces the old unconfirmed card instead of
-        // being blocked by it (the old card may be scrolled out of view,
-        // which made Send look dead with the text stuck in the box).
-        // Nothing was saved for the old card, so nothing is lost.
+        markSourceHandled(pendingRecordChangeRef.current.sourceText);
         setPendingRecordChange(null);
         pendingRecordChangeRef.current = null;
         toast.success('Previous unconfirmed entry replaced with the new one.');
+      } else if (isConfirmPhrase) {
+        showUserMsg(); void confirmPendingRecordChange(); return;
       } else {
+        const explicitModify = /\b(change|modify|edit|update|make it|set it)\b/i.test(outgoingText)
+          || /^(date|amount|category|payment|account|note|notes|today|yesterday|tomorrow|cash|upi|card)\b/i.test(outgoingText.trim());
+        const modified = explicitModify ? parseVoiceModify(outgoingText, pendingRecordChangeRef.current) : null;
+        if (modified === 'unparsed') {
+          appendAssistant('I could not understand that change. Try: change amount to 300, or change date to yesterday. The entry below is still waiting for Confirm or Cancel.');
+          if (voiceReplyRef.current || conversationModeRef.current) {
+            void speakReply('I could not understand that change. Say, for example, change amount to 300, or change date to yesterday.');
+          }
+          return;
+        }
+        if (modified) {
+          appendAssistant('Updated the entry below. Please review and confirm.');
+          setPendingRecordChange(modified);
+          pendingRecordChangeRef.current = modified;
+          if (voiceReplyRef.current || conversationModeRef.current) void speakReply(buildConfirmationSpeech(modified, true));
+          return;
+        }
         showBlockedReply(confirmSavingRef.current
           ? 'Saving the previous entry. Your message is above — wait a second and tap Send again.'
           : 'Please confirm, modify, or cancel the entry below first. Your message is above — tap Send again after that.');
-        toast.error('Please confirm, modify, or cancel the entry below first.');
         if (voiceReplyRef.current || conversationModeRef.current) {
           void speakReply(buildConfirmationSpeech(pendingRecordChangeRef.current));
         }
-        // Bring the waiting card into view so the block is visible.
         window.setTimeout(() => {
           scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
         }, 50);
         return;
       }
     }
-    const lastAssistantText = [...messages].reverse().find((message) => message.role === 'assistant')?.content || '';
+    const lastAssistantText = [...messagesRef.current].reverse().find((message) => message.role === 'assistant')?.content || '';
+    if (/where.*saved|already saved/i.test(outgoingText) && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
+      appendAssistant(`It is saved in Expenses. ${lastAssistantText}`);
+      return;
+    }
     if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
-      showUserMsg();
-      toast.success('Already saved.');
+      appendAssistant('Already saved. Send the next expense, for example “Spent 80 Dinner yesterday”.');
       if (voiceReplyRef.current || conversationModeRef.current) void speakReply('Already saved.');
       return;
     }
@@ -1535,6 +1582,7 @@ export const FloatingAIAssistant = () => {
       const change = applyLearnedDefaults(localChange, outgoingText);
       const pendingChange: PendingRecordChange = {
         ...change,
+        sourceText: outgoingText,
         accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
       };
       const assistantMsg: Message = {
@@ -1620,6 +1668,7 @@ export const FloatingAIAssistant = () => {
       const change = applyLearnedDefaults(localChange, outgoingText);
       pendingChangeForSpeech = {
         ...change,
+        sourceText: outgoingText,
         accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
       };
       setPendingRecordChange(pendingChangeForSpeech);
@@ -1759,11 +1808,15 @@ export const FloatingAIAssistant = () => {
               const rawChange = delta.pendingRecordChange as PendingRecordChange;
               originalPendingRef.current = rawChange;
               const change = applyLearnedDefaults(rawChange, outgoingText);
+              const statedDate = findTextDate(outgoingText)?.date;
               pendingChangeForSpeech = {
                 ...change,
+                sourceText: outgoingText,
+                ...(statedDate ? { date: statedDate } : {}),
                 ...(ACCOUNT_MODES.includes(change.mode) ? { accountId: change.accountId ?? getDefaultAccountId(financialData.accounts) } : {}),
               };
               setPendingRecordChange(pendingChangeForSpeech);
+              pendingRecordChangeRef.current = pendingChangeForSpeech;
             }
             if (content) {
               assistantContent += content;
@@ -1789,6 +1842,7 @@ export const FloatingAIAssistant = () => {
           const change = applyLearnedDefaults(parsedChange, outgoingText);
           pendingChangeForSpeech = {
             ...change,
+            sourceText: outgoingText,
             accountId: change.accountId ?? getDefaultAccountId(financialData.accounts),
           };
           setPendingRecordChange(pendingChangeForSpeech);
@@ -1809,6 +1863,15 @@ export const FloatingAIAssistant = () => {
         showLocalExpenseCard();
       }
 
+      if (!assistantContent.trim()) {
+        // Never leave a sent message without a visible reply.
+        assistantContent = pendingChangeForSpeech
+          ? 'Review this entry below. Nothing has been saved yet; confirm to add it.'
+          : 'I could not reply to that. Nothing was saved. Please send again, or send a short expense like “Spent 80 Dinner yesterday”.';
+        setMessages((prev) => (prev.some((message) => message.id === assistantId)
+          ? prev.map((message) => message.id === assistantId ? { ...message, content: assistantContent } : message)
+          : [...prev, { id: assistantId, role: 'assistant' as const, content: assistantContent }].slice(-MAX_HISTORY_MESSAGES)));
+      }
       if (assistantContent) {
         if (voiceReplyRef.current || conversationModeRef.current) {
           if (pendingChangeForSpeech) {
@@ -1855,9 +1918,9 @@ export const FloatingAIAssistant = () => {
   // toast, and busy flags are cleared so the next tap works. Previously a
   // throw here became an unhandled rejection: text stuck in the box, no
   // message, no card, no error — Send looked dead.
-  const handleSendMessage = async (textOverride?: string) => {
+  const handleSendMessage = async (textOverride?: string, alreadyShown = false) => {
     try {
-      await handleSendMessageInner(textOverride);
+      await handleSendMessageInner(textOverride, alreadyShown);
     } catch (error) {
       console.error('[Xpenzy AI] Send failed:', error);
       setIsLoading(false);
@@ -1878,7 +1941,7 @@ export const FloatingAIAssistant = () => {
     const supportedModes: PendingRecordChange['mode'][] = ['create_income', 'create_expense', 'edit_income', 'edit_expense', 'create_savings_goal', 'create_savings_contribution', 'create_investment_holding', 'create_investment_contribution', 'create_budget', 'edit_budget'];
     if (!supportedModes.includes(change.mode)) {
       toast.error('This change request is invalid. No record was changed.');
-      setPendingRecordChange(null);
+      markSourceHandled(change.sourceText); pendingRecordChangeRef.current = null; setPendingRecordChange(null);
       return;
     }
     const transactionModes = ['create_income', 'create_expense', 'edit_income', 'edit_expense'];
@@ -1938,7 +2001,7 @@ export const FloatingAIAssistant = () => {
       if (change.mode === 'create_expense' && getOnline()) {
         const expenseLimit = await getMonthlyExpenseLimitReached();
         if (expenseLimit !== null) {
-          setPendingRecordChange(null);
+          markSourceHandled(change.sourceText); pendingRecordChangeRef.current = null; setPendingRecordChange(null);
           await appendExpenseLimitMessage(expenseLimit, user.id);
           return;
         }
@@ -1946,7 +2009,7 @@ export const FloatingAIAssistant = () => {
       if (change.mode === 'create_savings_goal' && getOnline()) {
         const savingsGoalLimit = await getActiveSavingsGoalLimitReached();
         if (savingsGoalLimit !== null) {
-          setPendingRecordChange(null);
+          markSourceHandled(change.sourceText); pendingRecordChangeRef.current = null; setPendingRecordChange(null);
           await appendSavingsGoalLimitMessage(savingsGoalLimit, user.id);
           return;
         }
@@ -1987,7 +2050,7 @@ export const FloatingAIAssistant = () => {
           if (getOnline()) {
             const expenseLimit = await getMonthlyExpenseLimitReached();
             if (expenseLimit !== null) {
-              setPendingRecordChange(null);
+              markSourceHandled(change.sourceText); pendingRecordChangeRef.current = null; setPendingRecordChange(null);
               await appendExpenseLimitMessage(expenseLimit, user.id);
               return;
             }
@@ -2005,7 +2068,7 @@ export const FloatingAIAssistant = () => {
           // final slot after the pre-check. Re-read the limit so AI can explain it.
           const savingsGoalLimit = await getActiveSavingsGoalLimitReached();
           if (savingsGoalLimit !== null) {
-            setPendingRecordChange(null);
+            markSourceHandled(change.sourceText); pendingRecordChangeRef.current = null; setPendingRecordChange(null);
             await appendSavingsGoalLimitMessage(savingsGoalLimit, user.id);
           }
           return;
@@ -2079,8 +2142,11 @@ export const FloatingAIAssistant = () => {
         + (savedOffline && transactionModes.includes(change.mode) ? ' Saved in phone · will sync when internet returns.' : '');
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       learnFromConfirmed(change);
-      pendingRecordChangeRef.current = null;
-      setPendingRecordChange(null);
+      markSourceHandled(change.sourceText);
+      if (pendingRecordChangeRef.current?.sourceText === change.sourceText) {
+        pendingRecordChangeRef.current = null;
+        setPendingRecordChange(null);
+      }
       setMessages((previous) => [...previous, confirmation].slice(-MAX_HISTORY_MESSAGES));
       if (voiceReplyRef.current || conversationModeRef.current) {
         const spokenAccountName = ACCOUNT_MODES.includes(change.mode) ? accountNameFor(change.accountId) : undefined;
@@ -2110,12 +2176,18 @@ export const FloatingAIAssistant = () => {
     } finally {
       endConfirmSave();
       setIsLoading(false);
+      const queued = queuedSendRef.current;
+      if (queued) {
+        queuedSendRef.current = null;
+        window.setTimeout(() => { void handleSendMessage(queued, true); }, 50);
+      }
     }
   };
 
   const cancelPendingRecordChange = async () => {
     if (!pendingRecordChangeRef.current || !user || confirmSavingRef.current) return;
     stopSpeaking();
+    markSourceHandled(pendingRecordChangeRef.current.sourceText);
     pendingRecordChangeRef.current = null;
     setPendingRecordChange(null);
     const message: Message = { id: crypto.randomUUID(), role: 'assistant', content: 'Canceled. No record changes were made.' };
