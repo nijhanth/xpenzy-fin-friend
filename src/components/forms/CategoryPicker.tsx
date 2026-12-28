@@ -62,15 +62,42 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
     if (!q) return [];
     const compact = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
     const tokens = q.split(' ').filter(Boolean);
-    return all.flatMap((main) => main.subs
-      .filter((sub) => {
-        const hay = `${main.name} ${sub.name}`.toLowerCase();
-        return hay.includes(q) || compact(hay).includes(compact(q)) || tokens.every((t) => hay.includes(t));
-      })
-      .map((sub) => ({ main: main.name, sub: sub.name, value: categoryValue(main.name, sub.name), icon: sub.icon, color: sub.color, custom: !!(main.custom || sub.custom) })))
-      .sort((a, b) => Number(b.custom) - Number(a.custom))
+    const scored = all.flatMap((main) => main.subs.map((sub) => {
+      const subName = sub.name.toLowerCase();
+      const mainName = main.name.toLowerCase();
+      // Rank by subcategory match first. A main-category name match
+      // alone ("groceries" inside "Food & Groceries") must not list
+      // every subcategory of that main when a subcategory matches.
+      let score = -1;
+      if (subName === q) score = 0;
+      else if (subName.startsWith(q)) score = 1;
+      else if (subName.includes(q) || compact(subName).includes(compact(q))) score = 2;
+      else if (tokens.every((t) => subName.includes(t))) score = 3;
+      else if (mainName === q || mainName.includes(q) || tokens.every((t) => `${mainName} ${subName}`.includes(t))) score = 4;
+      return {
+        main: main.name, sub: sub.name, value: categoryValue(main.name, sub.name),
+        icon: sub.icon, color: sub.color, custom: !!(main.custom || sub.custom), score,
+      };
+    })).filter((item) => item.score >= 0);
+    const hasSubMatch = scored.some((item) => item.score <= 3);
+    return scored
+      .filter((item) => !hasSubMatch || item.score <= 3)
+      .sort((a, b) => a.score - b.score || Number(b.custom) - Number(a.custom) || a.sub.localeCompare(b.sub))
       .slice(0, 40);
   }, [query, all]);
+
+  // Exact subcategory already exists -> no "Create custom" for same name.
+  const exactExists = useMemo(() => {
+    const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
+    return !!q && all.some((main) => main.subs.some((sub) => sub.name.toLowerCase() === q));
+  }, [query, all]);
+
+  // User's own custom categories, pinned at the top when picker opens.
+  const customSelections = useMemo<CategorySelection[]>(() => custom.flatMap((main) =>
+    main.subs.map((sub) => ({
+      main: main.name, sub: sub.name, value: categoryValue(main.name, sub.name),
+      icon: sub.icon, color: sub.color, custom: true,
+    }))), [custom]);
 
   const choose = (selection: CategorySelection) => {
     setPending(selection);
@@ -180,7 +207,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
               <Input ref={searchRef} type="text" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder="Search rent, milk, petrol…" className="h-11 pl-9 pr-10" />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full"><X className="h-4 w-4" /></button>}
             </div>
-            {query.trim() && (
+            {query.trim() && !exactExists && (
               <Button type="button" variant="outline" className="mt-2 h-11 w-full whitespace-normal break-words" onClick={() => { setExpandedMain(activeMain.name); setCreating('sub'); setCustomName(query.trim().replace(/\s+/g, ' ')); }}>
                 <Plus className="mr-1 h-4 w-4 shrink-0" /><span className="whitespace-pre-wrap">Create custom “{query.trim().replace(/\s+/g, ' ')}” in {activeMain.name}</span>
               </Button>
@@ -192,6 +219,12 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
               results.length ? results.map((item) => row(item, true)) : <p className="px-2 py-5 text-center text-sm text-muted-foreground">No category found. Use Create custom above.</p>
             ) : (
               <div className="space-y-2">
+                {customSelections.length > 0 && (
+                  <section className="overflow-hidden rounded-2xl border border-primary/40 bg-primary/5 px-2 py-2">
+                    <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Your custom categories</p>
+                    {customSelections.map((item) => row(item, true))}
+                  </section>
+                )}
                 {all.map((main) => {
                   const expanded = expandedMain === main.name;
                   return (

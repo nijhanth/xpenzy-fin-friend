@@ -131,27 +131,63 @@ const findAmount = (text: string, dateMatch: DateMatch | null): AmountMatch | nu
 };
 
 const CATEGORY_MAP: Array<[RegExp, string]> = [
-  [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|vegetables?|fruits?|banana|curd|milk|rice|atta|dal|eggs?)\b/i, 'Groceries'],
-  [/\b(?:swiggy|zomato|restaurant|hotel|food|lunch|dinner|breakfast|bread|omelette|omlet|biryani|biriyani|tea|coffee|snacks?)\b/i, 'Food'],
-  [/\b(?:spotify|netflix|prime video|hotstar|youtube premium|entertainment|movie)\b/i, 'Entertainment'],
-  [/\b(?:petrol|diesel|fuel)\b/i, 'Petrol'],
-  [/\b(?:uber|ola|rapido|metro|bus|train|auto|taxi|cab|travel|flight)\b/i, 'Transport'],
-  [/\b(?:amazon|flipkart|myntra|ajio|shopping|clothes?|dress|shoes?)\b/i, 'Shopping'],
-  [/\b(?:recharge|mobile|jio|airtel|vodafone|vi)\b/i, 'Recharge'],
-  [/\b(?:electricity|electric|current bill|water bill|gas bill|broadband|wifi|internet)\b/i, 'Bills'],
-  [/\b(?:medicine|medical|hospital|pharmacy|doctor|health)\b/i, 'Healthcare'],
-  [/\b(?:school|college|course|tuition|books?|education)\b/i, 'Education'],
-  [/\brent\b/i, 'Rent'],
-  [/\bgym\b/i, 'Gym'],
-  [/\binsurance\b/i, 'Insurance'],
-  [/\b(?:emi|loan)\b/i, 'EMI'],
-  [/\btax\b/i, 'Tax'],
-  [/\bgift\b/i, 'Gift'],
-  [/\bbill\b/i, 'Bills'],
+  // Specific subcategory first: a bus ticket is Transport > Bus, never
+  // Fuel; dinner/tea are Restaurant/Tea, never Groceries. Values are
+  // full taxonomy values so resolveCategory cannot fall back to the
+  // main category's preferred/first subcategory.
+  [/\b(?:bus\s*ticket|bus|ksrtc|tnstc|bmtc)\b/i, 'Transport & Vehicle › Bus'],
+  [/\bmetro\b/i, 'Transport & Vehicle › Metro'],
+  [/\b(?:local\s+train|train\s*ticket|train)\b/i, 'Transport & Vehicle › Local Train'],
+  [/\bauto(?:\s*rickshaw)?\b/i, 'Transport & Vehicle › Auto'],
+  [/\b(?:uber|ola|rapido|taxi|cab)\b/i, 'Transport & Vehicle › Cab'],
+  [/\bflight\b/i, 'Travel & Stay › Flight'],
+  [/\b(?:petrol|diesel|fuel)\b/i, 'Transport & Vehicle › Fuel'],
+  [/\btea\b/i, 'Food & Groceries › Tea'],
+  [/\bcoffee\b/i, 'Food & Groceries › Coffee'],
+  [/\b(?:swiggy|zomato|food\s*delivery)\b/i, 'Food & Groceries › Food Delivery'],
+  [/\b(?:restaurant|hotel|lunch|dinner|breakfast|biryani|biriyani|omelette|omlet|tiffin|canteen|eating\s*out)\b/i, 'Food & Groceries › Restaurant'],
+  [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|vegetables?|fruits?|banana|curd|milk|rice|atta|dal|eggs?|bread|snacks?)\b/i, 'Food & Groceries › Groceries'],
+  [/\bfood\b/i, 'Food & Groceries › Restaurant'],
+  [/\b(?:spotify|netflix|prime video|hotstar|youtube premium)\b/i, 'Entertainment & Fun › OTT Streaming'],
+  [/\b(?:entertainment|movie)\b/i, 'Entertainment & Fun › Movies'],
+  [/\b(?:amazon|flipkart|myntra|ajio|shopping|clothes?|dress|shoes?)\b/i, 'Shopping › Clothes'],
+  [/\b(?:recharge|mobile|jio|airtel|vodafone|vi)\b/i, 'Utilities & Bills › Mobile Recharge'],
+  [/\b(?:electricity|electric|current bill)\b/i, 'Utilities & Bills › Electricity'],
+  [/\b(?:water bill|gas bill|broadband|wifi|internet|bills?)\b/i, 'Utilities & Bills › Electricity'],
+  [/\b(?:medicine|medical|pharmacy)\b/i, 'Health & Medical › Medicine'],
+  [/\b(?:hospital|doctor|health)\b/i, 'Health & Medical › Medicine'],
+  [/\b(?:school|college|course|tuition|books?|education)\b/i, 'Education & Learning › School Fees'],
+  [/\brent\b/i, 'Home & Housing › Rent'],
+  [/\bgym\b/i, 'Fitness & Sports › Gym'],
+  [/\binsurance\b/i, 'Insurance & Protection › Health Insurance'],
+  [/\b(?:emi|loan)\b/i, 'Loans, EMI & Credit › Personal Loan EMI'],
+  [/\btax\b/i, 'Taxes, Fees & Government › Income Tax'],
+  [/\bgift\b/i, 'Festivals, Events & Gifts › Gift'],
+  [/\btravel\b/i, 'Travel & Stay › Holiday Package'],
 ];
 
 export const inferExpenseCategory = (text: string, fallback = '') =>
   CATEGORY_MAP.find(([pattern]) => pattern.test(text))?.[1] || fallback;
+
+const GENERIC_AI_CATEGORIES = new Set([
+  'food', 'transport', 'travel', 'groceries', 'grocery', 'petrol', 'fuel',
+  'bills', 'bill', 'shopping', 'entertainment', 'healthcare', 'health',
+  'education', 'recharge', 'other', 'miscellaneous', 'general',
+]);
+
+/**
+ * Server AI often returns a generic category ("Transport", "Food").
+ * Resolving that alone picks Fuel/Groceries. When the user's words name
+ * a specific subcategory (bus ticket, dinner, tea), that wins; a
+ * specific AI category (already containing ›) is kept as-is.
+ */
+export const mapAiExpenseCategory = (category: string, text: string): string => {
+  const raw = (category || '').trim();
+  if (raw.includes('›')) return raw;
+  const inferred = inferExpenseCategory(text);
+  if (inferred && (!raw || GENERIC_AI_CATEGORIES.has(raw.toLowerCase()))) return inferred;
+  return raw || inferred || 'Other';
+};
 
 export const detectPaymentMode = (text: string): string => {
   if (/\bcash\b/i.test(text)) return 'Cash';
@@ -303,7 +339,7 @@ export const parsePlainTextConfirmation = (
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
   const local = parseExpenseTextStatement(userText, now);
   const notes = (description || local?.notes || userText).slice(0, 500);
-  const category = (categoryText || inferExpenseCategory(`${notes} ${userText}`, local?.category || 'Other')).slice(0, 100);
+  const category = mapAiExpenseCategory(categoryText || local?.category || '', `${notes} ${userText}`).slice(0, 100);
   const date = findTextDate(dateText, now)?.date || local?.date || localIso(now);
   const isIncome = /\b(?:income|salary|received|credited)\b/i.test(`${content} ${userText}`)
     && !/\bexpense\b/i.test(content);
