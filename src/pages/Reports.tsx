@@ -1043,11 +1043,11 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                 total={currencyExact(totals.expenses)}
                 detail={`${filteredData.expenses.length} entries · biggest ${expensesByCategory[0]?.name || '—'}`}>
                 {donutData.length > 0 && (
-                  <div className="mb-4 flex flex-col items-center gap-3 min-[430px]:flex-row">
-                    <div className="relative h-36 w-36 shrink-0" role="img" aria-label={`Expense donut chart, total ${currencyExact(totals.expenses)}`}>
+                  <div className="mb-4 flex flex-row items-center gap-2 sm:gap-3">
+                    <div className="relative h-28 w-28 shrink-0 min-[400px]:h-36 min-[400px]:w-36" role="img" aria-label={`Expense donut chart, total ${currencyExact(totals.expenses)}`}>
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
-                          <Pie data={donutData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={64} paddingAngle={2} strokeWidth={0} onClick={(_, index) => setSelectedCategoryRow(donutData[index])} className="cursor-pointer outline-none">
+                          <Pie data={donutData} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="89%" paddingAngle={2} strokeWidth={0} onClick={(_, index) => setSelectedCategoryRow(donutData[index])} className="cursor-pointer outline-none">
                             {donutData.map((entry, i) => <Cell key={entry.name} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />)}
                           </Pie>
                           <Tooltip contentStyle={chartTooltipStyle} formatter={(value: number, name: string) => [`${currencyExact(value)} · ${pctLabel(donutData.find(row => row.name === name)?.pct ?? 0, value)}`, name]} />
@@ -1055,25 +1055,27 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                       </ResponsiveContainer>
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Spent</span>
-                        <span className="max-w-[5.5rem] break-words text-center text-sm font-extrabold tabular-nums">{currencyExact(totals.expenses)}</span>
+                        <span className="max-w-[4.25rem] break-words text-center text-xs font-extrabold tabular-nums min-[400px]:max-w-[5.5rem] min-[400px]:text-sm">{currencyExact(totals.expenses)}</span>
                       </div>
                     </div>
-                    <div className="w-full min-w-0 flex-1">
-                      <ul className="max-h-44 space-y-1.5 overflow-y-auto overscroll-contain pr-1.5 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.45)_transparent]" aria-label="Donut categories, scroll for more">
+                    <div className="min-w-0 flex-1">
+                      <ul className="max-h-28 space-y-1 overflow-y-auto overscroll-contain pr-1.5 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.45)_transparent] min-[400px]:max-h-36" aria-label="Donut categories, scroll for more">
                       {donutData.map((entry, i) => (
                         <li key={entry.name}>
                           <button type="button" onClick={() => setSelectedCategoryRow(entry)}
                             aria-label={`View entries in ${entry.name}`}
-                            className="flex w-full min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 text-left text-[13px] transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/[0.05]">
-                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
-                            <span className="min-w-0 flex-1 break-words font-medium leading-snug">{entry.name}</span>
-                            <span className="shrink-0 text-right font-bold tabular-nums">{currencyExact(entry.value)} · {pctLabel(entry.pct, entry.value)}</span>
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                            className="flex w-full min-w-0 items-start gap-1.5 rounded-xl px-1.5 py-1 text-left text-[13px] transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/[0.05] sm:gap-2">
+                            <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block break-words font-medium leading-snug">{entry.name}</span>
+                              <span className="block break-words text-xs font-bold tabular-nums text-muted-foreground">{currencyExact(entry.value)} · {pctLabel(entry.pct, entry.value)}</span>
+                            </span>
+                            <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                           </button>
                         </li>
                       ))}
                       </ul>
-                      {donutData.length > 4 && <p className="mt-1 text-center text-[10px] font-medium text-muted-foreground">Scroll categories ↕</p>}
+                      {donutData.length > 3 && <p className="mt-1 text-center text-[10px] font-medium text-muted-foreground">Scroll categories ↕</p>}
                     </div>
                   </div>
                 )}
