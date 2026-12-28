@@ -58,6 +58,7 @@ const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', {
 }).format(amount);
 const isBalanceReconciliation = (notes?: string) => notes?.startsWith('Existing balance adjustment:') ?? false;
 const isExistingBalanceAllocation = (notes?: string) => notes?.startsWith('Existing balance allocation:') ?? false;
+const isGoalAllocationMove = (notes?: string) => notes?.startsWith('Goal allocation moved:') ?? false;
 type GoalActivityType = 'contribution' | 'withdrawal' | 'adjustment' | 'allocation' | 'spending';
 const goalActivityLabel = (type: GoalActivityType) => ({
   contribution: 'Added to goal',
@@ -70,7 +71,7 @@ const goalActivityTone = (type: GoalActivityType, amount = 0) => type === 'adjus
 const goalActivitySign = (type: GoalActivityType) => type === 'adjustment' || type === 'allocation' ? '' : type === 'contribution' ? '+' : '−';
 
 export const Savings = () => {
-  const { data, isLoading: isFinancialLoading, getSavingsTransactions, deleteSavingsTransaction, deleteExpense, markGoalCompleted, restoreGoal, allocateExistingSavingsBalance, getSavingsGoalLimit } = useFinancial();
+  const { data, isLoading: isFinancialLoading, getSavingsTransactions, deleteSavingsTransaction, deleteExpense, markGoalCompleted, restoreGoal, allocateExistingSavingsBalance, moveSavingsGoalAllocation, getSavingsGoalLimit } = useFinancial();
   const cardGradient = useCardGradient('savings');
   const { user } = useAuth();
   const [savingsGoalLimit, setSavingsGoalLimit] = useState<number | null>(null);
@@ -104,6 +105,12 @@ export const Savings = () => {
   const [goalAmountError, setGoalAmountError] = useState('');
   const [goalAmountAccountId, setGoalAmountAccountId] = useState<string | null>(null);
   const goalAmountLockRef = React.useRef(false);
+  const [moveGoalTarget, setMoveGoalTarget] = useState<{id:string;name:string}|null>(null);
+  const [moveFromAccountId, setMoveFromAccountId] = useState('');
+  const [moveToAccountId, setMoveToAccountId] = useState('');
+  const [moveAmount, setMoveAmount] = useState('');
+  const [moveError, setMoveError] = useState('');
+  const [isMovingGoal, setIsMovingGoal] = useState(false);
   const [assignmentToRemove, setAssignmentToRemove] = useState<{ id: string; name: string; amount: number } | null>(null);
   const [spendingGoalId, setSpendingGoalId] = useState<string | null>(null);
   const [withdrawalGoalId, setWithdrawalGoalId] = useState<string | null>(null);
@@ -316,12 +323,12 @@ export const Savings = () => {
     const latestAllocation = allocationTransactions[0];
 
     return [
-      ...goalTransactions.filter(transaction => !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes)).map(transaction => ({
+      ...goalTransactions.filter(transaction => !isBalanceReconciliation(transaction.notes) && !isExistingBalanceAllocation(transaction.notes) && !(isGoalAllocationMove(transaction.notes) && Number(transaction.amount)<0)).map(transaction => ({
         id: transaction.id,
         date: transaction.date,
         amount: Math.abs(Number(transaction.amount || 0)),
         notes: transaction.notes,
-        type: Number(transaction.amount) < 0 ? 'withdrawal' as const : 'contribution' as const,
+        type: isGoalAllocationMove(transaction.notes) ? 'allocation' as const : Number(transaction.amount) < 0 ? 'withdrawal' as const : 'contribution' as const,
         transaction,
       })),
       ...(currentAllocation > 0 ? [{
@@ -343,6 +350,30 @@ export const Savings = () => {
     ].sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
   };
 
+  const openMoveGoalDialog = (goal:{id:string;name:string}) => {
+    const allocation = allocationForGoal(goal.id);
+    const first = allocation ? [...allocation.byAccount.entries()][0] : undefined;
+    setMoveGoalTarget(goal);
+    setMoveFromAccountId(first?.[0] || '');
+    setMoveAmount(first ? String(first[1]) : '');
+    setMoveToAccountId(data.accounts.find(a=>a.isActive && a.id!==first?.[0])?.id || '');
+    setMoveError('');
+  };
+  const saveMoveGoalAllocation = async () => {
+    if (!moveGoalTarget || isMovingGoal) return;
+    const allocation = allocationForGoal(moveGoalTarget.id);
+    const kept = allocation?.byAccount.get(moveFromAccountId) || 0;
+    const amount = Number(moveAmount);
+    if (!moveFromAccountId || !moveToAccountId || moveFromAccountId===moveToAccountId || !(amount>0) || amount>kept+0.005) {
+      setMoveError(`Choose another account and amount up to ${formatCurrency(kept)} kept in the selected account. Goal total will not change.`);
+      return;
+    }
+    setIsMovingGoal(true);
+    try {
+      const moved = await moveSavingsGoalAllocation(moveGoalTarget.id, amount, istToday(), moveFromAccountId, moveToAccountId);
+      if (moved) { setMoveGoalTarget(null); toast({title:'Goal allocation moved',description:'Goal total unchanged. Account balances unchanged.'}); }
+    } finally { setIsMovingGoal(false); }
+  };
   const removeExistingAssignment = async () => {
     if (!assignmentToRemove) return;
     const now = new Date();
@@ -438,6 +469,45 @@ export const Savings = () => {
         </div>
       </FormDialog>
 
+      <FormDialog
+        open={Boolean(moveGoalTarget)}
+        onClose={() => setMoveGoalTarget(null)}
+        title={`Change kept account${moveGoalTarget ? ` · ${moveGoalTarget.name}` : ''}`}
+        onSave={() => saveMoveGoalAllocation()}
+        saveLabel="Move allocation"
+        saveClassName="bg-savings text-white"
+        saving={isMovingGoal}
+        dirty={Boolean(moveGoalTarget)}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="rounded-lg bg-muted/50 p-3 text-sm">Move where this goal money is kept. <b>Goal total and account balances do not change.</b></p>
+          <div className="space-y-2">
+            <label htmlFor="move-goal-from" className="text-sm font-medium">Currently kept in</label>
+            <select id="move-goal-from" value={moveFromAccountId} onChange={e=>{setMoveFromAccountId(e.target.value); const kept=moveGoalTarget?allocationForGoal(moveGoalTarget.id)?.byAccount.get(e.target.value)||0:0; setMoveAmount(String(kept)); setMoveError('');}} className="flex h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+              <option value="">Select account</option>
+              {moveGoalTarget && [...(allocationForGoal(moveGoalTarget.id)?.byAccount.entries()||[])].map(([id,amount])=>(
+                <option key={id} value={id}>{data.accounts.find(a=>a.id===id)?.name || 'Archived account'} · {formatCurrency(amount)}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="move-goal-amount" className="text-sm font-medium">Amount to move (₹)</label>
+            <Input id="move-goal-amount" type="number" inputMode="decimal" min="0" step="0.01" value={moveAmount} onChange={e=>{setMoveAmount(e.target.value);setMoveError('');}} />
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="move-goal-to" className="text-sm font-medium">Move to account</label>
+            <select id="move-goal-to" value={moveToAccountId} onChange={e=>{setMoveToAccountId(e.target.value);setMoveError('');}} className="flex h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+              <option value="">Select account</option>
+              {data.accounts.filter(a=>a.isActive && a.id!==moveFromAccountId).map(account=>(
+                <option key={account.id} value={account.id}>{account.name} · balance {formatCurrency(accountBalances.get(account.id)||0)}</option>
+              ))}
+            </select>
+          </div>
+          {moveError && <p role="alert" className="text-xs font-medium text-destructive">{moveError}</p>}
+        </div>
+      </FormDialog>
+
       {nearestGoals.length > 0 && (
         <section className="overflow-hidden rounded-[24px] border border-amber-400/40 p-4 text-white shadow-lg" style={cardGradient}>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
@@ -494,15 +564,17 @@ export const Savings = () => {
                         {goal.date && <p className="mt-0.5 text-xs text-muted-foreground">Target date: {formatDisplayDate(goal.date)}</p>}
                         {(() => {
                           const allocation = allocationForGoal(goal.id);
-                          const keptNames = allocation ? [...allocation.byAccount.keys()]
-                            .map(id => data.accounts.find(a => a.id === id)?.name || 'Archived account') : [];
+                          const keptNames = allocation ? [...allocation.byAccount.entries()]
+                            .map(([id,amount]) => `${data.accounts.find(a => a.id === id)?.name || 'Archived account'} ${formatCurrency(amount)}`) : [];
                           return allocation && allocation.unmapped > 0 ? (
                             <p className="mt-0.5 text-xs font-semibold text-amber-600">
                               {formatCurrency(allocation.unmapped)} not assigned to an account yet.{' '}
                               <button type="button" className="underline" onClick={() => openGoalAmountDialog(goal)}>Assign where kept</button>
                             </p>
                           ) : keptNames.length ? (
-                            <p className="mt-0.5 text-xs text-muted-foreground">Kept in {keptNames.join(', ')}</p>
+                            <p className="mt-0.5 text-xs text-muted-foreground">Kept in {keptNames.join(', ')}{allocation && allocation.unmapped>0 ? ` · ${formatCurrency(allocation.unmapped)} unassigned` : ''}{' '}
+                              {canManageGoal && <button type="button" className="font-semibold text-primary underline" onClick={() => openMoveGoalDialog(goal)}>Change kept account</button>}
+                            </p>
                           ) : null;
                         })()}
                       </div>
@@ -533,6 +605,9 @@ export const Savings = () => {
                             </DropdownMenuItem>}
                             {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => openGoalAmountDialog(goal)}>
                               <WalletCards className="mr-2 h-4 w-4" />Assign existing savings
+                            </DropdownMenuItem>}
+                            {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => openMoveGoalDialog(goal)}>
+                              <WalletCards className="mr-2 h-4 w-4" />Change kept account
                             </DropdownMenuItem>}
                             {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => handleEdit(goal.id)}>
                               <Pencil className="mr-2 h-4 w-4" />Edit goal

@@ -196,3 +196,30 @@ test('closing split snapshot stays Wallet 1000 + Goal 500 while save refresh sho
   assert.deepEqual(frozen.sourceLabels,['Emergency Fund']);
   assert.equal(frozen.summaryTotal,1500);
 });
+
+test('move goal allocation ICICI 1082 goal 7000 to SBI 25140: savings 24000 unchanged, no minus', () => {
+  const d={
+    accounts:[
+      {id:'icici',name:'ICICI',openingBalance:1082,openingBalanceDate:'2026-12-28',isActive:true},
+      {id:'sbi',name:'SBI',openingBalance:25140,openingBalanceDate:'2026-12-28',isActive:true},
+    ],
+    income:[],expenses:[],
+    savings:[
+      {id:'g1',name:'Goal A',target:7000,current:7000,kept_account_id:'icici'},
+      {id:'g2',name:'Goal B',target:17000,current:17000,kept_account_id:'sbi'},
+    ],
+    investments:[],investmentTransactions:[],investmentAssetDetails:[],investmentAssetEvents:[],
+    savingsTransactions:[
+      {id:'m1',savings_goal_id:'g1',amount:-5918,date:'2026-12-28',notes:'Goal allocation moved: ICICI to SBI [xpenzy-goal-allocation-move:x]',account_id:'icici',from_account_id:'icici',destination_account_id:'icici'},
+      {id:'m2',savings_goal_id:'g1',amount:5918,date:'2026-12-28',notes:'Goal allocation moved: ICICI to SBI [xpenzy-goal-allocation-move:x]',account_id:'sbi',from_account_id:'icici',destination_account_id:'sbi'},
+    ],
+    budgets:[],transfers:[],lendBorrowEntries:[],lendBorrowPayments:[],
+  };
+  assert.equal(d.savings.reduce((s,g)=>s+g.current,0),24000);
+  assert.equal(allocatedByAccount(d).get('icici'),1082);
+  assert.equal(allocatedByAccount(d).get('sbi'),22918);
+  assert.equal(accountFreeBalance(d,'icici'),0);
+  assert.equal(accountFreeBalance(d,'sbi'),2222);
+  const alloc=goalAllocations(d).find(a=>a.goalId==='g1');
+  assert.deepEqual([...alloc.byAccount.entries()].sort(),[['icici',1082],['sbi',5918]]);
+});

@@ -224,6 +224,15 @@ export function goalKeptByAccount(
     if (allocated > 0) { byAccount.set(accountId, allocated); remaining = round2(remaining - allocated); }
     if (remaining <= 0) break;
   }
+  // Legacy goal with no explicit assignment rows: a partial move
+  // (paired +/- rows) leaves the remainder in the move's source
+  // account, even though kept_account_id now names the destination.
+  if (remaining > 0) {
+    const moveSource = (savingsTransactions || []).find(tx =>
+      tx.savings_goal_id === goal.id && num(tx.amount) < 0
+      && tx.notes?.startsWith('Goal allocation moved:'))?.from_account_id;
+    if (moveSource) byAccount.set(moveSource, round2((byAccount.get(moveSource) || 0) + remaining));
+  }
   return byAccount;
 }
 
