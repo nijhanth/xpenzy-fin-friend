@@ -100,21 +100,24 @@ const inRange = (date: string | undefined, start: string, end: string) => {
 /**
  * Money for one period. Dates are yyyy-mm-dd, inclusive both ends.
  * Income/expenses are summed by entry date; savings/investments
- * "added" comes from addedMoney.ts.
+ * "added" comes from addedMoney.ts. Reports passes
+ * includePreOpeningHistory so a historical period total matches
+ * every entry shown in its breakdown, even after an account reset;
+ * Home/balance flow keeps the default pre-opening exclusion.
  */
-export function moneyForRange(data: MoneyData, start: string, end: string): MoneyPeriod {
+export function moneyForRange(data: MoneyData, start: string, end: string, options: { includePreOpeningHistory?: boolean } = {}): MoneyPeriod {
   const sumInRange = (entries?: { amount: number; date: string; accountId?: string | null }[]) =>
     (entries || [])
       // Pre-opening entries are old history inside the opening
       // balance: shown in lists, never in period flow again.
       .filter((entry) => inRange(entry.date, start, end)
-        && !isPreOpeningHistory(data.accounts, entry.accountId, entry.date))
+        && (options.includePreOpeningHistory || !isPreOpeningHistory(data.accounts, entry.accountId, entry.date)))
       .reduce((total, entry) => total + num(entry.amount), 0);
   return moneyFromTotals({
     income: sumInRange(data.income),
     expenses: sumInRange(data.expenses),
-    savingsAdded: savingsAddedInRange(data, start, end),
-    investmentsAdded: investmentsAddedInRange(data, start, end),
+    savingsAdded: savingsAddedInRange(data, start, end, options.includePreOpeningHistory),
+    investmentsAdded: investmentsAddedInRange(data, start, end, options.includePreOpeningHistory),
   });
 }
 
