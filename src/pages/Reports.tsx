@@ -223,13 +223,15 @@ const SectionCard = ({ theme, icon: Icon, title, total, detail, children }: {
 };
 
 // Data rows: name · amount · % · count, with animated share bar.
-const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '', onRowClick }: {
+const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '', onRowClick, scrollable = false }: {
   rows: BreakdownRow[]; theme: SectionTheme; emptyText: string; valueLabel?: string;
-  onRowClick?: (row: BreakdownRow) => void;
+  onRowClick?: (row: BreakdownRow) => void; scrollable?: boolean;
 }) => {
   if (rows.length === 0) return <ChartEmpty text={emptyText} />;
   return (
-    <ul className="space-y-2.5">
+    <ul className={scrollable
+      ? 'max-h-[24rem] space-y-2.5 overflow-y-auto overscroll-contain pr-1.5 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.45)_transparent]'
+      : 'space-y-2.5'} aria-label={scrollable ? 'Category list, scroll for more' : undefined}>
       {rows.map((row, i) => {
         const content = (<>
           <div className="min-w-0">
@@ -323,12 +325,14 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     };
   }, [data, startDate, endDate]);
 
-  // Period money via the shared selector, so Actual cash left and
-  // savings rate match Home/Calendar for the same period:
+  // Period money via the shared selector. Reports is historical:
+  // include every entry in the selected period so header, donut,
+  // legend and breakdown reconcile even if an account was reset
+  // after that period. Actual cash left / savings rate formulas:
   // cash left = income - expenses - savings added - investments added;
   // savings rate = (savings added + investments added) / income.
   const periodMoney = useMemo(
-    () => moneyForRange(data, format(startDate, 'yyyy-MM-dd'), format(endDate, 'yyyy-MM-dd')),
+    () => moneyForRange(data, format(startDate, 'yyyy-MM-dd'), format(endDate, 'yyyy-MM-dd'), { includePreOpeningHistory: true }),
     [data, startDate, endDate],
   );
   // Net worth = accounts + investments. Savings goals are allocated
@@ -1054,7 +1058,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                         <span className="max-w-[5.5rem] break-words text-center text-sm font-extrabold tabular-nums">{currencyExact(totals.expenses)}</span>
                       </div>
                     </div>
-                    <ul className="w-full min-w-0 flex-1 space-y-1.5">
+                    <div className="w-full min-w-0 flex-1">
+                      <ul className="max-h-44 space-y-1.5 overflow-y-auto overscroll-contain pr-1.5 [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.45)_transparent]" aria-label="Donut categories, scroll for more">
                       {donutData.map((entry, i) => (
                         <li key={entry.name}>
                           <button type="button" onClick={() => setSelectedCategoryRow(entry)}
@@ -1067,10 +1072,12 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                           </button>
                         </li>
                       ))}
-                    </ul>
+                      </ul>
+                      {donutData.length > 4 && <p className="mt-1 text-center text-[10px] font-medium text-muted-foreground">Scroll categories ↕</p>}
+                    </div>
                   </div>
                 )}
-                <BreakdownRows rows={expensesByCategory} theme="rose" emptyText="No expenses in this period." onRowClick={row => setSelectedCategoryRow(row)} />
+                <BreakdownRows rows={expensesByCategory} theme="rose" emptyText="No expenses in this period." onRowClick={row => setSelectedCategoryRow(row)} scrollable />
               </SectionCard>
             )}
 

@@ -127,30 +127,30 @@ function goalStartingBalance(
  * Can be negative in a withdrawal-only period — that is what adds
  * the withdrawn money back to Home actual cash left.
  */
-export function savingsAddedInRange(data: AddedMoneyData, start: string, end: string): number {
+export function savingsAddedInRange(data: AddedMoneyData, start: string, end: string, includePreOpeningHistory = false): number {
   const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
   let total = (data.savingsTransactions || [])
     .filter((entry) => inRange(entry.date) && !isExistingBalanceNote(entry.notes)
-      && !isPreOpeningHistory(data.accounts, entry.destination_account_id || entry.account_id, entry.date))
+      && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, entry.destination_account_id || entry.account_id, entry.date)))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   for (const goal of data.savings || []) {
     const starting = goalStartingBalance(data, goal);
-    if (starting.amount > 0 && inRange(starting.date) && !isPreOpeningHistory(data.accounts, null, starting.date)) total += starting.amount;
+    if (starting.amount > 0 && inRange(starting.date) && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, null, starting.date))) total += starting.amount;
   }
   return total;
 }
 
 /** Investments added with date in [start, end] (yyyy-mm-dd, inclusive). */
-export function investmentsAddedInRange(data: AddedMoneyData, start: string, end: string): number {
+export function investmentsAddedInRange(data: AddedMoneyData, start: string, end: string, includePreOpeningHistory = false): number {
   const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
   let total = (data.investmentTransactions || [])
     .filter((entry) => inRange(entry.date) && Number(entry.amount || 0) > 0
       && !entry.notes?.startsWith('Statement snapshot:')
-      && !isPreOpeningHistory(data.accounts, entry.account_id, entry.date))
+      && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, entry.account_id, entry.date)))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   total += (data.investmentAssetEvents || [])
     .filter((event) => inRange(event.date)
-      && !isPreOpeningHistory(data.accounts, event.account_id, event.date))
+      && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, event.account_id, event.date)))
     .reduce((sum, event) => sum + assetEventAddedAmount(event), 0);
   for (const investment of data.investments || []) {
     if (investment.notes?.startsWith('Imported from mutual fund statement snapshots.')
@@ -161,7 +161,7 @@ export function investmentsAddedInRange(data: AddedMoneyData, start: string, end
       .some((event) => event.investment_id === investment.id);
     if (hasTransactions || hasEvents) continue;
     const startingInvestment = Number(investment.initial_invested || investment.invested || 0);
-    if (startingInvestment > 0 && inRange(investment.date) && !isPreOpeningHistory(data.accounts, null, investment.date)) total += startingInvestment;
+    if (startingInvestment > 0 && inRange(investment.date) && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, null, investment.date))) total += startingInvestment;
   }
   return total;
 }
