@@ -273,7 +273,7 @@ const parseLocalIncomeStatement = (text: string): PendingRecordChange | null =>
 const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null =>
   parseAiPlainTextConfirmation(content, userText);
 
-export const FloatingAIAssistant = () => {
+export const FloatingAIAssistant = ({ compact = false }: { compact?: boolean }) => {
   const {
     data: financialData,
     addExpense,
@@ -2430,10 +2430,13 @@ export const FloatingAIAssistant = () => {
           // clear of the bottom nav + safe area; AppLayout reserves
           // matching bottom padding so page content scrolls out from
           // under it instead of being covered.
-          className="fixed bottom-[calc(7rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center gap-2 rounded-full bg-gradient-primary px-4 text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95"
+          className={cn(
+            "fixed bottom-[calc(7rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center justify-center gap-2 rounded-full bg-gradient-primary text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95",
+            compact ? "w-12 px-0" : "px-4",
+          )}
         >
           <Sparkles className="h-5 w-5 shrink-0" aria-hidden />
-          Ask AI
+          {!compact && 'Ask AI'}
         </Button>
       )}
 
