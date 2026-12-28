@@ -2177,8 +2177,34 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         await refreshLendBorrow();
       } else if (allocation.kind === 'savings_goal') {
         if (!allocation.goalId || !expense.accountId) throw new Error('Choose a savings goal for the extra amount.');
-        const ok = await withdrawFromSavingsGoal(allocation.goalId, allocation.amount, expense.date, `Extra amount for expense ${marker}`, expense.accountId);
-        if (!ok) throw new Error('Could not use the selected savings goal.');
+        const goal = dataRef.current.savings.find(g => g.id === allocation.goalId);
+        const used = dataRef.current.expenses.filter(e => e.goalId === allocation.goalId && e.id !== expense.id).reduce((sum,e)=>sum+Number(e.amount||0),0);
+        const available = goal ? Math.max(0, Number(goal.current||0)-used) : 0;
+        if (!goal || !(allocation.amount>0) || allocation.amount > available + 0.005) throw new Error(`Selected savings goal has only ₹${available.toLocaleString('en-IN')} available.`);
+        if (!getOnline() || isTempId(allocation.goalId) || isTempId(expense.accountId)) {
+          const ok = await withdrawFromSavingsGoal(allocation.goalId, allocation.amount, expense.date, `Extra amount for expense ${marker}`, expense.accountId);
+          if (!ok) throw new Error('Could not use the selected savings goal.');
+        } else {
+          // Allocation-only extra deduction. Direct negative history avoids
+          // withdrawal RPC used_amount/destination rejection; transfer only
+          // when goal money is kept in a different account.
+          let transferId: string | null = null;
+          try {
+            if (goal.kept_account_id && goal.kept_account_id !== expense.accountId) {
+              const transfer = await accountTransferService.create({ from_account_id: goal.kept_account_id, to_account_id: expense.accountId, savings_goal_id: null, amount: allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}` } as any);
+              transferId = transfer.id;
+            }
+            const tx = await savingsTransactionService.create({ savings_goal_id: allocation.goalId, amount: -allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}`, account_id: expense.accountId, from_account_id: goal.kept_account_id ?? expense.accountId, destination_account_id: expense.accountId, account_transfer_id: transferId } as any);
+            setData(prev => ({ ...prev,
+              savings: prev.savings.map(g=>g.id===allocation.goalId?{...g,current:Math.max(0,Number(g.current||0)-allocation.amount)}:g),
+              savingsTransactions: prev.savingsTransactions.some(t=>t.id===tx.id)?prev.savingsTransactions:[tx,...prev.savingsTransactions],
+              transfers: transferId && !prev.transfers.some(t=>t.id===transferId) ? [{id:transferId,from_account_id:goal.kept_account_id!,to_account_id:expense.accountId!,savings_goal_id:null,amount:allocation.amount,date:expense.date,notes:`Extra amount for expense ${marker}`},...prev.transfers] : prev.transfers,
+            }));
+          } catch (goalError) {
+            if (transferId) await accountTransferService.delete(transferId).catch(()=>undefined);
+            throw new Error(`Could not use the selected savings goal. ${plainSaveError(goalError)}`);
+          }
+        }
       } else if (allocation.kind === 'investment') {
         if (!allocation.investmentId || !expense.accountId) throw new Error('Choose an investment for the extra amount.');
         const inv = dataRef.current.investments.find(i => i.id === allocation.investmentId);

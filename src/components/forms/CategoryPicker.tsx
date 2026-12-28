@@ -58,11 +58,17 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   const activeMain = all.find((main) => main.name === expandedMain) || all.find((main) => main.name === pending?.main) || all.find((main) => main.name === selected?.main) || all[0];
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
     if (!q) return [];
+    const compact = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const tokens = q.split(' ').filter(Boolean);
     return all.flatMap((main) => main.subs
-      .filter((sub) => `${main.name} ${sub.name}`.toLowerCase().includes(q))
+      .filter((sub) => {
+        const hay = `${main.name} ${sub.name}`.toLowerCase();
+        return hay.includes(q) || compact(hay).includes(compact(q)) || tokens.every((t) => hay.includes(t));
+      })
       .map((sub) => ({ main: main.name, sub: sub.name, value: categoryValue(main.name, sub.name), icon: sub.icon, color: sub.color, custom: !!(main.custom || sub.custom) })))
+      .sort((a, b) => Number(b.custom) - Number(a.custom))
       .slice(0, 40);
   }, [query, all]);
 
@@ -155,7 +161,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
 
   return (
     <div className="w-full min-w-0">
-      <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; if (nextOpen) (document.activeElement as HTMLElement | null)?.blur(); setOpen(nextOpen); if (nextOpen) { setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; if (nextOpen) { (document.activeElement as HTMLElement | null)?.blur(); setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } else if (pending) { onChange(pending); setQuery(''); setCreating(null); } setOpen(nextOpen); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {headerSelection ? <CategoryIcon icon={headerSelection.icon} color={headerSelection.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm font-semibold ${headerSelection ? '' : 'text-muted-foreground'}`}>{headerSelection?.sub || placeholder}</span>

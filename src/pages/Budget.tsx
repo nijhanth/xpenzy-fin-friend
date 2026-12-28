@@ -495,6 +495,12 @@ export const Budget = () => {
     || (newBudget.type === 'investment' && data.investments.length === 0)
   );
 
+  const duplicateBudgetPreview = newBudget.name ? data.budgets.find((budget) => {
+    if (budget.id === editingBudget?.id) return false;
+    const candidate = { category: newBudget.name, limit_amount: enteredBudgetLimit, period: newBudget.period, icon: newBudget.icon, year: dialogYear, month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : dialogMonth, week: newBudget.period === 'weekly' ? dialogWeek : undefined, linked_type: newBudget.type, linked_id: newBudget.linkedId };
+    return duplicateBudgetKey(budget, { year: candidate.year, month: candidate.month, week: candidate.week }) === duplicateBudgetKey(candidate as any);
+  }) : undefined;
+
   const handleAddBudget = async () => {
     if (savingBudgetRef.current) return;
     if (missingLinkedRecord) {
@@ -1367,6 +1373,7 @@ export const Budget = () => {
                   Selected: {newBudget.name}{newBudget.limit ? ` · ₹${Number(newBudget.limit || 0).toLocaleString('en-IN')}` : ''} · {format(new Date(dialogYear, dialogMonth), 'MMM yyyy')} · {newBudget.period}
                 </p>
               )}
+              {duplicateBudgetPreview && <p role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium">Budget already exists for {duplicateBudgetPreview.category} in this period ({formatCurrency(duplicateBudgetPreview.limit_amount)}). Edit that budget instead of creating a duplicate.</p>}
               {budgetFormError && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">{budgetFormError}</p>}
               <div className={`grid gap-2 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {newBudget.period !== 'yearly' && (
@@ -1523,7 +1530,7 @@ export const Budget = () => {
                   </>)}
               </div>
               <details className="rounded-xl border border-border px-3 py-2">
-                <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">Planning details (optional)</summary>
+                <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">More options · Planning details (optional)</summary>
               {newBudget.period === 'monthly' && (
               <CarryForwardCard
                 summary={addSummary}

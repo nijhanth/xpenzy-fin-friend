@@ -60,6 +60,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const [newAccount, setNewAccount] = React.useState({ name: '', type: 'wallet' as 'savings'|'current'|'salary'|'cash'|'wallet'|'other', balance: '' });
   const [newGoal, setNewGoal] = React.useState({ name: '', target: '', current: '', keptAccountId: '' });
   const submitLock = useRef(false);
+  const initializedForRef = useRef<string | null>(null);
 
   const form = useForm<ExpenseFormData>({
     resolver: zodResolver(expenseSchema),
@@ -125,6 +126,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
 
   // Load existing data when editing
   useEffect(() => {
+    if (!open) { initializedForRef.current = null; return; }
+    const initKey = editingId || 'new';
+    if (initializedForRef.current === initKey) return;
+    initializedForRef.current = initKey;
     if (open && !editingId) setRelatedReminderId('');
     if (editingId && open) {
       const existingEntry = data.expenses.find(entry => entry.id === editingId);
@@ -157,7 +162,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       });
       setRelatedReminderId(''); setAllocations([]); setShowMapping(false);
     }
-  }, [editingId, open, data.expenses, data.accounts, form]);
+  }, [editingId, open]); // initialize once per open; data refresh/save errors must preserve typed fields
 
   // Active goals (status === 'active' OR no status set yet)
   const activeGoals = useMemo(

@@ -121,6 +121,8 @@ export const Savings = () => {
   const [expandedGoals, setExpandedGoals] = useState<Set<string>>(new Set());
   const [goalToClose, setGoalToClose] = useState<{ id: string; name: string; netSaved: number } | null>(null);
   const [goalToDelete, setGoalToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [targetReachedGoal, setTargetReachedGoal] = useState<{ id: string; name: string; netSaved: number; target: number } | null>(null);
+  const promptedTargetGoalsRef = React.useRef(new Set<string>());
   const getGoalUsedAmount = (goalId: string) => data.expenses
     .filter(expense => expense.goalId === goalId)
     .reduce((total, expense) => total + Number(expense.amount || 0), 0);
@@ -224,6 +226,18 @@ export const Savings = () => {
       setIsSavingGoalAmount(false);
     }
   };
+
+  useEffect(() => {
+    if (targetReachedGoal || goalToClose) return;
+    const reached = activeGoals.find(goal => {
+      const netSaved = savedInGoalsTotal({ savings: [goal], expenses: data.expenses });
+      return Number(goal.target || 0) > 0 && netSaved >= Number(goal.target || 0) && !promptedTargetGoalsRef.current.has(goal.id);
+    });
+    if (reached) {
+      promptedTargetGoalsRef.current.add(reached.id);
+      setTargetReachedGoal({ id: reached.id, name: reached.name, netSaved: savedInGoalsTotal({ savings: [reached], expenses: data.expenses }), target: Number(reached.target || 0) });
+    }
+  }, [activeGoals, data.expenses, targetReachedGoal, goalToClose]);
 
   // Circle displays active progress
   const totalSavings = activeRemainingSaved;
@@ -350,7 +364,7 @@ export const Savings = () => {
     const months = `${estimate.months} month${estimate.months === 1 ? '' : 's'}`;
     return estimate.basis === 'recurring'
       ? `${base} · at ${formatCurrency(estimate.monthlyRate)}/month for this goal, about ${months}`
-      : `${base} · based on last addition ${formatCurrency(estimate.monthlyRate)}, about ${months}`;
+      : `${base} · based on additions in the last active month ${formatCurrency(estimate.monthlyRate)} total, about ${months}`;
   };
 
   return (
@@ -523,7 +537,7 @@ export const Savings = () => {
                             {canManageGoal && <DropdownMenuItem className="min-h-11" onSelect={() => handleEdit(goal.id)}>
                               <Pencil className="mr-2 h-4 w-4" />Edit goal
                             </DropdownMenuItem>}
-                            {canManageGoal && <DropdownMenuItem className="min-h-11 text-success focus:text-success" onSelect={() => setGoalToClose({ id: goal.id, name: goal.name, netSaved })}>
+                            {canManageGoal && progress >= 100 && <DropdownMenuItem className="min-h-11 text-success focus:text-success" onSelect={() => setGoalToClose({ id: goal.id, name: goal.name, netSaved })}>
                               <CircleCheck className="mr-2 h-4 w-4" />Close goal
                             </DropdownMenuItem>}
                             <DropdownMenuSeparator />
@@ -721,6 +735,21 @@ export const Savings = () => {
         }}
         editingId={editingEntry}
       />
+
+      <AlertDialog open={Boolean(targetReachedGoal)} onOpenChange={(open) => { if (!open) setTargetReachedGoal(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Goal target reached</AlertDialogTitle>
+            <AlertDialogDescription>
+              {targetReachedGoal && `${targetReachedGoal.name} reached ${formatCurrency(targetReachedGoal.netSaved)} of ${formatCurrency(targetReachedGoal.target)}. Mark it completed, or keep it active.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep active</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (targetReachedGoal) void markGoalCompleted(targetReachedGoal.id); setTargetReachedGoal(null); }}>Mark completed</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={Boolean(goalToClose)} onOpenChange={(open) => { if (!open) setGoalToClose(null); }}>
         <AlertDialogContent>
