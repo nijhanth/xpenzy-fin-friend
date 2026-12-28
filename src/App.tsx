@@ -27,6 +27,21 @@ const lazyWithRetry = <T extends ComponentType<never>>(
     const KEY = 'xpenzy_chunk_reload';
     if (!sessionStorage.getItem(KEY)) {
       sessionStorage.setItem(KEY, '1');
+      // A plain reload can be served the same stale shell by the
+      // service worker, which points at the same missing chunk and
+      // lands on "Something went wrong". Drop app-shell caches and
+      // unregister the worker first so reload fetches current build.
+      // User data is in localStorage/Supabase, not Cache Storage.
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((key) => caches.delete(key)));
+        }
+        if ('serviceWorker' in navigator) {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(registrations.map((r) => r.unregister()));
+        }
+      } catch { /* best effort; reload regardless */ }
       window.location.reload();
       // Keep Suspense pending while the reload happens.
       return new Promise<{ default: T }>(() => {});
