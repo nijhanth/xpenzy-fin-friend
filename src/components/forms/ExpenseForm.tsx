@@ -19,7 +19,7 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { CategoryPicker } from '@/components/forms/CategoryPicker';
 import { categoryMatchesBudget, resolveCategory } from '@/lib/categoryTaxonomy';
-import { accountFreeBalance, adjustAllocationsForExtraChange, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, goalAvailable, goalKeptAllocations, overspendSplitDisplay, validateAllocations } from '@/lib/overspend';
+import { accountFreeBalance, adjustAllocationsForExtraChange, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, goalAvailable, goalKeptAllocations, createOverspendSplitSnapshot, overspendSplitDisplay, validateAllocations } from '@/lib/overspend';
 import type { OverspendAllocation, OverspendSourceKind } from '@/types/financial';
 
 const expenseSchema = z.object({
@@ -58,6 +58,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const [allocations, setAllocations] = React.useState<OverspendAllocation[]>([]);
   const [showMapping, setShowMapping] = React.useState(false);
   const [splitSelecting, setSplitSelecting] = React.useState(false);
+  const [frozenSplit, setFrozenSplit] = React.useState<ReturnType<typeof createOverspendSplitSnapshot> | null>(null);
   const [newAccount, setNewAccount] = React.useState({ name: '', type: 'wallet' as 'savings'|'current'|'salary'|'cash'|'wallet'|'other', balance: '' });
   const [newGoal, setNewGoal] = React.useState({ name: '', target: '', current: '', keptAccountId: '' });
   const submitLock = useRef(false);
@@ -130,9 +131,11 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   // Load existing data when editing
   useEffect(() => {
     if (!open) {
+      // Keep initializedKey/frozenSplit during the close animation so
+      // the summary cannot flip to Wallet ₹0 + Goal ₹1,500. The next
+      // open re-initializes below and clears the frozen snapshot.
       initializedForRef.current = null;
       prevExtraRef.current = null;
-      setInitializedKey(null);
       return;
     }
     const initKey = editingId || 'new';
@@ -144,6 +147,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       if (!existingEntry) return;
       initializedForRef.current = initKey;
       prevExtraRef.current = null;
+      setFrozenSplit(null);
       setRelatedReminderId(existingEntry.linkedNoteId ?? '');
       const existingAllocations = allocationsForExpense(data, editingId);
       setAllocations(existingAllocations); setShowMapping(existingAllocations.length > 0); setSplitSelecting(false);
@@ -162,6 +166,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     } else {
       initializedForRef.current = initKey;
       prevExtraRef.current = null;
+      setFrozenSplit(null);
       form.reset({
         amount: 0,
         date: new Date().toISOString().split('T')[0],
@@ -220,8 +225,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const cleanData = React.useMemo(() => dataWithoutExpenseMapping(data, editingId), [data, editingId]);
   const availableBalance = watchedAccountId && expenseDate
     ? expenseAvailableBalance(data, watchedAccountId, expenseDate, editingId) : 0;
-  const formReady = initializedKey === (editingId || 'new');
-  const splitDisplay = overspendSplitDisplay(Number(watchedAmount || 0), availableBalance, allocations);
+  const formReady = initializedKey === (editingId || 'new')
+    && (!open || initializedForRef.current === (editingId || 'new'));
+  const liveSplitDisplay = overspendSplitDisplay(Number(watchedAmount || 0), availableBalance, allocations);
+  const splitDisplay = frozenSplit ?? liveSplitDisplay;
+  const effectiveAllocations = frozenSplit?.allocations ?? allocations;
+  const effectiveAvailableBalance = frozenSplit?.availableBalance ?? availableBalance;
   const extraNeeded = splitDisplay.extraNeeded;
   const mappingRemaining = splitDisplay.remaining;
   const selectedAccount = data.accounts.find(a => a.id === watchedAccountId);
@@ -231,7 +240,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     if (a.kind === 'investment' && a.investmentId) return Number(cleanData.investments.find(i => i.id === a.investmentId)?.current || 0);
     return Number.POSITIVE_INFINITY;
   };
-  const allocationError = extraNeeded > 0 ? validateAllocations(allocations, extraNeeded)
+  const allocationError = frozenSplit ? null : extraNeeded > 0 ? validateAllocations(allocations, extraNeeded)
     || allocations.map(a => Number(a.amount) > capacityFor(a) + 0.005 ? 'One source does not have enough balance.' : null).find(Boolean)
     || allocations.map(a => a.kind === 'savings_goal' && watchedAccountId
       && goalAllocationPortions(data, a, watchedAccountId, editingId).unresolved > 0.005
@@ -245,14 +254,16 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   // total. The first ready render only sets the baseline, so a saved
   // ₹500 extra stays ₹500 instead of being inflated by a stale baseline.
   useEffect(() => {
+    if (frozenSplit) { prevExtraRef.current = frozenSplit.extraNeeded; return; }
     if (!formReady) { prevExtraRef.current = null; return; }
     const prev = prevExtraRef.current;
     prevExtraRef.current = extraNeeded;
     if (prev === null || prev === extraNeeded) return;
     setAllocations(current => adjustAllocationsForExtraChange(current, prev, extraNeeded, capacityFor));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [extraNeeded, formReady]);
+  }, [extraNeeded, formReady, frozenSplit]);
   const openMapping = () => {
+    if (frozenSplit) return;
     // No default source. Existing accounts/goals are shown first and
     // the user selects one; Borrowed is never pre-selected.
     setShowMapping(true);
@@ -260,6 +271,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const accountBalances = getAccountBalances(cleanData);
   const sourceCapacity = (allocation: OverspendAllocation) => capacityFor(allocation);
   const selectSource = (allocation: OverspendAllocation, split = false) => {
+    if (frozenSplit) return;
     const capacity = sourceCapacity(allocation);
     const wanted = split ? Math.max(0, mappingRemaining) : extraNeeded;
     const amount = Number.isFinite(capacity) ? Math.min(wanted, Math.max(0, capacity)) : wanted;
@@ -329,7 +341,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         : 0;
       if (formData.amount > availableFromGoal) {
         form.setError('amount', { message: `This goal has only ₹${availableFromGoal.toLocaleString()} available.` });
-        return;
+        return false;
       }
     }
     const expenseData = {
@@ -346,27 +358,14 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       overspendAllocations: extraNeeded > 0 ? allocations : []
     };
 
+    const previousLinkedNoteId = editingId
+      ? data.expenses.find(entry => entry.id === editingId)?.linkedNoteId ?? null : null;
     if (isEditing && editingId) {
-      const previousLinkedNoteId = data.expenses.find(entry => entry.id === editingId)?.linkedNoteId ?? null;
       const updated = await updateExpense(editingId, expenseData);
-      if (!updated) return;
-      if (relatedReminderId && relatedReminderId !== previousLinkedNoteId) {
-        await completeLinkedReminder(relatedReminderId);
-      }
-      toast({
-        title: "Expense Updated",
-        description: `₹${formData.amount.toLocaleString()} expense updated successfully!`
-      });
+      if (!updated) return false;
     } else {
       const savedExpense = await addExpense(expenseData);
-      if (!savedExpense) return;
-
-      if (relatedReminderId) await completeLinkedReminder(relatedReminderId);
-
-      toast({
-        title: "Expense Added",
-        description: `₹${formData.amount.toLocaleString()} expense added successfully!`
-      });
+      if (!savedExpense) return false;
     }
 
     // If linked to an active goal, ask the user if they want to mark it completed
@@ -377,22 +376,55 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       ? Number(data.expenses.find(e => e.id === editingId && e.goalId === expenseData.goalId)?.amount || 0) : 0;
     const usedAfter = linkedGoal
       ? Number(linkedGoal.used_amount || 0) - previousLinkedAmount + Number(expenseData.amount || 0) : 0;
-    if (linkedGoal && (linkedGoal.status ?? 'active') === 'active'
-      && Number(linkedGoal.target || 0) > 0 && usedAfter >= Number(linkedGoal.target || 0)) {
-      setCompletionPrompt({ goalId: linkedGoal.id, goalName: linkedGoal.name });
-    }
+    const completion = linkedGoal && (linkedGoal.status ?? 'active') === 'active'
+      && Number(linkedGoal.target || 0) > 0 && usedAfter >= Number(linkedGoal.target || 0)
+      ? { goalId: linkedGoal.id, goalName: linkedGoal.name } : null;
 
+    // Close immediately after save, while frozenSplit still holds the
+    // pre-save summary. Reminder/toast work happens after close so a
+    // data refresh cannot repaint the closing dialog.
     onClose();
+    if (relatedReminderId && relatedReminderId !== previousLinkedNoteId) {
+      try { await completeLinkedReminder(relatedReminderId); } catch { /* expense already saved */ }
+    }
+    toast({
+      title: isEditing ? "Expense Updated" : "Expense Added",
+      description: `₹${formData.amount.toLocaleString()} expense ${isEditing ? 'updated' : 'added'} successfully!`
+    });
+    if (completion) setCompletionPrompt(completion);
+    return true;
   };
 
   const onSubmit = async (formData: ExpenseFormData) => {
     if (submitLock.current) return;
     if (extraNeeded > 0 && allocationError) { openMapping(); return; }
     submitLock.current = true;
+    // Freeze the split before saving: the save refresh can briefly
+    // show the paid account at ₹0 and would otherwise inflate the
+    // mapped goal from the extra (₹500) to the full expense (₹1,500).
+    setFrozenSplit(createOverspendSplitSnapshot({
+      amount: Number(formData.amount || 0),
+      availableBalance,
+      allocations,
+      accountName: selectedAccount?.name,
+      sourceLabels: allocations.map(a => a.kind === 'account'
+        ? data.accounts.find(x => x.id === a.accountId)?.name || 'Account'
+        : a.kind === 'savings_goal'
+          ? activeGoals.find(g => g.id === a.goalId)?.name || 'Savings goal'
+          : a.kind === 'investment'
+            ? cleanData.investments.find(i => i.id === a.investmentId)?.name || 'Investment'
+            : a.kind === 'credit_card'
+              ? `Credit card${a.personName ? ' · ' + a.personName : ''}`
+              : `Borrowed${a.personName ? ' · ' + a.personName : ''}`),
+    }));
+    let saved = false;
     try {
-      await saveExpense(formData);
+      saved = await saveExpense(formData);
     } finally {
       submitLock.current = false;
+      // On failure unfreeze so the user can correct the form; on
+      // success keep the snapshot through the close animation.
+      if (!saved) setFrozenSplit(null);
     }
   };
 
@@ -527,12 +559,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               <section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3" aria-label="Extra amount mapping">
                 <div>
                   <p className="text-sm font-bold">Extra ₹{extraNeeded.toLocaleString('en-IN')} from where?</p>
-                  <p className="text-xs text-muted-foreground">{selectedAccount?.name || 'Selected account'} free balance is ₹{availableBalance.toLocaleString('en-IN')}. Choose below where the extra money came from.</p>
+                  <p className="text-xs text-muted-foreground">{frozenSplit?.accountName || selectedAccount?.name || 'Selected account'} free balance is ₹{effectiveAvailableBalance.toLocaleString('en-IN')}. Choose below where the extra money came from.</p>
                 </div>
                 {!showMapping && <Button type="button" className="h-11 w-full" onClick={openMapping}>Map extra amount</Button>}
                 {showMapping && <>
                   {renderSourceList(false)}
-                  {allocations.map((allocation, index) => {
+                  {effectiveAllocations.map((allocation, index) => {
                     const capacity = capacityFor(allocation);
                     const label = allocation.kind === 'account' ? data.accounts.find(a => a.id === allocation.accountId)?.name
                       : allocation.kind === 'savings_goal' ? activeGoals.find(g => g.id === allocation.goalId)?.name
@@ -542,7 +574,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                     <div key={index} className="space-y-2 rounded-xl border border-primary/30 bg-background p-3">
                       <div className="flex items-center gap-2">
                         <p className="min-w-0 flex-1 truncate text-sm font-semibold">{label || 'Selected source'}</p>
-                        <Input aria-label="Mapped amount" className="h-11 w-32" type="number" min="0" step="0.01" value={allocation.amount || ''}
+                        <Input aria-label="Mapped amount" className="h-11 w-32" type="number" min="0" step="0.01" disabled={!!frozenSplit} value={allocation.amount || ''}
                           onChange={e=>setAllocations(prev=>prev.map((a,i)=>{
                             if (i!==index) return a;
                             const raw = Number(e.target.value);
@@ -551,7 +583,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                           }))} />
                       </div>
                       {Number.isFinite(capacity) && <p className="text-xs text-muted-foreground">Available ₹{Math.max(0, capacity).toLocaleString('en-IN')} · amount is capped to this balance.</p>}
-                      {(allocation.kind === 'borrowed' || allocation.kind === 'credit_card') && <Input className="h-11" placeholder={allocation.kind==='credit_card'?'Card name':'Friend name'} value={allocation.personName || ''}
+                      {(allocation.kind === 'borrowed' || allocation.kind === 'credit_card') && <Input className="h-11" disabled={!!frozenSplit} placeholder={allocation.kind==='credit_card'?'Card name':'Friend name'} value={allocation.personName || ''}
                         onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,personName:e.target.value}:a))} />}
                       {allocation.kind === 'savings_goal' && <p className="text-xs font-medium text-amber-700 dark:text-amber-300">₹{Number(allocation.amount||0).toLocaleString('en-IN')} will reduce this savings goal.</p>}
                       {allocation.kind === 'savings_goal' && watchedAccountId && goalAllocationPortions(data, allocation, watchedAccountId, editingId).unresolved > 0.005 && (
@@ -564,14 +596,14 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                           <span className="block font-normal text-muted-foreground">Extra amount will move from there to {selectedAccount?.name || 'paid account'}, so it does not go minus.</span>
                         </label>
                       )}
-                      {allocations.length > 1 && <Button type="button" variant="ghost" className="h-10 text-destructive" onClick={()=>setAllocations(prev=>prev.filter((_,i)=>i!==index))}>Remove source</Button>}
+                      {effectiveAllocations.length > 1 && <Button type="button" variant="ghost" className="h-10 text-destructive" disabled={!!frozenSplit} onClick={()=>setAllocations(prev=>prev.filter((_,i)=>i!==index))}>Remove source</Button>}
                     </div>
                     );
                   })}
                   {splitSelecting && renderSourceList(true)}
                   <div className="grid grid-cols-2 gap-2">
-                    <Button type="button" variant="outline" className="h-11" disabled={!allocations.length || mappingRemaining <= 0} onClick={()=>setSplitSelecting(true)}>+ Use another source</Button>
-                    <Button type="button" variant="outline" className="h-11" disabled={!allocations.length || mappingRemaining === 0} onClick={()=>setAllocations(prev=>prev.map((a,i)=>{
+                    <Button type="button" variant="outline" className="h-11" disabled={!!frozenSplit || !effectiveAllocations.length || mappingRemaining <= 0} onClick={()=>setSplitSelecting(true)}>+ Use another source</Button>
+                    <Button type="button" variant="outline" className="h-11" disabled={!!frozenSplit || !effectiveAllocations.length || mappingRemaining === 0} onClick={()=>setAllocations(prev=>prev.map((a,i)=>{
                       if (i!==prev.length-1) return a;
                       const capacity = capacityFor(a);
                       const wanted = Math.max(0, Math.round((a.amount+mappingRemaining)*100)/100);
@@ -580,7 +612,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                   </div>
                   <div className="rounded-xl bg-background p-3 text-sm">
                     <p className="font-semibold">Confirm split</p>
-                    <p>{selectedAccount?.name || 'Account'} ₹{splitDisplay.paidPart.toLocaleString('en-IN')}{allocations.map(a=>{const n=a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`;return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{splitDisplay.summaryTotal.toLocaleString('en-IN')}</p>
+                    <p>{frozenSplit?.accountName || selectedAccount?.name || 'Account'} ₹{splitDisplay.paidPart.toLocaleString('en-IN')}{effectiveAllocations.map((a,index)=>{const n=frozenSplit?.sourceLabels[index] || (a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`);return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{splitDisplay.summaryTotal.toLocaleString('en-IN')}</p>
                     <p className={mappingRemaining===0?'text-green-600':'text-destructive'}>{mappingRemaining===0?'Fully mapped. Bank will not go wrong minus.':`Remaining to map: ₹${mappingRemaining.toLocaleString('en-IN')}`}</p>
                     {allocationError && <p className="text-destructive">{allocationError}</p>}
                   </div>
@@ -703,11 +735,11 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
             </div>
 
             <div className="sticky bottom-0 flex shrink-0 justify-end gap-2 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
-              <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none" onClick={onClose} disabled={form.formState.isSubmitting}>
+              <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none" onClick={onClose} disabled={form.formState.isSubmitting || !!frozenSplit}>
                 Cancel
               </Button>
-              <Button type="submit" className="h-11 flex-[1.4] bg-gradient-expense sm:flex-none" disabled={!formReady || form.formState.isSubmitting} aria-busy={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? 'Saving…' : isEditing ? 'Update Expense' : 'Add Expense'}
+              <Button type="submit" className="h-11 flex-[1.4] bg-gradient-expense sm:flex-none" disabled={!formReady || form.formState.isSubmitting || !!frozenSplit} aria-busy={form.formState.isSubmitting || !!frozenSplit}>
+                {form.formState.isSubmitting || frozenSplit ? 'Saving…' : isEditing ? 'Update Expense' : 'Add Expense'}
               </Button>
             </div>
           </form>

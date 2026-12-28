@@ -143,6 +143,28 @@ export function overspendSplitDisplay(
   };
 }
 
+/** Immutable split shown while an expense is saving/closing. A data
+ * refresh during save can briefly make the paid account look empty
+ * (Wallet ₹0), which would otherwise recalculate the extra as the
+ * full expense and inflate the goal allocation in the summary. */
+export function createOverspendSplitSnapshot(input: {
+  amount: number;
+  availableBalance: number;
+  allocations: OverspendAllocation[];
+  accountName?: string;
+  sourceLabels?: string[];
+}) {
+  return {
+    ...overspendSplitDisplay(input.amount, input.availableBalance, input.allocations),
+    amount: round2(Math.max(0, Number(input.amount || 0))),
+    availableBalance: Number.isFinite(input.availableBalance)
+      ? Math.max(0, round2(input.availableBalance)) : round2(Math.max(0, Number(input.amount || 0))),
+    accountName: input.accountName || 'Account',
+    allocations: input.allocations.map(allocation => ({ ...allocation })),
+    sourceLabels: [...(input.sourceLabels || [])],
+  };
+}
+
 /** Auto-adjust mapped sources when the user changes amount/account/date
  * after the form has opened. `previousExtra === null` is the opening
  * baseline: existing allocations are the actual saved extra and must

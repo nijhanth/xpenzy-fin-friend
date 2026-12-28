@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountFreeBalance, adjustAllocationsForExtraChange, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, linkedGoalSummary, overspendSplitDisplay, simulateOverspend, validateAllocations } from './overspend.ts';
+import { accountFreeBalance, adjustAllocationsForExtraChange, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, linkedGoalSummary, createOverspendSplitSnapshot, overspendSplitDisplay, simulateOverspend, validateAllocations } from './overspend.ts';
 import { allocatedByAccount, goalAllocations } from './moneySelectors.ts';
 
 const data = {
@@ -173,4 +173,26 @@ test('details linked goal derives Emergency Fund extra from mapping records', ()
   assert.equal(linkedGoalSummary(d,{id:'e1',goalId:null}),'Emergency Fund · ₹500 extra');
   assert.equal(linkedGoalSummary(d,{id:'other',goalId:'emg'}),'Emergency Fund');
   assert.equal(linkedGoalSummary(d,{id:'other',goalId:null}),'');
+});
+
+
+test('closing split snapshot stays Wallet 1000 + Goal 500 while save refresh shows Wallet 0', () => {
+  const allocations=[{kind:'savings_goal',amount:500,goalId:'emg'}];
+  const frozen=createOverspendSplitSnapshot({
+    amount:1500, availableBalance:1000, allocations,
+    accountName:'Personal Wallet', sourceLabels:['Emergency Fund'],
+  });
+  // Simulate the save/close refresh: paid account now reads empty and
+  // the live allocation object is mutated by auto-adjust.
+  allocations[0].amount=1500;
+  assert.deepEqual(overspendSplitDisplay(1500,0,allocations),{
+    extraNeeded:1500,paidPart:0,mappedTotal:1500,remaining:0,summaryTotal:1500,
+  });
+  assert.equal(frozen.accountName,'Personal Wallet');
+  assert.equal(frozen.availableBalance,1000);
+  assert.equal(frozen.paidPart,1000);
+  assert.equal(frozen.extraNeeded,500);
+  assert.deepEqual(frozen.allocations,[{kind:'savings_goal',amount:500,goalId:'emg'}]);
+  assert.deepEqual(frozen.sourceLabels,['Emergency Fund']);
+  assert.equal(frozen.summaryTotal,1500);
 });
