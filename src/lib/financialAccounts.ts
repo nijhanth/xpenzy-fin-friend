@@ -53,6 +53,43 @@ export const getAccountBalances = (
   return balances;
 };
 
+export type AccountBalanceMode = 'current' | 'beforeEntries';
+
+const round2 = (amount: number) => Math.round((Number(amount) || 0) * 100) / 100;
+
+/**
+ * Resolve what the user typed in Edit account into the stored
+ * start-of-day opening/restart baseline.
+ *
+ * - beforeEntries: typed amount is the balance before entries dated
+ *   on/after the balance date, so it is stored as-is and those entries
+ *   still add/deduct.
+ * - current: typed amount is the balance now, after those entries.
+ *   Store typed - entryNet as the baseline, so applying the same
+ *   entries (nothing deleted) lands exactly on the typed amount.
+ *   Example: typed ₹25,140 with today's transfers netting -₹6,000
+ *   stores a ₹31,140 baseline and tracked balance ₹25,140.
+ */
+export function resolveAccountBalanceInput(
+  data: Parameters<typeof getAccountBalances>[0],
+  accountId: string,
+  enteredAmount: number,
+  balanceDate: string,
+  mode: AccountBalanceMode,
+) {
+  const entered = round2(enteredAmount);
+  const projected = {
+    ...data,
+    accounts: data.accounts.map(account => account.id === accountId
+      ? { ...account, openingBalance: 0, openingBalanceDate: balanceDate }
+      : account),
+  };
+  const entryNet = round2(getAccountBalances(projected).get(accountId) || 0);
+  const openingBalance = mode === 'current' ? round2(entered - entryNet) : entered;
+  const trackedBalance = mode === 'current' ? entered : round2(entered + entryNet);
+  return { enteredAmount: entered, entryNet, openingBalance, trackedBalance };
+}
+
 export interface OpeningCutoffAccount { id: string; openingBalanceDate?: string; isActive?: boolean }
 
 /**
