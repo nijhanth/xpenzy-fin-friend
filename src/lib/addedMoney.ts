@@ -53,8 +53,11 @@ export function assetEventAddedAmount(event: NonNullable<AddedMoneyData['investm
     && (event.notes || '').includes('__xpenzy_property_spending__:')) {
     return Math.max(0, Number(event.fees || 0));
   }
-  return Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
-    + Number(event.fees || 0) + Number(event.taxes || 0));
+  const gross = Number(event.quantity || 0) * Number(event.unit_price || 0);
+  // Amount-only purchase records (import/detail variants) carry the
+  // cost in total_value with no quantity × unit price.
+  const cost = gross > 0 ? gross : Math.max(0, Number(event.total_value || 0));
+  return Math.max(0, cost + Number(event.fees || 0) + Number(event.taxes || 0));
 }
 
 /**
