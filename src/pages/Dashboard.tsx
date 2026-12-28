@@ -41,7 +41,7 @@ import { matchedEntriesForBudget, monthAllocationSummary, returnedCashInRange } 
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
-import { budgetExtraWarning } from '@/lib/accountSummary';
+import { budgetExtraWarning, monthFlowBreakdown, reconcileAccountGoals } from '@/lib/accountSummary';
 import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -513,6 +513,22 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const budgetGuidance = periodSafeGuidance(stats.remaining, budgetPeriodInterval);
   const guidanceDays = budgetGuidance.phase === 'current' ? budgetGuidance.daysLeft : budgetGuidance.daysInPeriod;
   const snapshot = netWorthSnapshot(data);
+  // My accounts rows only subtract goals assigned to shown active
+  // accounts. Reconcile against all goals so unassigned goal money
+  // gets its own row and row Free sums to header Free to spend.
+  const allocatedGoalsByAccount = allocatedByAccount(data);
+  const accountGoalSummary = reconcileAccountGoals({
+    moneyNow: totalAccountBalance,
+    totalGoals: snapshot.savingsInGoals,
+    assignedGoals: activeAccounts.reduce(
+      (total, item) => total + (allocatedGoalsByAccount.get(item.id) || 0), 0),
+  });
+  const monthFlow = monthFlowBreakdown({
+    income: stats.received,
+    expenses: stats.spent,
+    savingsAdded: stats.monthSavingsContributions,
+    investmentsAdded: stats.monthInvestmentContributions,
+  });
   const lendBorrowPending = (() => {
     const paid = new Map<string, number>();
     (data.lendBorrowPayments || []).forEach((p) => paid.set(p.entry_id, (paid.get(p.entry_id) || 0) + Number(p.amount || 0)));
@@ -1093,28 +1109,34 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
                 <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-300/80 to-transparent" aria-hidden />
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Money now · {activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</p>
-                <p className="mt-1.5 font-display text-[34px] font-extrabold leading-none tracking-tight tabular-nums">{inr(totalAccountBalance)}</p>
+                <p className="mt-1.5 font-display text-[34px] font-extrabold leading-none tracking-tight tabular-nums">{inrExactSigned(accountGoalSummary.moneyNow)}</p>
                 <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-white/65">Goals inside</p>
-                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inr(snapshot.savingsInGoals)}</p>
+                    <p className="text-[11px] font-medium text-white/65">Goals</p>
+                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inrExact(accountGoalSummary.totalGoals)}</p>
+                    {Math.abs(accountGoalSummary.unassignedGoals) > 0.005 && (
+                      <p className="mt-0.5 text-[11px] font-medium leading-4 text-amber-100">
+                        In accounts {inrExact(accountGoalSummary.assignedGoals)} · Not assigned {inrExactSigned(accountGoalSummary.unassignedGoals)}
+                      </p>
+                    )}
                   </div>
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium text-white/65">Free to spend</p>
-                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inr(snapshot.freeBalance)}</p>
+                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
                   </div>
                 </div>
-                {snapshot.goalsExceedAccounts && <p className="mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">Goals exceed money now by {inr(Math.abs(snapshot.freeBalance))}</p>}
+                {accountGoalSummary.freeToSpend < -0.005 && <p className="mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">Goals exceed money now by {inrExact(Math.abs(accountGoalSummary.freeToSpend))}</p>}
               </div>
 
               <section aria-label={`${currentMonthShort} flow`} className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
                 <h3 className="text-[13px] font-bold">{currentMonthShort} flow</h3>
                 <dl className="mt-2 space-y-1.5 text-sm tabular-nums">
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Income</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inr(stats.received)}</dd></div>
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inr(stats.spent)}</dd></div>
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{stats.monthSavingsContributions < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{stats.monthSavingsContributions < 0 ? '+' : '−'}{isLoading ? '—' : inr(Math.abs(stats.monthSavingsContributions))}</dd></div>
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{stats.monthInvestmentContributions < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{stats.monthInvestmentContributions < 0 ? '+' : '−'}{isLoading ? '—' : inr(Math.abs(stats.monthInvestmentContributions))}</dd></div>
-                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{currentMonthShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrSigned(stats.net)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Income</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.income)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.expenses)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.savingsAdded < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{monthFlow.savingsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.savingsAdded))}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.investmentsAdded < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{monthFlow.investmentsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.investmentsAdded))}</dd></div>
+                  <div className="flex items-center justify-between gap-3 border-t border-dashed border-border pt-2"><dt className="font-semibold">Saved</dt><dd className="font-bold">{isLoading ? '—' : inrExactSigned(monthFlow.saved)}</dd></div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{currentMonthShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrExactSigned(monthFlow.left)}</dd></div>
                 </dl>
               </section>
 
@@ -1135,12 +1157,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
 
               <section aria-label="Accounts">
                 <h3 className="mb-2 text-[13px] font-bold">Accounts</h3>
-              {activeAccounts.length === 0 ? (
+              {activeAccounts.length === 0 && Math.abs(accountGoalSummary.unassignedGoals) <= 0.005 ? (
                 <p className="py-2 text-center text-sm text-muted-foreground">No accounts yet</p>
               ) : (
               <div className="divide-y divide-border rounded-2xl border border-border">
                 {activeAccounts.map((item) => {
-                  const allocated = allocatedByAccount(data).get(item.id) || 0;
+                  const allocated = allocatedGoalsByAccount.get(item.id) || 0;
                   const balance = accountBalances.get(item.id) || 0;
                   return (
                   <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
@@ -1149,21 +1171,31 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                       <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
                     </div>
                     <div className="shrink-0 text-right">
-                      <p className="text-base font-bold tracking-tight tabular-nums">{inr(balance)}</p>
-                      <p className="text-[11px] font-medium tabular-nums text-foreground/70">Goals {inr(allocated)} · Free {inr(balance - allocated)}</p>
+                      <p className="text-base font-bold tracking-tight tabular-nums">{inrExactSigned(balance)}</p>
+                      <p className="text-[11px] font-medium tabular-nums text-foreground/70">Goals {inrExact(allocated)} · Free {inrExactSigned(balance - allocated)}</p>
                     </div>
                   </div>
                   );
                 })}
+                {Math.abs(accountGoalSummary.unassignedGoals) > 0.005 && (
+                  <div className="flex items-center justify-between gap-3 bg-amber-500/10 px-4 py-3.5">
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-semibold leading-5 tracking-tight">Goals not assigned</p>
+                      <p className="mt-0.5 text-xs leading-4 text-muted-foreground">Assign an account in Savings</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-base font-bold tracking-tight tabular-nums">{inrExactSigned(-accountGoalSummary.unassignedGoals)}</p>
+                      <p className="text-[11px] font-medium tabular-nums text-foreground/70">Goals {inrExactSigned(accountGoalSummary.unassignedGoals)} · Free {inrExactSigned(-accountGoalSummary.unassignedGoals)}</p>
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-3 bg-muted/40 px-4 py-3">
+                  <p className="text-sm font-bold">Free to spend</p>
+                  <p className="shrink-0 text-base font-extrabold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
+                </div>
               </div>
               )}
               </section>
-              {snapshot.unmappedGoalMoney > 0 && (
-                <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-                  <p className="text-sm font-semibold">Goals not in an account</p>
-                  <p className="shrink-0 text-sm font-bold tabular-nums">{inr(snapshot.unmappedGoalMoney)}</p>
-                </div>
-              )}
           </div>
           <DialogFooter>
             <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>{activeAccounts.length === 0 ? 'Add account' : 'Manage accounts'}</Button>
