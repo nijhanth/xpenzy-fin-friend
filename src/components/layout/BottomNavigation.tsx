@@ -69,10 +69,10 @@ const NavIconTile = ({ icon: Icon, active, tile, badge, badgeLabel, size = 'md' 
 }) => (
   <span className={cn(
     'relative flex shrink-0 items-center justify-center rounded-xl transition-all duration-200',
-    size === 'lg' ? 'h-10 w-10' : 'h-8 w-8',
+    size === 'lg' ? 'h-10 w-10' : 'h-9 w-9',
     active ? activeTile : (tile || 'bg-muted text-muted-foreground'),
   )}>
-    <Icon className={size === 'lg' ? 'h-5 w-5' : 'h-[18px] w-[18px]'} strokeWidth={active ? 2.4 : 2.1} aria-hidden />
+    <Icon className={size === 'lg' ? 'h-5 w-5' : 'h-5 w-5'} strokeWidth={active ? 2.4 : 2.1} aria-hidden />
     {badge !== undefined && badge > 0 && <Badge count={badge} label={badgeLabel || `${badge} unread notifications`} />}
   </span>
 );
@@ -183,13 +183,13 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
       aria-haspopup={expanded !== undefined ? 'dialog' : undefined}
       aria-expanded={expanded}
       className={cn(
-        'group relative flex min-h-[3.25rem] min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1 text-[11px] leading-none transition-all duration-200 active:scale-95',
+        'group relative flex min-h-[3.75rem] min-w-11 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-1.5 text-[11.5px] leading-none transition-all duration-200 active:scale-95',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         active ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-medium text-muted-foreground hover:text-foreground',
       )}
     >
       <NavIconTile icon={Icon} tile={tile} active={active} badge={badge} />
-      <span className="max-w-full whitespace-nowrap text-[10.5px] tracking-[-0.01em]">{label}</span>
+      <span className="max-w-full whitespace-nowrap text-[11.5px] tracking-[-0.01em]">{label}</span>
     </button>
   );
 
@@ -222,7 +222,7 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
           keyboardOpen && 'pointer-events-none translate-y-[calc(100%+2rem)]',
         )}
       >
-        <div className="mx-auto flex max-w-2xl items-end gap-0.5 px-2 pt-1 pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto flex max-w-2xl items-end gap-1 px-2 pt-1.5 pb-[env(safe-area-inset-bottom)]">
           {leftItems.map((i) => (
             <NavBtn key={i.id} {...i} label={t(i.label)} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
           ))}
@@ -234,11 +234,11 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
               aria-label="Add expense, income, savings, investment, reminder, lend, borrow or budget"
               aria-haspopup="dialog"
               aria-expanded={addOpen}
-              className="-mt-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 text-white shadow-xl shadow-emerald-600/35 ring-4 ring-background transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="-mt-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 text-white shadow-xl shadow-emerald-600/35 ring-4 ring-background transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <Plus className="h-6 w-6" aria-hidden />
             </button>
-            <span className="mt-0.5 text-[10.5px] font-bold leading-none text-emerald-700 dark:text-emerald-300">{t('add')}</span>
+            <span className="mt-1 text-[11.5px] font-bold leading-none text-emerald-700 dark:text-emerald-300">{t('add')}</span>
           </div>
           {rightItems.map((i) => (
             <NavBtn key={i.id} {...i} label={t(i.label)} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />

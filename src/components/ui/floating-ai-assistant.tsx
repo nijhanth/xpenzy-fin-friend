@@ -2449,7 +2449,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
           // clear of the bottom nav + safe area; AppLayout reserves
           // matching bottom padding so page content scrolls out from
           // under it instead of being covered.
-          className="group fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-11 min-w-11 items-center gap-2 rounded-2xl border border-white/50 bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1 pl-1 pr-3.5 text-[13px] font-bold text-white shadow-xl shadow-emerald-700/35 ring-1 ring-amber-300/70 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl hover:shadow-emerald-700/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 lg:bottom-6 lg:right-6"
+          className="group fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-11 min-w-11 items-center gap-2 rounded-2xl border border-white/50 bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1 pl-1 pr-3.5 text-[13px] font-bold text-white shadow-xl shadow-emerald-700/35 ring-1 ring-amber-300/70 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl hover:shadow-emerald-700/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 lg:bottom-6 lg:right-6"
         >
           <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 shadow-inner ring-1 ring-white/35">
             <Sparkles className="h-[18px] w-[18px] shrink-0 text-amber-200 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" strokeWidth={2.3} aria-hidden />
@@ -2464,7 +2464,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
           style={viewportBox && viewportBox.height < window.innerHeight - 80
             ? { top: viewportBox.offsetTop + 8, height: Math.max(320, viewportBox.height - 16), bottom: 'auto' }
             : undefined}
-          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] z-[60] flex h-[min(560px,calc(100dvh-6.5rem))] w-[calc(100vw-1.5rem)] max-w-[380px] animate-slide-up flex-col overflow-hidden rounded-[1.75rem] border-emerald-900/10 bg-white shadow-2xl shadow-emerald-950/25 ring-1 ring-emerald-900/5 dark:border-white/10 dark:bg-stone-950">
+          className="fixed bottom-[calc(6.25rem+env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] z-[60] flex h-[min(560px,calc(100dvh-6.5rem))] w-[calc(100vw-1.5rem)] max-w-[380px] animate-slide-up flex-col overflow-hidden rounded-[1.75rem] border-emerald-900/10 bg-white shadow-2xl shadow-emerald-950/25 ring-1 ring-emerald-900/5 dark:border-white/10 dark:bg-stone-950">
           <CardHeader className="shrink-0 space-y-0 bg-gradient-to-br from-emerald-700 via-teal-700 to-emerald-900 p-2.5 pb-2 text-white shadow-md">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
