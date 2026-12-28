@@ -6,6 +6,7 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
+  Banknote,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
@@ -14,6 +15,7 @@ import {
   ChartNoAxesColumn,
   CircleDollarSign,
   Info,
+  Landmark,
   PiggyBank,
   LogOut,
   Plus,
@@ -1138,37 +1140,50 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
       <Suspense fallback={null}><HomeFinancialOutlook isFinancialLoading={isLoading} /></Suspense>
       <Dialog open={accountsOpen} onOpenChange={handleAccountsOpenChange}>
-        <DialogContent className="max-h-[92dvh] overflow-y-auto overflow-x-hidden sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
-            <DialogDescription className="text-xs">Money now · {accountsFlowLabel} flow · Accounts</DialogDescription>
+        <DialogContent className="max-h-[92dvh] gap-3 overflow-y-auto overflow-x-hidden rounded-[28px] border-emerald-500/20 bg-[linear-gradient(160deg,#eefaf3_0%,#ffffff_45%,#fff8e8_100%)] p-4 shadow-[0_32px_80px_-24px_rgba(6,78,59,0.5)] dark:border-emerald-400/15 dark:bg-[linear-gradient(160deg,#071a14_0%,#050505_50%,#171207_100%)] sm:max-w-md sm:p-5">
+          <DialogHeader className="pr-12 text-left">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(145deg,#065f46,#22c55e)] text-white shadow-[0_12px_24px_-10px_rgba(22,163,74,0.8)] ring-1 ring-white/40">
+                <Wallet className="h-5 w-5" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <DialogTitle className="text-[22px] font-extrabold leading-6 tracking-tight">My accounts</DialogTitle>
+                <DialogDescription className="mt-0.5 text-xs font-medium">Money now · {accountsFlowLabel} flow · Accounts</DialogDescription>
+              </div>
+            </div>
           </DialogHeader>
           <div className="min-w-0 space-y-3">
-              <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
-                <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-300/80 to-transparent" aria-hidden />
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Money now · {activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</p>
-                <p className="mt-1.5 font-display text-[34px] font-extrabold leading-none tracking-tight tabular-nums">{inrExactSigned(accountGoalSummary.moneyNow)}</p>
-                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-white/65">Goals</p>
-                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inrExact(accountGoalSummary.totalGoals)}</p>
+              <div className="relative overflow-hidden rounded-[24px] p-5 text-white shadow-[0_24px_50px_-20px_rgba(6,78,59,0.85)] ring-1 ring-white/25 [animation:xpenzy-fade-up_.5s_ease_both]" style={{ background: 'radial-gradient(circle at 88% -10%, rgba(246,226,122,0.5), transparent 42%), radial-gradient(circle at -10% 110%, rgba(45,212,191,0.35), transparent 45%), linear-gradient(135deg, #06231b 0%, #14532d 52%, #16a34a 100%)' }}>
+                <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/90 to-transparent" aria-hidden />
+                <div className="pointer-events-none absolute -right-10 -top-14 h-36 w-36 rounded-full border border-white/15" aria-hidden />
+                <div className="pointer-events-none absolute -right-2 -top-6 h-20 w-20 rounded-full border border-amber-200/25" aria-hidden />
+                <span className="market-sheen pointer-events-none absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/25 to-transparent" aria-hidden />
+                <div className="relative flex items-center justify-between gap-3">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-100/75">Money now</p>
+                  <span className="rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-bold text-white ring-1 ring-white/20 backdrop-blur">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</span>
+                </div>
+                <p className="relative mt-2 font-display text-[38px] font-extrabold leading-none tracking-tight tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.25)]">{inrExactSigned(accountGoalSummary.moneyNow)}</p>
+                <div className="relative mt-4 grid grid-cols-2 gap-2.5">
+                  <div className="min-w-0 rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/15 backdrop-blur-md">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-100/80"><Target className="h-3.5 w-3.5 text-amber-200" aria-hidden />Goals</p>
+                    <p className="mt-1 truncate text-[17px] font-extrabold tabular-nums">{inrExact(accountGoalSummary.totalGoals)}</p>
                     {Math.abs(accountGoalSummary.unassignedGoals) > 0.005 && (
                       <p className="mt-0.5 text-[11px] font-medium leading-4 text-amber-100">
                         In accounts {inrExact(accountGoalSummary.assignedGoals)} · Not assigned {inrExactSigned(accountGoalSummary.unassignedGoals)}
                       </p>
                     )}
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-white/65">Free to spend</p>
-                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
+                  <div className="min-w-0 rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/15 backdrop-blur-md">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-100/80"><Wallet className="h-3.5 w-3.5 text-emerald-200" aria-hidden />Free to spend</p>
+                    <p className="mt-1 truncate text-[17px] font-extrabold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
                   </div>
                 </div>
-                {accountGoalSummary.freeToSpend < -0.005 && <p className="mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">Goals exceed money now by {inrExact(Math.abs(accountGoalSummary.freeToSpend))}</p>}
+                {accountGoalSummary.freeToSpend < -0.005 && <p className="relative mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 ring-1 ring-amber-200/25">Goals exceed money now by {inrExact(Math.abs(accountGoalSummary.freeToSpend))}</p>}
               </div>
 
               <section
                 aria-label={`${accountsFlowLabel} flow`}
-                className="touch-pan-y rounded-2xl border border-border bg-muted/30 px-4 py-3"
+                className="touch-pan-y rounded-[24px] border border-emerald-500/15 bg-white/70 px-4 py-3.5 shadow-[0_18px_40px_-24px_rgba(6,78,59,0.45)] ring-1 ring-white/60 backdrop-blur-xl [animation:xpenzy-fade-up_.5s_ease_.07s_both] dark:border-white/10 dark:bg-white/[0.06] dark:ring-white/10"
                 onTouchStart={(event) => { accountsFlowTouchX.current = event.touches[0]?.clientX ?? null; }}
                 onTouchEnd={(event) => {
                   const startX = accountsFlowTouchX.current;
@@ -1180,7 +1195,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <button type="button" aria-label="Previous month" onClick={() => shiftAccountsFlowMonth(-1)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background/70">
+                  <button type="button" aria-label="Previous month" onClick={() => shiftAccountsFlowMonth(-1)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20 transition active:scale-95 dark:text-emerald-300">
                     <ChevronLeft className="h-5 w-5" aria-hidden />
                   </button>
                   <button
@@ -1191,18 +1206,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                       setAccountsFlowPickerYear(accountsFlowMonth.year);
                       setAccountsFlowPickerOpen((open) => !open);
                     }}
-                    className="flex min-w-0 items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-bold"
+                    className="flex min-w-0 items-center gap-1.5 rounded-full bg-[linear-gradient(120deg,rgba(22,163,74,0.14),rgba(212,175,55,0.16))] px-3.5 py-2 text-[13px] font-extrabold ring-1 ring-emerald-500/20 transition active:scale-[0.98]"
                   >
                     <span className="truncate">{accountsFlowLabel} flow</span>
                     <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   </button>
-                  <button type="button" aria-label="Next month" onClick={() => shiftAccountsFlowMonth(1)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background/70">
+                  <button type="button" aria-label="Next month" onClick={() => shiftAccountsFlowMonth(1)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20 transition active:scale-95 dark:text-emerald-300">
                     <ChevronRight className="h-5 w-5" aria-hidden />
                   </button>
                 </div>
-                <p className="mt-0.5 text-center text-[11px] font-medium text-muted-foreground">Swipe or tap month</p>
+                <p className="mt-1.5 flex items-center justify-center gap-1 text-center text-[11px] font-semibold text-muted-foreground"><CalendarDays className="h-3.5 w-3.5" aria-hidden />Swipe or tap month</p>
                 {accountsFlowPickerOpen && (
-                  <div className="mt-3 rounded-xl border border-border bg-background/70 p-3">
+                  <div className="mt-3 rounded-2xl border border-emerald-500/15 bg-white/80 p-3 shadow-inner backdrop-blur dark:bg-black/30">
                     <div className="flex items-center justify-between gap-2">
                       <button type="button" aria-label="Previous year" onClick={() => setAccountsFlowPickerYear((y) => y - 1)} className="flex h-9 w-9 items-center justify-center rounded-full border border-border">
                         <ChevronLeft className="h-5 w-5" aria-hidden />
@@ -1225,8 +1240,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                               setAccountsFlowPickerOpen(false);
                             }}
                             className={selected
-                              ? 'h-10 rounded-lg bg-emerald-600 text-[13px] font-bold text-white'
-                              : 'h-10 rounded-lg border border-border text-[13px] font-semibold'}
+                              ? 'h-10 rounded-xl bg-[linear-gradient(145deg,#059669,#22c55e)] text-[13px] font-bold text-white shadow-[0_10px_20px_-10px_rgba(22,163,74,0.9)]'
+                              : 'h-10 rounded-xl bg-muted/50 text-[13px] font-semibold ring-1 ring-border/60 transition active:scale-95'}
                           >
                             {new Date(2024, monthIndex, 1).toLocaleDateString(locale, { month: 'short' })}
                           </button>
@@ -1235,25 +1250,25 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     </div>
                   </div>
                 )}
-                <dl className="mt-2 space-y-1.5 text-sm tabular-nums">
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Income</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.income)}</dd></div>
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.expenses)}</dd></div>
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.savingsAdded < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{monthFlow.savingsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.savingsAdded))}</dd></div>
-                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.investmentsAdded < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{monthFlow.investmentsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.investmentsAdded))}</dd></div>
+                <dl className="mt-3 space-y-2 text-sm tabular-nums">
+                  <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"><TrendingUp className="h-3.5 w-3.5" aria-hidden /></span>Income</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.income)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-rose-500/12 text-rose-600 dark:text-rose-400"><ReceiptText className="h-3.5 w-3.5" aria-hidden /></span>Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.expenses)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400"><PiggyBank className="h-3.5 w-3.5" aria-hidden /></span>{monthFlow.savingsAdded < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{monthFlow.savingsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.savingsAdded))}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-sky-500/12 text-sky-600 dark:text-sky-400"><TrendingUp className="h-3.5 w-3.5" aria-hidden /></span>{monthFlow.investmentsAdded < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{monthFlow.investmentsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.investmentsAdded))}</dd></div>
                   {monthFlow.lendBorrow.lent > 0.005 && (
-                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Lent to friends</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.lendBorrow.lent)}</dd></div>
+                    <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-violet-500/12 text-violet-600 dark:text-violet-400"><HandCoins className="h-3.5 w-3.5" aria-hidden /></span>Lent to friends</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.lendBorrow.lent)}</dd></div>
                   )}
                   {monthFlow.lendBorrow.borrowed > 0.005 && (
-                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Borrowed</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.lendBorrow.borrowed)}</dd></div>
+                    <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400"><HandCoins className="h-3.5 w-3.5" aria-hidden /></span>Borrowed</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.lendBorrow.borrowed)}</dd></div>
                   )}
                   {monthFlow.lendBorrow.returned > 0.005 && (
-                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Returned to you</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.lendBorrow.returned)}</dd></div>
+                    <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"><ArrowDownLeft className="h-3.5 w-3.5" aria-hidden /></span>Returned to you</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.lendBorrow.returned)}</dd></div>
                   )}
                   {monthFlow.lendBorrow.paidBack > 0.005 && (
-                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Paid back</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.lendBorrow.paidBack)}</dd></div>
+                    <div className="flex items-center justify-between gap-3"><dt className="flex min-w-0 items-center gap-2.5 font-medium text-foreground/80"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-rose-500/12 text-rose-600 dark:text-rose-400"><ArrowUpRight className="h-3.5 w-3.5" aria-hidden /></span>Paid back</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.lendBorrow.paidBack)}</dd></div>
                   )}
-                  <div className="flex items-center justify-between gap-3 border-t border-dashed border-border pt-2"><dt className="font-semibold">Saved</dt><dd className="font-bold">{isLoading ? '—' : inrExactSigned(monthFlow.saved)}</dd></div>
-                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{accountsFlowShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrExactSigned(monthFlow.left)}</dd></div>
+                  <div className="flex items-center justify-between gap-3 rounded-2xl bg-emerald-500/[0.08] px-3 py-2.5 ring-1 ring-emerald-500/15"><dt className="flex items-center gap-2 font-bold"><PiggyBank className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden />Saved</dt><dd className="font-extrabold text-emerald-700 dark:text-emerald-300">{isLoading ? '—' : inrExactSigned(monthFlow.saved)}</dd></div>
+                  <div className="flex items-center justify-between gap-3 rounded-2xl bg-[linear-gradient(120deg,rgba(22,163,74,0.16),rgba(212,175,55,0.18))] px-3 py-3 ring-1 ring-emerald-500/20"><dt className="flex items-center gap-2 font-extrabold"><Wallet className="h-4 w-4 text-emerald-700 dark:text-emerald-300" aria-hidden />{accountsFlowShort} left</dt><dd className="text-[17px] font-extrabold">{isLoading ? '—' : inrExactSigned(monthFlow.left)}</dd></div>
                 </dl>
               </section>
 
@@ -1261,31 +1276,35 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 const warning = budgetExtraWarning(accountsFlowBudgetPlan, monthFlow.income);
                 if (!warning || isLoading) return null;
                 return (
-                  <div role="alert" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+                  <div role="alert" className="flex gap-3 rounded-[20px] border border-amber-500/30 bg-[linear-gradient(130deg,rgba(245,158,11,0.14),rgba(255,255,255,0.55))] px-4 py-3 text-sm shadow-[0_14px_30px_-20px_rgba(217,119,6,0.7)] backdrop-blur dark:bg-[linear-gradient(130deg,rgba(245,158,11,0.16),rgba(255,255,255,0.04))]"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400"><Info className="h-4 w-4" aria-hidden /></span><div className="min-w-0">
                     <p className="font-bold">Budget plan {accountsFlowLabel} {inr(warning.plan)}</p>
                     <p className="mt-0.5 text-[13px] font-medium text-foreground/80">
                       {warning.incomeMissing
                         ? 'Income not added yet'
                         : <>Income {inr(warning.income)} · <span className="font-bold">Extra {inr(warning.extra)} from old balance</span></>}
                     </p>
+                    </div>
                   </div>
                 );
               })()}
 
-              <section aria-label="Accounts">
-                <h3 className="mb-2 text-[13px] font-bold">Accounts</h3>
+              <section aria-label="Accounts" className="[animation:xpenzy-fade-up_.5s_ease_.14s_both]">
+                <div className="mb-2 flex items-center justify-between px-0.5"><h3 className="flex items-center gap-2 text-[13px] font-extrabold uppercase tracking-[0.08em] text-foreground/70"><Landmark className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden />Accounts</h3><span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-500/15 dark:text-emerald-300">{activeAccounts.length}</span></div>
               {activeAccounts.length === 0 && Math.abs(accountGoalSummary.unassignedGoals) <= 0.005 ? (
                 <p className="py-2 text-center text-sm text-muted-foreground">No accounts yet</p>
               ) : (
-              <div className="divide-y divide-border rounded-2xl border border-border">
+              <div className="divide-y divide-border/60 overflow-hidden rounded-[24px] border border-emerald-500/12 bg-white/70 shadow-[0_18px_40px_-26px_rgba(6,78,59,0.5)] ring-1 ring-white/60 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.06] dark:ring-white/10">
                 {activeAccounts.map((item) => {
                   const allocated = allocatedGoalsByAccount.get(item.id) || 0;
                   const balance = accountBalances.get(item.id) || 0;
                   return (
-                  <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                    <div className="min-w-0">
+                  <div key={item.id} className="flex items-center justify-between gap-3 px-3.5 py-3.5 transition hover:bg-emerald-500/[0.04]">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(145deg,rgba(22,163,74,0.16),rgba(212,175,55,0.18))] text-emerald-700 ring-1 ring-emerald-500/15 dark:text-emerald-300">
+                      {item.accountType === 'cash' ? <Banknote className="h-5 w-5" aria-hidden /> : item.accountType === 'wallet' ? <Wallet className="h-5 w-5" aria-hidden /> : item.accountType === 'other' ? <CircleDollarSign className="h-5 w-5" aria-hidden /> : <Landmark className="h-5 w-5" aria-hidden />}
+                    </span>
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-[15px] font-semibold leading-5 tracking-tight">{item.bankName} · {item.accountType === 'wallet' ? 'Wallet' : item.accountType === 'cash' ? 'Cash' : item.accountType === 'other' ? 'Other' : 'Bank'}</p>
-                      <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
+                      <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground"><span className="truncate">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}</span>{item.isDefault && <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] font-bold text-amber-700 ring-1 ring-amber-500/25 dark:text-amber-300">Default</span>}</p>
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-base font-bold tracking-tight tabular-nums">{inrExactSigned(balance)}</p>
@@ -1295,8 +1314,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   );
                 })}
                 {Math.abs(accountGoalSummary.unassignedGoals) > 0.005 && (
-                  <div className="flex items-center justify-between gap-3 bg-amber-500/10 px-4 py-3.5">
-                    <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-3 bg-[linear-gradient(120deg,rgba(245,158,11,0.14),transparent)] px-3.5 py-3.5"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/25 dark:text-amber-400"><Target className="h-5 w-5" aria-hidden /></span>
+                    <div className="min-w-0 flex-1">
                       <p className="text-[15px] font-semibold leading-5 tracking-tight">Goals not assigned</p>
                       <p className="mt-0.5 text-xs leading-4 text-muted-foreground">Assign an account in Savings</p>
                     </div>
@@ -1306,7 +1325,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     </div>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-3 bg-muted/40 px-4 py-3">
+                <div className="flex items-center justify-between gap-3 bg-[linear-gradient(120deg,rgba(22,163,74,0.12),rgba(212,175,55,0.14))] px-4 py-3">
                   <p className="text-sm font-bold">Free to spend</p>
                   <p className="shrink-0 text-base font-extrabold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
                 </div>
@@ -1315,25 +1334,27 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               </section>
 
               {(lendBorrowCurrent.toReceive.length > 0 || lendBorrowCurrent.toPay.length > 0) && (
-                <section aria-label="Lend and borrow pending">
+                <section aria-label="Lend and borrow pending" className="[animation:xpenzy-fade-up_.5s_ease_.2s_both]">
                   <button
                     type="button"
                     onClick={() => { setAccountsOpen(false); onNavigate('lend-borrow'); }}
-                    className="block w-full rounded-2xl border border-border px-4 py-3 text-left transition active:scale-[0.99]"
+                    className="block w-full rounded-[24px] border border-violet-500/15 bg-[linear-gradient(145deg,rgba(139,92,246,0.10),rgba(255,255,255,0.65)_55%,rgba(245,158,11,0.10))] px-4 py-3.5 text-left shadow-[0_18px_40px_-26px_rgba(109,40,217,0.55)] ring-1 ring-white/60 backdrop-blur-xl transition active:scale-[0.99] dark:bg-[linear-gradient(145deg,rgba(139,92,246,0.14),rgba(255,255,255,0.04)_55%,rgba(245,158,11,0.10))] dark:ring-white/10"
                     aria-label="Open Lend and Borrow details"
                   >
                     {lendBorrowCurrent.toReceive.length > 0 && (
                       <>
                         <span className="flex items-center justify-between gap-3">
-                          <span className="text-[13px] font-bold">To receive</span>
+                          <span className="flex items-center gap-2 text-[13px] font-extrabold"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/20 dark:text-emerald-400"><HandCoins className="h-4 w-4" aria-hidden /></span>To receive</span>
                           <span className="text-base font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">{inrExact(lendBorrowCurrent.totalToReceive)}</span>
                         </span>
                         {lendBorrowCurrent.toReceive.map((row) => (
                           <span key={`lend-${row.personName}`} className="mt-1.5 flex items-center justify-between gap-3 text-sm">
-                            <span className="min-w-0 truncate text-muted-foreground">
-                              {row.personName}
+                            <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(145deg,#059669,#d4af37)] text-[11px] font-extrabold uppercase text-white ring-1 ring-white/50">{row.personName.trim().slice(0, 2) || '?'}</span>
+                              <span className="min-w-0 truncate">{row.personName}
                               {row.latestDate ? ` · Lent ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
                               {row.dueDate ? ` · Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                              </span>
                             </span>
                             <span className="shrink-0 font-semibold tabular-nums">{inrExact(row.outstanding)}</span>
                           </span>
@@ -1343,30 +1364,32 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     {lendBorrowCurrent.toPay.length > 0 && (
                       <>
                         <span className={`flex items-center justify-between gap-3 ${lendBorrowCurrent.toReceive.length > 0 ? 'mt-3 border-t border-dashed border-border pt-3' : ''}`}>
-                          <span className="text-[13px] font-bold">To pay</span>
+                          <span className="flex items-center gap-2 text-[13px] font-extrabold"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/25 dark:text-amber-400"><HandCoins className="h-4 w-4" aria-hidden /></span>To pay</span>
                           <span className="text-base font-extrabold tabular-nums text-amber-600 dark:text-amber-400">{inrExact(lendBorrowCurrent.totalToPay)}</span>
                         </span>
                         {lendBorrowCurrent.toPay.map((row) => (
                           <span key={`borrow-${row.personName}`} className="mt-1.5 flex items-center justify-between gap-3 text-sm">
-                            <span className="min-w-0 truncate text-muted-foreground">
-                              {row.personName}
+                            <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(145deg,#059669,#d4af37)] text-[11px] font-extrabold uppercase text-white ring-1 ring-white/50">{row.personName.trim().slice(0, 2) || '?'}</span>
+                              <span className="min-w-0 truncate">{row.personName}
                               {row.latestDate ? ` · Borrowed ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
                               {row.dueDate ? ` · Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                              </span>
                             </span>
                             <span className="shrink-0 font-semibold tabular-nums">{inrExact(row.outstanding)}</span>
                           </span>
                         ))}
                       </>
                     )}
-                    <span className="mt-2 flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+                    <span className="mt-2.5 flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                       Tap for Lend &amp; Borrow details <ChevronRight className="h-3.5 w-3.5" aria-hidden />
                     </span>
                   </button>
                 </section>
               )}
           </div>
-          <DialogFooter>
-            <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>{activeAccounts.length === 0 ? 'Add account' : 'Manage accounts'}</Button>
+          <DialogFooter className="sticky bottom-0 z-10 -mx-1 bg-gradient-to-t from-background via-background/90 to-transparent px-1 pb-1 pt-3 backdrop-blur-sm">
+            <Button className="h-12 w-full rounded-2xl bg-[linear-gradient(120deg,#047857,#22c55e)] text-[15px] font-bold text-white shadow-[0_16px_32px_-14px_rgba(22,163,74,0.9)] ring-1 ring-white/30 transition hover:brightness-105 active:scale-[0.99]" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>{activeAccounts.length === 0 ? 'Add account' : 'Manage accounts'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
