@@ -340,7 +340,17 @@ const budgetMatchesInvestmentType = (budgetCategory: string, investment: NonNull
  *  old holding is money back, not this period's investing. A simple
  *  holding with no transactions/events (e.g. Digi Gold added with a
  *  starting amount) counts its starting invested amount in its start
- *  period, same as Home "investments added". */
+ *  period, same as Home "investments added".
+ *
+ *  No pre-opening-history exclusion here: resetting an account to its
+ *  current balance on 28 Dec moves the balance date to 28 Dec, but a
+ *  Digi Gold purchase on 5 Dec and statement SIP contributions on
+ *  18 Dec are still December investing and must fill the December
+ *  budget. The opening cutoff governs account balances / cash flow
+ *  (old entries must not deduct again), not whether this period's
+ *  budget was used. Statement snapshot rows stay excluded — they are
+ *  valuation/invested-change bookkeeping; the separate "Statement
+ *  contribution:" row is the actual money added. */
 function investmentEntriesForBudget(
   investmentIds: Set<string>,
   data: CarryData,
@@ -350,14 +360,12 @@ function investmentEntriesForBudget(
   const entries: MatchedEntry[] = [
     ...data.investmentTransactions
       .filter((transaction) => investmentIds.has(transaction.investment_id)
-        && !isPreOpeningHistory(data.accounts, transaction.account_id, transaction.date)
         && Number(transaction.amount || 0) > 0
         && !transaction.notes?.startsWith('Statement snapshot:')
         && isDateInInterval(transaction.date, interval))
       .map((transaction) => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date })),
     ...(data.investmentAssetEvents || [])
       .filter((event) => investmentIds.has(event.investment_id)
-        && !isPreOpeningHistory(data.accounts, event.account_id, event.date)
         && event.event_type === 'purchase'
         && isDateInInterval(event.date, interval))
       .map((event) => ({
@@ -379,7 +387,6 @@ function investmentEntriesForBudget(
         event.investment_id === investment.id && event.date <= `${interval.end.getFullYear()}-${String(interval.end.getMonth() + 1).padStart(2, '0')}-${String(interval.end.getDate()).padStart(2, '0')}`);
     const starting = Number(investment.initial_invested || investment.invested || 0);
     if (!represented && starting > 0
-      && !isPreOpeningHistory(data.accounts, null, investment.date)
       && isDateInInterval(investment.date, interval)) {
       entries.push({ id: `investment-starting:${investment.id}`, amount: starting, date: investment.date });
     }

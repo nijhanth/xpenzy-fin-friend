@@ -130,3 +130,46 @@ test('unrelated investment does not match a different budget name', () => {
   };
   assert.equal(used(budget('Other & Emergency › ICICI Prudential Mutual Fund'), data), 0);
 });
+
+test('main account exact: Dec buys before 28 Dec account reset still fill Dec budgets', () => {
+  // Main account 28 Dec 2026: SBI/ICICI reset to current balance
+  // (balance date 2026-12-28), Wallet opened 2026-12-19. Digi Gold
+  // asset purchase ₹1,000 on 5 Dec; ICICI/Nippon statement
+  // contributions ₹1,000 on 18 Dec. Budgets are expense-category
+  // budgets named exactly after the investments. All showed ₹0 used
+  // because the buys predate the reset balance dates.
+  const data = {
+    ...empty,
+    accounts: [
+      { id: 'sbi', openingBalance: 25140, openingBalanceDate: '2026-12-28' },
+      { id: 'icici-bank', openingBalance: 1082, openingBalanceDate: '2026-12-28' },
+      { id: 'wallet', openingBalance: 1000, openingBalanceDate: '2026-12-19' },
+    ],
+    investments: [
+      { id: 'digi', name: 'Digi Gold', type: 'Gold', initial_invested: 1000, invested: 1000, date: '2026-12-05' },
+      { id: 'icici-mf', name: 'ICICI Prudential Large Cap Fund Direct Growth', type: 'Mutual Fund', initial_invested: 0, invested: 12999.18, date: '2024-02-01', notes: 'Imported from mutual fund statement snapshots.' },
+      { id: 'nippon-mf', name: 'Nippon India Multi Cap Fund Direct Growth', type: 'Mutual Fund', initial_invested: 0, invested: 33999.19, date: '2024-02-01', notes: 'Imported from mutual fund statement snapshots.' },
+    ],
+    investmentTransactions: [
+      { id: 'c1', investment_id: 'icici-mf', amount: 1000, date: '2026-12-18', account_id: 'sbi', notes: 'Statement contribution: actual contribution for 2026-12-18' },
+      { id: 'c2', investment_id: 'nippon-mf', amount: 1000, date: '2026-12-18', account_id: 'sbi', notes: 'Statement contribution: actual contribution for 2026-12-18' },
+      // Snapshot bookkeeping on the same date must not double-count.
+      { id: 'snap1', investment_id: 'icici-mf', amount: 1000, date: '2026-12-18', notes: 'Statement snapshot: invested=12999.18' },
+      { id: 'snap2', investment_id: 'nippon-mf', amount: 0.05, date: '2026-12-18', notes: 'Statement snapshot: invested=33999.19' },
+    ],
+    investmentAssetEvents: [
+      // Amount-only asset purchase variant: cost in total_value.
+      { id: 'buy-digi', investment_id: 'digi', event_type: 'purchase', date: '2026-12-05', quantity: null, unit_price: null, total_value: 1000, fees: 0, taxes: 0, account_id: 'icici-bank' },
+    ],
+  };
+  for (const category of [
+    'Other & Emergency › Digi Gold',
+    'Other & Emergency › ICICI Prudential Large Cap Fund Direct Growth',
+    'Other & Emergency › Nippon India Multi Cap Fund Direct Growth',
+  ]) {
+    const spent = used(budget(category), data);
+    assert.equal(spent, 1000, category);
+    assert.equal(Math.round((spent / 1000) * 100), 100, category);
+    assert.equal(1000 - spent, 0, category);
+  }
+});
