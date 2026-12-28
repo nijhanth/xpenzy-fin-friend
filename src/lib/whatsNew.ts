@@ -10,7 +10,7 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.10',
+  version: '1.0.11',
   date: '28 Dec 2026',
   title: 'Clear accounts, all pages open',
   items: [
