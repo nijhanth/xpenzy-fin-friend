@@ -1,4 +1,5 @@
 import { getAccountBalances } from './financialAccounts.ts';
+import { goalKeptByAccount } from './moneySelectors.ts';
 import type { FinancialData, OverspendAllocation } from '@/types/financial';
 
 export const overspendMarker = (expenseId: string) => `[xpenzy-overspend:${expenseId}]`;
@@ -44,14 +45,7 @@ export function accountFreeBalance(data: FinancialData, accountId: string): numb
   const allocated = data.savings.reduce((sum, goal) => {
     const used = data.expenses.filter(e => e.goalId === goal.id).reduce((x, e) => x + Number(e.amount || 0), 0);
     const available = Math.max(0, Number(goal.current || 0) - used);
-    if (goal.kept_account_id) return sum + (goal.kept_account_id === accountId ? available : 0);
-    let assigned = 0;
-    for (const tx of data.savingsTransactions || []) {
-      if (tx.savings_goal_id !== goal.id) continue;
-      const kept = tx.destination_account_id || tx.account_id;
-      if (kept === accountId) assigned += Number(tx.amount || 0);
-    }
-    return sum + Math.max(0, Math.min(available, assigned));
+    return sum + (goalKeptByAccount(goal, data.savingsTransactions, available, data.transfers).get(accountId) || 0);
   }, 0);
   return round2(balance - allocated);
 }
@@ -108,8 +102,12 @@ export function allocationsForExpense(data: FinancialData, expenseId: string): O
       personName: isCard ? e.person_name.replace(/^Credit Card\s*·?\s*/, '') : e.person_name,
     });
   }
+  // One deduction row per kept-account portion; merge back into a
+  // single goal allocation for the edit form.
   for (const t of (data.savingsTransactions || []).filter(t => hasOverspendMarker(t.notes, expenseId))) {
-    out.push({ kind: 'savings_goal', amount: Math.abs(Number(t.amount)), goalId: t.savings_goal_id });
+    const existing = out.find(a => a.kind === 'savings_goal' && a.goalId === t.savings_goal_id);
+    if (existing) existing.amount = round2(existing.amount + Math.abs(Number(t.amount)));
+    else out.push({ kind: 'savings_goal', amount: Math.abs(Number(t.amount)), goalId: t.savings_goal_id });
   }
   for (const t of (data.investmentTransactions || []).filter(t => hasOverspendMarker(t.notes, expenseId))) {
     out.push({
@@ -125,15 +123,7 @@ export function goalAllocationsInAccount(data: FinancialData, accountId: string)
   return data.savings.map(goal => {
     const used = data.expenses.filter(e => e.goalId === goal.id).reduce((s,e)=>s+Number(e.amount||0),0);
     const available = Math.max(0, Number(goal.current||0)-used);
-    let allocated = 0;
-    if (goal.kept_account_id) allocated = goal.kept_account_id === accountId ? available : 0;
-    else {
-      for (const tx of data.savingsTransactions || []) {
-        if (tx.savings_goal_id !== goal.id) continue;
-        if ((tx.destination_account_id || tx.account_id) === accountId) allocated += Number(tx.amount||0);
-      }
-      allocated = Math.max(0, Math.min(available, allocated));
-    }
+    const allocated = goalKeptByAccount(goal, data.savingsTransactions, available, data.transfers).get(accountId) || 0;
     return { goal, allocated: round2(allocated), available: round2(available) };
   }).filter(item => item.allocated > 0);
 }
@@ -150,21 +140,8 @@ export function goalKeptAllocations(data: FinancialData, goalId: string, editing
   const goal = clean.savings.find(g => g.id === goalId);
   if (!goal) return [] as { accountId: string; allocated: number }[];
   const available = goalAvailable(data, goalId, editingId);
-  if (goal.kept_account_id) return [{ accountId: goal.kept_account_id, allocated: available }];
-  const assigned = new Map<string, number>();
-  for (const tx of clean.savingsTransactions || []) {
-    if (tx.savings_goal_id !== goalId) continue;
-    const kept = tx.destination_account_id || tx.account_id;
-    if (kept) assigned.set(kept, (assigned.get(kept) || 0) + Number(tx.amount || 0));
-  }
-  let remaining = available;
-  const out: { accountId: string; allocated: number }[] = [];
-  for (const [accountId, amount] of assigned) {
-    const allocated = round2(Math.max(0, Math.min(amount, remaining)));
-    if (allocated > 0) { out.push({ accountId, allocated }); remaining = round2(remaining - allocated); }
-    if (remaining <= 0) break;
-  }
-  return out;
+  return [...goalKeptByAccount(goal, clean.savingsTransactions, available, clean.transfers).entries()]
+    .map(([accountId, allocated]) => ({ accountId, allocated }));
 }
 
 /** Split a goal allocation into kept-account portions. Same-account
@@ -179,9 +156,6 @@ export function goalAllocationPortions(
   editingId?: string | null,
 ) {
   const amount = round2(Number(allocation.amount || 0));
-  if (allocation.keptAccountId) {
-    return { portions: [{ accountId: allocation.keptAccountId, amount }], unresolved: 0 };
-  }
   const kept = goalKeptAllocations(data, allocation.goalId || '', editingId)
     .sort((a, b) => Number(b.accountId === paidAccountId) - Number(a.accountId === paidAccountId));
   let remaining = amount;
@@ -190,6 +164,14 @@ export function goalAllocationPortions(
     const portion = round2(Math.min(item.allocated, remaining));
     if (portion > 0) { portions.push({ accountId: item.accountId, amount: portion }); remaining = round2(remaining - portion); }
     if (remaining <= 0) break;
+  }
+  // Assigned kept portions are used first; a user-chosen kept
+  // account only covers the still-unassigned remainder.
+  if (remaining > 0 && allocation.keptAccountId) {
+    const existing = portions.find(part => part.accountId === allocation.keptAccountId);
+    if (existing) existing.amount = round2(existing.amount + remaining);
+    else portions.push({ accountId: allocation.keptAccountId, amount: round2(remaining) });
+    remaining = 0;
   }
   return { portions, unresolved: Math.max(0, remaining) };
 }

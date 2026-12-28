@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountFreeBalance, allocationsForExpense, expenseAvailableBalance, goalAllocationPortions, simulateOverspend, validateAllocations } from './overspend.ts';
+import { accountFreeBalance, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, simulateOverspend, validateAllocations } from './overspend.ts';
+import { allocatedByAccount, goalAllocations } from './moneySelectors.ts';
 
 const data = {
   accounts: [
@@ -90,4 +91,61 @@ test('goal transfer does not rebuild as second account allocation', () => {
   d.transfers=[{id:'t1',from_account_id:'bank',to_account_id:'wallet',amount:500,date:'2026-12-28',notes:'Goal money for expense [xpenzy-overspend:e1]'}];
   d.savingsTransactions=[{id:'s1',savings_goal_id:'g',amount:-500,date:'2026-12-28',notes:'Extra [xpenzy-overspend:e1]',account_transfer_id:'t1'}];
   assert.deepEqual(allocationsForExpense(d,'e1'),[{kind:'savings_goal',amount:500,goalId:'g'}]);
+});
+
+test('partially assigned goal: extra deduction reduces kept-account allocation first, edit/delete restore', () => {
+  // Emergency Fund ₹10,000, only ₹5,000 assigned/kept in ICICI
+  // (₹5,000 unassigned); another goal ₹2,000 in ICICI.
+  // ICICI balance ₹7,208, allocated ₹7,000, free ₹208.
+  const d = {
+    accounts:[
+      {id:'wallet',name:'Wallet',openingBalance:1000,openingBalanceDate:'2026-12-01',isActive:true},
+      {id:'icici',name:'ICICI',openingBalance:7208,openingBalanceDate:'2026-12-01',isActive:true},
+    ],
+    income:[],expenses:[],
+    savings:[
+      {id:'emg',name:'Emergency Fund',target:20000,current:10000,kept_account_id:'icici'},
+      {id:'other',name:'Other',target:2000,current:2000,kept_account_id:'icici'},
+    ],
+    investments:[],investmentTransactions:[],investmentAssetDetails:[],investmentAssetEvents:[],
+    savingsTransactions:[
+      {id:'a1',savings_goal_id:'emg',amount:5000,date:'2026-12-02',destination_account_id:'icici',account_id:'icici'},
+      {id:'a2',savings_goal_id:'other',amount:2000,date:'2026-12-02',destination_account_id:'icici',account_id:'icici'},
+    ],
+    budgets:[],transfers:[],lendBorrowEntries:[],lendBorrowPayments:[],
+  };
+  assert.equal(allocatedByAccount(d).get('icici'),7000);
+  assert.equal(accountFreeBalance(d,'icici'),208);
+  const before=goalAllocations(d).find(a=>a.goalId==='emg');
+  assert.equal(before.byAccount.get('icici'),5000);
+  assert.equal(before.unmapped,5000);
+  // Wallet ₹1,000 expense ₹1,500, extra ₹500 from Emergency Fund.
+  assert.deepEqual(goalAllocationPortions(d,{kind:'savings_goal',amount:500,goalId:'emg'},'wallet'),
+    {portions:[{accountId:'icici',amount:500}],unresolved:0});
+  const sim=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'savings_goal',amount:500,goalId:'emg'}]);
+  assert.deepEqual([sim.balances.get('wallet'),sim.balances.get('icici'),sim.goals.get('emg')],[0,6708,9500]);
+  // Saved records: transfer ICICI->Wallet ₹500 + deduction row
+  // from ICICI paid into Wallet (newest first, as loaded).
+  const after={...d,
+    expenses:[{id:'e1',amount:1500,accountId:'wallet',date:'2026-12-28'}],
+    savings:d.savings.map(g=>g.id==='emg'?{...g,current:9500}:g),
+    transfers:[{id:'t1',from_account_id:'icici',to_account_id:'wallet',amount:500,date:'2026-12-28',notes:'Goal money for expense [xpenzy-overspend:e1]'}],
+    savingsTransactions:[
+      {id:'s1',savings_goal_id:'emg',amount:-500,date:'2026-12-28',notes:'Extra [xpenzy-overspend:e1]',account_id:'wallet',from_account_id:'icici',destination_account_id:'wallet',account_transfer_id:'t1'},
+      ...d.savingsTransactions,
+    ],
+  };
+  // ICICI allocation drops ₹7,000 -> ₹6,500; unassigned stays ₹5,000;
+  // ICICI free stays ₹208 (balance and allocation both fell ₹500).
+  assert.equal(allocatedByAccount(after).get('icici'),6500);
+  assert.equal(accountFreeBalance(after,'icici'),208);
+  const afterAlloc=goalAllocations(after).find(a=>a.goalId==='emg');
+  assert.equal(afterAlloc.byAccount.get('icici'),4500);
+  assert.equal(afterAlloc.unmapped,5000);
+  assert.deepEqual(allocationsForExpense(after,'e1'),[{kind:'savings_goal',amount:500,goalId:'emg'}]);
+  // Edit view (mapping removed) and delete both restore allocation.
+  const clean=dataWithoutExpenseMapping(after,'e1');
+  assert.equal(clean.savings.find(g=>g.id==='emg').current,10000);
+  assert.equal(allocatedByAccount(clean).get('icici'),7000);
+  assert.equal(accountFreeBalance(clean,'icici'),208);
 });

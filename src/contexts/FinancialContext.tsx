@@ -2197,21 +2197,32 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         } else {
           const transferIds: string[] = [];
           const createdTransfers: any[] = [];
+          const createdTxs: any[] = [];
           try {
-            for (const portion of portions.filter(part => part.accountId !== expense.accountId)) {
-              const transfer: any = await addAccountTransfer({ from_account_id: portion.accountId, to_account_id: expense.accountId, amount: portion.amount, date: expense.date, notes: `Goal money for expense ${marker}` });
-              if (transfer?.id) { transferIds.push(transfer.id); createdTransfers.push(transfer); }
+            // One transfer + one deduction row per kept-account
+            // portion, each naming its own from_account_id, so the
+            // kept account's allocation drops by exactly its portion
+            // (never the unassigned portion) and edit/delete reversal
+            // restores each portion.
+            for (const portion of portions) {
+              let transferId: string | null = null;
+              if (portion.accountId !== expense.accountId) {
+                const transfer: any = await addAccountTransfer({ from_account_id: portion.accountId, to_account_id: expense.accountId, amount: portion.amount, date: expense.date, notes: `Goal money for expense ${marker}` });
+                if (transfer?.id) { transferId = transfer.id; transferIds.push(transfer.id); createdTransfers.push(transfer); }
+              }
+              const txPayload = { savings_goal_id: allocation.goalId, amount: -portion.amount, date: expense.date, notes: `Extra amount for expense ${marker}`, account_id: expense.accountId, from_account_id: portion.accountId, destination_account_id: expense.accountId, account_transfer_id: transferId } as any;
+              const tx: any = getOnline() && !isTempId(allocation.goalId)
+                ? await savingsTransactionService.create(txPayload)
+                : queueCreate('savingsTransaction', txPayload, 'Savings goal');
+              createdTxs.push(tx);
             }
-            const txPayload = { savings_goal_id: allocation.goalId, amount: -allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}`, account_id: expense.accountId, from_account_id: portions[0]?.accountId ?? expense.accountId, destination_account_id: expense.accountId, account_transfer_id: transferIds[0] ?? null } as any;
-            const tx: any = getOnline() && !isTempId(allocation.goalId)
-              ? await savingsTransactionService.create(txPayload)
-              : queueCreate('savingsTransaction', txPayload, 'Savings goal');
             setData(prev => ({ ...prev,
               savings: prev.savings.map(g=>g.id===allocation.goalId?{...g,current:Math.max(0,Number(g.current||0)-allocation.amount)}:g),
-              savingsTransactions: prev.savingsTransactions.some(t=>t.id===tx.id)?prev.savingsTransactions:[tx,...prev.savingsTransactions],
+              savingsTransactions: [...createdTxs.filter(tx=>!prev.savingsTransactions.some(t=>t.id===tx.id)), ...prev.savingsTransactions],
               transfers: [...createdTransfers.filter(t=>!prev.transfers.some(x=>x.id===t.id)), ...prev.transfers],
             }));
           } catch (goalError) {
+            for (const tx of createdTxs) await deleteSavingsTransaction(tx.id).catch(()=>undefined);
             for (const transferId of transferIds) await deleteAccountTransfer(transferId).catch(()=>undefined);
             throw new Error(`Could not use the selected savings goal. ${plainSaveError(goalError)}`);
           }

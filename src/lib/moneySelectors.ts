@@ -24,8 +24,8 @@ import {
   investmentsAddedInRange,
   savingsAddedInRange,
   type AddedMoneyData,
-} from './addedMoney';
-import { getAccountBalances, isPreOpeningHistory } from './financialAccounts';
+} from './addedMoney.ts';
+import { getAccountBalances, isPreOpeningHistory } from './financialAccounts.ts';
 import type { FinancialData } from '@/types/financial';
 
 export const ACTUAL_CASH_LEFT_LABEL = 'Actual cash left';
@@ -175,38 +175,73 @@ export interface GoalAllocation {
   keptAccountId: string | null;
 }
 
+const round2 = (n: number) => Math.round(num(n) * 100) / 100;
+
 /**
- * Where each goal's money is kept. A goal with kept_account_id keeps
- * its whole available amount there; otherwise destination-account
- * rows allocate what they name and the rest is unmapped (existing
- * goals prompt the user to assign an account, balance unchanged).
+ * Net goal money kept per account, from history rows. A positive row
+ * names where money was kept (destination); a negative row (goal
+ * deduction/withdrawal) names where it was taken FROM
+ * (from_account_id, else its linked transfer's source, else the
+ * goal's kept account) — never the destination it was paid into.
+ * Aggregating net per account first makes row order irrelevant: a
+ * ₹500 deduction from ICICI reduces the ICICI allocation by ₹500,
+ * not the unassigned portion. Explicit assigned rows cap the kept
+ * allocation (assigned ₹5,000 of ₹10,000 leaves ₹5,000 unmapped);
+ * only a goal with no explicit assignment rows keeps its whole
+ * available amount in kept_account_id.
+ */
+export function goalKeptByAccount(
+  goal: { id: string; kept_account_id?: string | null },
+  savingsTransactions: FinancialData['savingsTransactions'],
+  available: number,
+  transfers: FinancialData['transfers'] = [],
+): Map<string, number> {
+  const net = new Map<string, number>();
+  for (const tx of savingsTransactions || []) {
+    if (tx.savings_goal_id !== goal.id) continue;
+    const amount = num(tx.amount);
+    const linkedFrom = tx.account_transfer_id
+      ? transfers.find((t) => t.id === tx.account_transfer_id)?.from_account_id
+      : null;
+    const accountId = amount < 0
+      ? tx.from_account_id || linkedFrom || goal.kept_account_id || null
+      : tx.destination_account_id || tx.account_id;
+    if (!accountId) continue;
+    net.set(accountId, round2((net.get(accountId) || 0) + amount));
+  }
+  const positives = [...net.entries()].filter(([, amount]) => amount > 0);
+  const byAccount = new Map<string, number>();
+  if (!positives.length) {
+    if (goal.kept_account_id && available > 0) byAccount.set(goal.kept_account_id, round2(available));
+    return byAccount;
+  }
+  // Kept account first when capping, so its assigned portion is the
+  // last to be trimmed if history exceeds the available amount.
+  positives.sort((a, b) => Number(b[0] === goal.kept_account_id) - Number(a[0] === goal.kept_account_id));
+  let remaining = round2(available);
+  for (const [accountId, amount] of positives) {
+    const allocated = round2(Math.max(0, Math.min(amount, remaining)));
+    if (allocated > 0) { byAccount.set(accountId, allocated); remaining = round2(remaining - allocated); }
+    if (remaining <= 0) break;
+  }
+  return byAccount;
+}
+
+/**
+ * Where each goal's money is kept. Explicit assignment/contribution
+ * rows allocate what they name (deductions reduce the kept account
+ * first); the rest is unmapped (existing goals prompt the user to
+ * assign an account, balance unchanged).
  */
 export function goalAllocations(
-  data: Pick<FinancialData, 'savings' | 'savingsTransactions' | 'expenses'>,
+  data: Pick<FinancialData, 'savings' | 'savingsTransactions' | 'expenses'> & Partial<Pick<FinancialData, 'transfers'>>,
 ): GoalAllocation[] {
   return (data.savings || []).map((goal) => {
     const used = (data.expenses || [])
       .filter((expense) => expense.goalId === goal.id)
       .reduce((total, expense) => total + num(expense.amount), 0);
     const available = Math.max(0, num(goal.current) - used);
-    const byAccount = new Map<string, number>();
-    if (goal.kept_account_id && available > 0) {
-      byAccount.set(goal.kept_account_id, available);
-    } else {
-      let allocated = 0;
-      for (const tx of data.savingsTransactions || []) {
-        // Legacy rows only have account_id (the account chosen when
-        // saving); treat it as where kept so per-account allocation
-        // reconciles with the summary instead of showing ₹0.
-        const accountId = tx.destination_account_id || tx.account_id;
-        if (tx.savings_goal_id !== goal.id || !accountId) continue;
-        const next = Math.max(0, Math.min(available - allocated,
-          (byAccount.get(accountId) || 0) + num(tx.amount)));
-        allocated += next - (byAccount.get(accountId) || 0);
-        if (next > 0) byAccount.set(accountId, next);
-        else byAccount.delete(accountId);
-      }
-    }
+    const byAccount = goalKeptByAccount(goal, data.savingsTransactions, available, data.transfers || []);
     const allocatedTotal = [...byAccount.values()].reduce((a, b) => a + b, 0);
     return {
       goalId: goal.id,
@@ -221,7 +256,7 @@ export function goalAllocations(
 
 /** accountId -> goal money allocated inside that account. */
 export function allocatedByAccount(
-  data: Pick<FinancialData, 'savings' | 'savingsTransactions' | 'expenses'>,
+  data: Pick<FinancialData, 'savings' | 'savingsTransactions' | 'expenses'> & Partial<Pick<FinancialData, 'transfers'>>,
 ): Map<string, number> {
   const totals = new Map<string, number>();
   for (const allocation of goalAllocations(data)) {
