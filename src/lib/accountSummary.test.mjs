@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { budgetExtraWarning, monthFlowBreakdown, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from './accountSummary.ts';
+import { budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from './accountSummary.ts';
 
 // Salary ₹38,000, budget plan ₹40,000 -> extra ₹2,000 from old balance.
 assert.deepEqual(budgetExtraWarning(40000, 38000), {
@@ -38,6 +38,7 @@ assert.deepEqual(monthFlowBreakdown({
   expenses: 27902.25,
   savingsAdded: 7000,
   investmentsAdded: 2999.93,
+  lendBorrow: { lent: 0, borrowed: 0, returned: 0, paidBack: 0, net: 0 },
   saved: 9999.93,
   left: 98.32,
 });
@@ -46,6 +47,7 @@ assert.deepEqual(monthFlowBreakdown({
   income: 1000, expenses: 200, savingsAdded: -300, investmentsAdded: 100,
 }), {
   income: 1000, expenses: 200, savingsAdded: -300, investmentsAdded: 100,
+  lendBorrow: { lent: 0, borrowed: 0, returned: 0, paidBack: 0, net: 0 },
   saved: -200, left: 1000,
 });
 // Month swipe/arrows cross year boundaries both ways.
@@ -56,4 +58,40 @@ assert.deepEqual(shiftMonthSelection({ year: 2026, month: 11 }, -13), { year: 20
 assert.deepEqual(monthSelectionRange({ year: 2026, month: 11 }), { start: '2026-12-01', end: '2026-12-31' });
 assert.deepEqual(monthSelectionRange({ year: 2024, month: 1 }), { start: '2024-02-01', end: '2024-02-29' });
 assert.deepEqual(monthSelectionRange({ year: 2030, month: 0 }), { start: '2030-01-01', end: '2030-01-31' });
+// Lent ₹5,000 to a friend in Dec, still not received: current
+// To receive shows Friend ₹5,000; Dec flow Lent -₹5,000 changes
+// Left, never expenses/income.
+const lendEntries = [
+  { id: 'e1', direction: 'lend', person_name: 'Arun', principal: 5000, entry_date: '2026-12-10', due_date: '2027-01-10' },
+  { id: 'e2', direction: 'borrow', person_name: 'Bala', principal: 3000, entry_date: '2026-12-05', due_date: null },
+  { id: 'e3', direction: 'lend', person_name: 'Arun', principal: 1000, entry_date: '2026-11-20', due_date: null },
+  { id: 'e4', direction: 'lend', person_name: 'Settled', principal: 2000, entry_date: '2026-12-01', due_date: null },
+];
+const lendPayments = [
+  { entry_id: 'e3', amount: 400, payment_date: '2026-12-15' },
+  { entry_id: 'e2', amount: 1000, payment_date: '2026-12-20' },
+  { entry_id: 'e4', amount: 2000, payment_date: '2026-12-02' },
+];
+assert.deepEqual(currentLendBorrowRows(lendEntries, lendPayments), {
+  toReceive: [{ direction: 'lend', personName: 'Arun', outstanding: 5600, latestDate: '2026-12-10', dueDate: '2027-01-10' }],
+  toPay: [{ direction: 'borrow', personName: 'Bala', outstanding: 2000, latestDate: '2026-12-05', dueDate: null }],
+  totalToReceive: 5600,
+  totalToPay: 2000,
+});
+assert.deepEqual(currentLendBorrowRows([], []), { toReceive: [], toPay: [], totalToReceive: 0, totalToPay: 0 });
+// Dec movement only: lent 5000+2000, borrowed 3000, returned
+// 400+2000, paid back 1000 -> net -2600 on Left.
+const decLendBorrow = monthLendBorrowFlow(lendEntries, lendPayments, '2026-12-01', '2026-12-31');
+assert.deepEqual(decLendBorrow, { lent: 7000, borrowed: 3000, returned: 2400, paidBack: 1000, net: -2600 });
+const decFlow = monthFlowBreakdown({
+  income: 38250, expenses: 26832.38, savingsAdded: 7000, investmentsAdded: 3000,
+  lendBorrow: decLendBorrow,
+});
+assert.equal(decFlow.expenses, 26832.38);
+assert.equal(decFlow.income, 38250);
+assert.equal(decFlow.left, -1182.38);
+// Return month: friend gives ₹5,000 back in Jan -> Jan Left +₹5,000.
+assert.deepEqual(
+  monthLendBorrowFlow(lendEntries, [{ entry_id: 'e1', amount: 5000, payment_date: '2027-01-10' }], '2027-01-01', '2027-01-31'),
+  { lent: 0, borrowed: 0, returned: 5000, paidBack: 0, net: 5000 });
 console.log('accountSummary tests passed');

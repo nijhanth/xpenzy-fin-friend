@@ -51,15 +51,128 @@ export function reconcileAccountGoals(input: {
   };
 }
 
+export interface MonthLendBorrowFlow {
+  /** Cash given to friends in the month (not an expense). */
+  lent: number;
+  /** Cash borrowed in the month (not income). */
+  borrowed: number;
+  /** Lent money friends returned in the month. */
+  returned: number;
+  /** Borrowed money paid back in the month. */
+  paidBack: number;
+  /** -lent + borrowed + returned - paidBack: effect on month Left. */
+  net: number;
+}
+
 export interface MonthFlowBreakdown {
   income: number;
   expenses: number;
   savingsAdded: number;
   investmentsAdded: number;
+  lendBorrow: MonthLendBorrowFlow;
   /** Savings added + investments added (net of withdrawals). */
   saved: number;
-  /** Income - expenses - savings added - investments added. */
+  /** Income - expenses - savings - investments + lend/borrow net. */
   left: number;
+}
+
+interface LendBorrowEntryLike {
+  id: string;
+  direction: 'lend' | 'borrow';
+  person_name: string;
+  principal: number;
+  entry_date: string;
+  due_date?: string | null;
+}
+
+interface LendBorrowPaymentLike {
+  entry_id: string;
+  amount: number;
+  payment_date: string;
+}
+
+/**
+ * Lend/borrow cash movement inside a month. Lending is not an
+ * expense and borrowing is not income, but both move cash, so they
+ * change month Left: lend ₹5,000 -> Left -₹5,000, friend returns it
+ * next month -> that month Left +₹5,000.
+ */
+export function monthLendBorrowFlow(
+  entries: LendBorrowEntryLike[] | null | undefined,
+  payments: LendBorrowPaymentLike[] | null | undefined,
+  start: string,
+  end: string,
+): MonthLendBorrowFlow {
+  const inRange = (date: string | undefined) => Boolean(date && date >= start && date <= end);
+  const directionById = new Map((entries || []).map((entry) => [entry.id, entry.direction]));
+  let lent = 0; let borrowed = 0; let returned = 0; let paidBack = 0;
+  (entries || []).forEach((entry) => {
+    if (!inRange(entry.entry_date)) return;
+    if (entry.direction === 'lend') lent += num(entry.principal);
+    else borrowed += num(entry.principal);
+  });
+  (payments || []).forEach((payment) => {
+    if (!inRange(payment.payment_date)) return;
+    const direction = directionById.get(payment.entry_id);
+    if (direction === 'lend') returned += num(payment.amount);
+    else if (direction === 'borrow') paidBack += num(payment.amount);
+  });
+  const flow = {
+    lent: roundPaise(lent),
+    borrowed: roundPaise(borrowed),
+    returned: roundPaise(returned),
+    paidBack: roundPaise(paidBack),
+  };
+  return { ...flow, net: roundPaise(-flow.lent + flow.borrowed + flow.returned - flow.paidBack) };
+}
+
+export interface LendBorrowPersonRow {
+  direction: 'lend' | 'borrow';
+  personName: string;
+  /** Still outstanding today: principal - payments, never below 0. */
+  outstanding: number;
+  /** Latest entry date for this person/direction (yyyy-mm-dd). */
+  latestDate: string;
+  /** Earliest unpaid due date, when set. */
+  dueDate: string | null;
+}
+
+/**
+ * Current To receive / To pay per friend, any month: lend ₹5,000 not
+ * yet returned shows Friend ₹5,000 under To receive even though the
+ * wallet balance already dropped. Settled people drop out.
+ */
+export function currentLendBorrowRows(
+  entries: LendBorrowEntryLike[] | null | undefined,
+  payments: LendBorrowPaymentLike[] | null | undefined,
+): { toReceive: LendBorrowPersonRow[]; toPay: LendBorrowPersonRow[]; totalToReceive: number; totalToPay: number } {
+  const paidByEntry = new Map<string, number>();
+  (payments || []).forEach((payment) => {
+    paidByEntry.set(payment.entry_id, (paidByEntry.get(payment.entry_id) || 0) + num(payment.amount));
+  });
+  const byPerson = new Map<string, LendBorrowPersonRow>();
+  (entries || []).forEach((entry) => {
+    const outstanding = Math.max(0, num(entry.principal) - (paidByEntry.get(entry.id) || 0));
+    if (outstanding <= 0.005) return;
+    const personName = (entry.person_name || '').trim() || 'Friend';
+    const key = `${entry.direction}:${personName.toLowerCase()}`;
+    const row = byPerson.get(key) || {
+      direction: entry.direction, personName, outstanding: 0, latestDate: '', dueDate: null,
+    };
+    row.outstanding = roundPaise(row.outstanding + outstanding);
+    if (entry.entry_date > row.latestDate) row.latestDate = entry.entry_date;
+    if (entry.due_date && (!row.dueDate || entry.due_date < row.dueDate)) row.dueDate = entry.due_date;
+    byPerson.set(key, row);
+  });
+  const rows = [...byPerson.values()].sort((a, b) => b.outstanding - a.outstanding);
+  const toReceive = rows.filter((row) => row.direction === 'lend');
+  const toPay = rows.filter((row) => row.direction === 'borrow');
+  return {
+    toReceive,
+    toPay,
+    totalToReceive: roundPaise(toReceive.reduce((total, row) => total + row.outstanding, 0)),
+    totalToPay: roundPaise(toPay.reduce((total, row) => total + row.outstanding, 0)),
+  };
 }
 
 /** Exact month flow shown in My accounts; no returned-cash adjustment. */
@@ -68,18 +181,21 @@ export function monthFlowBreakdown(input: {
   expenses: number;
   savingsAdded: number;
   investmentsAdded: number;
+  lendBorrow?: MonthLendBorrowFlow;
 }): MonthFlowBreakdown {
   const income = roundPaise(input.income);
   const expenses = roundPaise(input.expenses);
   const savingsAdded = roundPaise(input.savingsAdded);
   const investmentsAdded = roundPaise(input.investmentsAdded);
+  const lendBorrow = input.lendBorrow || { lent: 0, borrowed: 0, returned: 0, paidBack: 0, net: 0 };
   return {
     income,
     expenses,
     savingsAdded,
     investmentsAdded,
+    lendBorrow,
     saved: roundPaise(savingsAdded + investmentsAdded),
-    left: roundPaise(income - expenses - savingsAdded - investmentsAdded),
+    left: roundPaise(income - expenses - savingsAdded - investmentsAdded + lendBorrow.net),
   };
 }
 

@@ -43,7 +43,7 @@ import { matchedEntriesForBudget, monthAllocationSummary } from '@/lib/budgetCar
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
-import { budgetExtraWarning, monthFlowBreakdown, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from '@/lib/accountSummary';
+import { budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from '@/lib/accountSummary';
 import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -551,7 +551,15 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     expenses: accountsFlowMoney.expenses,
     savingsAdded: accountsFlowMoney.savingsAdded,
     investmentsAdded: accountsFlowMoney.investmentsAdded,
+    // Lent/borrowed cash is not expense/income, but it moves cash,
+    // so it changes this month's Left (rows show only when nonzero).
+    lendBorrow: monthLendBorrowFlow(
+      data.lendBorrowEntries, data.lendBorrowPayments,
+      accountsFlowRange.start, accountsFlowRange.end),
   });
+  // Current pending per friend, any month: wallet already dropped
+  // when lent, so To receive shows where that cash is now.
+  const lendBorrowCurrent = currentLendBorrowRows(data.lendBorrowEntries, data.lendBorrowPayments);
   const accountsFlowBudgetPlan = roundToPaise(
     monthAllocationSummary(data, accountsFlowMonth.year, accountsFlowMonth.month).allocation);
   const accountsFlowDate = new Date(accountsFlowMonth.year, accountsFlowMonth.month, 1);
@@ -1232,6 +1240,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.expenses)}</dd></div>
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.savingsAdded < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{monthFlow.savingsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.savingsAdded))}</dd></div>
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.investmentsAdded < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{monthFlow.investmentsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.investmentsAdded))}</dd></div>
+                  {monthFlow.lendBorrow.lent > 0.005 && (
+                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Lent to friends</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.lendBorrow.lent)}</dd></div>
+                  )}
+                  {monthFlow.lendBorrow.borrowed > 0.005 && (
+                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Borrowed</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.lendBorrow.borrowed)}</dd></div>
+                  )}
+                  {monthFlow.lendBorrow.returned > 0.005 && (
+                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Returned to you</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.lendBorrow.returned)}</dd></div>
+                  )}
+                  {monthFlow.lendBorrow.paidBack > 0.005 && (
+                    <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Paid back</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.lendBorrow.paidBack)}</dd></div>
+                  )}
                   <div className="flex items-center justify-between gap-3 border-t border-dashed border-border pt-2"><dt className="font-semibold">Saved</dt><dd className="font-bold">{isLoading ? '—' : inrExactSigned(monthFlow.saved)}</dd></div>
                   <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{accountsFlowShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrExactSigned(monthFlow.left)}</dd></div>
                 </dl>
@@ -1293,6 +1313,57 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               </div>
               )}
               </section>
+
+              {(lendBorrowCurrent.toReceive.length > 0 || lendBorrowCurrent.toPay.length > 0) && (
+                <section aria-label="Lend and borrow pending">
+                  <button
+                    type="button"
+                    onClick={() => { setAccountsOpen(false); onNavigate('lend-borrow'); }}
+                    className="block w-full rounded-2xl border border-border px-4 py-3 text-left transition active:scale-[0.99]"
+                    aria-label="Open Lend and Borrow details"
+                  >
+                    {lendBorrowCurrent.toReceive.length > 0 && (
+                      <>
+                        <span className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] font-bold">To receive</span>
+                          <span className="text-base font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">{inrExact(lendBorrowCurrent.totalToReceive)}</span>
+                        </span>
+                        {lendBorrowCurrent.toReceive.map((row) => (
+                          <span key={`lend-${row.personName}`} className="mt-1.5 flex items-center justify-between gap-3 text-sm">
+                            <span className="min-w-0 truncate text-muted-foreground">
+                              {row.personName}
+                              {row.latestDate ? ` · Lent ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                              {row.dueDate ? ` · Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                            </span>
+                            <span className="shrink-0 font-semibold tabular-nums">{inrExact(row.outstanding)}</span>
+                          </span>
+                        ))}
+                      </>
+                    )}
+                    {lendBorrowCurrent.toPay.length > 0 && (
+                      <>
+                        <span className={`flex items-center justify-between gap-3 ${lendBorrowCurrent.toReceive.length > 0 ? 'mt-3 border-t border-dashed border-border pt-3' : ''}`}>
+                          <span className="text-[13px] font-bold">To pay</span>
+                          <span className="text-base font-extrabold tabular-nums text-amber-600 dark:text-amber-400">{inrExact(lendBorrowCurrent.totalToPay)}</span>
+                        </span>
+                        {lendBorrowCurrent.toPay.map((row) => (
+                          <span key={`borrow-${row.personName}`} className="mt-1.5 flex items-center justify-between gap-3 text-sm">
+                            <span className="min-w-0 truncate text-muted-foreground">
+                              {row.personName}
+                              {row.latestDate ? ` · Borrowed ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                              {row.dueDate ? ` · Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                            </span>
+                            <span className="shrink-0 font-semibold tabular-nums">{inrExact(row.outstanding)}</span>
+                          </span>
+                        ))}
+                      </>
+                    )}
+                    <span className="mt-2 flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+                      Tap for Lend &amp; Borrow details <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                    </span>
+                  </button>
+                </section>
+              )}
           </div>
           <DialogFooter>
             <Button className="h-12 w-full text-[15px] font-semibold" onClick={() => { setAccountsOpen(false); onNavigate('settings'); }}>{activeAccounts.length === 0 ? 'Add account' : 'Manage accounts'}</Button>
