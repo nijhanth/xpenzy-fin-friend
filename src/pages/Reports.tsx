@@ -3,7 +3,7 @@ import { categoryDisplay } from '@/lib/categoryTaxonomy';
 import { useCardGradient } from '@/lib/cardColors';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, Info, ChevronRight, X, type LucideIcon } from 'lucide-react';
+import { FileText, Download, Sparkles, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, Info, ChevronRight, X, type LucideIcon } from 'lucide-react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { useMemo, useState } from 'react';
@@ -949,6 +949,13 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
       {/* One-row toolbar: report tabs + date chips in a single scroll row. Period is shown once, in the hero. */}
       <div className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
+        <div className="mb-2 flex items-center justify-between gap-2 px-1">
+          <p className="text-xs font-semibold text-muted-foreground">Report type and period</p>
+          <Button type="button" size="sm" className="h-9 shrink-0 rounded-full px-3"
+            onClick={() => window.dispatchEvent(new Event('xpenzy:open-ai'))}>
+            <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Ask AI
+          </Button>
+        </div>
         <div className="flex items-center gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-wrap lg:overflow-visible">
           <div className="flex shrink-0 items-center gap-1.5 lg:shrink lg:flex-wrap" role="group" aria-label="Report type">
             {reportTypes.map(type => {
