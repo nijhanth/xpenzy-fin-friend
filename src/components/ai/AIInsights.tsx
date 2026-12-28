@@ -9,6 +9,7 @@ import { getNearestSavingsGoals, isSavingsContribution } from '@/lib/nearestSavi
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { canonicalCategoryKey } from '@/lib/categoryTaxonomy';
 import { duplicateBudgetTipText } from '@/lib/budgetTotals';
+import { matchedEntriesForBudget } from '@/lib/budgetCarryForward';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 
@@ -128,14 +129,10 @@ export const AIInsightsCard: React.FC<{
     const budgetRows = data.budgets
       .filter((b) => b.period === 'monthly' && Number(b.limit_amount || 0) > 0 && (b.year == null || b.year === now.getFullYear()) && (b.month == null || b.month === now.getMonth()))
       .map((budget) => {
-        let used = 0;
-        if (budget.linked_type === 'savings' && budget.linked_id) {
-          used = data.savingsTransactions.filter((t) => t.savings_goal_id === budget.linked_id && sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
-        } else if (budget.linked_type === 'investment' && budget.linked_id) {
-          used = data.investmentTransactions.filter((t) => t.investment_id === budget.linked_id && sameMonth(t.date, now)).reduce((s, t) => s + Number(t.amount || 0), 0);
-        } else {
-          used = monthExpenses.filter((e) => norm(e.customCategory || e.category) === norm(budget.category)).reduce((s, e) => s + Number(e.amount || 0), 0);
-        }
+        // Same matched entries as Budgets page: a budget named after
+        // an investment/goal counts money added there this month.
+        const used = matchedEntriesForBudget(budget, data, { year: now.getFullYear(), month: now.getMonth() })
+          .reduce((s, entry) => s + entry.amount, 0);
         const limit = Number(budget.limit_amount || 0);
         return { budget, used, limit, pct: limit ? (used / limit) * 100 : 0 };
       })

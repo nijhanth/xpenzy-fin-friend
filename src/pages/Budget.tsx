@@ -353,7 +353,7 @@ export const Budget = () => {
         isDuplicate: (duplicateCounts.get(duplicateBudgetKey(budget, duplicateFallback)) || 0) > 1,
       };
     });
-  }, [filteredBudgets, data.expenses, data.accounts, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
+  }, [filteredBudgets, data.expenses, data.accounts, data.investments, data.savings, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
 
   // Unbudgeted = expenses in the selected date view whose category has no
   // budget relevant to that view (not a whole extra year of expenses).

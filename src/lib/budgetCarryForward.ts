@@ -7,10 +7,10 @@ import {
   normalizeLinkedType,
   uniqueMatchedTotal,
   type MatchedEntry,
-} from './budgetTotals';
-import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney';
-import { isPreOpeningHistory } from './financialAccounts';
-import { canonicalCategoryKey, categoryMatchesBudget } from './categoryTaxonomy';
+} from './budgetTotals.ts';
+import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney.ts';
+import { isPreOpeningHistory } from './financialAccounts.ts';
+import { canonicalCategoryKey, categoryMatchesBudget } from './categoryTaxonomy.ts';
 
 /**
  * Budget carry-forward planning numbers.
@@ -62,8 +62,8 @@ export interface CarryData {
     total_value?: number | null; fees?: number; taxes?: number; notes?: string;
     account_id?: string | null;
   }[];
-  savings?: { id: string; current?: number; date?: string; created_at?: string | null }[];
-  investments?: { id: string; invested?: number; initial_invested?: number; date?: string; notes?: string }[];
+  savings?: { id: string; name?: string; current?: number; date?: string; created_at?: string | null }[];
+  investments?: { id: string; name?: string; type?: string; customType?: string; invested?: number; initial_invested?: number; date?: string; notes?: string }[];
   accounts?: { id: string; openingBalance?: number; openingBalanceDate?: string; isActive?: boolean }[];
   budgets: CarryBudget[];
 }
@@ -262,8 +262,176 @@ export function cumulativeCashNow(data: CarryData, now: Date = new Date()): Cumu
   return cumulativeCashLeft(data, today);
 }
 
+/** Normalized name for matching a budget to an investment/goal the
+ *  user named it after. "Other & Emergency › Digi Gold", "Digi-Gold"
+ *  and "digital gold" are the same name; "Nippon India Mutual Fund"
+ *  matches "Nippon India Large Cap Fund" on its significant tokens. */
+const MATCH_STOP_WORDS = new Set([
+  'fund', 'mutual', 'scheme', 'plan', 'growth', 'direct', 'regular',
+  'investment', 'investments', 'savings', 'saving', 'goal', 'the', 'and',
+]);
+const matchTokens = (value?: string | null): string[] => (value || '')
+  .toLowerCase()
+  .replace(/&/g, ' and ')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .flatMap((token) => {
+    if (token === 'digi') return ['digital'];
+    if (token === 'mf') return ['mutual', 'fund'];
+    return [token.replace(/s$/, '')];
+  });
+const significantTokens = (value?: string | null): string[] =>
+  matchTokens(value).filter((token) => !MATCH_STOP_WORDS.has(token));
+
+/** Budget display names to match against: the full category and its
+ *  leaf after "Main › Sub" (the leaf is what the card title shows). */
+const budgetMatchNames = (category?: string | null): string[] => {
+  const full = (category || '').trim();
+  const leaf = full.split(/[›>]/).map((part) => part.trim()).filter(Boolean).pop() || full;
+  return [...new Set([leaf, full].filter(Boolean))];
+};
+
+export function budgetNameMatchesRecord(budgetCategory: string, recordName?: string | null): boolean {
+  if (!recordName) return false;
+  const recordSignificant = significantTokens(recordName);
+  if (recordSignificant.length === 0) return false;
+  return budgetMatchNames(budgetCategory).some((budgetName) => {
+    if (matchTokens(budgetName).join(' ') === matchTokens(recordName).join(' ')) return true;
+    const budgetSignificant = significantTokens(budgetName);
+    if (budgetSignificant.length === 0) return false;
+    const overlap = budgetSignificant.filter((token) => recordSignificant.includes(token)).length;
+    if (overlap === 0) return false;
+    // One shared significant word only matches when it is the whole
+    // budget name ("Gold" budget -> "Digi Gold" holding), never when
+    // it is one word of a longer different name ("ICICI Prudential"
+    // must not match "ICICI Bank").
+    if (budgetSignificant.length === 1) return overlap === 1;
+    return overlap >= 2 && overlap / Math.min(budgetSignificant.length, recordSignificant.length) >= 2 / 3;
+  });
+}
+
+const INVESTMENT_TYPE_ALIASES: Record<string, string[]> = {
+  'mutual fund': ['mutual fund', 'mf'],
+  gold: ['gold'],
+  silver: ['silver'],
+  rd: ['rd', 'recurring deposit'],
+  fd: ['fd', 'fixed deposit'],
+  equity: ['equity', 'stocks', 'stock', 'shares'],
+  stocks: ['stocks', 'stock', 'equity', 'shares'],
+  etf: ['etf'],
+  crypto: ['crypto'],
+  'real estate': ['real estate', 'property'],
+};
+const budgetMatchesInvestmentType = (budgetCategory: string, investment: NonNullable<CarryData['investments']>[number]): boolean => {
+  const types = [investment.type, investment.customType].filter(Boolean) as string[];
+  return budgetMatchNames(budgetCategory).some((budgetName) => {
+    const normalized = matchTokens(budgetName).join(' ');
+    return types.some((type) => {
+      const aliases = INVESTMENT_TYPE_ALIASES[matchTokens(type).join(' ')] || [matchTokens(type).join(' ')];
+      return aliases.includes(normalized);
+    });
+  });
+};
+
+/** Buy/add entries for investments in the interval. Sells/redemptions
+ *  never add to budget used and never make it negative: selling an
+ *  old holding is money back, not this period's investing. A simple
+ *  holding with no transactions/events (e.g. Digi Gold added with a
+ *  starting amount) counts its starting invested amount in its start
+ *  period, same as Home "investments added". */
+function investmentEntriesForBudget(
+  investmentIds: Set<string>,
+  data: CarryData,
+  interval: DateInterval,
+): MatchedEntry[] {
+  if (investmentIds.size === 0) return [];
+  const entries: MatchedEntry[] = [
+    ...data.investmentTransactions
+      .filter((transaction) => investmentIds.has(transaction.investment_id)
+        && !isPreOpeningHistory(data.accounts, transaction.account_id, transaction.date)
+        && Number(transaction.amount || 0) > 0
+        && !transaction.notes?.startsWith('Statement snapshot:')
+        && isDateInInterval(transaction.date, interval))
+      .map((transaction) => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date })),
+    ...(data.investmentAssetEvents || [])
+      .filter((event) => investmentIds.has(event.investment_id)
+        && !isPreOpeningHistory(data.accounts, event.account_id, event.date)
+        && event.event_type === 'purchase'
+        && isDateInInterval(event.date, interval))
+      .map((event) => ({
+        id: `investment-event:${event.id}`,
+        date: event.date,
+        amount: assetEventAddedAmount(event),
+      }))
+      .filter((entry) => entry.amount > 0),
+  ];
+  for (const investment of data.investments || []) {
+    if (!investmentIds.has(investment.id) || !investment.date) continue;
+    if (investment.notes?.startsWith('Imported from mutual fund statement snapshots.')
+      || investment.notes?.startsWith('Imported from Angel One statement snapshots.')) continue;
+    // Starting amount is represented by a transaction/event when one
+    // exists up to this period's end; counting both would double it.
+    const represented = data.investmentTransactions.some((entry) =>
+      entry.investment_id === investment.id && entry.date <= `${interval.end.getFullYear()}-${String(interval.end.getMonth() + 1).padStart(2, '0')}-${String(interval.end.getDate()).padStart(2, '0')}`)
+      || (data.investmentAssetEvents || []).some((event) =>
+        event.investment_id === investment.id && event.date <= `${interval.end.getFullYear()}-${String(interval.end.getMonth() + 1).padStart(2, '0')}-${String(interval.end.getDate()).padStart(2, '0')}`);
+    const starting = Number(investment.initial_invested || investment.invested || 0);
+    if (!represented && starting > 0
+      && !isPreOpeningHistory(data.accounts, null, investment.date)
+      && isDateInInterval(investment.date, interval)) {
+      entries.push({ id: `investment-starting:${investment.id}`, amount: starting, date: investment.date });
+    }
+  }
+  return entries;
+}
+
+const isSavingsBookkeeping = (notes?: string) => Boolean(
+  notes?.startsWith('Existing balance adjustment:')
+  || notes?.startsWith('Existing balance allocation:')
+  || notes?.startsWith('Goal allocation moved:'),
+);
+
+/** Net savings added for goals in the interval: deposits minus
+ *  withdrawals, existing-balance/allocation bookkeeping excluded.
+ *  A goal with a starting balance and no transactions counts that
+ *  starting amount in its creation period. */
+function savingsEntriesForBudget(
+  goalIds: Set<string>,
+  data: CarryData,
+  interval: DateInterval,
+): MatchedEntry[] {
+  if (goalIds.size === 0) return [];
+  const entries: MatchedEntry[] = data.savingsTransactions
+    .filter((transaction) => goalIds.has(transaction.savings_goal_id)
+      && !isPreOpeningHistory(data.accounts, transaction.destination_account_id || transaction.account_id, transaction.date)
+      && !isSavingsBookkeeping(transaction.notes)
+      && isDateInInterval(transaction.date, interval))
+    .map((transaction) => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date }));
+  for (const goal of data.savings || []) {
+    if (!goalIds.has(goal.id)) continue;
+    const hasTransactions = data.savingsTransactions.some((entry) => entry.savings_goal_id === goal.id);
+    const created = goal.created_at ? goal.created_at.slice(0, 10) : undefined;
+    if (!hasTransactions && Number(goal.current || 0) > 0 && created
+      && !isPreOpeningHistory(data.accounts, null, created)
+      && isDateInInterval(created, interval)) {
+      entries.push({ id: `savings-starting:${goal.id}`, amount: Number(goal.current || 0), date: created });
+    }
+  }
+  return entries;
+}
+
 /** Matched spend entries for one budget inside its own period.
- *  Same matching rules as the Budget page cards. */
+ *  Same matching rules as the Budget page cards.
+ *
+ *  A budget the user named after an investment or savings goal
+ *  counts money added to that investment/goal in the period, even
+ *  when the budget itself was created as an expense-category budget
+ *  (e.g. "Other & Emergency › Digi Gold" ₹1,000 with ₹1,000 invested
+ *  in Digi Gold this month is 100% used, not 0%). An expense entry
+ *  recording the same purchase again (same date + amount) is counted
+ *  once, as the investment/savings entry. */
 export function matchedEntriesForBudget(
   budget: CarryBudget,
   data: CarryData,
@@ -271,52 +439,63 @@ export function matchedEntriesForBudget(
 ): MatchedEntry[] {
   const interval = budgetInterval(budget, fallback);
   if (budget.linked_type === 'investment' && budget.linked_id) {
-    return [
-      ...data.investmentTransactions
-        .filter((transaction) => transaction.investment_id === budget.linked_id
-          && !isPreOpeningHistory(data.accounts, transaction.account_id, transaction.date)
-          && Number(transaction.amount || 0) > 0
-          && !transaction.notes?.startsWith('Statement snapshot:')
-          && isDateInInterval(transaction.date, interval))
-        .map((transaction) => ({ id: `investment-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date })),
-      ...(data.investmentAssetEvents || [])
-        .filter((event) => event.investment_id === budget.linked_id
-          && !isPreOpeningHistory(data.accounts, event.account_id, event.date)
-          && (event.event_type === 'purchase' || event.event_type === 'opening')
-          && isDateInInterval(event.date, interval))
-        .map((event) => ({
-          id: `investment-event:${event.id}`,
-          date: event.date,
-          amount: assetEventAddedAmount(event),
-        }))
-        .filter((entry) => entry.amount > 0),
-    ];
+    return investmentEntriesForBudget(new Set([budget.linked_id]), data, interval);
   }
-  if (budget.linked_type === 'savings') {
+  if (budget.linked_type === 'savings' && budget.linked_id) {
     const goalTransactions = data.savingsTransactions
       .filter((transaction) => transaction.savings_goal_id === budget.linked_id);
-    // Existing-balance bookkeeping is not new saving this period (same
-    // exclusion as Home "Added in <month>"), so it must not use up the
-    // savings budget. Withdrawals stay: they reduce what was added.
-    const eligible = goalTransactions.filter((transaction) =>
-      !isPreOpeningHistory(data.accounts, transaction.destination_account_id || transaction.account_id, transaction.date)
-      && !transaction.notes?.startsWith('Existing balance adjustment:')
-      && !transaction.notes?.startsWith('Existing balance allocation:'));
-    return goalTransactions.length > 0
-      ? eligible
-        .filter((transaction) => isDateInInterval(transaction.date, interval))
-        .map((transaction) => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date }))
-      : (budget.current ? [{
-          id: `savings-current:${budget.linked_id || budget.id}:${interval.start.toISOString().slice(0, 10)}`,
-          amount: Number(budget.current || 0),
-          date: `${interval.start.getFullYear()}-${String(interval.start.getMonth() + 1).padStart(2, '0')}-${String(interval.start.getDate()).padStart(2, '0')}`,
-        }] : []);
+    const entries = savingsEntriesForBudget(new Set([budget.linked_id]), data, interval);
+    if (entries.length > 0 || goalTransactions.length > 0) return entries;
+    return budget.current ? [{
+      id: `savings-current:${budget.linked_id || budget.id}:${interval.start.toISOString().slice(0, 10)}`,
+      amount: Number(budget.current || 0),
+      date: `${interval.start.getFullYear()}-${String(interval.start.getMonth() + 1).padStart(2, '0')}-${String(interval.start.getDate()).padStart(2, '0')}`,
+    }] : [];
   }
-  return data.expenses
+  if (budget.linked_type === 'savings' || budget.linked_type === 'investment') {
+    // Linked type without a linked record: match by name below, but
+    // never fall through to expense matching for the wrong record.
+    const ids = budget.linked_type === 'investment'
+      ? new Set((data.investments || [])
+        .filter((investment) => budgetNameMatchesRecord(budget.category, investment.name)
+          || budgetMatchesInvestmentType(budget.category, investment))
+        .map((investment) => investment.id))
+      : new Set((data.savings || [])
+        .filter((goal) => budgetNameMatchesRecord(budget.category, goal.name))
+        .map((goal) => goal.id));
+    return budget.linked_type === 'investment'
+      ? investmentEntriesForBudget(ids, data, interval)
+      : savingsEntriesForBudget(ids, data, interval);
+  }
+  const expenseEntries = data.expenses
     .filter((expense) => isDateInInterval(expense.date, interval)
       && !isPreOpeningHistory(data.accounts, expense.accountId, expense.date)
       && categoryMatchesBudget(expense.category, (expense as any).subcategory, expense.customCategory, budget.category))
     .map((expense) => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0), date: expense.date }));
+  const investmentIds = new Set((data.investments || [])
+    .filter((investment) => budgetNameMatchesRecord(budget.category, investment.name)
+      || budgetMatchesInvestmentType(budget.category, investment))
+    .map((investment) => investment.id));
+  const goalIds = new Set((data.savings || [])
+    .filter((goal) => budgetNameMatchesRecord(budget.category, goal.name))
+    .map((goal) => goal.id));
+  const moneyEntries = [
+    ...investmentEntriesForBudget(investmentIds, data, interval),
+    ...savingsEntriesForBudget(goalIds, data, interval),
+  ];
+  if (moneyEntries.length === 0) return expenseEntries;
+  // No double count: an expense that records the same investment /
+  // savings purchase again (same date and amount) is dropped; the
+  // investment/savings entry is the one that stays.
+  const unmatchedMoney = [...moneyEntries];
+  const dedupedExpenses = expenseEntries.filter((expense) => {
+    const index = unmatchedMoney.findIndex((entry) => entry.date === expense.date
+      && Math.round(entry.amount * 100) === Math.round(expense.amount * 100));
+    if (index === -1) return true;
+    unmatchedMoney.splice(index, 1);
+    return false;
+  });
+  return [...dedupedExpenses, ...moneyEntries];
 }
 
 export interface MonthBudgetRow<T extends CarryBudget = CarryBudget> {
