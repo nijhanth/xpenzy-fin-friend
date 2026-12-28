@@ -1063,14 +1063,12 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                       {donutData.map((entry, i) => (
                         <li key={entry.name}>
                           <button type="button" onClick={() => setSelectedCategoryRow(entry)}
-                            aria-label={`View entries in ${entry.name}`}
-                            className="flex w-full min-w-0 items-start gap-1.5 rounded-xl px-1.5 py-1 text-left text-[13px] transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/[0.05] sm:gap-2">
-                            <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block break-words font-medium leading-snug">{entry.name}</span>
-                              <span className="block break-words text-xs font-bold tabular-nums text-muted-foreground">{currencyExact(entry.value)} · {pctLabel(entry.pct, entry.value)}</span>
-                            </span>
-                            <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                            aria-label={`View entries in ${entry.name}, ${pctLabel(entry.pct, entry.value)}`}
+                            className="flex w-full min-w-0 items-center gap-1.5 rounded-xl px-1.5 py-1.5 text-left text-[13px] transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/[0.05] sm:gap-2">
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
+                            <span className="min-w-0 flex-1 break-words font-medium leading-snug">{entry.name}</span>
+                            <span className="shrink-0 text-xs font-bold tabular-nums text-muted-foreground">{pctLabel(entry.pct, entry.value)}</span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                           </button>
                         </li>
                       ))}
