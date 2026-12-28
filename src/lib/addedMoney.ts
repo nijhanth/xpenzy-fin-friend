@@ -38,8 +38,10 @@ const isExistingBalanceAdjustment = (notes?: string) =>
   Boolean(notes?.startsWith('Existing balance adjustment:'));
 const isExistingBalanceAllocation = (notes?: string) =>
   Boolean(notes?.startsWith('Existing balance allocation:'));
+const isGoalAllocationMove = (notes?: string) =>
+  Boolean(notes?.startsWith('Goal allocation moved:'));
 const isExistingBalanceNote = (notes?: string) =>
-  isExistingBalanceAdjustment(notes) || isExistingBalanceAllocation(notes);
+  isExistingBalanceAdjustment(notes) || isExistingBalanceAllocation(notes) || isGoalAllocationMove(notes);
 
 export function assetEventAddedAmount(event: NonNullable<AddedMoneyData['investmentAssetEvents']>[number]): number {
   // Opening = old/existing holding already owned; no cash left the

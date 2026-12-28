@@ -12,6 +12,7 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, resolveAccountBalanceInput, type AccountBalanceMode } from '@/lib/financialAccounts';
 import { linkedAccountEntryCount } from '@/lib/accountHistory';
 import { goalAllocationsInAccount } from '@/lib/overspend';
+import { allocatedByAccount } from '@/lib/moneySelectors';
 import { AccountHistoryDialog } from '@/components/settings/AccountHistoryDialog';
 import type { FinancialAccount, FinancialAccountType } from '@/types/financial';
 
@@ -65,7 +66,7 @@ const emptyAccount = (): Omit<FinancialAccount, 'id'> => ({
 });
 
 export const AccountManagement = () => {
-  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, deleteAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer, adjustSavingsGoalForAccountBalance, deleteSavingsTransaction } = useFinancial();
+  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, deleteAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer, adjustSavingsGoalForAccountBalance, moveSavingsGoalAllocation, deleteSavingsTransaction } = useFinancial();
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -88,14 +89,14 @@ export const AccountManagement = () => {
   const [originalBalance, setOriginalBalance] = useState<{ amount: number; date: string } | null>(null);
   const [showBalanceHelp, setShowBalanceHelp] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [goalAdjustments, setGoalAdjustments] = useState<Array<{goalId:string;amount:number}>>([]);
+  const [goalAdjustments, setGoalAdjustments] = useState<Array<{goalId:string;amount:number;action:'move'|'reduce';toAccountId:string}>>([]);
   const [balanceMode, setBalanceMode] = useState<AccountBalanceMode>('beforeEntries');
   const savingLockRef = useRef(false);
   const accountSnapshotRef = useRef('');
   const latestAccountSnapshotRef = useRef('');
   const transferSnapshotRef = useRef('');
   const latestTransferSnapshotRef = useRef('');
-  latestAccountSnapshotRef.current = JSON.stringify([account, bankChoice, otherBank, editingId, balanceMode]);
+  latestAccountSnapshotRef.current = JSON.stringify([account, bankChoice, otherBank, editingId, balanceMode, goalAdjustments]);
   latestTransferSnapshotRef.current = JSON.stringify([fromAccountId, toAccountId, transferGoalId, transferAmount, transferDate, transferNotes]);
   const isAccountDirty = Boolean(accountSnapshotRef.current) && latestAccountSnapshotRef.current !== accountSnapshotRef.current;
   const isTransferDirty = Boolean(transferSnapshotRef.current) && latestTransferSnapshotRef.current !== transferSnapshotRef.current;
@@ -220,6 +221,20 @@ export const AccountManagement = () => {
       toast({variant:'destructive',title:'Check goal adjustment',description:'Each selected goal amount must be within money kept in this account.'});
       return;
     }
+    const allocatedTotals = allocatedByAccount(data);
+    for (const item of goalAdjustments.filter(row=>row.action==='move')) {
+      const destination = data.accounts.find(a=>a.id===item.toAccountId && a.isActive);
+      if (!destination || destination.id===editingId) {
+        toast({variant:'destructive',title:'Choose account to move goal to',description:'Select another account where this goal money is actually kept. Goal total will not change.'});
+        return;
+      }
+      const destinationFree = (balances.get(destination.id)||0) - (allocatedTotals.get(destination.id)||0);
+      const movingToDestination = goalAdjustments.filter(row=>row.action==='move' && row.toAccountId===destination.id).reduce((sum,row)=>sum+row.amount,0);
+      if (movingToDestination > destinationFree + 0.005) {
+        toast({variant:'destructive',title:`Not enough free balance in ${destination.name}`,description:`${destination.name} free balance is ${currency(Math.max(0,destinationFree))}. Reset its current balance first, choose another account, or reduce the goal.`});
+        return;
+      }
+    }
     if (savingLockRef.current) return;
     savingLockRef.current = true;
     setIsSaving(true);
@@ -246,9 +261,15 @@ export const AccountManagement = () => {
         const adjustmentTxIds: string[] = [];
         try {
           for (const adjustment of goalAdjustments.filter(item=>item.amount>0)) {
-            const txId = await adjustSavingsGoalForAccountBalance(adjustment.goalId, adjustment.amount, adjustmentDate, editingId);
-            if (!txId) throw new Error('Could not adjust selected savings goal.');
-            adjustmentTxIds.push(txId);
+            if (adjustment.action === 'move') {
+              const txIds = await moveSavingsGoalAllocation(adjustment.goalId, adjustment.amount, adjustmentDate, editingId, adjustment.toAccountId);
+              if (!txIds) throw new Error('Could not move selected savings goal allocation.');
+              adjustmentTxIds.push(...txIds);
+            } else {
+              const txId = await adjustSavingsGoalForAccountBalance(adjustment.goalId, adjustment.amount, adjustmentDate, editingId);
+              if (!txId) throw new Error('Could not adjust selected savings goal.');
+              adjustmentTxIds.push(txId);
+            }
           }
           await updateAccount(editingId, savedAccount, {
             reason: balanceChanged
@@ -500,7 +521,7 @@ export const AccountManagement = () => {
       <FormDialog
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
-        title={editingId ? 'Edit account' : 'Add account'}
+        title={editingId ? `Edit ${account.name || 'account'}` : 'Add account'}
         description={account.accountType === 'cash' ? 'Track physical cash you keep on hand.' : account.accountType === 'wallet' ? 'Track a digital wallet balance.' : 'Add a bank or other account to track its balance.'}
         onSubmit={() => saveAccount()}
         saveLabel="Save account"
@@ -669,27 +690,45 @@ export const AccountManagement = () => {
                 <div>
                   <p className="text-sm font-bold">Savings goals kept here: {currency(allocatedTotal)}</p>
                   <p className="text-xs text-muted-foreground">New account balance will be {currency(projectedBalance)}. {balanceShortfall>0
-                    ? `Map ${currency(balanceShortfall)} adjustment to selected goal(s). Goal will reduce.`
+                    ? `Map ${currency(balanceShortfall)}: move goal allocation to the account where money is actually kept (goal unchanged), or reduce selected goal(s).`
                     : 'Free money increases or stays enough. Goals stay unchanged unless you allocate separately.'}</p>
                 </div>
                 {balanceShortfall > 0 && <>
-                  {(goalAdjustments.length ? goalAdjustments : [{goalId:'',amount:balanceShortfall}]).map((item,index)=>(
-                    <div key={index} className="grid grid-cols-[1fr_110px] gap-2">
-                      <select aria-label="Goal to adjust" className="h-11 min-w-0 rounded-md border bg-background px-2 text-sm" value={item.goalId}
-                        onChange={e=>setGoalAdjustments(prev=>{const base=prev.length?prev:[{goalId:'',amount:balanceShortfall}];return base.map((x,i)=>i===index?{...x,goalId:e.target.value}:x);})}>
-                        <option value="">Select goal</option>
-                        {allocatedGoals.map(({goal,allocated})=><option key={goal.id} value={goal.id}>{goal.name} · kept {currency(allocated)} / target {currency(goal.target)}</option>)}
-                      </select>
-                      <Input aria-label="Goal adjustment amount" className="h-11" type="number" min="0" step="0.01" value={item.amount||''}
-                        onChange={e=>setGoalAdjustments(prev=>{const base=prev.length?prev:[{goalId:'',amount:balanceShortfall}];return base.map((x,i)=>i===index?{...x,amount:Number(e.target.value)}:x);})} />
-                    </div>
-                  ))}
+                  {(goalAdjustments.length ? goalAdjustments : [{goalId:'',amount:balanceShortfall,action:'move' as const,toAccountId:''}]).map((item,index)=>{
+                    const updateRow=(patch:Partial<typeof item>)=>setGoalAdjustments(prev=>{const base=prev.length?prev:[{goalId:'',amount:balanceShortfall,action:'move' as const,toAccountId:''}];return base.map((x,i)=>i===index?{...x,...patch}:x);});
+                    return <div key={index} className="space-y-2 rounded-lg border border-amber-500/30 bg-background/60 p-2">
+                      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Goal shortfall action">
+                        <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-xs ${item.action==='move'?'border-primary bg-primary/5 font-semibold':'border-border'}`}>
+                          <input type="radio" className="mt-0.5" checked={item.action==='move'} onChange={()=>updateRow({action:'move'})} />
+                          <span>Move goal to another account<span className="block font-normal text-muted-foreground">Goal total unchanged. Nothing taken from savings.</span></span>
+                        </label>
+                        <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-xs ${item.action==='reduce'?'border-primary bg-primary/5 font-semibold':'border-border'}`}>
+                          <input type="radio" className="mt-0.5" checked={item.action==='reduce'} onChange={()=>updateRow({action:'reduce'})} />
+                          <span>Reduce goal<span className="block font-normal text-muted-foreground">Goal saved amount will reduce.</span></span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-[1fr_110px] gap-2">
+                        <select aria-label="Goal to adjust" className="h-11 min-w-0 rounded-md border bg-background px-2 text-sm" value={item.goalId} onChange={e=>updateRow({goalId:e.target.value})}>
+                          <option value="">Select goal</option>
+                          {allocatedGoals.map(({goal,allocated})=><option key={goal.id} value={goal.id}>{goal.name} · kept {currency(allocated)} / target {currency(goal.target)}</option>)}
+                        </select>
+                        <Input aria-label="Goal adjustment amount" className="h-11" type="number" min="0" step="0.01" value={item.amount||''} onChange={e=>updateRow({amount:Number(e.target.value)})} />
+                      </div>
+                      {item.action==='move' && <select aria-label="Move goal allocation to account" className="h-11 w-full rounded-md border bg-background px-2 text-sm" value={item.toAccountId} onChange={e=>updateRow({toAccountId:e.target.value})}>
+                        <option value="">Move to which account?</option>
+                        {data.accounts.filter(a=>a.isActive && a.id!==editingId).map(a=>{
+                          const free=(balances.get(a.id)||0)-(allocatedByAccount(data).get(a.id)||0);
+                          return <option key={a.id} value={a.id}>{a.name} · balance {currency(balances.get(a.id)||0)} · free {currency(free)}</option>;
+                        })}
+                      </select>}
+                    </div>;
+                  })}
                   <div className="grid grid-cols-2 gap-2">
-                    <Button type="button" variant="outline" className="h-11" onClick={()=>setGoalAdjustments(prev=>[...(prev.length?prev:[{goalId:'',amount:balanceShortfall}]),{goalId:'',amount:Math.max(0,balanceShortfall-adjustmentTotal)}])}>+ Split goal</Button>
-                    <Button type="button" variant="outline" className="h-11" onClick={()=>setGoalAdjustments(prev=>{const base=prev.length?prev:[{goalId:'',amount:balanceShortfall}];return base.map((x,i)=>i===base.length-1?{...x,amount:Math.max(0,Math.round((x.amount+balanceShortfall-adjustmentTotal)*100)/100)}:x);})}>Fill remaining</Button>
+                    <Button type="button" variant="outline" className="h-11" onClick={()=>setGoalAdjustments(prev=>[...(prev.length?prev:[{goalId:'',amount:balanceShortfall,action:'move' as const,toAccountId:''}]),{goalId:'',amount:Math.max(0,balanceShortfall-adjustmentTotal),action:'move' as const,toAccountId:''}])}>+ Split goal</Button>
+                    <Button type="button" variant="outline" className="h-11" onClick={()=>setGoalAdjustments(prev=>{const base=prev.length?prev:[{goalId:'',amount:balanceShortfall,action:'move' as const,toAccountId:''}];return base.map((x,i)=>i===base.length-1?{...x,amount:Math.max(0,Math.round((x.amount+balanceShortfall-adjustmentTotal)*100)/100)}:x);})}>Fill remaining</Button>
                   </div>
                   <p className={Math.abs(adjustmentTotal-balanceShortfall)<0.005?'text-xs text-green-600':'text-xs text-destructive'}>
-                    Mapped {currency(adjustmentTotal)} of {currency(balanceShortfall)}. Adjustment is saved in goal history and can be deleted there to undo.
+                    Mapped {currency(adjustmentTotal)} of {currency(balanceShortfall)}. Move keeps goal total unchanged; reduce lowers it. Saved in goal history.
                   </p>
                 </>}
               </section>

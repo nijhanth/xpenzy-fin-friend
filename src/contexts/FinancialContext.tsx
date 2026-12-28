@@ -63,6 +63,7 @@ interface FinancialContextType {
   allocateExistingSavingsBalance: (goalId: string, amount: number, date: string, destinationAccountId?: string | null) => Promise<boolean>;
   withdrawFromSavingsGoal: (goalId: string, amount: number, date: string, notes?: string, accountId?: string | null) => Promise<boolean>;
   adjustSavingsGoalForAccountBalance: (goalId: string, amount: number, date: string, accountId: string) => Promise<string | false>;
+  moveSavingsGoalAllocation: (goalId: string, amount: number, date: string, fromAccountId: string, toAccountId: string) => Promise<string[] | false>;
   updateSavingsTransaction: (id: string, transaction: Partial<SavingsTransaction>, showToast?: boolean) => Promise<boolean>;
   deleteSavingsTransaction: (id: string) => Promise<void>;
   getSavingsTransactions: (savingsGoalId: string) => SavingsTransaction[];
@@ -3204,6 +3205,56 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
+  // Move where goal money is kept without changing goal total or
+  // account balances: paired allocation-only history rows net to 0.
+  const moveSavingsGoalAllocation = async (goalId: string, amount: number, date: string, fromAccountId: string, toAccountId: string): Promise<string[] | false> => {
+    const goal = dataRef.current.savings.find(item => item.id === goalId);
+    const from = dataRef.current.accounts.find(a => a.id === fromAccountId && a.isActive);
+    const to = dataRef.current.accounts.find(a => a.id === toAccountId && a.isActive);
+    if (!goal || !from || !to || from.id === to.id || !(amount > 0) || !date) {
+      toast({ variant:'destructive', title:'Could not move goal allocation', description:'Choose a different account to move this goal money to.' });
+      return false;
+    }
+    const moveId = newClientId();
+    const rows: Array<Omit<SavingsTransaction,'id'>> = [
+      { savings_goal_id: goalId, amount: -amount, date,
+        notes: `Goal allocation moved: ${from.name} to ${to.name} [xpenzy-goal-allocation-move:${moveId}]`,
+        account_id: from.id, from_account_id: from.id, destination_account_id: from.id },
+      { savings_goal_id: goalId, amount, date,
+        notes: `Goal allocation moved: ${from.name} to ${to.name} [xpenzy-goal-allocation-move:${moveId}]`,
+        account_id: to.id, from_account_id: from.id, destination_account_id: to.id },
+    ];
+    const applyLocally = (ids: string[]) => setData(prev => ({
+      ...prev,
+      savings: prev.savings.map(g => g.id === goalId ? { ...g, kept_account_id: to.id } : g),
+      savingsTransactions: [...rows.map((row,i)=>({ ...row, id: ids[i] })).filter(row=>!prev.savingsTransactions.some(t=>t.id===row.id)), ...prev.savingsTransactions],
+    }));
+    if (!getOnline() || isTempId(goalId) || isTempId(from.id) || isTempId(to.id)) {
+      const ids = rows.map(row => queueCreate('savingsTransaction', row as any, 'Move goal allocation').id);
+      applyLocally(ids); return ids;
+    }
+    const createdIds: string[] = [];
+    try {
+      for (const row of rows) createdIds.push((await savingsTransactionService.create(row)).id);
+      await savingsService.update(goalId, { kept_account_id: to.id }).catch(()=>undefined);
+      applyLocally(createdIds);
+      const [savings, savingsTransactions] = await Promise.all([
+        savingsService.getAll().catch(()=>null), savingsTransactionService.getAll().catch(()=>null),
+      ]);
+      if (savings || savingsTransactions) setData(prev=>({...prev,...(savings?{savings}:{}),...(savingsTransactions?{savingsTransactions}:{})}));
+      return createdIds;
+    } catch (error) {
+      for (const id of createdIds.reverse()) await savingsTransactionService.delete(id).catch(()=>undefined);
+      if (isNetworkError(error)) {
+        const ids = rows.map(row => queueCreate('savingsTransaction', row as any, 'Move goal allocation').id);
+        applyLocally(ids); return ids;
+      }
+      console.error('Move goal allocation failed:', error);
+      toast({ variant:'destructive', title:'Could not move goal allocation', description: plainSaveError(error) });
+      return false;
+    }
+  };
+
   const withdrawFromSavingsGoal = async (goalId: string, amount: number, date: string, notes?: string, accountId?: string | null): Promise<boolean> => {
     const goal = dataRef.current.savings.find(item => item.id === goalId);
     const usedAmount = dataRef.current.expenses
@@ -3841,6 +3892,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       allocateExistingSavingsBalance,
       withdrawFromSavingsGoal,
       adjustSavingsGoalForAccountBalance,
+      moveSavingsGoalAllocation,
       updateSavingsTransaction,
       deleteSavingsTransaction,
       getSavingsTransactions,
