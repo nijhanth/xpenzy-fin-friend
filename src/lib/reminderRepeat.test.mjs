@@ -40,3 +40,17 @@ const mixed = summarizeReminderMoney([
 assert.equal(mixed.toPay.nowAmount, 3000);
 assert.equal(mixed.toPay.futureAmount, 4000);
 assert.equal(mixed.toPay.total, 7000);
+
+// Filter totals: hero summarises the filtered set only.
+const overdueOnly = summarizeReminderMoney(notes.filter((n) => !n.is_completed && n.due_date < '2026-12-28'), '2026-12-28');
+assert.equal(overdueOnly.toReceive.nowAmount, 6340);
+assert.equal(overdueOnly.toPay.nowAmount, 0);
+const upcomingOnly = summarizeReminderMoney(notes.filter((n) => !n.is_completed && n.due_date >= '2026-12-28'), '2026-12-28');
+assert.equal(upcomingOnly.toPay.nowAmount, 25440); // Dec EMI big
+assert.equal(upcomingOnly.toPay.futureAmount, 11500); // Jan rent small
+assert.equal(upcomingOnly.toReceive.total, 0);
+// Completed filter includes completed only when asked.
+assert.equal(summarizeReminderMoney(notes, '2026-12-28').toPay.total, 36940);
+const completed = summarizeReminderMoney(notes.filter((n) => n.is_completed), '2026-12-28', { includeCompleted: true });
+assert.equal(completed.toPay.total, 999);
+console.log('reminder filter-total tests passed');

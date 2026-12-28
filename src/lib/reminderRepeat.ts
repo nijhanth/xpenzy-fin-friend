@@ -126,11 +126,14 @@ const emptySummary = (): ReminderMoneySummary => ({
 export const summarizeReminderMoney = (
   notes: ReminderMoneyNote[],
   todayKey: string,
+  options?: { includeCompleted?: boolean },
 ): { toPay: ReminderMoneySummary; toReceive: ReminderMoneySummary } => {
   const result = { toPay: emptySummary(), toReceive: emptySummary() };
   const thisMonth = todayKey.slice(0, 7);
   for (const note of notes) {
-    if (note.is_completed) continue;
+    // Completed never count in active totals; the Completed filter
+    // passes includeCompleted so its hero shows what was paid/received.
+    if (note.is_completed && !options?.includeCompleted) continue;
     const summary = reminderDirection(note) === 'receive' ? result.toReceive : result.toPay;
     const amount = Number(note.amount) || 0;
     const due = String(note.due_date).slice(0, 10);
