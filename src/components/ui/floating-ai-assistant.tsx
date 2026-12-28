@@ -273,7 +273,7 @@ const parseLocalIncomeStatement = (text: string): PendingRecordChange | null =>
 const parsePlainTextConfirmation = (content: string, userText: string): PendingRecordChange | null =>
   parseAiPlainTextConfirmation(content, userText);
 
-export const FloatingAIAssistant = ({ compact = false }: { compact?: boolean }) => {
+export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: boolean }) => {
   const {
     data: financialData,
     addExpense,
@@ -721,6 +721,12 @@ export const FloatingAIAssistant = ({ compact = false }: { compact?: boolean }) 
       if (recorderRef.current) void stopRecordingRef.current(false);
     }
   }, [conversationMode]);
+
+  useEffect(() => {
+    const onOpenAi = () => setIsOpen(true);
+    window.addEventListener('xpenzy:open-ai', onOpenAi);
+    return () => window.removeEventListener('xpenzy:open-ai', onOpenAi);
+  }, []);
 
   useEffect(() => {
     const onAppLanguage = (e: Event) => {
@@ -2421,7 +2427,7 @@ export const FloatingAIAssistant = ({ compact = false }: { compact?: boolean }) 
     <>
       {/* Hide the launcher while the keyboard is open so it never floats
           over the chart/content; the open chat card itself stays. */}
-      {!isOpen && !keyboardOpen && (
+      {!isOpen && !keyboardOpen && !hideLauncher && (
         <Button
           onClick={() => setIsOpen(true)}
           data-tour="ai"
@@ -2430,13 +2436,10 @@ export const FloatingAIAssistant = ({ compact = false }: { compact?: boolean }) 
           // clear of the bottom nav + safe area; AppLayout reserves
           // matching bottom padding so page content scrolls out from
           // under it instead of being covered.
-          className={cn(
-            "fixed bottom-[calc(7rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center justify-center gap-2 rounded-full bg-gradient-primary text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95",
-            compact ? "w-12 px-0" : "px-4",
-          )}
+          className="fixed bottom-[calc(7rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center gap-2 rounded-full bg-gradient-primary px-4 text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95"
         >
           <Sparkles className="h-5 w-5 shrink-0" aria-hidden />
-          {!compact && 'Ask AI'}
+          Ask AI
         </Button>
       )}
 

@@ -116,7 +116,7 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     </main>
     <MapEntriesDialog open={mapEntriesOpen} onClose={() => setMapEntriesOpen(false)} />
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAdd={onAdd} />
-    <FloatingAIAssistant compact={activeTab === 'reports'} />
+    <FloatingAIAssistant hideLauncher={activeTab === 'reports'} />
   </div>
   );
 };
