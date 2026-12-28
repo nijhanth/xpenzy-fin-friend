@@ -2436,10 +2436,10 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
           // clear of the bottom nav + safe area; AppLayout reserves
           // matching bottom padding so page content scrolls out from
           // under it instead of being covered.
-          className="group fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-[3.25rem] min-w-11 items-center gap-2.5 rounded-[1.35rem] border border-white/50 bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1.5 pl-1.5 pr-4 text-sm font-bold text-white shadow-xl shadow-emerald-700/35 ring-1 ring-amber-300/70 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl hover:shadow-emerald-700/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 lg:bottom-6 lg:right-6"
+          className="group fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-11 min-w-11 items-center gap-2 rounded-2xl border border-white/50 bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1 pl-1 pr-3.5 text-[13px] font-bold text-white shadow-xl shadow-emerald-700/35 ring-1 ring-amber-300/70 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl hover:shadow-emerald-700/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 lg:bottom-6 lg:right-6"
         >
-          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15 shadow-inner ring-1 ring-white/35">
-            <Sparkles className="h-5 w-5 shrink-0 text-amber-200 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" strokeWidth={2.3} aria-hidden />
+          <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 shadow-inner ring-1 ring-white/35">
+            <Sparkles className="h-[18px] w-[18px] shrink-0 text-amber-200 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" strokeWidth={2.3} aria-hidden />
             <span aria-hidden className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.95)]" />
           </span>
           <span className="leading-none">Ask AI</span>
@@ -2447,16 +2447,16 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
       )}
 
       {isOpen && (
-        <Card className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col border bg-card shadow-elevated">
-          <CardHeader className="space-y-0 p-3 pb-2 border-b border-border">
+        <Card className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-[min(560px,calc(100dvh-6.5rem))] w-[calc(100vw-2rem)] max-w-[380px] animate-slide-up flex-col overflow-hidden rounded-[1.75rem] border-emerald-900/10 bg-white/95 shadow-2xl shadow-emerald-950/25 ring-1 ring-emerald-900/5 backdrop-blur-xl dark:border-white/10 dark:bg-stone-950/95">
+          <CardHeader className="space-y-0 bg-gradient-to-br from-emerald-700 via-teal-700 to-emerald-900 p-3 pb-2.5 text-white shadow-md">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 shadow-md shadow-emerald-700/25 ring-1 ring-amber-300/70">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 shadow-inner ring-1 ring-white/30">
                   <Sparkles className="h-[18px] w-[18px] text-amber-200" strokeWidth={2.3} aria-hidden />
                 </div>
                 Xpenzy AI
                 {user && (
-                  <span className={cn('text-[11px] font-normal tabular-nums text-muted-foreground', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')} title="AI token usage this month">
+                  <span className={cn('text-[11px] font-normal tabular-nums text-white/70', tokenUsage.limit !== null && tokenUsage.used >= tokenUsage.limit && 'text-destructive')} title="AI token usage this month">
                     {tokenUsage.used.toLocaleString()}{tokenUsage.limit !== null ? ` / ${tokenUsage.limit.toLocaleString()}` : ' used'}
                   </span>
                 )}
@@ -2470,25 +2470,25 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                     title="Clear AI memories"
                     onClick={() => { void clearMemories(); }}
                     disabled={isClearingMemories || isLoading}
-                    className="h-8 w-8"
+                    className="h-11 w-11 rounded-full text-white hover:bg-white/10 hover:text-white"
                   >
                     {isClearingMemories ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                   </Button>
                 )}
-                <Button variant="ghost" size="icon" aria-label="Close Xpenzy AI assistant" onClick={() => setIsOpen(false)} className="h-11 w-11 shrink-0">
-                  <X className="w-4 h-4" />
+                <Button variant="ghost" size="icon" aria-label="Close Xpenzy AI assistant" onClick={() => setIsOpen(false)} className="h-11 w-11 shrink-0 rounded-full text-white hover:bg-white/10 hover:text-white">
+                  <X className="h-5 w-5" />
                 </Button>
               </div>
             </div>
             {user && tokenUsage.limit !== null && (
-              <Progress className={cn('mt-1.5 h-1.5', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />
+              <Progress className={cn('mt-1.5 h-1.5 bg-white/20 [&>div]:bg-amber-300', tokenUsage.used >= tokenUsage.limit && '[&>div]:bg-destructive')} value={tokenUsage.limit > 0 ? Math.min(100, tokenUsage.used / tokenUsage.limit * 100) : 100} aria-label="Monthly AI token usage" />
             )}
             <div className="mt-2 flex items-center gap-2">
               <button
                 type="button"
                 aria-pressed={voiceReply}
                 onClick={() => { if ('speechSynthesis' in window) { const unlock = new SpeechSynthesisUtterance(' '); unlock.volume = 0; window.speechSynthesis.speak(unlock); window.speechSynthesis.resume(); } setVoiceReply((value) => !value); }}
-                className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+                className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${voiceReply ? 'border-amber-300 bg-amber-300 text-emerald-950' : 'border-white/25 bg-white/10 text-white'}`}
               >
                 {voiceReply ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
                 {isSpeaking ? 'Speaking…' : 'Voice'}
@@ -2497,13 +2497,13 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                 type="button"
                 aria-pressed={conversationMode}
                 onClick={() => { if ('speechSynthesis' in window) { const unlock = new SpeechSynthesisUtterance(' '); unlock.volume = 0; window.speechSynthesis.speak(unlock); window.speechSynthesis.resume(); } setConversationMode((value) => !value); }}
-                className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground'}`}
+                className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${conversationMode ? 'border-amber-300 bg-amber-300 text-emerald-950' : 'border-white/25 bg-white/10 text-white'}`}
               >
                 <Mic className="h-4 w-4" aria-hidden />
                 {conversationMode ? (isRecording ? 'Listening…' : isSpeaking ? 'Speaking…' : 'Talking') : 'Talk'}
               </button>
               <Select value={chatLanguage} onValueChange={(value) => setChatLanguage(value as ChatLanguage)} disabled={isLoading}>
-                <SelectTrigger className="ml-auto h-8 w-24 shrink-0 rounded-full text-xs" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
+                <SelectTrigger className="ml-auto h-8 w-24 shrink-0 rounded-full border-white/25 bg-white/10 text-xs text-white [&>svg]:text-white" aria-label={chatLanguageLabel[chatLanguage]}><SelectValue /></SelectTrigger>
                 <SelectContent>{chatLanguages.map((language) => <SelectItem key={language.value} value={language.value}>{language.label}</SelectItem>)}</SelectContent>
               </Select>
               <button
@@ -2511,7 +2511,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                 aria-label="Voice type settings"
                 aria-expanded={showVoiceSettings}
                 onClick={() => setShowVoiceSettings((value) => !value)}
-                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${showVoiceSettings ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground'}`}
+                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${showVoiceSettings ? 'border-amber-300 bg-amber-300 text-emerald-950' : 'border-white/25 bg-white/10 text-white'}`}
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden />
                 {voiceServerOutdated && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-500" aria-hidden />}
@@ -2521,7 +2521,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
               <p role="status" className="mt-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-300">{voiceStatus}</p>
             )}
             {showVoiceSettings && (
-              <div className="mt-2 rounded-xl bg-muted/60 p-2">
+              <div className="mt-2 rounded-xl bg-white/10 p-2 ring-1 ring-white/15">
                 <div className="flex items-center gap-2">
                   <Select value={voiceName} onValueChange={(value) => {
                     setVoiceName(value as VoiceName);
@@ -2561,9 +2561,9 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                     Voice change needs the server update. In your project terminal run: npx supabase functions deploy ai-assistant
                   </p>
                 ) : (
-                  <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">Pick a voice and tap Test voice — no need to start Talk.</p>
+                  <p className="mt-1.5 text-[11px] leading-snug text-white/75">Pick a voice and tap Test voice — no need to start Talk.</p>
                 )}
-                {voiceStatus && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{voiceStatus}</p>}
+                {voiceStatus && <p className="mt-1 text-[11px] leading-snug text-white/75">{voiceStatus}</p>}
               </div>
             )}
           </CardHeader>
@@ -2581,14 +2581,19 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                 <Button type="button" size="sm" onClick={() => { setHasAcceptedDataUse(true); grantAiDataUseConsent(userId); }}>Continue to AI</Button>
               </div>
             )}
-              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" ref={scrollRef} aria-live="polite">
+              {hasAcceptedDataUse && <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-gradient-to-b from-emerald-50/70 via-background to-amber-50/40 p-3.5 dark:from-emerald-950/40 dark:via-background dark:to-stone-950" ref={scrollRef} aria-live="polite">
                 {messages.map((message) => (
-                  <div key={message.id} className={cn("flex", message.role === 'user' ? "justify-end" : "justify-start")}>
+                  <div key={message.id} className={cn("flex items-end gap-2", message.role === 'user' ? "justify-end" : "justify-start")}>
+                    {message.role === 'assistant' && (
+                      <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-600 to-teal-700 shadow-sm ring-1 ring-amber-300/60">
+                        <Sparkles className="h-3.5 w-3.5 text-amber-200" strokeWidth={2.3} />
+                      </span>
+                    )}
                     <div className={cn(
-                      "max-w-[85%] rounded-2xl px-3 py-2 text-sm",
+                      "max-w-[82%] rounded-[1.25rem] px-3.5 py-2.5 text-sm leading-relaxed shadow-sm",
                       message.role === 'user'
-                        ? "bg-primary text-primary-foreground rounded-br-md"
-                        : "bg-muted text-foreground rounded-bl-md"
+                        ? "bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-emerald-600/20 rounded-br-md"
+                        : "border border-emerald-900/5 bg-white text-foreground rounded-bl-md dark:border-white/10 dark:bg-white/5"
                     )}>
                       {message.role === 'assistant' ? (
                         <div className="prose prose-sm dark:prose-invert max-w-none [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1">
@@ -2898,7 +2903,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                 )}
                 {isLoading && messages[messages.length - 1]?.role === 'user' && (
                   <div className="flex justify-start">
-                    <div className="bg-muted rounded-2xl rounded-bl-md px-4 py-3">
+                    <div className="rounded-[1.25rem] rounded-bl-md border border-emerald-900/5 bg-white px-4 py-3 shadow-sm dark:border-white/10 dark:bg-white/5">
                       <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
                     </div>
                   </div>
@@ -2910,7 +2915,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                       'Summarize my spending this week',
                       'Suggest a monthly budget from my spending',
                     ].map((prompt) => (
-                      <Button key={prompt} type="button" size="sm" variant="outline" onClick={() => setInputValue(prompt)}>
+                      <Button key={prompt} type="button" size="sm" variant="outline" className="h-9 rounded-full border-emerald-600/25 bg-white/80 text-xs shadow-sm dark:bg-white/5" onClick={() => setInputValue(prompt)}>
                         {prompt}
                       </Button>
                     ))}
@@ -2918,12 +2923,12 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                 )}
               </div>}
 
-              {hasAcceptedDataUse && <div className="shrink-0 border-t border-border p-3">
+              {hasAcceptedDataUse && <div className="shrink-0 border-t border-emerald-900/5 bg-white/80 p-2.5 backdrop-blur dark:border-white/10 dark:bg-stone-950/80">
                 {imageDataUrl && (
                   <div className="mb-2 flex items-center gap-2 rounded-lg border border-border p-2">
                     <img src={imageDataUrl} alt="Selected payment screenshot preview" className="h-12 w-12 rounded object-cover" />
                     <span className="min-w-0 flex-1 text-xs text-muted-foreground">Screenshot ready for AI to read</span>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Remove screenshot" className="h-7 w-7" onClick={() => setImageDataUrl(null)}>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Remove screenshot" className="h-11 w-11 shrink-0 rounded-full" onClick={() => setImageDataUrl(null)}>
                       <X className="h-4 w-4" />
                     </Button>
                   </div>
@@ -2934,7 +2939,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                     <span className="flex-1 text-xs font-medium text-foreground">Listening… {recordSeconds}s — tap the square to finish</span>
                   </div>
                 )}
-                <div className="flex gap-2">
+                <div className="flex items-center gap-1 rounded-[1.6rem] border border-emerald-900/10 bg-background p-1 shadow-inner dark:border-white/10">
                   <Input
                     placeholder={isTranscribing ? 'Converting voice to text…' : pendingRecordChange ? 'Say or type "confirm" to save…' : imageDataUrl ? 'Optional: say what this payment is for...' : 'Ask anything…'}
                     aria-label="Ask Xpenzy AI about your finances"
@@ -2954,7 +2959,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                         void selectImage(file);
                       }
                     }}
-                    className="min-w-0 flex-1"
+                    className="h-11 min-w-0 flex-1 border-0 bg-transparent text-[15px] shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
                     disabled={!hasAcceptedDataUse}
                   />
                   <input
@@ -2977,6 +2982,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                     aria-label={isRecording ? 'Stop recording and convert voice to text' : 'Speak your question'}
                     title={isRecording ? 'Stop recording' : 'Speak instead of typing'}
                     onClick={() => void toggleRecording()}
+                    className="h-11 w-11 shrink-0 rounded-full"
                     disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || isTranscribing}
                   >
                     {isTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -2988,6 +2994,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                     aria-label="Upload payment screenshot"
                     title="Upload or paste a payment screenshot"
                     onClick={() => fileInputRef.current?.click()}
+                    className="h-11 w-11 shrink-0 rounded-full"
                     disabled={!hasAcceptedDataUse || isLoading || isHistoryLoading || Boolean(pendingRecordChange)}
                   >
                     <ImagePlus className="h-4 w-4" />
@@ -2997,6 +3004,7 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
                     onClick={() => { void handleSendMessage(); }}
                     size="icon"
                     aria-label={imageDataUrl ? 'Read screenshot' : 'Send question'}
+                    className="h-11 w-11 shrink-0 rounded-full bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md shadow-emerald-600/25 ring-1 ring-amber-300/60 hover:brightness-110"
                     disabled={!hasAcceptedDataUse || (!inputValue.trim() && !imageDataUrl)}
                   >
                     {isLoading && !inputValue.trim() ? <Loader2 className="w-4 h-4 animate-spin" /> : imageDataUrl && !inputValue.trim() ? <Sparkles className="w-4 h-4" /> : <Send className="w-4 h-4" />}

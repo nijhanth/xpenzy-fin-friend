@@ -68,8 +68,8 @@ const NavIconTile = ({ icon: Icon, active, tile, badge, badgeLabel, size = 'md' 
   icon: LucideIcon; active?: boolean; tile?: string; badge?: number; badgeLabel?: string; size?: 'md' | 'lg';
 }) => (
   <span className={cn(
-    'relative flex shrink-0 items-center justify-center rounded-2xl transition-all duration-200',
-    size === 'lg' ? 'h-11 w-11' : 'h-9 w-9',
+    'relative flex shrink-0 items-center justify-center rounded-xl transition-all duration-200',
+    size === 'lg' ? 'h-10 w-10' : 'h-8 w-8',
     active ? activeTile : (tile || 'bg-muted text-muted-foreground'),
   )}>
     <Icon className={size === 'lg' ? 'h-5 w-5' : 'h-[18px] w-[18px]'} strokeWidth={active ? 2.4 : 2.1} aria-hidden />
@@ -183,18 +183,17 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
       aria-haspopup={expanded !== undefined ? 'dialog' : undefined}
       aria-expanded={expanded}
       className={cn(
-        'group relative flex min-h-[3.75rem] min-w-11 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-1.5 text-[11px] leading-none transition-all duration-200 active:scale-95',
+        'group relative flex min-h-[3.25rem] min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1 text-[11px] leading-none transition-all duration-200 active:scale-95',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         active ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-medium text-muted-foreground hover:text-foreground',
       )}
     >
       <NavIconTile icon={Icon} tile={tile} active={active} badge={badge} />
       <span className="max-w-full whitespace-nowrap text-[10.5px] tracking-[-0.01em]">{label}</span>
-      <span aria-hidden className={cn('h-1 w-1 rounded-full transition-opacity', active ? 'bg-amber-500 opacity-100' : 'opacity-0')} />
     </button>
   );
 
-  const sheetClass = 'mx-auto w-full max-w-lg rounded-t-[1.75rem] border-t border-emerald-900/10 bg-gradient-to-b from-white to-emerald-50/80 pb-[max(1.5rem,env(safe-area-inset-bottom))] dark:border-white/10 dark:from-stone-950 dark:to-emerald-950/80';
+  const sheetClass = 'mx-auto w-full max-w-lg rounded-t-[1.75rem] border-t border-emerald-900/10 bg-white p-4 pt-5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-white/10 dark:bg-stone-950';
 
   return (
     <>
@@ -217,13 +216,13 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
         aria-label="Main"
         aria-hidden={keyboardOpen || undefined}
         className={cn(
-          'fixed inset-x-0 bottom-0 z-50 rounded-t-[1.75rem] border-t border-emerald-900/10 bg-gradient-to-b from-white/95 to-emerald-50/95 shadow-[0_-12px_36px_-20px_rgba(6,78,59,0.55)] backdrop-blur-xl dark:border-white/10 dark:from-stone-950/95 dark:to-emerald-950/95 lg:hidden transition-transform duration-200',
+          'fixed inset-x-0 bottom-0 z-50 rounded-t-[1.5rem] border-t border-emerald-900/10 bg-white shadow-[0_-8px_28px_-18px_rgba(6,78,59,0.5)] dark:border-white/10 dark:bg-stone-950 lg:hidden transition-transform duration-200',
           // Slide the whole bar (incl. centre Add button) away while the
           // on-screen keyboard is open so it never floats over content.
           keyboardOpen && 'pointer-events-none translate-y-[calc(100%+2rem)]',
         )}
       >
-        <div className="mx-auto flex max-w-2xl items-end gap-1 px-2 pt-1.5 pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto flex max-w-2xl items-end gap-0.5 px-2 pt-1 pb-[env(safe-area-inset-bottom)]">
           {leftItems.map((i) => (
             <NavBtn key={i.id} {...i} label={t(i.label)} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
           ))}
@@ -235,11 +234,11 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
               aria-label="Add expense, income, savings, investment, reminder, lend, borrow or budget"
               aria-haspopup="dialog"
               aria-expanded={addOpen}
-              className="-mt-6 flex h-14 w-14 items-center justify-center rounded-[1.35rem] bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 text-white shadow-xl shadow-emerald-600/35 ring-4 ring-background transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="-mt-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 text-white shadow-xl shadow-emerald-600/35 ring-4 ring-background transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
-              <Plus className="h-7 w-7" aria-hidden />
+              <Plus className="h-6 w-6" aria-hidden />
             </button>
-            <span className="mt-1 text-[11px] font-bold leading-none text-emerald-700 dark:text-emerald-300">{t('add')}</span><span aria-hidden className="mt-1 h-1 w-1 rounded-full bg-amber-500" />
+            <span className="mt-0.5 text-[10.5px] font-bold leading-none text-emerald-700 dark:text-emerald-300">{t('add')}</span>
           </div>
           {rightItems.map((i) => (
             <NavBtn key={i.id} {...i} label={t(i.label)} active={activeTab === i.id} onClick={() => onTabChange(i.id)} />
@@ -262,17 +261,17 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
         <SheetContent side="bottom" className={sheetClass}>
           <SheetHeader><SheetTitle>{t('add')}</SheetTitle></SheetHeader>
           {/* Add options grid. */}
-          <div className="grid grid-cols-2 gap-3 py-4 sm:grid-cols-3">
+          <div className="grid grid-cols-4 gap-2 py-3">
             {addItems.map(({ kind, label, hint, icon: Icon, iconClass }) => (
               <button
                 key={kind}
                 type="button"
                 onClick={() => { setAddOpen(false); onAdd(kind); }}
-                className="flex min-h-11 flex-col items-center gap-2 rounded-3xl border border-emerald-900/10 bg-white/80 p-4 text-base font-semibold shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] dark:border-white/10 dark:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-[5.25rem] flex-col items-center justify-center gap-1.5 rounded-2xl border border-emerald-900/10 bg-emerald-50/50 p-2 text-center text-[12px] font-semibold leading-tight shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] dark:border-white/10 dark:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500/10 to-amber-400/10 ring-1 ring-emerald-600/10"><Icon className={cn('h-6 w-6', iconClass)} strokeWidth={2.2} aria-hidden /></span>
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-emerald-600/10 dark:bg-white/10"><Icon className={cn('h-5 w-5', iconClass)} strokeWidth={2.2} aria-hidden /></span>
                 {t(label)}
-                <span className="text-center text-xs font-normal text-muted-foreground">{t(hint)}</span>
+                <span className="text-center text-[10px] font-normal leading-tight text-muted-foreground">{t(hint)}</span>
               </button>
             ))}
           </div>
@@ -283,12 +282,12 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
         <SheetContent side="bottom" className={sheetClass}>
           <SheetHeader>
             <SheetTitle>{t('more')}</SheetTitle>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {currentMore ? <>{t('youAreIn')} <span className="font-semibold text-primary">{t(currentMore.label)}</span></> : t('allSections')}
             </p>
           </SheetHeader>
           {/* More sections grid. */}
-          <div className="grid grid-cols-3 gap-2 py-4">
+          <div className="grid grid-cols-4 gap-2 py-3">
             {moreItems.map(({ id, label, icon: Icon, tile }) => {
               const badge = badgeFor(id);
               const active = activeTab === id;
@@ -307,15 +306,14 @@ export const BottomNavigation = ({ activeTab, onTabChange, onAdd }: Props) => {
                   aria-current={active ? 'page' : undefined}
                   aria-label={badge.count > 0 ? `${t(label)}, ${badge.label}` : undefined}
                   className={cn(
-                    'relative flex min-h-[5.5rem] flex-col items-center justify-center gap-2 rounded-3xl border p-3 text-[13px] leading-tight transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'relative flex min-h-[4.75rem] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2 text-[11.5px] leading-tight transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     active
                       ? 'border-emerald-600/25 bg-gradient-to-b from-emerald-600/10 to-amber-400/10 font-bold text-emerald-800 shadow-sm dark:text-emerald-200'
                       : 'border-emerald-900/10 bg-white/75 font-medium shadow-sm hover:-translate-y-0.5 hover:shadow-md dark:border-white/10 dark:bg-white/5',
                   )}
                 >
-                  <NavIconTile icon={Icon} tile={tile} active={active} badge={badge.count} badgeLabel={badge.label} size="lg" />
+                  <NavIconTile icon={Icon} tile={tile} active={active} badge={badge.count} badgeLabel={badge.label} />
                   <span className="max-w-full break-words text-center [overflow-wrap:anywhere]">{t(label)}</span>
-                  {active && <span className="text-[11px] font-semibold uppercase tracking-wide">{t('current')}</span>}
                 </button>
               );
             })}

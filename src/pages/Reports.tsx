@@ -957,7 +957,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       <div className="rounded-2xl border border-border/60 bg-card p-2 shadow-sm">
         <div className="mb-2 flex items-center justify-between gap-2 px-1">
           <p className="text-xs font-semibold text-muted-foreground">Report type and period</p>
-          <Button type="button" size="sm" className="group h-10 shrink-0 gap-2 rounded-2xl bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1 pl-1 pr-3.5 font-bold text-white shadow-md shadow-emerald-700/25 ring-1 ring-amber-300/70 transition hover:-translate-y-0.5 hover:shadow-lg active:scale-95"
+          <Button type="button" size="sm" className="group h-11 shrink-0 gap-2 rounded-2xl bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1 pl-1 pr-3.5 font-bold text-white shadow-md shadow-emerald-700/25 ring-1 ring-amber-300/70 transition hover:-translate-y-0.5 hover:shadow-lg active:scale-95"
             onClick={() => window.dispatchEvent(new Event('xpenzy:open-ai'))}>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/35"><Sparkles className="h-4 w-4 text-amber-200 transition-transform group-hover:rotate-12" strokeWidth={2.3} aria-hidden /></span> Ask AI
           </Button>
