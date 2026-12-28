@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseExpenseTextStatement, localIsoDate } from './aiExpenseText.ts';
+
+// 07:52 IST on 28 Dec 2026 (02:22 UTC) — the screenshot scenario.
+const now = new Date('2026-12-28T02:22:00Z');
+
+test('Bus ticket spent today uses IST today', () => {
+  const draft = parseExpenseTextStatement('Bus ticket 20 spent today', now);
+  assert.equal(draft?.amount, 20);
+  assert.equal(draft?.date, '2026-12-28');
+  assert.equal(draft?.notes, 'Bus Ticket');
+});
+
+test('Spent 80 Dinner yesterday is a new expense dated IST yesterday', () => {
+  const draft = parseExpenseTextStatement('Spent 80 Dinner yesterday', now);
+  assert.equal(draft?.amount, 80);
+  assert.equal(draft?.category, 'Food');
+  assert.equal(draft?.date, '2026-12-27');
+  assert.equal(draft?.notes, 'Dinner');
+});
+
+test('Where already saved? is not an expense statement', () => {
+  assert.equal(parseExpenseTextStatement('Where already saved?', now), null);
+});
+
+test('IST date rolls over at IST midnight, not UTC/device midnight', () => {
+  // 19:00 UTC = 00:30 IST next day.
+  assert.equal(localIsoDate(new Date('2026-12-28T19:00:00Z')), '2026-12-29');
+  assert.equal(localIsoDate(new Date('2026-12-28T18:29:00Z')), '2026-12-28');
+  assert.equal(localIsoDate(now, -1), '2026-12-27');
+});

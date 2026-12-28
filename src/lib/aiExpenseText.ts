@@ -23,12 +23,17 @@ const isoDate = (year: number, monthIndex: number, day: number): string | null =
 };
 
 const localIso = (base: Date, offsetDays = 0) => {
-  const date = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offsetDays);
-  return isoDate(date.getFullYear(), date.getMonth(), date.getDate()) || '';
+  // Xpenzy is India-only: "today" / "yesterday" always mean the IST
+  // calendar day, even if the phone/browser timezone is set elsewhere.
+  // (A UTC or foreign-timezone date made "spent today" save as yesterday.)
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(base);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  const date = new Date(Date.UTC(value('year'), value('month') - 1, value('day') + offsetDays));
+  return isoDate(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) || '';
 };
 
-// Local calendar date (device timezone, e.g. IST), never UTC: before
-// 5:30am IST the UTC date is still yesterday, which mis-dated entries.
 export const localIsoDate = (now = new Date(), offsetDays = 0) => localIso(now, offsetDays);
 
 interface DateMatch { date: string; start: number; end: number }
@@ -41,11 +46,11 @@ export const findTextDate = (text: string, now = new Date()): DateMatch | null =
     },
     {
       regex: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s,-]+(${MONTH_PATTERN})(?:[\\s,-]+(\\d{2,4}))?\\b`, 'i'),
-      parse: (m) => isoDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear(), MONTHS[m[2].toLowerCase()], Number(m[1])),
+      parse: (m) => isoDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : Number(localIso(now).slice(0, 4)), MONTHS[m[2].toLowerCase()], Number(m[1])),
     },
     {
       regex: new RegExp(`\\b(${MONTH_PATTERN})[\\s,-]+(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,-]+(\\d{2,4}))?\\b`, 'i'),
-      parse: (m) => isoDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear(), MONTHS[m[1].toLowerCase()], Number(m[2])),
+      parse: (m) => isoDate(m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : Number(localIso(now).slice(0, 4)), MONTHS[m[1].toLowerCase()], Number(m[2])),
     },
     {
       // Indian day-first numeric dates: 10/12/2026, 10-12-26.
