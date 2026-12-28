@@ -10,10 +10,14 @@ export interface WhatsNew {
 }
 
 export const CURRENT_WHATS_NEW: WhatsNew = {
-  version: '1.0.8',
-  date: '26 Dec 2026',
-  title: 'User reviews with stars',
+  version: '1.0.9',
+  date: '28 Dec 2026',
+  title: 'Main and subcategories',
   items: [
+    'Categories: choose from main categories and subcategories with icons in Expense, Budget and Recurring.',
+    'Search a category, or create your own custom category with icon and colour.',
+    'Old categories still match your budgets and reports — nothing to re-enter.',
+    'Expenses and Reports now show subcategory with its main category clearly.',
     'Review Xpenzy: Settings → Review Xpenzy, tap stars and write. Your review may show on xpenzy.in.',
     'Reminders: closed a recurring month by mistake? Bring back that date from the card, or tap Undo right after closing.',
     'Subscription: Your usage now clearly marks extra access on your account, so it matches the plan cards.',

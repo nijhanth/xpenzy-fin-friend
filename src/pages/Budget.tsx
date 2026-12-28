@@ -27,6 +27,8 @@ import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { netWorthSnapshot } from '@/lib/moneySelectors';
 import { getOnline } from '@/lib/connectivity';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { CategoryIcon, CategoryPicker } from '@/components/forms/CategoryPicker';
+import { categoryDisplay, categoryMatchesBudget } from '@/lib/categoryTaxonomy';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
   { emoji: '🍽️', label: 'Food' }, { emoji: '🍔', label: 'Fast food' }, { emoji: '☕', label: 'Coffee' },
@@ -363,8 +365,7 @@ export const Budget = () => {
     return data.expenses
       .filter(expense => isInDateView(expense.date)
         && !matchedExpenseIds.has(`expense:${expense.id}`)
-        && !budgetNorms.includes(normalizeBudgetName(expense.category))
-        && !budgetNorms.includes(normalizeBudgetName((expense as any).customCategory)))
+        && !filteredBudgets.some(budget => (!budget.linked_type || budget.linked_type === 'expenses') && categoryMatchesBudget(expense.category, expense.subcategory, (expense as any).customCategory, budget.category)))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredBudgets, budgetsWithRealSpent, data.expenses, selectedYear, selectedMonth]);
 
@@ -536,7 +537,7 @@ export const Budget = () => {
     // Calculate current spending for this category (expenses only)
     const currentSpent = newBudget.type === 'expenses' ? 
       data.expenses
-        .filter(expense => expense.category === newBudget.name)
+        .filter(expense => categoryMatchesBudget(expense.category, expense.subcategory, expense.customCategory, newBudget.name))
         .reduce((sum, expense) => sum + expense.amount, 0) : 0;
 
     // Add date-specific fields based on the selected period
@@ -582,7 +583,6 @@ export const Budget = () => {
           title: "Budget Updated",
           description: `Budget for ${newBudget.name} has been updated`,
         });
-        setEditingBudget(null);
       } else {
         const savedBudget = await addBudget(budgetData);
         if (!savedBudget) return;
@@ -596,8 +596,11 @@ export const Budget = () => {
       setSelectedMonth(newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : dialogMonth);
       setPeriodFilter(newBudget.period);
       setSelectedWeek(newBudget.period === 'weekly' ? dialogWeek : -1);
-      setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
       setIsDialogOpen(false);
+      window.setTimeout(() => {
+        setEditingBudget(null);
+        setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
+      }, 300);
     } finally {
       savingBudgetRef.current = false;
       setIsSavingBudget(false);
@@ -1234,9 +1237,9 @@ export const Budget = () => {
                                 return next;
                               })}
                             />
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-base shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>
+                            {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} className="h-8 w-8 rounded-full" /> : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-base shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>}
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium leading-tight">{budget.category}</span>
+                              <span className="block truncate text-sm font-medium leading-tight">{categoryDisplay(budget.category).label}</span><span className="block truncate text-[11px] text-muted-foreground">{categoryDisplay(budget.category).detail}</span>
                               <span className="block text-xs text-muted-foreground">
                                 {selectable
                                   ? <>{inr(copyRowAmount(row))} / month{(copyGroupCount.get(duplicateBudgetKey(budget, { year: copySourceYear, month: copySourceMonth })) || 1) > 1 ? ' · duplicates merged' : ''}</>
@@ -1352,13 +1355,11 @@ export const Budget = () => {
 
               {newBudget.type === 'expenses' ? (
                 <div>
-                  <Label className="text-xs" htmlFor="category">Category Name</Label>
-                  <Input
-                    id="category"
-                    value={newBudget.name}
-                    onChange={(e) => setNewBudget({...newBudget, name: e.target.value, icon: emojiForCategory(e.target.value)})}
-                    placeholder="e.g., Petrol, Groceries, Entertainment"
-                    className="h-11"
+                  <Label className="text-xs">Category</Label>
+                  <CategoryPicker
+                    value={newBudget.name || undefined}
+                    recentValues={[...data.budgets.map((b) => b.category), ...data.expenses.map((e) => e.category)]}
+                    onChange={(selection) => setNewBudget((prev) => ({ ...prev, name: selection.value, icon: emojiForCategory(selection.sub) }))}
                   />
                 </div>
               ) : newBudget.type === 'savings' ? (
@@ -1574,9 +1575,9 @@ export const Budget = () => {
               return (
                 <div key={budget.rowKey} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>
+                    {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} className="h-12 w-12 rounded-full" /> : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>}
                     <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-[15px] font-semibold">{budget.category}</h3>
+                      <h3 className="truncate text-[15px] font-semibold">{categoryDisplay(budget.category).label}</h3><p className="truncate text-[11px] text-muted-foreground">{categoryDisplay(budget.category).detail}</p>
                       <p className="truncate text-xs text-muted-foreground">
                         ₹{budget.spent.toLocaleString(locale)} / ₹{budget.limit_amount.toLocaleString(locale)}
                         {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString(locale)}/month` : ''}

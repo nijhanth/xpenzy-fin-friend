@@ -17,7 +17,8 @@ import { ReminderCompletionField } from '@/components/forms/ReminderCompletionFi
 import { completeLinkedReminder } from '@/lib/reminderCompletion';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
-import { mergeExpenseCategories } from '@/lib/expenseCategories';
+import { CategoryPicker } from '@/components/forms/CategoryPicker';
+import { categoryMatchesBudget, resolveCategory } from '@/lib/categoryTaxonomy';
 
 const expenseSchema = z.object({
   amount: z.number().min(1, 'Amount must be greater than 0'),
@@ -27,6 +28,7 @@ const expenseSchema = z.object({
   accountId: z.string({ required_error: 'Select an account. Create a bank, cash or wallet account first if needed.' }).min(1, 'Select an account. Create a bank, cash or wallet account first if needed.'),
   notes: z.string().optional().default(''),
   customCategory: z.string().optional().default(''),
+  subcategory: z.string().optional().default(''),
   goalId: z.string().nullable().optional()
 }).superRefine((values, context) => {
   if (values.category === 'Custom' && !values.customCategory.trim()) {
@@ -63,69 +65,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       accountId: getDefaultAccountId(data.accounts) ?? '',
       notes: '',
       customCategory: '',
+      subcategory: '',
       goalId: null
     }
   });
 
   const selectedCategory = useWatch({ control: form.control, name: 'category' });
   const expenseDate = useWatch({ control: form.control, name: 'date' });
-
-  // Budget categories for the expense date first, then recent and default
-  // categories (same list as Quick Add), plus "Custom".
-  const categoryOptions = useMemo(() => {
-    if (!expenseDate) {
-      return [...new Set([...mergeExpenseCategories(data.expenses.map((entry) => entry.category), []), 'Custom'])];
-    }
-
-    const expenseDateObj = new Date(expenseDate);
-    const expenseYear = expenseDateObj.getFullYear();
-    const expenseMonth = expenseDateObj.getMonth();
-    const expenseWeek = Math.ceil(expenseDateObj.getDate() / 7);
-
-    const relevantBudgets = data.budgets.filter(budget => {
-      // Only show expense budgets, not savings or investment budgets
-      if (budget.linked_type && budget.linked_type !== 'expenses') {
-        return false;
-      }
-
-      // Legacy budgets without date fields should always be shown
-      if (!budget.year && !budget.month && !budget.week) {
-        return true;
-      }
-
-      // Check if budget is relevant to the expense date
-      if (budget.period === 'yearly' && budget.year === expenseYear) {
-        return true;
-      }
-      if (budget.period === 'monthly' && budget.year === expenseYear && budget.month === expenseMonth) {
-        return true;
-      }
-      if (budget.period === 'weekly' && budget.year === expenseYear && budget.month === expenseMonth && budget.week === expenseWeek) {
-        return true;
-      }
-      
-      return false;
-    });
-
-    const budgetCategories = relevantBudgets
-      .map(budget => budget.category)
-      .filter(category => category && category.trim() !== '');
-    const existingCategory = editingId
-      ? data.expenses.find(entry => entry.id === editingId)?.category
-      : undefined;
-
-    const recentCategories = [...data.expenses]
-      .sort((a, b) => (b.date > a.date ? 1 : -1))
-      .map((entry) => entry.category);
-    return [...new Set([
-      ...mergeExpenseCategories(
-        [...budgetCategories, ...(existingCategory ? [existingCategory] : []), ...recentCategories],
-        budgetCategories,
-        16,
-      ),
-      'Custom',
-    ])];
-  }, [data.budgets, data.expenses, expenseDate, editingId]);
 
   // Budget info for the selected category in the expense date's period only,
   // so "remaining" is not distorted by spending from other months/years.
@@ -137,7 +83,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     const month = dateObj.getMonth();
     const week = Math.ceil(dateObj.getDate() / 7);
     const budget = data.budgets.find(b => {
-      if (b.category !== selectedCategory) return false;
+      if (!categoryMatchesBudget(selectedCategory, form.getValues('subcategory'), undefined, b.category)) return false;
       if (b.linked_type && b.linked_type !== 'expenses') return false;
       if (!b.year && !b.month && !b.week) return true;
       if (b.period === 'yearly') return b.year === year;
@@ -156,7 +102,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       return d.getFullYear() === year && d.getMonth() === month;
     };
     const spent = data.expenses
-      .filter(expense => expense.category === selectedCategory && inBudgetPeriod(expense.date))
+      .filter(expense => categoryMatchesBudget(expense.category, expense.subcategory, expense.customCategory, selectedCategory) && inBudgetPeriod(expense.date))
       .reduce((sum, expense) => sum + expense.amount, 0);
     
     const remaining = budget.limit_amount - spent;
@@ -179,11 +125,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         form.reset({
           amount: existingEntry.amount,
           date: existingEntry.date,
-          category: existingEntry.customCategory ? 'Custom' : existingEntry.category,
+          category: resolveCategory(existingEntry.customCategory || existingEntry.category, existingEntry.subcategory).value,
           paymentMode: existingEntry.paymentMode as any,
           accountId: existingEntry.accountId ?? '',
           notes: existingEntry.notes,
-          customCategory: existingEntry.customCategory || '',
+          customCategory: '',
+          subcategory: resolveCategory(existingEntry.customCategory || existingEntry.category, existingEntry.subcategory).sub,
           goalId: existingEntry.goalId ?? null
         });
       }
@@ -196,6 +143,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         accountId: getDefaultAccountId(data.accounts) ?? '',
         notes: '',
         customCategory: '',
+        subcategory: '',
         goalId: null
       });
       setRelatedReminderId('');
@@ -255,12 +203,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     const expenseData = {
       amount: formData.amount,
       date: formData.date,
-      category: formData.category === 'Custom' ? formData.customCategory?.trim() || 'Custom' : formData.category,
-      subcategory: 'General', // Default subcategory since we removed the field
+      category: resolveCategory(formData.category, formData.subcategory).value,
+      subcategory: resolveCategory(formData.category, formData.subcategory).sub,
       paymentMode: formData.paymentMode,
       accountId: formData.accountId,
       notes: formData.notes || '',
-      customCategory: formData.category === 'Custom' ? formData.customCategory : undefined,
+      customCategory: undefined,
       goalId: formData.goalId || null,
       linkedNoteId: relatedReminderId || null
     };
@@ -296,7 +244,6 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       setCompletionPrompt({ goalId: linkedGoal.id, goalName: linkedGoal.name });
     }
 
-    form.reset();
     onClose();
   };
 
@@ -359,29 +306,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="category"
               render={({ field }) => (
                 <FormItem>
-              <FormLabel>{t('category')}</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select category" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent className="bg-background border-border z-50">
-                      {categoryOptions.map(category => {
-                        const isBudgetCategory = data.budgets.some(b => b.category === category);
-                        return (
-                          <SelectItem key={category} value={category}>
-                            <div className="flex items-center gap-2">
-                              {category}
-                              {isBudgetCategory && (
-                                <Badge variant="secondary" className="text-xs">Budget</Badge>
-                              )}
-                            </div>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
+                  <FormLabel>{t('category')}</FormLabel>
+                  <CategoryPicker
+                    value={field.value}
+                    subcategory={form.watch('subcategory')}
+                    recentValues={[...data.budgets.map((b) => b.category), ...[...data.expenses].sort((a,b)=>(b.date>a.date?1:-1)).map((e)=>e.category)]}
+                    onChange={(selection) => { field.onChange(selection.value); form.setValue('subcategory', selection.sub); form.setValue('customCategory', ''); }}
+                  />
                   <FormMessage />
                 </FormItem>
               )}
@@ -411,22 +342,6 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                   )}
                 </div>
               </div>
-            )}
-
-            {selectedCategory?.trim().toLowerCase() === 'custom' && (
-              <FormField
-                control={form.control}
-                name="customCategory"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Custom Category Name</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Enter category name" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
             )}
 
             <FormField

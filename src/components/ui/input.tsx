@@ -22,14 +22,14 @@ export type InputProps = React.ComponentProps<"input"> & {
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, calculator, ...props }, ref) => {
+  ({ className, type, calculator, onKeyDown, ...props }, ref) => {
     // Every numeric field in the app is an amount / quantity / rate, so
     // type="number" (or an explicit calculator prop) gets the shared
     // AmountInput: expression entry (500+250), live result, and a
     // calculator keypad, while onChange still receives a plain numeric
     // string exactly as before.
     if (type === "number" || calculator) {
-      return <AmountInput ref={ref} className={className} calculator={calculator} {...props} />
+      return <AmountInput ref={ref} className={className} calculator={calculator} onKeyDown={onKeyDown} {...props} />
     }
     const shrinkToFit = type !== undefined && SHRINK_TO_FIT_TYPES.has(type)
     return (
@@ -41,6 +41,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           className
         )}
         ref={ref}
+        onKeyDown={(event) => { if (event.key === " ") event.stopPropagation(); onKeyDown?.(event); }}
         {...props}
       />
     )

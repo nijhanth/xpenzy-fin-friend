@@ -18,7 +18,9 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
 import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { getDefaultAccountId } from '@/lib/financialAccounts';
-import { mergeExpenseCategories, PAYMENT_MODES } from '@/lib/expenseCategories';
+import { PAYMENT_MODES } from '@/lib/expenseCategories';
+import { CategoryPicker } from '@/components/forms/CategoryPicker';
+import { categoryDisplay, resolveCategory } from '@/lib/categoryTaxonomy';
 import {
   istTodayKey, isDateKey, recurringLabel,
   type RecurringExpenseRule, type RecurringFrequency, type RecurringPaymentMode,
@@ -54,7 +56,8 @@ export const RecurringSplit: React.FC = () => {
   const [editing, setEditing] = useState<RecurringExpenseRule | null>(null);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState('Bills');
+  const [category, setCategory] = useState('Utilities & Bills › Electricity');
+  const [subcategory, setSubcategory] = useState('Electricity');
   const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
   const [startDate, setStartDate] = useState(istTodayKey());
   const [paymentMode, setPaymentMode] = useState<RecurringPaymentMode>('UPI');
@@ -74,12 +77,6 @@ export const RecurringSplit: React.FC = () => {
   const [addingShare, setAddingShare] = useState(false);
   const addingShareRef = useRef(false);
   const ranDueRef = useRef(false);
-
-  const categories = useMemo(() => mergeExpenseCategories(
-    data.expenses.map((expense) => expense.category),
-    data.budgets.map((budget) => budget.category),
-    20,
-  ), [data.expenses, data.budgets]);
 
   useEffect(() => {
     if (!accountId) setAccountId(getDefaultAccountId(data.accounts));
@@ -201,7 +198,7 @@ export const RecurringSplit: React.FC = () => {
   const resetForm = () => {
     draftRuleIdRef.current = '';
     setDuplicateManual(null);
-    setEditing(null); setName(''); setAmount(''); setCategory('Bills');
+    setEditing(null); setName(''); setAmount(''); setCategory('Utilities & Bills › Electricity'); setSubcategory('Electricity');
     setFrequency('monthly'); setStartDate(istTodayKey());
     setPaymentMode('UPI'); setReminderEnabled(true); setRuleError(null);
     setAccountId(getDefaultAccountId(data.accounts));
@@ -216,7 +213,7 @@ export const RecurringSplit: React.FC = () => {
   const startEdit = (rule: RecurringExpenseRule) => {
     setRecurringView('form');
     setEditing(rule); setName(rule.name); setAmount(String(rule.amount));
-    setCategory(rule.category); setFrequency(rule.frequency);
+    setCategory(resolveCategory(rule.category, rule.subcategory).value); setSubcategory(resolveCategory(rule.category, rule.subcategory).sub); setFrequency(rule.frequency);
     // Editing shows the next occurrence date: changing it reschedules
     // from that date; leaving it keeps the current schedule.
     setStartDate(rule.nextDate); setPaymentMode(rule.paymentMode);
@@ -258,7 +255,7 @@ export const RecurringSplit: React.FC = () => {
         name: name.trim(),
         amount: Math.round(Number(amount) * 100) / 100,
         category: category.trim(),
-        subcategory: editing?.subcategory || '',
+        subcategory,
         frequency,
         startDate: editing && !scheduleChanged ? editing.startDate : startDate,
         nextDate: startDate,
@@ -377,7 +374,7 @@ export const RecurringSplit: React.FC = () => {
         <Button variant="outline" className="h-11 flex-1 rounded-full" onClick={() => setOpen('split')}><Users className="mr-2 h-4 w-4" />Split bill</Button>
       </div>
       <Dialog open={open === 'recurring'} onOpenChange={(next) => { if (!next && !deleteTarget && !savingRule) { setOpen(null); resetForm(); setRecurringView('list'); setFocusRuleId(null); } }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg overflow-x-hidden overflow-y-auto max-h-[90dvh]">
           <DialogHeader><DialogTitle>{recurringView === 'list' ? 'Existing recurring' : editing ? 'Edit recurring' : 'Add new recurring'}</DialogTitle></DialogHeader>
           {recurringView === 'list' ? (
             <>
@@ -402,7 +399,7 @@ export const RecurringSplit: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{rule.name}{rule.isActive ? '' : ' · Paused'}</p>
                       <p className="text-sm text-muted-foreground">
-                        ₹{rule.amount.toLocaleString('en-IN')} · {rule.category} · {accountName(rule.accountId)}
+                        ₹{rule.amount.toLocaleString('en-IN')} · {categoryDisplay(rule.category, rule.subcategory).label} · {accountName(rule.accountId)}
                       </p>
                       <p className="text-sm font-medium text-foreground">
                         Next date: {formatDisplayDate(rule.nextDate)} · {rule.frequency === 'weekly' ? 'Every week' : rule.frequency === 'yearly' ? 'Every year' : 'Every month'}
@@ -427,22 +424,13 @@ export const RecurringSplit: React.FC = () => {
             <Button variant="ghost" className="h-11 px-2" disabled={savingRule} onClick={() => { resetForm(); setRecurringView('list'); }}><ArrowLeft className="mr-1 h-4 w-4" />Existing recurring</Button>
             <p className="font-medium">{editing ? `Edit “${editing.name}”` : 'Add new recurring expense'}</p>
             <Input placeholder="Name (e.g. Rent)" value={name} onChange={(e) => setName(e.target.value)} className="h-12 text-base" />
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor="recurring-amount">Amount ₹</Label>
-                <Input id="recurring-amount" placeholder="Amount ₹" calculator inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12 text-base" />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="recurring-category">Category</Label>
-                <Select value={category} onValueChange={setCategory}>
-                  <SelectTrigger id="recurring-category" className="h-12"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {[...new Set([category, ...categories])].filter(Boolean).map((item) => (
-                      <SelectItem key={item} value={item}>{item}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            <div className="space-y-1">
+              <Label htmlFor="recurring-amount">Amount ₹</Label>
+              <Input id="recurring-amount" placeholder="Amount ₹" calculator inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12 text-base" />
+            </div>
+            <div className="w-full min-w-0 space-y-1">
+              <Label>Category</Label>
+              <CategoryPicker value={category} subcategory={subcategory} recentValues={[...data.budgets.map((b)=>b.category), ...data.expenses.map((e)=>e.category)]} onChange={(selection)=>{setCategory(selection.value); setSubcategory(selection.sub);}} />
             </div>
             <div className="space-y-1">
               <Label>How often?</Label>
