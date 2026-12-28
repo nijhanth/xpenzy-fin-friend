@@ -14,10 +14,11 @@ import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
-import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, findTextDate, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
+import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, findTextDate, mapAiExpenseCategory, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
 import { getOnline } from '@/lib/connectivity';
 import { istMonthRange, nextIstMonthStartLabel } from '@/lib/planLimits';
 import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
+import { resolveCategory } from '@/lib/categoryTaxonomy';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 const MAX_HISTORY_MESSAGES = 20;
@@ -876,10 +877,18 @@ export const FloatingAIAssistant = () => {
   }, [userId]);
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages, isLoading]);
+    if (!isOpen) return;
+    // Reopening remounts the scroll area at the top and messages may not
+    // change, so scroll on open too (next frame + after history/card
+    // render) — the latest message/review card must be visible.
+    const scrollToBottom = () => {
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    };
+    scrollToBottom();
+    const frame = window.requestAnimationFrame(scrollToBottom);
+    const timer = window.setTimeout(scrollToBottom, 120);
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
+  }, [messages, isLoading, isOpen]);
 
   // The Review card renders after the message that announces it; scroll
   // again once it exists so Confirm is never hidden below the fold.
@@ -1303,7 +1312,11 @@ export const FloatingAIAssistant = () => {
   const applyLearnedDefaults = (change: PendingRecordChange, userText: string): PendingRecordChange => {
     const learned = getLearned();
     const correctedCategory = learned.category[change.category.trim().toLowerCase()];
-    const category = correctedCategory || change.category;
+    // Generic AI category (Transport/Food) + specific words (bus ticket,
+    // dinner, tea) -> specific subcategory, shown on the review card.
+    const category = change.mode.includes('expense')
+      ? mapAiExpenseCategory(correctedCategory || change.category, `${change.notes} ${userText}`)
+      : (correctedCategory || change.category);
     const key = category.trim().toLowerCase();
     const userMentionedPayment = /(cash|upi|gpay|google pay|phonepe|bhim|paytm|card|bank transfer|net banking|neft|imps|rtgs)/i.test(userText);
     const lowerText = userText.toLowerCase();
@@ -2039,8 +2052,8 @@ export const FloatingAIAssistant = () => {
       } else if (change.mode === 'create_expense') {
         const saved = await addExpense({
           amount: change.amount,
-          category: change.category.trim(),
-          subcategory: 'General',
+          category: resolveCategory(mapAiExpenseCategory(change.category, `${change.notes} ${change.sourceText || ''}`)).value,
+          subcategory: resolveCategory(mapAiExpenseCategory(change.category, `${change.notes} ${change.sourceText || ''}`)).sub,
           date: change.date,
           paymentMode: change.paymentMode,
           notes: change.notes.trim(),
@@ -2111,7 +2124,7 @@ export const FloatingAIAssistant = () => {
         if (!updated) throw new Error('Could not update that income record.');
       } else {
         const updated = await updateExpense(change.id, {
-          amount: change.amount, category: change.category.trim(),
+          amount: change.amount, category: resolveCategory(mapAiExpenseCategory(change.category, `${change.notes} ${change.sourceText || ''}`)).value, subcategory: resolveCategory(mapAiExpenseCategory(change.category, `${change.notes} ${change.sourceText || ''}`)).sub,
           date: change.date, paymentMode: change.paymentMode as any,
           notes: change.notes.trim(), accountId: change.accountId ?? null,
         });
@@ -2244,8 +2257,8 @@ export const FloatingAIAssistant = () => {
         const saved = await addExpense({
           amount,
           date,
-          category: category.trim(),
-          subcategory: 'General',
+          category: resolveCategory(mapAiExpenseCategory(category, description)).value,
+          subcategory: resolveCategory(mapAiExpenseCategory(category, description)).sub,
           paymentMode,
           notes: description.trim(),
           accountId: draftAccountId,

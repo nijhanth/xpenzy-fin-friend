@@ -10,7 +10,7 @@ import {
 } from './budgetTotals';
 import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney';
 import { isPreOpeningHistory } from './financialAccounts';
-import { categoryMatchesBudget } from './categoryTaxonomy';
+import { canonicalCategoryKey, categoryMatchesBudget } from './categoryTaxonomy';
 
 /**
  * Budget carry-forward planning numbers.
@@ -411,9 +411,13 @@ const budgetCoversMonth = (budget: CarryBudget, year: number, month: number): bo
 
 const allocationIdentity = (budget: CarryBudget): string => {
   const linkedType = normalizeLinkedType(budget.linked_type);
+  // Expense budgets: old Food and new Food & Groceries › Groceries are
+  // one allocation identity, never two allocations for the same spend.
   const identity = linkedType !== 'expenses' && budget.linked_id
     ? budget.linked_id
-    : normalizeBudgetName(budget.category);
+    : linkedType === 'expenses'
+      ? canonicalCategoryKey(budget.category)
+      : normalizeBudgetName(budget.category);
   return `${linkedType}|${identity}`;
 };
 

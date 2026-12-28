@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseExpenseTextStatement, localIsoDate } from './aiExpenseText.ts';
+import { parseExpenseTextStatement, localIsoDate, mapAiExpenseCategory } from './aiExpenseText.ts';
 
 // 07:52 IST on 28 Dec 2026 (02:22 UTC) — the screenshot scenario.
 const now = new Date('2026-12-28T02:22:00Z');
@@ -15,7 +15,7 @@ test('Bus ticket spent today uses IST today', () => {
 test('Spent 80 Dinner yesterday is a new expense dated IST yesterday', () => {
   const draft = parseExpenseTextStatement('Spent 80 Dinner yesterday', now);
   assert.equal(draft?.amount, 80);
-  assert.equal(draft?.category, 'Food');
+  assert.equal(draft?.category, 'Food & Groceries › Restaurant');
   assert.equal(draft?.date, '2026-12-27');
   assert.equal(draft?.notes, 'Dinner');
 });
@@ -29,4 +29,17 @@ test('IST date rolls over at IST midnight, not UTC/device midnight', () => {
   assert.equal(localIsoDate(new Date('2026-12-28T19:00:00Z')), '2026-12-29');
   assert.equal(localIsoDate(new Date('2026-12-28T18:29:00Z')), '2026-12-28');
   assert.equal(localIsoDate(now, -1), '2026-12-27');
+});
+
+test('Bus ticket maps to Transport > Bus, never Fuel', () => {
+  assert.equal(parseExpenseTextStatement('Bus ticket 20 spent today', now)?.category, 'Transport & Vehicle › Bus');
+  assert.equal(mapAiExpenseCategory('Transport', 'Bus ticket 20 spent today'), 'Transport & Vehicle › Bus');
+  assert.equal(mapAiExpenseCategory('Travel', 'bus ticket'), 'Transport & Vehicle › Bus');
+});
+
+test('Dinner and tea map to Restaurant/Tea, never Groceries', () => {
+  assert.equal(mapAiExpenseCategory('Food', 'Spent 80 Dinner yesterday'), 'Food & Groceries › Restaurant');
+  assert.equal(parseExpenseTextStatement('Tea 15 spent', now)?.category, 'Food & Groceries › Tea');
+  assert.equal(mapAiExpenseCategory('Food', 'tea and snacks'), 'Food & Groceries › Tea');
+  assert.equal(parseExpenseTextStatement('Zepto groceries 254', now)?.category, 'Food & Groceries › Groceries');
 });
