@@ -41,6 +41,7 @@ import { matchedEntriesForBudget, monthAllocationSummary, returnedCashInRange } 
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
+import { budgetExtraWarning } from '@/lib/accountSummary';
 import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -483,6 +484,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       budgetIncome: rangeMoney.income,
       unbudgetedUsed,
       net: monthMoney.cashLeft,
+      monthBudgetPlan: roundToPaise(monthAllocationSummary(data, year, month - 1).allocation),
       savingsRatePercent: monthMoney.savingsRatePercent,
       monthSavingsContributions,
       monthExpenses,
@@ -1082,47 +1084,83 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
       <HomeFinancialOutlook isFinancialLoading={isLoading} />
       <Dialog open={accountsOpen} onOpenChange={setAccountsOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogContent className="max-h-[92dvh] overflow-y-auto overflow-x-hidden sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
-            <DialogDescription className="text-[13px] leading-5">Savings goals are allocated inside these accounts — do not add goals again.</DialogDescription>
+            <DialogDescription className="text-xs">Money now · {currentMonthShort} flow · Accounts</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
               <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
                 <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-300/80 to-transparent" aria-hidden />
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Account balance</p>
-                <p className="mt-1.5 font-display text-[32px] font-extrabold leading-none tracking-tight tabular-nums">{inr(totalAccountBalance)}</p>
-                <p className="mt-2 text-xs font-medium text-white/65">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'} · Allocated to goals {inr(snapshot.savingsInGoals)} · Free {inr(snapshot.freeBalance)}</p>
-                {snapshot.goalsExceedAccounts && <p className="mt-1 text-xs font-semibold text-amber-200">Goals exceed accounts by {inr(Math.abs(snapshot.freeBalance))} — assign goals to where kept or add missing account balance.</p>}
-              </div>
-              <div className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-[13px] font-semibold">Actual cash left in {currentMonthShort}</p>
-                  <p className="shrink-0 text-base font-bold tabular-nums">{isLoading ? '—' : inr(stats.net)}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/65">Money now · {activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</p>
+                <p className="mt-1.5 font-display text-[34px] font-extrabold leading-none tracking-tight tabular-nums">{inr(totalAccountBalance)}</p>
+                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-white/65">Goals inside</p>
+                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inr(snapshot.savingsInGoals)}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-white/65">Free to spend</p>
+                    <p className="mt-0.5 truncate text-base font-bold tabular-nums">{inr(snapshot.freeBalance)}</p>
+                  </div>
                 </div>
-                <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{ACTUAL_CASH_LEFT_FORMULA} in {currentMonthShort}. Account balance may differ if some entries are not mapped to an account.</p>
+                {snapshot.goalsExceedAccounts && <p className="mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">Goals exceed money now by {inr(Math.abs(snapshot.freeBalance))}</p>}
               </div>
+
+              <section aria-label={`${currentMonthShort} flow`} className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
+                <h3 className="text-[13px] font-bold">{currentMonthShort} flow</h3>
+                <dl className="mt-2 space-y-1.5 text-sm tabular-nums">
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Income</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inr(stats.received)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inr(stats.spent)}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{stats.monthSavingsContributions < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{stats.monthSavingsContributions < 0 ? '+' : '−'}{isLoading ? '—' : inr(Math.abs(stats.monthSavingsContributions))}</dd></div>
+                  <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{stats.monthInvestmentContributions < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{stats.monthInvestmentContributions < 0 ? '+' : '−'}{isLoading ? '—' : inr(Math.abs(stats.monthInvestmentContributions))}</dd></div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{currentMonthShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrSigned(stats.net)}</dd></div>
+                </dl>
+              </section>
+
+              {(() => {
+                const warning = budgetExtraWarning(stats.monthBudgetPlan, stats.received);
+                if (!warning || isLoading) return null;
+                return (
+                  <div role="alert" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+                    <p className="font-bold">Budget plan {inr(warning.plan)}</p>
+                    <p className="mt-0.5 text-[13px] font-medium text-foreground/80">
+                      {warning.incomeMissing
+                        ? 'Income not added yet'
+                        : <>Income {inr(warning.income)} · <span className="font-bold">Extra {inr(warning.extra)} from old balance</span></>}
+                    </p>
+                  </div>
+                );
+              })()}
+
+              <section aria-label="Accounts">
+                <h3 className="mb-2 text-[13px] font-bold">Accounts</h3>
               {activeAccounts.length === 0 ? (
-                <p className="py-2 text-center text-sm text-muted-foreground">No accounts yet. Add your bank, wallet or cash account in Settings.</p>
+                <p className="py-2 text-center text-sm text-muted-foreground">No accounts yet</p>
               ) : (
-              <div className="divide-y divide-border rounded-lg border border-border">
-                {activeAccounts.map((item) => (
+              <div className="divide-y divide-border rounded-2xl border border-border">
+                {activeAccounts.map((item) => {
+                  const allocated = allocatedByAccount(data).get(item.id) || 0;
+                  const balance = accountBalances.get(item.id) || 0;
+                  return (
                   <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
                     <div className="min-w-0">
                       <p className="truncate text-[15px] font-semibold leading-5 tracking-tight">{item.bankName} · {item.accountType === 'wallet' ? 'Wallet' : item.accountType === 'cash' ? 'Cash' : item.accountType === 'other' ? 'Other' : 'Bank'}</p>
                       <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{item.name}{item.lastFour ? ` · ••${item.lastFour}` : ''}{item.isDefault ? ' · Default' : ''}</p>
                     </div>
                     <div className="shrink-0 text-right">
-                      <p className="text-base font-bold tracking-tight tabular-nums">{inr(accountBalances.get(item.id) || 0)}</p>
-                      <p className="break-words text-[11px] font-medium text-foreground/70">Allocated {inr(allocatedByAccount(data).get(item.id) || 0)} · Free {inr((accountBalances.get(item.id) || 0) - (allocatedByAccount(data).get(item.id) || 0))}</p>
+                      <p className="text-base font-bold tracking-tight tabular-nums">{inr(balance)}</p>
+                      <p className="text-[11px] font-medium tabular-nums text-foreground/70">Goals {inr(allocated)} · Free {inr(balance - allocated)}</p>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               )}
+              </section>
               {snapshot.unmappedGoalMoney > 0 && (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-                  <p className="text-sm font-semibold">Goals not assigned to an account</p>
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+                  <p className="text-sm font-semibold">Goals not in an account</p>
                   <p className="shrink-0 text-sm font-bold tabular-nums">{inr(snapshot.unmappedGoalMoney)}</p>
                 </div>
               )}
