@@ -9,9 +9,9 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { AccountPicker } from '@/components/forms/AccountPicker';
-import { getAccountBalances } from '@/lib/financialAccounts';
+import { getAccountBalances, resolveAccountBalanceInput, type AccountBalanceMode } from '@/lib/financialAccounts';
 import { linkedAccountEntryCount } from '@/lib/accountHistory';
-import { goalAllocationsInAccount, projectedAccountBalance } from '@/lib/overspend';
+import { goalAllocationsInAccount } from '@/lib/overspend';
 import { AccountHistoryDialog } from '@/components/settings/AccountHistoryDialog';
 import type { FinancialAccount, FinancialAccountType } from '@/types/financial';
 
@@ -89,12 +89,13 @@ export const AccountManagement = () => {
   const [showBalanceHelp, setShowBalanceHelp] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [goalAdjustments, setGoalAdjustments] = useState<Array<{goalId:string;amount:number}>>([]);
+  const [balanceMode, setBalanceMode] = useState<AccountBalanceMode>('beforeEntries');
   const savingLockRef = useRef(false);
   const accountSnapshotRef = useRef('');
   const latestAccountSnapshotRef = useRef('');
   const transferSnapshotRef = useRef('');
   const latestTransferSnapshotRef = useRef('');
-  latestAccountSnapshotRef.current = JSON.stringify([account, bankChoice, otherBank, editingId]);
+  latestAccountSnapshotRef.current = JSON.stringify([account, bankChoice, otherBank, editingId, balanceMode]);
   latestTransferSnapshotRef.current = JSON.stringify([fromAccountId, toAccountId, transferGoalId, transferAmount, transferDate, transferNotes]);
   const isAccountDirty = Boolean(accountSnapshotRef.current) && latestAccountSnapshotRef.current !== accountSnapshotRef.current;
   const isTransferDirty = Boolean(transferSnapshotRef.current) && latestTransferSnapshotRef.current !== transferSnapshotRef.current;
@@ -130,7 +131,12 @@ export const AccountManagement = () => {
   const balances = useMemo(() => getAccountBalances(data), [data]);
   const allocatedGoals = editingId ? goalAllocationsInAccount(data, editingId) : [];
   const allocatedTotal = allocatedGoals.reduce((sum,item)=>sum+item.allocated,0);
-  const projectedBalance = editingId ? projectedAccountBalance(data, editingId, account.openingBalance, account.openingBalanceDate) : account.openingBalance;
+  const balanceResolution = editingId
+    ? resolveAccountBalanceInput(data, editingId, account.openingBalance, account.openingBalanceDate, balanceMode)
+    : { enteredAmount: account.openingBalance, entryNet: 0, openingBalance: account.openingBalance, trackedBalance: account.openingBalance };
+  const projectedBalance = balanceResolution.trackedBalance;
+  const balanceDateIsToday = account.openingBalanceDate === today();
+  const entriesLabel = balanceDateIsToday ? "today's entries" : `entries from ${account.openingBalanceDate}`;
   const balanceShortfall = editingId ? Math.max(0, Math.round((allocatedTotal-projectedBalance)*100)/100) : 0;
   const adjustmentTotal = goalAdjustments.reduce((sum,item)=>sum+Number(item.amount||0),0);
 
@@ -139,6 +145,7 @@ export const AccountManagement = () => {
     setBalanceReason('');
     setOriginalBalance(null);
     setGoalAdjustments([]);
+    setBalanceMode('current');
     setEditingId(null);
     setAccount(emptyAccount());
     setBankChoice('');
@@ -151,6 +158,9 @@ export const AccountManagement = () => {
     setBalanceReason('');
     setOriginalBalance({ amount: selected.openingBalance, date: selected.openingBalanceDate });
     setGoalAdjustments([]);
+    // Stored amount is the start-of-day baseline; preserve that meaning
+    // on open so editing only the name never changes the balance.
+    setBalanceMode('beforeEntries');
     setEditingId(selected.id);
     setAccount({
       name: selected.name,
@@ -195,7 +205,7 @@ export const AccountManagement = () => {
       return;
     }
     if (!Number.isFinite(account.openingBalance) || (['cash', 'wallet'].includes(account.accountType) && account.openingBalance < 0)) {
-      fail('account-opening-balance', 'Enter a valid opening balance.');
+      fail('account-opening-balance', balanceMode === 'current' ? 'Enter a valid current balance.' : 'Enter a valid balance before entries.');
       return;
     }
     if (!account.openingBalanceDate || account.openingBalanceDate > today()) {
@@ -216,6 +226,9 @@ export const AccountManagement = () => {
     try {
       const savedAccount = {
         ...account,
+        // Form amount is what the user typed; stored opening balance is
+        // the resolved start-of-day baseline for the chosen meaning.
+        openingBalance: balanceResolution.openingBalance,
         name: account.name.trim(),
         bankName,
         branchName: isBankAccount ? account.branchName : '',
@@ -238,7 +251,11 @@ export const AccountManagement = () => {
             adjustmentTxIds.push(txId);
           }
           await updateAccount(editingId, savedAccount, {
-            reason: balanceChanged ? balanceReason.trim() || null : null,
+            reason: balanceChanged
+              ? balanceReason.trim() || (balanceMode === 'current'
+                ? `Current balance now ${currency(balanceResolution.enteredAmount)} after ${entriesLabel}`
+                : `Balance before ${entriesLabel}: ${currency(balanceResolution.enteredAmount)}`)
+              : null,
           });
         } catch (adjustmentError) {
           for (const txId of adjustmentTxIds.reverse()) {
@@ -253,7 +270,7 @@ export const AccountManagement = () => {
         await setDefaultAccount(replacement?.id ?? null);
       }
       setDialogOpen(false);
-      toast({ title: editingId ? 'Account updated' : 'Account added' });
+      toast({ title: editingId ? 'Account updated' : 'Account added', description: editingId ? `Tracked balance: ${currency(balanceResolution.trackedBalance)}` : undefined });
     } catch (error) {
       toast({
         title: 'Could not save account',
@@ -545,7 +562,7 @@ export const AccountManagement = () => {
                 {fieldError('account-last-four')}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="account-opening-balance">Money in account (₹)</Label>
+                <Label htmlFor="account-opening-balance">{editingId && balanceMode === 'beforeEntries' ? `Balance before ${entriesLabel} (₹)` : 'Current balance now (₹)'}</Label>
                 <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
                 {fieldError('account-opening-balance')}
               </div>
@@ -556,7 +573,7 @@ export const AccountManagement = () => {
               </div>
             </div>}
             {['cash', 'wallet', 'other'].includes(account.accountType) && <div className="space-y-2">
-              <Label htmlFor="account-opening-balance">{account.accountType === 'cash' ? 'Cash in hand now (₹)' : account.accountType === 'wallet' ? 'Money in wallet now (₹)' : 'Money in account (₹)'}</Label>
+              <Label htmlFor="account-opening-balance">{editingId && balanceMode === 'beforeEntries' ? `Balance before ${entriesLabel} (₹)` : account.accountType === 'cash' ? 'Cash in hand now (₹)' : account.accountType === 'wallet' ? 'Money in wallet now (₹)' : 'Current balance now (₹)'}</Label>
               <Input id="account-opening-balance" type="number" inputMode="decimal" step="0.01" value={account.openingBalance || ''} onChange={event => setAccount({ ...account, openingBalance: event.target.value === '' ? 0 : Number(event.target.value) })} />
               {fieldError('account-opening-balance')}
               <Label htmlFor="account-opening-date">Balance date</Label>
@@ -582,7 +599,7 @@ export const AccountManagement = () => {
                     </button>
                   </p>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    Enter the money in this account today and keep the date as today. This money is not income.
+                    Choose what the amount above means. “Current balance now” is after {entriesLabel}; tracked balance will match it. This money is not income.
                   </p>
                 </div>
                 <Button
@@ -591,8 +608,18 @@ export const AccountManagement = () => {
                   size="sm"
                   className="shrink-0"
                   onClick={() => {
-                    setAccount(previous => ({ ...previous, openingBalanceDate: today() }));
-                    window.setTimeout(() => document.getElementById('account-opening-balance')?.focus(), 50);
+                    setBalanceMode('current');
+                    setAccount(previous => ({
+                      ...previous,
+                      openingBalanceDate: today(),
+                      // Start from the tracked balance now; user edits it
+                      // to the real bank balance if it differs.
+                      openingBalance: editingId ? Math.round((balances.get(editingId) || 0) * 100) / 100 : previous.openingBalance,
+                    }));
+                    window.setTimeout(() => {
+                      const input = document.getElementById('account-opening-balance') as HTMLInputElement | null;
+                      input?.focus(); input?.select();
+                    }, 50);
                   }}
                 >
                   Restart today
@@ -603,10 +630,39 @@ export const AccountManagement = () => {
                   <p><b className="text-foreground">Old entries:</b> Anything before the balance date stays as history. It will not add or deduct again.</p>
                   <p><b className="text-foreground">New entries:</b> From tomorrow, income adds to this account. Expense, savings and investment deduct from this account.</p>
                   <p><b className="text-foreground">Example:</b> Bank balance today is ₹35,000. Tomorrow you spend ₹500, so the account becomes ₹34,500. Last month’s SIP stays history and does not deduct again.</p>
-                  <p>Entries dated on the balance date also count. If today’s entries are already added in Xpenzy, enter the balance from before those entries.</p>
+                  <p><b className="text-foreground">Current balance now:</b> Entries dated on the balance date are already included. Example: bank shows ₹25,140 after today’s ₹6,000 transfers out — enter ₹25,140 and tracked balance stays ₹25,140; transfers are not deleted.</p>
+                  <p><b className="text-foreground">Balance before entries:</b> Start-of-day balance. Entries dated on the balance date add/deduct after save, so ₹25,140 before ₹6,000 transfers out becomes ₹19,140.</p>
                 </div>
               )}
             </div>
+
+            {editingId && (
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">This amount is</legend>
+                <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Balance amount meaning">
+                  <label className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-sm ${balanceMode === 'current' ? 'border-primary bg-primary/5 font-semibold' : 'border-border'}`}>
+                    <input type="radio" name="account-balance-mode" className="mt-0.5" checked={balanceMode === 'current'} onChange={() => setBalanceMode('current')} />
+                    <span>Current balance now
+                      <span className="mt-0.5 block text-xs font-normal text-muted-foreground">After {entriesLabel}. Tracked balance will match this amount.</span>
+                    </span>
+                  </label>
+                  <label className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-sm ${balanceMode === 'beforeEntries' ? 'border-primary bg-primary/5 font-semibold' : 'border-border'}`}>
+                    <input type="radio" name="account-balance-mode" className="mt-0.5" checked={balanceMode === 'beforeEntries'} onChange={() => setBalanceMode('beforeEntries')} />
+                    <span>Balance before {entriesLabel}
+                      <span className="mt-0.5 block text-xs font-normal text-muted-foreground">Start-of-day balance. {balanceDateIsToday ? "Today's" : 'Those'} entries add/deduct after save.</span>
+                    </span>
+                  </label>
+                </div>
+                <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm" aria-live="polite">
+                  <p className="font-bold">After save tracked balance: {currency(balanceResolution.trackedBalance)}</p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                    {balanceMode === 'current'
+                      ? <>Entered {currency(balanceResolution.enteredAmount)} already includes {entriesLabel} net {currency(balanceResolution.entryNet)}. Restart baseline saved as {currency(balanceResolution.openingBalance)} so those entries are not counted again and are not deleted.</>
+                      : <>Entered {currency(balanceResolution.enteredAmount)} {balanceResolution.entryNet >= 0 ? '+' : '−'} {entriesLabel} net {currency(Math.abs(balanceResolution.entryNet))} = {currency(balanceResolution.trackedBalance)}.</>}
+                  </p>
+                </div>
+              </fieldset>
+            )}
 
             {editingId && allocatedTotal > 0 && (
               <section className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3" aria-label="Savings goal balance adjustment">
@@ -640,7 +696,7 @@ export const AccountManagement = () => {
             )}
 
             {editingId && originalBalance
-              && (originalBalance.amount !== account.openingBalance
+              && (originalBalance.amount !== balanceResolution.openingBalance
                 || originalBalance.date !== account.openingBalanceDate) && (
               <div className="space-y-2">
                 <Label htmlFor="account-balance-reason">Reason for balance change (optional)</Label>
