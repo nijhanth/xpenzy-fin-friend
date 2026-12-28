@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useCardGradient } from '@/lib/cardColors';
 import { AlertCircle, Bell, BellRing, CalendarClock, Check, CircleCheck, Clock3, FileText, Plus, Repeat, Search, TrendingUp, Wallet } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -108,7 +107,6 @@ const contributionSource = (notes?: string | null) =>
 
 export const Notes = () => {
   const [notes, setNotes] = useState<Note[]>(() => applyNoteQueue(loadCachedNotes()) as Note[]);
-  const cardGradient = useCardGradient('notes');
   const [loading, setLoading] = useState(true);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
@@ -870,7 +868,7 @@ export const Notes = () => {
                       setPulseReminderId(null);
                     }
                   }}
-                  className={`scroll-mt-24 overflow-hidden rounded-[24px] shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'border-border/70 opacity-70' : attention === 'overdue' ? 'border-2 border-rose-500/70 bg-rose-500/[0.04] ring-2 ring-rose-500/20' : attention ? 'border-2 border-amber-500/70 bg-amber-500/[0.05] ring-2 ring-amber-500/20' : 'border-border/70'} ${isFocus ? 'ring-4 ring-primary/30' : ''} ${pulseReminderId === note.id ? 'reminder-focus-pulse' : ''}`}
+                  className={`scroll-mt-24 overflow-hidden rounded-[24px] shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'border-border/70 opacity-70' : attention === 'overdue' ? 'border-2 border-rose-500/70 bg-rose-500/[0.04] ring-2 ring-rose-500/20' : attention ? 'border-2 border-amber-500/70 bg-amber-500/[0.05] ring-2 ring-amber-500/20' : 'border-emerald-600/15 bg-white shadow-[0_8px_24px_-16px_rgba(4,120,87,0.35)] dark:bg-card'} ${isFocus ? 'ring-4 ring-primary/30' : ''} ${pulseReminderId === note.id ? 'reminder-focus-pulse' : ''}`}
                 >
                   <CardContent className="p-3.5 sm:p-5">
                     <div className="flex items-start gap-3">
@@ -1028,30 +1026,26 @@ export const Notes = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-8 pt-4 sm:px-6">
-      <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient} aria-label="Reminder summary">
-        <div className="flex items-start justify-between gap-3">
+      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-white via-emerald-50 to-teal-50 p-4 text-emerald-950 shadow-[0_12px_32px_-16px_rgba(4,120,87,0.35)] ring-1 ring-emerald-600/15 dark:from-emerald-950 dark:via-emerald-900/70 dark:to-teal-950 dark:text-white dark:ring-emerald-400/20" aria-label="Reminder summary">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reminders</h1>
-            <p className="mt-0.5 text-[13px] text-white/70">{activeNotes.length} active · {overdueNotes.length} overdue · {dueSoonNotes.length} due in 7 days</p>
+            <p className="mt-0.5 text-[13px] font-medium text-emerald-800/70 dark:text-emerald-100/70">{monthLabel}</p>
           </div>
-          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-white px-4 font-semibold text-slate-900 hover:bg-white/90" onClick={() => setShowAddDialog(true)}>
+          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-emerald-600 px-4 font-semibold text-white shadow-sm hover:bg-emerald-500" onClick={() => setShowAddDialog(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">All active reminders · not {monthLabel} only</p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
+        <div className="mt-3 grid grid-cols-2 gap-2">
           {([
             { label: 'To pay', summary: reminderMoney.toPay },
             { label: 'To receive', summary: reminderMoney.toReceive },
           ] as const).map(({ label, summary }) => (
-            <div key={label} className="rounded-2xl bg-white/10 px-3 py-2.5 ring-1 ring-white/15">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-white/65">{label}</p>
-              <p className="mt-0.5 text-[22px] font-extrabold leading-tight tabular-nums sm:text-[26px]">{currency(summary.total)}</p>
-              <p className="mt-1 text-[11px] leading-snug tabular-nums text-white/75 sm:text-xs">
-                Overdue {currency(summary.overdueAmount)} ({summary.overdueCount}) · Upcoming {currency(summary.upcomingAmount)} ({summary.upcomingCount})
-              </p>
-              <p className="mt-0.5 text-[11px] leading-snug tabular-nums text-white/60 sm:text-xs">
-                Due in {monthLabel}: {currency(summary.thisMonthAmount)} ({summary.thisMonthCount})
+            <div key={label} className="rounded-2xl bg-white/90 px-3.5 py-3 shadow-sm ring-1 ring-emerald-600/10 dark:bg-white/10 dark:ring-white/15">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-200">{label}</p>
+              <p className="mt-1 text-[24px] font-extrabold leading-none tabular-nums sm:text-[28px]">{currency(summary.nowAmount)}</p>
+              <p className="mt-1.5 text-[11px] font-medium tabular-nums text-emerald-900/55 dark:text-white/60">
+                {summary.overdueCount > 0 ? `Incl. overdue ${currency(summary.overdueAmount)} · ` : ''}Future {currency(summary.futureAmount)}
               </p>
             </div>
           ))}

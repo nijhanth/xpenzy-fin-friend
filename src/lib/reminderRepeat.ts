@@ -96,6 +96,12 @@ export const reminderDirection = (
 
 export interface ReminderMoneySummary {
   total: number;
+  /** Overdue (any month) + due in current month: pay/receive now. */
+  nowAmount: number;
+  nowCount: number;
+  /** Due after current month. */
+  futureAmount: number;
+  futureCount: number;
   overdueAmount: number;
   overdueCount: number;
   upcomingAmount: number;
@@ -105,16 +111,17 @@ export interface ReminderMoneySummary {
 }
 
 const emptySummary = (): ReminderMoneySummary => ({
-  total: 0, overdueAmount: 0, overdueCount: 0,
+  total: 0, nowAmount: 0, nowCount: 0, futureAmount: 0, futureCount: 0,
+  overdueAmount: 0, overdueCount: 0,
   upcomingAmount: 0, upcomingCount: 0, thisMonthAmount: 0, thisMonthCount: 0,
 });
 
 /**
- * Hero totals, separated by direction. Each total is ALL active
- * reminders (overdue + upcoming, due today counts as upcoming), not
- * this month only; thisMonth* separately counts reminders whose due
- * date falls in the current calendar month. Completed never count;
- * a monthly reminder counts once, for its current due month only.
+ * Hero totals, separated by direction. now* is overdue (any month)
+ * plus due in the current calendar month — the big number. future*
+ * is due after this month — the small number. total = now + future.
+ * thisMonth* counts due dates in the current month. Completed never
+ * count; a monthly reminder counts once, for its current due month.
  */
 export const summarizeReminderMoney = (
   notes: ReminderMoneyNote[],
@@ -137,6 +144,13 @@ export const summarizeReminderMoney = (
     if (due.slice(0, 7) === thisMonth) {
       summary.thisMonthAmount += amount;
       summary.thisMonthCount += 1;
+    }
+    if (due < todayKey || due.slice(0, 7) === thisMonth) {
+      summary.nowAmount += amount;
+      summary.nowCount += 1;
+    } else {
+      summary.futureAmount += amount;
+      summary.futureCount += 1;
     }
   }
   result.toPay.total = result.toPay.overdueAmount + result.toPay.upcomingAmount;
