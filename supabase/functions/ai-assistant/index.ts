@@ -154,39 +154,41 @@ serve(async (req) => {
     const monthEnd = new Date(Date.UTC(istYear, istMonth, 1) - IST_OFFSET_MS).toISOString();
     const getTokenUsage = async () => {
       if (!usageClient) return { used: 0, limit: null as number | null };
-      const [{ data: subscription }, { data: override }, usageRows] = await Promise.all([
-        usageClient.from("user_subscriptions").select("plan").eq("user_id", userId).maybeSingle(),
+      const [{ data: subscription }, { data: override }, usageRows, { data: adminRow }] = await Promise.all([
+        usageClient.from("user_subscriptions").select("plan,plan_expires_at").eq("user_id", userId).maybeSingle(),
         usageClient.from("user_feature_overrides")
           .select("is_enabled,monthly_limit,is_unlimited").eq("user_id", userId).eq("feature_key", "ai-insights").maybeSingle(),
         usageClient.from("ai_token_usage").select("total_tokens")
           .eq("user_id", userId).gte("created_at", monthStart).lt("created_at", monthEnd),
+        usageClient.from("admin_users").select("user_id").eq("user_id", userId).maybeSingle(),
       ]);
-      const plan = subscription?.plan || "free";
+      const planExpired = subscription?.plan_expires_at && new Date(subscription.plan_expires_at).getTime() <= Date.now();
+      const plan = planExpired ? "free" : (subscription?.plan || "free");
       const { data: configured } = await usageClient.from("subscription_plan_features")
         .select("is_enabled,is_included,counting_method,monthly_limit,is_unlimited")
         .eq("plan", plan).eq("feature_key", "ai-insights").maybeSingle();
       const setting = configured;
       const enabled = override?.is_enabled ?? setting?.is_enabled ?? setting?.is_included ?? false;
-      const unlimited = override?.is_unlimited ?? setting?.is_unlimited ?? false;
-      const limit = override?.monthly_limit ?? setting?.monthly_limit ?? null;
+      const unlimited = Boolean(adminRow) || (override?.is_unlimited ?? setting?.is_unlimited ?? false);
+      const limit = override?.monthly_limit ?? setting?.monthly_limit ?? ({ free: 50000, standard: 100000, premium: 500000 } as Record<string, number>)[plan] ?? 50000;
       const { data: rows, error } = usageRows;
       if (error) {
         console.error("Could not read AI token usage:", error.message);
         return { used: 0, limit: null as number | null };
       }
       const used = (rows || []).reduce((sum: number, row: { total_tokens: number }) => sum + row.total_tokens, 0);
-      return { used, limit: enabled && !unlimited && setting?.counting_method === "monthly" && limit !== null ? limit : null };
+      return { used, limit: !unlimited && limit !== null ? limit : null };
     };
     const enforceTokenLimit = async (estimatedRequestTokens = 0) => {
       const usage = await getTokenUsage();
       if (usage.limit !== null && usage.used >= usage.limit) {
-        return new Response(JSON.stringify({ error: `Monthly AI token limit reached: ${usage.used.toLocaleString()} of ${usage.limit.toLocaleString()} tokens used. Paid plans aren’t open yet — AI replies start again on the 1st of next month (IST).` }), {
+        return new Response(JSON.stringify({ error: `Monthly AI token limit reached: ${usage.used.toLocaleString()} of ${usage.limit.toLocaleString()} tokens used. Upgrade in Subscription for more AI tokens, or AI replies start again on the 1st of next month (IST).` }), {
           status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
       const remaining = usage.limit === null ? null : usage.limit - usage.used;
       if (remaining !== null && estimatedRequestTokens > remaining) {
-        return new Response(JSON.stringify({ error: `This request is estimated to use about ${estimatedRequestTokens.toLocaleString()} AI tokens, but only ${remaining.toLocaleString()} remain in your monthly limit of ${usage.limit.toLocaleString()}. AI did not send this request. Paid plans aren’t open yet — try again from the 1st of next month (IST).` }), {
+        return new Response(JSON.stringify({ error: `This request is estimated to use about ${estimatedRequestTokens.toLocaleString()} AI tokens, but only ${remaining.toLocaleString()} remain in your monthly limit of ${usage.limit.toLocaleString()}. AI did not send this request. Upgrade in Subscription for more AI tokens, or try again from the 1st of next month (IST).` }), {
           status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
@@ -343,8 +345,9 @@ serve(async (req) => {
         const audio = result?.candidates?.[0]?.content?.parts?.find((part: any) => part?.inlineData?.data)?.inlineData?.data;
         return { response, result, audio };
       };
-      const [quotaResponse, firstAttempt] = await Promise.all([enforceTokenLimit(1000), attemptTts(chosenVoice, "gemini-3.8-flash-lite-tts", "new")]);
+      const quotaResponse = await enforceTokenLimit(1000);
       if (quotaResponse) return quotaResponse;
+      const firstAttempt = await attemptTts(chosenVoice, "gemini-3.8-flash-lite-tts", "new");
       let attempt = firstAttempt;
       let usedVoice = chosenVoice;
       if (attempt.response.status === 429) {
@@ -1714,9 +1717,9 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
       body.tool_choice = toolChoice;
     }
 
-    const [quotaResponse, response] = await Promise.all([
-      enforceTokenLimit(action === "transcribe_voice" ? 2000 : action === "extract_transaction" ? 2500 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN)),
-      (async () => {
+    const quotaResponse = await enforceTokenLimit(action === "transcribe_voice" ? 2000 : action === "extract_transaction" ? 2500 : Math.ceil(JSON.stringify(body).length / CHARACTERS_PER_ESTIMATED_TOKEN));
+    if (quotaResponse) return quotaResponse;
+    const response = await (async () => {
         const forcedToolChat = action === "chat" && (spendWithAmount || implicitExpenseStatement || incomeWithAmount);
         const callGemini = () => fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
           method: "POST",
@@ -1737,9 +1740,7 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
         return callGemini();
-      })(),
-    ]);
-    if (quotaResponse) return quotaResponse;
+      })();
 
     if (!response.ok) {
       if (response.status === 429) {

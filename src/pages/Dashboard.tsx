@@ -45,7 +45,7 @@ import { matchedEntriesForBudget, monthAllocationSummary } from '@/lib/budgetCar
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
-import { budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from '@/lib/accountSummary';
+import { budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection, unappliedLendBorrowAdjustment } from '@/lib/accountSummary';
 import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -537,11 +537,20 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   // accounts. Reconcile against all goals so unassigned goal money
   // gets its own row and row Free sums to header Free to spend.
   const allocatedGoalsByAccount = allocatedByAccount(data);
+  const lendBorrowCurrent = currentLendBorrowRows(data.lendBorrowEntries, data.lendBorrowPayments);
+  // Lent cash that never deducted from an account (old/unmapped row)
+  // is not money in hand: ₹29,237 accounts - ₹2,100 with friend =
+  // ₹27,137 Money now. Already-deducted lends adjust by ₹0.
+  const lendBorrowAdjustment = unappliedLendBorrowAdjustment(
+    data.lendBorrowEntries, data.lendBorrowPayments, data.accounts);
   const accountGoalSummary = reconcileAccountGoals({
-    moneyNow: totalAccountBalance,
+    moneyNow: totalAccountBalance + lendBorrowAdjustment.adjustment,
     totalGoals: snapshot.savingsInGoals,
     assignedGoals: activeAccounts.reduce(
       (total, item) => total + (allocatedGoalsByAccount.get(item.id) || 0), 0),
+    // Explicit: To receive/To pay never enter Money now/Free.
+    toReceive: lendBorrowCurrent.totalToReceive,
+    toPay: lendBorrowCurrent.totalToPay,
   });
   // Flow follows the selected month (swipe/arrows/picker); Money now
   // and account rows stay current. Same moneyForRange definition as
@@ -561,7 +570,6 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   });
   // Current pending per friend, any month: wallet already dropped
   // when lent, so To receive shows where that cash is now.
-  const lendBorrowCurrent = currentLendBorrowRows(data.lendBorrowEntries, data.lendBorrowPayments);
   const accountsFlowBudgetPlan = roundToPaise(
     monthAllocationSummary(data, accountsFlowMonth.year, accountsFlowMonth.month).allocation);
   const accountsFlowDate = new Date(accountsFlowMonth.year, accountsFlowMonth.month, 1);
@@ -1140,7 +1148,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       </section>
       <Suspense fallback={null}><HomeFinancialOutlook isFinancialLoading={isLoading} /></Suspense>
       <Dialog open={accountsOpen} onOpenChange={handleAccountsOpenChange}>
-        <DialogContent className="max-h-[92dvh] gap-3 overflow-y-auto overflow-x-hidden rounded-[28px] border-emerald-500/20 bg-[linear-gradient(160deg,#eefaf3_0%,#ffffff_45%,#fff8e8_100%)] p-4 shadow-[0_32px_80px_-24px_rgba(6,78,59,0.5)] dark:border-emerald-400/15 dark:bg-[linear-gradient(160deg,#071a14_0%,#050505_50%,#171207_100%)] sm:max-w-md sm:p-5">
+        <DialogContent className="max-h-[92dvh] gap-3 overflow-y-auto overflow-x-hidden rounded-[28px] border-emerald-500/20 bg-[linear-gradient(160deg,#eefaf3_0%,#ffffff_52%,#f7f3e8_100%)] p-4 shadow-[0_32px_80px_-24px_rgba(6,78,59,0.5)] dark:border-emerald-400/15 dark:bg-[linear-gradient(160deg,#071a14_0%,#050505_55%,#100d08_100%)] sm:max-w-md sm:p-5">
           <DialogHeader className="pr-12 text-left">
             <div className="flex items-center gap-3">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(145deg,#065f46,#22c55e)] text-white shadow-[0_12px_24px_-10px_rgba(22,163,74,0.8)] ring-1 ring-white/40">
@@ -1153,19 +1161,19 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             </div>
           </DialogHeader>
           <div className="min-w-0 space-y-3">
-              <div className="relative overflow-hidden rounded-[24px] p-5 text-white shadow-[0_24px_50px_-20px_rgba(6,78,59,0.85)] ring-1 ring-white/25 [animation:xpenzy-fade-up_.5s_ease_both]" style={{ background: 'radial-gradient(circle at 88% -10%, rgba(246,226,122,0.5), transparent 42%), radial-gradient(circle at -10% 110%, rgba(45,212,191,0.35), transparent 45%), linear-gradient(135deg, #06231b 0%, #14532d 52%, #16a34a 100%)' }}>
+              <div className="relative overflow-hidden rounded-[24px] p-5 text-white shadow-[0_24px_50px_-20px_rgba(6,78,59,0.85)] ring-1 ring-white/25 [animation:xpenzy-fade-up_.5s_ease_both]" style={{ background: 'radial-gradient(circle at 96% -18%, rgba(246,226,122,0.16), transparent 34%), radial-gradient(circle at -12% 112%, rgba(45,212,191,0.22), transparent 42%), linear-gradient(135deg, #041a13 0%, #0b3d27 55%, #116b3a 100%)' }}>
                 <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/90 to-transparent" aria-hidden />
                 <div className="pointer-events-none absolute -right-10 -top-14 h-36 w-36 rounded-full border border-white/15" aria-hidden />
                 <div className="pointer-events-none absolute -right-2 -top-6 h-20 w-20 rounded-full border border-amber-200/25" aria-hidden />
                 <span className="market-sheen pointer-events-none absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/25 to-transparent" aria-hidden />
                 <div className="relative flex items-center justify-between gap-3">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-100/75">Money now</p>
-                  <span className="rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-bold text-white ring-1 ring-white/20 backdrop-blur">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</span>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-50/90">Money now</p>
+                  <span className="rounded-full bg-black/25 px-2.5 py-1 text-[11px] font-bold text-white ring-1 ring-white/25 backdrop-blur">{activeAccounts.length} {activeAccounts.length === 1 ? 'account' : 'accounts'}</span>
                 </div>
                 <p className="relative mt-2 font-display text-[38px] font-extrabold leading-none tracking-tight tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.25)]">{inrExactSigned(accountGoalSummary.moneyNow)}</p>
                 <div className="relative mt-4 grid grid-cols-2 gap-2.5">
-                  <div className="min-w-0 rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/15 backdrop-blur-md">
-                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-100/80"><Target className="h-3.5 w-3.5 text-amber-200" aria-hidden />Goals</p>
+                  <div className="min-w-0 rounded-2xl bg-black/20 px-3.5 py-3 shadow-inner ring-1 ring-white/20 backdrop-blur-md">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-50/90"><Target className="h-3.5 w-3.5 text-amber-200" aria-hidden />Goals</p>
                     <p className="mt-1 truncate text-[17px] font-extrabold tabular-nums">{inrExact(accountGoalSummary.totalGoals)}</p>
                     {Math.abs(accountGoalSummary.unassignedGoals) > 0.005 && (
                       <p className="mt-0.5 text-[11px] font-medium leading-4 text-amber-100">
@@ -1173,9 +1181,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                       </p>
                     )}
                   </div>
-                  <div className="min-w-0 rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/15 backdrop-blur-md">
-                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-100/80"><Wallet className="h-3.5 w-3.5 text-emerald-200" aria-hidden />Free to spend</p>
+                  <div className="min-w-0 rounded-2xl bg-black/20 px-3.5 py-3 shadow-inner ring-1 ring-white/20 backdrop-blur-md">
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-50/90"><Wallet className="h-3.5 w-3.5 text-emerald-200" aria-hidden />Free to spend</p>
                     <p className="mt-1 truncate text-[17px] font-extrabold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
+                    {lendBorrowCurrent.totalToReceive > 0.005 && (
+                      <p className="mt-0.5 text-[11px] font-medium leading-4 text-emerald-50/85">Excludes To receive {inrExact(lendBorrowCurrent.totalToReceive)}</p>
+                    )}
                   </div>
                 </div>
                 {accountGoalSummary.freeToSpend < -0.005 && <p className="relative mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 ring-1 ring-amber-200/25">Goals exceed money now by {inrExact(Math.abs(accountGoalSummary.freeToSpend))}</p>}
@@ -1325,6 +1336,16 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                     </div>
                   </div>
                 )}
+                {Math.abs(lendBorrowAdjustment.adjustment) > 0.005 && (
+                  <div className="flex items-center justify-between gap-3 bg-violet-500/[0.06] px-3.5 py-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-500/10 text-violet-600 ring-1 ring-violet-500/20 dark:text-violet-300"><HandCoins className="h-5 w-5" aria-hidden /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold leading-5">{lendBorrowAdjustment.withFriends > 0.005 ? 'With friends' : 'Borrowed cash'}</p>
+                      <p className="text-xs leading-4 text-muted-foreground">{lendBorrowAdjustment.withFriends > 0.005 ? 'To receive, not in accounts' : 'To pay, cash in hand'}</p>
+                    </div>
+                    <p className="shrink-0 text-base font-bold tabular-nums">{inrExactSigned(lendBorrowAdjustment.adjustment)}</p>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-3 bg-[linear-gradient(120deg,rgba(22,163,74,0.12),rgba(212,175,55,0.14))] px-4 py-3">
                   <p className="text-sm font-bold">Free to spend</p>
                   <p className="shrink-0 text-base font-extrabold tabular-nums">{inrExactSigned(accountGoalSummary.freeToSpend)}</p>
@@ -1351,9 +1372,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                           <span key={`lend-${row.personName}`} className="mt-1.5 flex items-center justify-between gap-3 text-sm">
                             <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
                               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(145deg,#059669,#d4af37)] text-[11px] font-extrabold uppercase text-white ring-1 ring-white/50">{row.personName.trim().slice(0, 2) || '?'}</span>
-                              <span className="min-w-0 truncate">{row.personName}
-                              {row.latestDate ? ` · Lent ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
-                              {row.dueDate ? ` · Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                              <span className="min-w-0">
+                                <span className="block break-words font-medium leading-5 text-foreground/85">{row.personName}</span>
+                                <span className="block text-xs leading-4">
+                                  {row.latestDate ? `Lent ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}
+                                  {row.dueDate ? `${row.latestDate ? ' · ' : ''}Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}
+                                </span>
                               </span>
                             </span>
                             <span className="shrink-0 font-semibold tabular-nums">{inrExact(row.outstanding)}</span>
@@ -1371,9 +1395,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                           <span key={`borrow-${row.personName}`} className="mt-1.5 flex items-center justify-between gap-3 text-sm">
                             <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
                               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(145deg,#059669,#d4af37)] text-[11px] font-extrabold uppercase text-white ring-1 ring-white/50">{row.personName.trim().slice(0, 2) || '?'}</span>
-                              <span className="min-w-0 truncate">{row.personName}
-                              {row.latestDate ? ` · Borrowed ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
-                              {row.dueDate ? ` · Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}` : ''}
+                              <span className="min-w-0">
+                                <span className="block break-words font-medium leading-5 text-foreground/85">{row.personName}</span>
+                                <span className="block text-xs leading-4">
+                                  {row.latestDate ? `Borrowed ${new Date(`${row.latestDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}
+                                  {row.dueDate ? `${row.latestDate ? ' · ' : ''}Due ${new Date(`${row.dueDate}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}
+                                </span>
                               </span>
                             </span>
                             <span className="shrink-0 font-semibold tabular-nums">{inrExact(row.outstanding)}</span>

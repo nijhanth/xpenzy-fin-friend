@@ -29,6 +29,14 @@ assert.deepEqual(reconcileAccountGoals({
 assert.equal(reconcileAccountGoals({
   moneyNow: 27137, totalGoals: 24000, assignedGoals: 24000,
 }).unassignedGoals, 0);
+// To receive ₹2,100 is with a friend, not in accounts: Money now
+// stays ₹27,137 (never ₹29,237) and Free stays ₹3,137.
+assert.deepEqual(reconcileAccountGoals({
+  moneyNow: 27137, totalGoals: 24000, assignedGoals: 24000, toReceive: 2100, toPay: 0,
+}), {
+  moneyNow: 27137, totalGoals: 24000, assignedGoals: 24000,
+  unassignedGoals: 0, accountFree: 3137, freeToSpend: 3137,
+});
 
 // December left is exact paise arithmetic, with saved breakdown.
 assert.deepEqual(monthFlowBreakdown({
@@ -95,3 +103,24 @@ assert.deepEqual(
   monthLendBorrowFlow(lendEntries, [{ entry_id: 'e1', amount: 5000, payment_date: '2027-01-10' }], '2027-01-01', '2027-01-31'),
   { lent: 0, borrowed: 0, returned: 5000, paidBack: 0, net: 5000 });
 console.log('accountSummary tests passed');
+
+// Accounts ₹29,237 with ₹2,100 lent before the reset date but entered
+// after it (never deducted): Money now ₹27,137, Free ₹3,137.
+import { unappliedLendBorrowAdjustment } from './accountSummary.ts';
+const adjAccounts = [{ id: 'sbi', isActive: true, openingBalanceDate: '2026-09-01' }];
+assert.deepEqual(unappliedLendBorrowAdjustment(
+  [{ id: 'l1', direction: 'lend', person_name: 'Friend', principal: 2100, entry_date: '2026-08-20', account_id: 'sbi', created_at: '2026-12-28T15:00:00Z' }],
+  [], adjAccounts,
+), { adjustment: -2100, withFriends: 2100, borrowedCash: 0 });
+assert.equal(29237 + (-2100), 27137);
+// Normal lend on/after opening already deducted: no double subtract.
+assert.equal(unappliedLendBorrowAdjustment(
+  [{ id: 'l2', direction: 'lend', person_name: 'Friend', principal: 2100, entry_date: '2026-12-28', account_id: 'sbi', created_at: '2026-12-28T15:00:00Z' }],
+  [], adjAccounts,
+).adjustment, 0);
+// Lend entered before a later current-balance reset is already
+// inside the reset amount: no adjustment.
+assert.equal(unappliedLendBorrowAdjustment(
+  [{ id: 'l3', direction: 'lend', person_name: 'Friend', principal: 2100, entry_date: '2026-12-20', account_id: 'sbi', created_at: '2026-12-20T10:00:00Z' }],
+  [], [{ id: 'sbi', isActive: true, openingBalanceDate: '2026-12-28' }],
+).adjustment, 0);
