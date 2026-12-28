@@ -2436,10 +2436,13 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
           // clear of the bottom nav + safe area; AppLayout reserves
           // matching bottom padding so page content scrolls out from
           // under it instead of being covered.
-          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-12 min-w-11 items-center gap-2 rounded-full bg-gradient-primary px-4 text-sm font-semibold shadow-glow transition-all duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95"
+          className="group fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-40 flex h-[3.25rem] min-w-11 items-center gap-2.5 rounded-[1.35rem] border border-white/50 bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 py-1.5 pl-1.5 pr-4 text-sm font-bold text-white shadow-xl shadow-emerald-700/35 ring-1 ring-amber-300/70 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl hover:shadow-emerald-700/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 lg:bottom-6 lg:right-6"
         >
-          <Sparkles className="h-5 w-5 shrink-0" aria-hidden />
-          Ask AI
+          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15 shadow-inner ring-1 ring-white/35">
+            <Sparkles className="h-5 w-5 shrink-0 text-amber-200 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" strokeWidth={2.3} aria-hidden />
+            <span aria-hidden className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.95)]" />
+          </span>
+          <span className="leading-none">Ask AI</span>
         </Button>
       )}
 
@@ -2448,8 +2451,8 @@ export const FloatingAIAssistant = ({ hideLauncher = false }: { hideLauncher?: b
           <CardHeader className="space-y-0 p-3 pb-2 border-b border-border">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <div className="w-7 h-7 rounded-full bg-gradient-primary flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-white" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-600 via-teal-600 to-emerald-800 shadow-md shadow-emerald-700/25 ring-1 ring-amber-300/70">
+                  <Sparkles className="h-[18px] w-[18px] text-amber-200" strokeWidth={2.3} aria-hidden />
                 </div>
                 Xpenzy AI
                 {user && (

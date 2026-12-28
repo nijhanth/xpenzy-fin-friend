@@ -37,6 +37,10 @@ export function reconcileAccountGoals(input: {
   moneyNow: number;
   totalGoals: number;
   assignedGoals: number;
+  /** Shown separately only: friend money is not cash in accounts,
+   *  so it must never raise Money now or Free to spend. */
+  toReceive?: number;
+  toPay?: number;
 }): AccountGoalReconciliation {
   const moneyNow = roundPaise(input.moneyNow);
   const totalGoals = roundPaise(input.totalGoals);
@@ -229,4 +233,62 @@ export function budgetExtraWarning(plan: number, income: number): BudgetExtraWar
     extra: safePlan - safeIncome,
     incomeMissing: !(safeIncome > 0),
   };
+}
+
+export interface LendBorrowAccountLike {
+  id: string;
+  isActive?: boolean;
+  openingBalanceDate?: string;
+}
+export interface LendBorrowEntryAdjustmentLike extends LendBorrowEntryLike {
+  account_id?: string | null;
+  created_at?: string | null;
+}
+export interface LendBorrowPaymentAdjustmentLike extends LendBorrowPaymentLike {
+  account_id?: string | null;
+}
+
+/**
+ * Cash adjustment for lend/borrow rows that never moved an account
+ * balance (no/inactive account, or entered after the account reset
+ * with an entry date before that reset, so the balance rule skipped
+ * it). Example: accounts show ₹29,237 but ₹2,100 is with a friend,
+ * so Money now is ₹27,137 and Free excludes the receivable.
+ * A lend already deducted from its account, or entered before a
+ * later current-balance reset (already inside the reset amount),
+ * needs no adjustment and is never subtracted twice.
+ */
+export function unappliedLendBorrowAdjustment(
+  entries: LendBorrowEntryAdjustmentLike[] | null | undefined,
+  payments: LendBorrowPaymentAdjustmentLike[] | null | undefined,
+  accounts: LendBorrowAccountLike[] | null | undefined,
+): { adjustment: number; withFriends: number; borrowedCash: number } {
+  const accountById = new Map((accounts || []).map((a) => [a.id, a]));
+  const appliedToBalance = (accountId: string | null | undefined, date: string) => {
+    const account = accountId ? accountById.get(accountId) : undefined;
+    return Boolean(account?.isActive && date >= String(account.openingBalanceDate || ''));
+  };
+  let withFriends = 0;
+  let borrowedCash = 0;
+  (entries || []).forEach((entry) => {
+    if (appliedToBalance(entry.account_id, entry.entry_date)) return;
+    const account = entry.account_id ? accountById.get(entry.account_id) : undefined;
+    const openingDate = String(account?.openingBalanceDate || '');
+    const createdDate = String(entry.created_at || '').slice(0, 10);
+    // Entered before/on the reset day with an older entry date: the
+    // reset current balance already reflects the cash being gone.
+    if (account?.isActive && openingDate && entry.entry_date < openingDate
+      && createdDate && createdDate <= openingDate) return;
+    const entryPayments = (payments || []).filter((p) => p.entry_id === entry.id);
+    const paidTotal = entryPayments.reduce((t, p) => t + num(p.amount), 0);
+    const paidApplied = entryPayments
+      .filter((p) => appliedToBalance(p.account_id, p.payment_date))
+      .reduce((t, p) => t + num(p.amount), 0);
+    const outstanding = Math.max(0, num(entry.principal) - paidTotal);
+    if (entry.direction === 'lend') withFriends += outstanding + paidApplied;
+    else borrowedCash += outstanding + paidApplied;
+  });
+  withFriends = roundPaise(withFriends);
+  borrowedCash = roundPaise(borrowedCash);
+  return { adjustment: roundPaise(borrowedCash - withFriends), withFriends, borrowedCash };
 }
