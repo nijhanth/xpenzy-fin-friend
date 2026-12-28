@@ -1,8 +1,7 @@
 import { BottomNavigation, type AddKind } from './BottomNavigation';
-import { FloatingAIAssistant } from '@/components/ui/floating-ai-assistant';
 import { DriveBackupReminderBanner } from '@/components/settings/DriveBackupReminderBanner';
 import { cn } from '@/lib/utils';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { unmappedMoneySummary } from '@/lib/moneySelectors';
 import { AccountManagement } from '@/components/settings/AccountManagement';
@@ -10,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { MapEntriesDialog } from '@/components/ui/bulk-account-map';
 import { processDueRecurring } from '@/lib/recurringExpenseService';
 import { useToast } from '@/hooks/use-toast';
+// AI assistant loads after first paint, not before the app can open.
+const FloatingAIAssistant = lazy(() => import('@/components/ui/floating-ai-assistant').then((m) => ({ default: m.FloatingAIAssistant })));
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -116,7 +117,7 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     </main>
     <MapEntriesDialog open={mapEntriesOpen} onClose={() => setMapEntriesOpen(false)} />
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAdd={onAdd} />
-    <FloatingAIAssistant hideLauncher={activeTab === 'reports'} />
+    <Suspense fallback={null}><FloatingAIAssistant hideLauncher={activeTab === 'reports'} /></Suspense>
   </div>
   );
 };

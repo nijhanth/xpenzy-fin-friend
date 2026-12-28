@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { budgetExtraWarning, monthFlowBreakdown, reconcileAccountGoals } from './accountSummary.ts';
+import { budgetExtraWarning, monthFlowBreakdown, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from './accountSummary.ts';
 
 // Salary ₹38,000, budget plan ₹40,000 -> extra ₹2,000 from old balance.
 assert.deepEqual(budgetExtraWarning(40000, 38000), {
@@ -48,4 +48,12 @@ assert.deepEqual(monthFlowBreakdown({
   income: 1000, expenses: 200, savingsAdded: -300, investmentsAdded: 100,
   saved: -200, left: 1000,
 });
+// Month swipe/arrows cross year boundaries both ways.
+assert.deepEqual(shiftMonthSelection({ year: 2026, month: 11 }, 1), { year: 2027, month: 0 });
+assert.deepEqual(shiftMonthSelection({ year: 2026, month: 0 }, -1), { year: 2025, month: 11 });
+assert.deepEqual(shiftMonthSelection({ year: 2026, month: 11 }, -13), { year: 2025, month: 10 });
+// Picker range is the whole selected month in any year, leap years too.
+assert.deepEqual(monthSelectionRange({ year: 2026, month: 11 }), { start: '2026-12-01', end: '2026-12-31' });
+assert.deepEqual(monthSelectionRange({ year: 2024, month: 1 }), { start: '2024-02-01', end: '2024-02-29' });
+assert.deepEqual(monthSelectionRange({ year: 2030, month: 0 }), { start: '2030-01-01', end: '2030-01-31' });
 console.log('accountSummary tests passed');

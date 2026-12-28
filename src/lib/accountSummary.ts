@@ -83,6 +83,25 @@ export function monthFlowBreakdown(input: {
   };
 }
 
+export interface MonthSelection {
+  year: number;
+  /** 0 = January, 11 = December. */
+  month: number;
+}
+
+/** Move a month selection by whole months, across year boundaries. */
+export function shiftMonthSelection(selection: MonthSelection, delta: number): MonthSelection {
+  const total = selection.year * 12 + selection.month + Math.trunc(delta);
+  return { year: Math.floor(total / 12), month: ((total % 12) + 12) % 12 };
+}
+
+/** Inclusive yyyy-mm-dd range for a selected month, any year. */
+export function monthSelectionRange(selection: MonthSelection): { start: string; end: string } {
+  const monthKey = `${selection.year}-${String(selection.month + 1).padStart(2, '0')}`;
+  const lastDay = new Date(selection.year, selection.month + 1, 0).getDate();
+  return { start: `${monthKey}-01`, end: `${monthKey}-${String(lastDay).padStart(2, '0')}` };
+}
+
 /** Budget plan above actual income received: extra comes from old balance. */
 export function budgetExtraWarning(plan: number, income: number): BudgetExtraWarning | null {
   const safePlan = num(plan);

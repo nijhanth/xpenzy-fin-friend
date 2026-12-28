@@ -35,7 +35,10 @@ export default defineConfig({
       filename: 'sw.js',
       injectManifest: {
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MB limit
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}']
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
+        // PDF export libraries are not needed to open the app; they
+        // runtime-cache after first export instead of precaching.
+        globIgnores: ['**/jspdf*', '**/html2canvas*']
       },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon-192x192.png', 'icon-512x512.png', 'xpenzy-logo.svg'],
       manifest: {

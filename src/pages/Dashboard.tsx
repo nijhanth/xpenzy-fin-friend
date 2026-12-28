@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
 import { NotificationCenter } from '@/components/ui/notification-center';
 import {
@@ -7,6 +7,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   HandCoins,
   ChartNoAxesColumn,
@@ -30,7 +32,7 @@ import { useLanguage } from '@/i18n/language';
 import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { HomeFinancialOutlook } from '@/components/ai/HomeFinancialOutlook';
+const HomeFinancialOutlook = lazy(() => import('@/components/ai/HomeFinancialOutlook').then((m) => ({ default: m.HomeFinancialOutlook })));
 import { AdBanner } from '@/components/ads/AdBanner';
 import { FestivalOfferBanner } from '@/components/subscriptions/FestivalOfferBanner';
 import { PlanExpiryBanner } from '@/components/subscriptions/PlanExpiryBanner';
@@ -41,7 +43,7 @@ import { matchedEntriesForBudget, monthAllocationSummary } from '@/lib/budgetCar
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
-import { budgetExtraWarning, monthFlowBreakdown, reconcileAccountGoals } from '@/lib/accountSummary';
+import { budgetExtraWarning, monthFlowBreakdown, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from '@/lib/accountSummary';
 import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -134,6 +136,23 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   const { toast } = useToast();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
+  // My accounts month flow: swipe/arrows move one month, tap the month
+  // for a month-year picker. Money now above it never changes month.
+  const [accountsFlowMonth, setAccountsFlowMonth] = useState(() => {
+    const today = new Date();
+    return { year: today.getFullYear(), month: today.getMonth() };
+  });
+  const [accountsFlowPickerOpen, setAccountsFlowPickerOpen] = useState(false);
+  const [accountsFlowPickerYear, setAccountsFlowPickerYear] = useState(() => new Date().getFullYear());
+  const accountsFlowTouchX = useRef<number | null>(null);
+  const handleAccountsOpenChange = (open: boolean) => {
+    if (open) {
+      const today = new Date();
+      setAccountsFlowMonth({ year: today.getFullYear(), month: today.getMonth() });
+      setAccountsFlowPickerOpen(false);
+    }
+    setAccountsOpen(open);
+  };
   const [openInfo, setOpenInfo] = useState<'left' | 'income' | 'expenses' | 'savings' | 'investments' | null>(null);
   const [showBudgetInfo, setShowBudgetInfo] = useState(false);
   const toggleInfo = (id: NonNullable<typeof openInfo>) => setOpenInfo((open) => (open === id ? null : id));
@@ -522,12 +541,24 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
     assignedGoals: activeAccounts.reduce(
       (total, item) => total + (allocatedGoalsByAccount.get(item.id) || 0), 0),
   });
+  // Flow follows the selected month (swipe/arrows/picker); Money now
+  // and account rows stay current. Same moneyForRange definition as
+  // Home/Reports, so any month/year reconciles the same way.
+  const accountsFlowRange = monthSelectionRange(accountsFlowMonth);
+  const accountsFlowMoney = moneyForRange(data, accountsFlowRange.start, accountsFlowRange.end);
   const monthFlow = monthFlowBreakdown({
-    income: stats.received,
-    expenses: stats.spent,
-    savingsAdded: stats.monthSavingsContributions,
-    investmentsAdded: stats.monthInvestmentContributions,
+    income: accountsFlowMoney.income,
+    expenses: accountsFlowMoney.expenses,
+    savingsAdded: accountsFlowMoney.savingsAdded,
+    investmentsAdded: accountsFlowMoney.investmentsAdded,
   });
+  const accountsFlowBudgetPlan = roundToPaise(
+    monthAllocationSummary(data, accountsFlowMonth.year, accountsFlowMonth.month).allocation);
+  const accountsFlowDate = new Date(accountsFlowMonth.year, accountsFlowMonth.month, 1);
+  const accountsFlowLabel = accountsFlowDate.toLocaleDateString(locale, { month: 'short', year: 'numeric' });
+  const accountsFlowShort = accountsFlowDate.toLocaleDateString(locale, { month: 'short' });
+  const shiftAccountsFlowMonth = (delta: number) =>
+    setAccountsFlowMonth((current) => shiftMonthSelection(current, delta));
   const lendBorrowPending = (() => {
     const paid = new Map<string, number>();
     (data.lendBorrowPayments || []).forEach((p) => paid.set(p.entry_id, (paid.get(p.entry_id) || 0) + Number(p.amount || 0)));
@@ -1097,12 +1128,12 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         )}
       </section>
       </section>
-      <HomeFinancialOutlook isFinancialLoading={isLoading} />
-      <Dialog open={accountsOpen} onOpenChange={setAccountsOpen}>
+      <Suspense fallback={null}><HomeFinancialOutlook isFinancialLoading={isLoading} /></Suspense>
+      <Dialog open={accountsOpen} onOpenChange={handleAccountsOpenChange}>
         <DialogContent className="max-h-[92dvh] overflow-y-auto overflow-x-hidden sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold tracking-tight">My accounts</DialogTitle>
-            <DialogDescription className="text-xs">Money now · {currentMonthShort} flow · Accounts</DialogDescription>
+            <DialogDescription className="text-xs">Money now · {accountsFlowLabel} flow · Accounts</DialogDescription>
           </DialogHeader>
           <div className="min-w-0 space-y-3">
               <div className="relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_18px_40px_-18px_rgba(24,53,46,0.8)]" style={{ background: 'linear-gradient(135deg, #0f2a23 0%, #214b40 54%, #2da66a 100%)' }}>
@@ -1127,24 +1158,91 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                 {accountGoalSummary.freeToSpend < -0.005 && <p className="mt-3 rounded-xl bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">Goals exceed money now by {inrExact(Math.abs(accountGoalSummary.freeToSpend))}</p>}
               </div>
 
-              <section aria-label={`${currentMonthShort} flow`} className="rounded-2xl border border-border bg-muted/30 px-4 py-3">
-                <h3 className="text-[13px] font-bold">{currentMonthShort} flow</h3>
+              <section
+                aria-label={`${accountsFlowLabel} flow`}
+                className="touch-pan-y rounded-2xl border border-border bg-muted/30 px-4 py-3"
+                onTouchStart={(event) => { accountsFlowTouchX.current = event.touches[0]?.clientX ?? null; }}
+                onTouchEnd={(event) => {
+                  const startX = accountsFlowTouchX.current;
+                  accountsFlowTouchX.current = null;
+                  const endX = event.changedTouches[0]?.clientX;
+                  if (startX === null || endX === undefined) return;
+                  if (endX - startX <= -48) shiftAccountsFlowMonth(1);
+                  else if (endX - startX >= 48) shiftAccountsFlowMonth(-1);
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button type="button" aria-label="Previous month" onClick={() => shiftAccountsFlowMonth(-1)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background/70">
+                    <ChevronLeft className="h-5 w-5" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={accountsFlowPickerOpen}
+                    aria-label={`Choose month and year, showing ${accountsFlowLabel}`}
+                    onClick={() => {
+                      setAccountsFlowPickerYear(accountsFlowMonth.year);
+                      setAccountsFlowPickerOpen((open) => !open);
+                    }}
+                    className="flex min-w-0 items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-bold"
+                  >
+                    <span className="truncate">{accountsFlowLabel} flow</span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </button>
+                  <button type="button" aria-label="Next month" onClick={() => shiftAccountsFlowMonth(1)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background/70">
+                    <ChevronRight className="h-5 w-5" aria-hidden />
+                  </button>
+                </div>
+                <p className="mt-0.5 text-center text-[11px] font-medium text-muted-foreground">Swipe or tap month</p>
+                {accountsFlowPickerOpen && (
+                  <div className="mt-3 rounded-xl border border-border bg-background/70 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <button type="button" aria-label="Previous year" onClick={() => setAccountsFlowPickerYear((y) => y - 1)} className="flex h-9 w-9 items-center justify-center rounded-full border border-border">
+                        <ChevronLeft className="h-5 w-5" aria-hidden />
+                      </button>
+                      <p className="text-sm font-extrabold tabular-nums">{accountsFlowPickerYear}</p>
+                      <button type="button" aria-label="Next year" onClick={() => setAccountsFlowPickerYear((y) => y + 1)} className="flex h-9 w-9 items-center justify-center rounded-full border border-border">
+                        <ChevronRight className="h-5 w-5" aria-hidden />
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-4 gap-1.5">
+                      {Array.from({ length: 12 }, (_, monthIndex) => {
+                        const selected = accountsFlowPickerYear === accountsFlowMonth.year && monthIndex === accountsFlowMonth.month;
+                        return (
+                          <button
+                            key={monthIndex}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setAccountsFlowMonth({ year: accountsFlowPickerYear, month: monthIndex });
+                              setAccountsFlowPickerOpen(false);
+                            }}
+                            className={selected
+                              ? 'h-10 rounded-lg bg-emerald-600 text-[13px] font-bold text-white'
+                              : 'h-10 rounded-lg border border-border text-[13px] font-semibold'}
+                          >
+                            {new Date(2024, monthIndex, 1).toLocaleDateString(locale, { month: 'short' })}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <dl className="mt-2 space-y-1.5 text-sm tabular-nums">
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Income</dt><dd className="font-semibold text-emerald-600 dark:text-emerald-400">+{isLoading ? '—' : inrExact(monthFlow.income)}</dd></div>
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">Expenses</dt><dd className="font-semibold">−{isLoading ? '—' : inrExact(monthFlow.expenses)}</dd></div>
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.savingsAdded < 0 ? 'Savings withdrawn' : 'Savings added'}</dt><dd className="font-semibold">{monthFlow.savingsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.savingsAdded))}</dd></div>
                   <div className="flex items-center justify-between gap-3"><dt className="text-muted-foreground">{monthFlow.investmentsAdded < 0 ? 'Investments withdrawn' : 'Investments added'}</dt><dd className="font-semibold">{monthFlow.investmentsAdded < 0 ? '+' : '−'}{isLoading ? '—' : inrExact(Math.abs(monthFlow.investmentsAdded))}</dd></div>
                   <div className="flex items-center justify-between gap-3 border-t border-dashed border-border pt-2"><dt className="font-semibold">Saved</dt><dd className="font-bold">{isLoading ? '—' : inrExactSigned(monthFlow.saved)}</dd></div>
-                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{currentMonthShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrExactSigned(monthFlow.left)}</dd></div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2"><dt className="font-bold">{accountsFlowShort} left</dt><dd className="text-base font-extrabold">{isLoading ? '—' : inrExactSigned(monthFlow.left)}</dd></div>
                 </dl>
               </section>
 
               {(() => {
-                const warning = budgetExtraWarning(stats.monthBudgetPlan, stats.received);
+                const warning = budgetExtraWarning(accountsFlowBudgetPlan, monthFlow.income);
                 if (!warning || isLoading) return null;
                 return (
                   <div role="alert" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
-                    <p className="font-bold">Budget plan {inr(warning.plan)}</p>
+                    <p className="font-bold">Budget plan {accountsFlowLabel} {inr(warning.plan)}</p>
                     <p className="mt-0.5 text-[13px] font-medium text-foreground/80">
                       {warning.incomeMissing
                         ? 'Income not added yet'

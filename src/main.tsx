@@ -5,9 +5,19 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import './index.css'
 import { registerServiceWorker } from './lib/registerSW'
 
-// Register service worker for PWA
+// Register service worker for PWA after the app has opened: the
+// precache download must not compete with the first bundle download
+// and parse, or phones sit on the boot shell ("taking too long").
 if (import.meta.env.PROD) {
-  registerServiceWorker();
+  const registerWhenIdle = () => {
+    if ('requestIdleCallback' in window) {
+      window.requestIdleCallback(() => { void registerServiceWorker(); }, { timeout: 4000 });
+    } else {
+      window.setTimeout(() => { void registerServiceWorker(); }, 1500);
+    }
+  };
+  if (document.readyState === 'complete') registerWhenIdle();
+  else window.addEventListener('load', registerWhenIdle, { once: true });
 }
 
 // Real-app feel: block manual pinch zoom. iOS Safari ignores

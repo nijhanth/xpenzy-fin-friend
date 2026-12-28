@@ -12,9 +12,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Toolti
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { ACTUAL_CASH_LEFT_FORMULA, NET_WORTH_FORMULA, formatSavingsRate, moneyForRange, netWorthSnapshot } from '@/lib/moneySelectors';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import jsPDF from 'jspdf';
 import { AdBanner } from '@/components/ads/AdBanner';
-import autoTable from 'jspdf-autotable';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { allocatePercentages, groupReportExpenses, groupedOtherReportExpenses } from '@/lib/reportCategoryDrilldown';
 import type { ExpenseEntry } from '@/types/financial';
@@ -602,7 +600,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const paymentRows = paymentModeData.map(item => [item.name, currencyExact(item.value), pctLabel(item.pct, item.value), String(item.count)]);
 
   // Export function
-  const exportData = (exportFormat: 'csv' | 'json' | 'pdf') => {
+  const exportData = async (exportFormat: 'csv' | 'json' | 'pdf') => {
     const reportDate = new Date();
     const asOfDate = format(reportDate, 'yyyy-MM-dd');
     const periodString = `Period ${formatDisplayDate(startDate)} - ${formatDisplayDate(endDate)} · Current snapshot as of ${formatDisplayDate(reportDate)}`;
@@ -760,6 +758,10 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       const csvContent = `\uFEFF${csvRows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n')}`;
       downloadFile(`${fileName}.csv`, csvContent, 'text/csv;charset=utf-8');
     } else if (exportFormat === 'pdf') {
+      // Load the PDF library only when exporting, not on app open.
+      const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'), import('jspdf-autotable'),
+      ]);
       const doc = new jsPDF({ orientation: reportType === 'overview' || reportType === 'expenses' || reportType === 'income' ? 'landscape' : 'portrait' });
       const pageWidth = doc.internal.pageSize.width;
       doc.setFontSize(20);
@@ -833,7 +835,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak' },
           margin: { left: 14, right: 14 },
         });
-        const finalY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY;
+        const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY;
         cursorY = (finalY ?? tableStartY) + 12;
       };
 
