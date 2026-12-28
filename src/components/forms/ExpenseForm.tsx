@@ -481,7 +481,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               name="accountId"
               render={({ field }) => (
                 <FormItem>
-                  <AccountPicker id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={expenseDate} />
+                  <AccountPicker label="Paid from account" id="expense-account" accounts={data.accounts} value={field.value} onChange={field.onChange} required showWhenEmpty entryDate={expenseDate} />
                   <FormMessage />
                 </FormItem>
               )}
@@ -492,7 +492,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
               <section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3" aria-label="Extra amount mapping">
                 <div>
                   <p className="text-sm font-bold">Extra ₹{extraNeeded.toLocaleString('en-IN')} from where?</p>
-                  <p className="text-xs text-muted-foreground">{selectedAccount?.name || 'Selected account'} free balance is ₹{availableBalance.toLocaleString('en-IN')}. Map the extra amount before saving.</p>
+                  <p className="text-xs text-muted-foreground">{selectedAccount?.name || 'Selected account'} free balance is ₹{availableBalance.toLocaleString('en-IN')}. Choose below where the extra money came from.</p>
                 </div>
                 {!showMapping && <Button type="button" className="h-11 w-full" onClick={openMapping}>Map extra amount</Button>}
                 {showMapping && <>
@@ -525,13 +525,19 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                   })}
                   {splitSelecting && renderSourceList(true)}
                   <div className="grid grid-cols-2 gap-2">
-                    <Button type="button" variant="outline" className="h-11" disabled={!allocations.length || mappingRemaining <= 0} onClick={()=>setSplitSelecting(true)}>+ Split source</Button>
+                    <Button type="button" variant="outline" className="h-11" disabled={!allocations.length || mappingRemaining <= 0} onClick={()=>setSplitSelecting(true)}>+ Use another source</Button>
                     <Button type="button" variant="outline" className="h-11" disabled={!allocations.length || mappingRemaining === 0} onClick={()=>setAllocations(prev=>prev.map((a,i)=>{
                       if (i!==prev.length-1) return a;
                       const capacity = capacityFor(a);
                       const wanted = Math.max(0, Math.round((a.amount+mappingRemaining)*100)/100);
                       return {...a, amount: Number.isFinite(capacity) ? Math.min(wanted, Math.max(0, capacity)) : wanted};
-                    }))}>Fill remaining</Button>
+                    }))}>Use full remaining</Button>
+                  </div>
+                  <div className="rounded-xl bg-background p-3 text-sm">
+                    <p className="font-semibold">Confirm split</p>
+                    <p>{selectedAccount?.name || 'Account'} ₹{availableBalance.toLocaleString('en-IN')}{allocations.map(a=>{const n=a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`;return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{Number(watchedAmount||0).toLocaleString('en-IN')}</p>
+                    <p className={mappingRemaining===0?'text-green-600':'text-destructive'}>{mappingRemaining===0?'Fully mapped. Bank will not go wrong minus.':`Remaining to map: ₹${mappingRemaining.toLocaleString('en-IN')}`}</p>
+                    {allocationError && <p className="text-destructive">{allocationError}</p>}
                   </div>
                   <p className="text-xs text-muted-foreground">Source not available? Add account or goal below.</p>
                   <details className="rounded-xl bg-background p-3">
@@ -568,12 +574,6 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                       }}>Add and select goal</Button>
                     </div>
                   </details>
-                  <div className="rounded-xl bg-background p-3 text-sm">
-                    <p className="font-semibold">Confirm split</p>
-                    <p>{selectedAccount?.name || 'Account'} ₹{availableBalance.toLocaleString('en-IN')} + extra sources ₹{mappedTotal.toLocaleString('en-IN')} = ₹{Number(watchedAmount||0).toLocaleString('en-IN')}</p>
-                    <p className={mappingRemaining===0?'text-green-600':'text-destructive'}>{mappingRemaining===0?'Fully mapped. Bank will not go wrong minus.':`Remaining to map: ₹${mappingRemaining.toLocaleString('en-IN')}`}</p>
-                    {allocationError && <p className="text-destructive">{allocationError}</p>}
-                  </div>
                 </>}
               </section>
             )}
