@@ -352,3 +352,183 @@ export const parsePlainTextConfirmation = (
     notes,
   };
 };
+
+export interface SavedAiEntry {
+  label: string;
+  category?: string;
+  amount?: number;
+  date?: string;
+  account?: string;
+  location: string;
+  sourceText?: string;
+}
+
+export interface AiChatMessageLike { role: 'user' | 'assistant'; content: string }
+
+const savedEntryKey = (entry: SavedAiEntry) => [
+  entry.location,
+  (entry.label || '').toLowerCase(),
+  (entry.category || '').toLowerCase(),
+  entry.amount ?? '',
+  entry.date || '',
+  (entry.account || '').toLowerCase(),
+].join('|');
+
+export const dedupeSavedAiEntries = (entries: SavedAiEntry[]): SavedAiEntry[] => {
+  const byKey = new Map<string, SavedAiEntry>();
+  entries.forEach((entry) => {
+    if (!entry?.label) return;
+    const key = savedEntryKey(entry);
+    const existing = byKey.get(key);
+    // Keep the richer record (session records carry the user's own words,
+    // e.g. "Bus Ticket", where history only says category "Travel").
+    if (!existing || (entry.sourceText && !existing.sourceText)) byKey.set(key, entry);
+  });
+  return [...byKey.values()];
+};
+
+const cleanSavedLabel = (value: string) => value
+  .replace(/\*\*/g, '')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .replace(/[.:]+$/, '');
+
+const labelFromSourceText = (text?: string) => {
+  if (!text) return '';
+  const parsed = parseExpenseTextStatement(text) ?? parseIncomeTextStatement(text);
+  return cleanSavedLabel(parsed?.notes || '');
+};
+
+/**
+ * Every entry this chat has actually saved, recovered from history.
+ * The old "where saved?" check only looked at the LAST assistant
+ * message, so after Bus + Dinner saves (or any later reply) it fell
+ * through to the AI, which wrongly said nothing was saved. Labels come
+ * from the user's own preceding words ("Bus ticket 20 spent today")
+ * so "bus/dinner entries" can be matched, not just categories.
+ */
+export const extractSavedAiEntries = (messages: AiChatMessageLike[]): SavedAiEntry[] => {
+  const entries: SavedAiEntry[] = [];
+  let lastUserText = '';
+  let lastDescription = '';
+  messages.forEach((message) => {
+    const content = message.content || '';
+    if (message.role === 'user') {
+      if (!/where|already saved|did you save/i.test(content)) lastUserText = content;
+      return;
+    }
+    const description = content.match(/(?:Description|Merchant|Item|Notes?)\*{0,2}\s*[:=]\s*\*{0,2}([^\n|]+)/i)?.[1];
+    if (description) lastDescription = cleanSavedLabel(description);
+    // Screenshot draft success: "**Saved expense transaction**" + fields.
+    const draft = content.match(/\*\*Saved (expense|income|savings|investment) transaction\*\*/i);
+    if (draft) {
+      const field = (label: string) => content.match(new RegExp(`- \\*\\*${label}:\\*\\*\\s*([^\\n]+)`, 'i'))?.[1]?.trim();
+      const amount = Number((field('Amount') || '').replace(/[^0-9.]/g, ''));
+      const rawDate = field('Date') || '';
+      const parsedDate = Number.isNaN(Date.parse(rawDate)) ? '' : new Date(rawDate).toISOString().slice(0, 10);
+      entries.push({
+        label: cleanSavedLabel(field('Description') || field('Category') || draft[1]),
+        category: field('Category'),
+        amount: amount > 0 ? amount : undefined,
+        date: parsedDate || rawDate || undefined,
+        account: field('Account'),
+        location: draft[1].toLowerCase() === 'income' ? 'Income' : draft[1].toLowerCase() === 'savings' ? 'Savings' : draft[1].toLowerCase() === 'investment' ? 'Investments' : 'Expenses',
+        sourceText: lastUserText || undefined,
+      });
+      return;
+    }
+    // "It is saved in Expenses. Saved expense ..." repeats an earlier
+    // success message; the original is already recorded above.
+    const body = content.replace(/^It is saved in [A-Za-z ]+\.\s*/i, '');
+    const saved = body.match(/^Saved (expense|income|savings deposit|investment contribution)(?: \(([^)]+)\))?(?: for ([^.]+?))? of (?:INR|₹)\s*([\d,]+(?:\.\d+)?) on (\d{4}-\d{2}-\d{2})\.?(?: Account: ([^.]+)\.)?/i);
+    if (saved) {
+      const kind = saved[1].toLowerCase();
+      entries.push({
+        label: cleanSavedLabel(labelFromSourceText(lastUserText) || lastDescription || saved[3] || saved[2] || kind),
+        category: saved[2] || saved[3],
+        amount: Number(saved[4].replace(/,/g, '')),
+        date: saved[5],
+        account: saved[6]?.trim(),
+        location: kind === 'income' ? 'Income' : kind.startsWith('savings') ? 'Savings' : kind.startsWith('investment') ? 'Investments' : 'Expenses',
+        sourceText: lastUserText || undefined,
+      });
+      return;
+    }
+    const recorded = body.match(/^Recorded (.+?) income of (?:INR|₹)\s*([\d,]+(?:\.\d+)?) on (\d{4}-\d{2}-\d{2})\.?(?: Account: ([^.]+)\.)?/i);
+    if (recorded) {
+      entries.push({
+        label: cleanSavedLabel(labelFromSourceText(lastUserText) || recorded[1]),
+        category: recorded[1],
+        amount: Number(recorded[2].replace(/,/g, '')),
+        date: recorded[3],
+        account: recorded[4]?.trim(),
+        location: 'Income',
+        sourceText: lastUserText || undefined,
+      });
+      return;
+    }
+    const created = body.match(/^Created (?:your \w+ \w+ budget for (.+?) to|the (.+?) savings goal with a target of|the .+? investment holding (.+?)\.)\s*(?:INR|₹)?\s*([\d,]+(?:\.\d+)?)?/i);
+    if (created) {
+      entries.push({
+        label: cleanSavedLabel(created[1] || created[2] || created[3] || 'Entry'),
+        category: created[1],
+        amount: created[4] ? Number(created[4].replace(/,/g, '')) : undefined,
+        location: created[1] ? 'Budgets' : created[2] ? 'Savings' : 'Investments',
+        sourceText: lastUserText || undefined,
+      });
+    }
+  });
+  return dedupeSavedAiEntries(entries);
+};
+
+/** "Where did you already save bus/dinner entries?" and friends. */
+export const isSavedLocationQuestion = (text: string): boolean => {
+  const value = (text || '').trim().toLowerCase();
+  if (!value) return false;
+  return /\bwhere\b[^?]*\b(save|saved|record|recorded|add|added|put|store|stored)\b/.test(value)
+    || /\b(already saved|did you save|have you saved|is it saved|was it saved|saved where|where is it|where are they)\b/.test(value)
+    || /\bwhere\b[^?]*\b(entries|entry|expense|expenses|income)\b/.test(value);
+};
+
+const QUESTION_STOP_WORDS = new Set([
+  'where', 'did', 'you', 'already', 'save', 'saved', 'record', 'recorded', 'add', 'added',
+  'put', 'store', 'stored', 'the', 'a', 'an', 'my', 'me', 'it', 'is', 'are', 'was', 'were',
+  'entry', 'entries', 'expense', 'expenses', 'income', 'and', 'or', 'for', 'in', 'on', 'to',
+  'please', 'tell', 'show', 'list', 'what', 'which', 'have', 'has',
+]);
+
+/**
+ * Answer from tracked saved entries only — never "haven't saved" when
+ * this chat did save them. Mentioned items (bus, dinner) or amounts
+ * select matching entries; otherwise the most recent saves are listed.
+ */
+export const answerSavedAiEntries = (question: string, entries: SavedAiEntry[]): string => {
+  const all = dedupeSavedAiEntries(entries);
+  if (!all.length) {
+    return 'I do not see a saved entry in this chat yet. An entry is saved only after you tap Confirm on its review card; saved expenses then appear in Expenses and saved income in Income.';
+  }
+  const words = question.toLowerCase().replace(/[^a-z0-9₹ ]/g, ' ').split(/\s+/).filter(Boolean);
+  const terms = words.filter((word) => word.length > 2 && !QUESTION_STOP_WORDS.has(word) && !/^\d+$/.test(word));
+  const amounts = words.filter((word) => /^\d+(?:\.\d+)?$/.test(word)).map(Number);
+  const matchesTerm = (entry: SavedAiEntry, term: string) => {
+    const haystack = `${entry.label} ${entry.category || ''} ${entry.sourceText || ''}`.toLowerCase();
+    return haystack.includes(term) || (term.endsWith('s') && haystack.includes(term.slice(0, -1)));
+  };
+  let selected = terms.length
+    ? all.filter((entry) => terms.some((term) => matchesTerm(entry, term)))
+    : [];
+  if (!selected.length && amounts.length) {
+    selected = all.filter((entry) => entry.amount != null && amounts.includes(entry.amount));
+  }
+  if (!selected.length) selected = all.slice(-5);
+  const lines = selected.map((entry) => {
+    const parts = [
+      entry.amount != null ? `₹${entry.amount.toLocaleString('en-IN')}` : '',
+      entry.date ? `on ${entry.date}` : '',
+      entry.account ? `account ${entry.account}` : '',
+      entry.category && entry.category.toLowerCase() !== entry.label.toLowerCase() ? `category ${entry.category}` : '',
+    ].filter(Boolean).join(', ');
+    return `- **${entry.label}**${parts ? ` (${parts})` : ''} — saved in **${entry.location}**`;
+  });
+  return `${selected.length === 1 ? 'Yes, it is saved:' : `Yes, these ${selected.length} entries are saved:`}\n${lines.join('\n')}`;
+};

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseExpenseTextStatement, localIsoDate, mapAiExpenseCategory } from './aiExpenseText.ts';
+import { parseExpenseTextStatement, localIsoDate, mapAiExpenseCategory, extractSavedAiEntries, isSavedLocationQuestion, answerSavedAiEntries } from './aiExpenseText.ts';
 
 // 07:52 IST on 28 Dec 2026 (02:22 UTC) — the screenshot scenario.
 const now = new Date('2026-12-28T02:22:00Z');
@@ -42,4 +42,30 @@ test('Dinner and tea map to Restaurant/Tea, never Groceries', () => {
   assert.equal(parseExpenseTextStatement('Tea 15 spent', now)?.category, 'Food & Groceries › Tea');
   assert.equal(mapAiExpenseCategory('Food', 'tea and snacks'), 'Food & Groceries › Tea');
   assert.equal(parseExpenseTextStatement('Zepto groceries 254', now)?.category, 'Food & Groceries › Groceries');
+});
+
+
+test('Where did you already save bus/dinner entries? lists both saved entries', () => {
+  const history = [
+    { role: 'user', content: 'Bus ticket 20 spent today' },
+    { role: 'assistant', content: 'Review this expense entry below. Nothing has been saved yet; confirm to add it.' },
+    { role: 'assistant', content: 'Saved expense (Transport & Vehicle › Bus) of INR 20 on 2026-12-28. Account: Personal Wallet · Cash.' },
+    { role: 'user', content: 'Dinner spent 80 yesterday' },
+    { role: 'assistant', content: 'Review this expense entry below. Nothing has been saved yet; confirm to add it.' },
+    { role: 'assistant', content: 'Saved expense (Food & Groceries › Restaurant) of INR 80 on 2026-12-27. Account: ICICI · ICICI Bank.' },
+  ];
+  const entries = extractSavedAiEntries(history);
+  assert.equal(entries.length, 2);
+  assert.equal(isSavedLocationQuestion('Where did you already save bus/dinner entries?'), true);
+  const answer = answerSavedAiEntries('Where did you already save bus/dinner entries?', entries);
+  assert.match(answer, /Bus Ticket/);
+  assert.match(answer, /₹20/);
+  assert.match(answer, /2026-12-28/);
+  assert.match(answer, /Personal Wallet/);
+  assert.match(answer, /Dinner/);
+  assert.match(answer, /₹80/);
+  assert.match(answer, /2026-12-27/);
+  assert.match(answer, /ICICI/);
+  assert.equal((answer.match(/saved in \*\*Expenses\*\*/g) || []).length, 2);
+  assert.doesNotMatch(answer, /haven't saved|have not saved|not saved/i);
 });

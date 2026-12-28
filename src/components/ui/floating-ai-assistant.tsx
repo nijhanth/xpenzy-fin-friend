@@ -14,7 +14,7 @@ import { Progress } from '@/components/ui/progress';
 import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
-import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, findTextDate, mapAiExpenseCategory, parsePlainTextConfirmation as parseAiPlainTextConfirmation } from '@/lib/aiExpenseText';
+import { parseExpenseTextStatement, parseIncomeTextStatement, localIsoDate, findTextDate, mapAiExpenseCategory, parsePlainTextConfirmation as parseAiPlainTextConfirmation, extractSavedAiEntries, isSavedLocationQuestion, answerSavedAiEntries, dedupeSavedAiEntries, type SavedAiEntry } from '@/lib/aiExpenseText';
 import { getOnline } from '@/lib/connectivity';
 import { istMonthRange, nextIstMonthStartLabel } from '@/lib/planLimits';
 import { aiLearnedKey, grantAiDataUseConsent, hasAiDataUseConsent } from '@/lib/userIsolation';
@@ -354,6 +354,24 @@ export const FloatingAIAssistant = () => {
       return saved.includes(key);
     } catch { return false; }
   };
+  // Entries saved in this session, persisted per account. Together with
+  // chat-history recovery this lets "Where did you already save
+  // bus/dinner entries?" list every save with date/account instead of
+  // the AI wrongly saying nothing was saved.
+  const savedAiEntriesRef = useRef<SavedAiEntry[]>([]);
+  const loadSavedAiEntries = (id: string | undefined): SavedAiEntry[] => {
+    if (!id) return [];
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(`xpenzy-ai-saved-${id}`) || '[]');
+      return Array.isArray(parsed) ? dedupeSavedAiEntries(parsed.filter((entry) => entry && typeof entry.label === 'string' && typeof entry.location === 'string')) : [];
+    } catch { return []; }
+  };
+  const rememberSavedAiEntry = (entry: SavedAiEntry) => {
+    savedAiEntriesRef.current = dedupeSavedAiEntries([...savedAiEntriesRef.current, entry]).slice(-20);
+    try {
+      window.localStorage.setItem(`xpenzy-ai-saved-${userId || 'anon'}`, JSON.stringify(savedAiEntriesRef.current));
+    } catch { /* session tracking still applies */ }
+  };
   const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const warnedOldVoiceServerRef = useRef(false);
   const voiceAudioCacheRef = useRef(new Map<string, string>());
@@ -393,6 +411,7 @@ export const FloatingAIAssistant = () => {
   useEffect(() => {
     setHasAcceptedDataUse(hasAiDataUseConsent(userId));
     learnedRef.current = loadLearnedFor(userId);
+    savedAiEntriesRef.current = loadSavedAiEntries(userId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -1514,7 +1533,7 @@ export const FloatingAIAssistant = () => {
     }
     const phraseWords = outgoingText.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
     const phrase = phraseWords.join(' ');
-    const isQuestion = outgoingText.includes('?') || /^(how|what|why|when|which|where|who|show|list|tell|give|check)\b/i.test(outgoingText);
+    const isQuestion = outgoingText.includes('?') || /^(how|what|why|when|which|where|who|did|do|does|is|are|was|were|can|could|show|list|tell|give|check)\b/i.test(outgoingText);
     const isCancelPhrase = !isQuestion && phraseWords.length <= 5
       && /^(cancel|don t|do not|stop|வேண்டாம்|नहीं|వద్దు)( please)?$/.test(phrase);
     // Exact confirm only: "Where already saved?" must never confirm a card
@@ -1526,6 +1545,42 @@ export const FloatingAIAssistant = () => {
       setMessages((previous) => [...previous,
         { id: crypto.randomUUID(), role: 'assistant' as const, content }].slice(-MAX_HISTORY_MESSAGES));
     };
+    // Questions NEVER confirm or modify a waiting card. Saved-location
+    // questions are answered from tracked session/history saves (plus a
+    // financial-data fallback), even while another card is waiting.
+    if (isSavedLocationQuestion(outgoingText)) {
+      const tracked = dedupeSavedAiEntries([
+        ...extractSavedAiEntries(messagesRef.current),
+        ...savedAiEntriesRef.current,
+      ]);
+      const mentioned = outgoingText.toLowerCase();
+      const fromData: SavedAiEntry[] = [
+        ...financialData.expenses
+          .filter((expense) => {
+            const haystack = `${expense.notes || ''} ${expense.category || ''} ${(expense as any).subcategory || ''}`.toLowerCase();
+            return ['bus', 'dinner', 'tea', 'groceries', 'restaurant'].some((term) => mentioned.includes(term) && haystack.includes(term));
+          })
+          .map((expense) => ({
+            label: expense.notes || expense.category,
+            category: expense.category,
+            amount: expense.amount,
+            date: expense.date,
+            account: accountLabelFor((expense as any).accountId),
+            location: 'Expenses',
+          })),
+      ];
+      const answer = answerSavedAiEntries(outgoingText, tracked.length ? tracked : fromData);
+      appendAssistant(pendingRecordChangeRef.current
+        ? `${answer}\n\nThe entry below is still waiting for Confirm or Cancel — your question did not change it.`
+        : answer);
+      if (voiceReplyRef.current || conversationModeRef.current) void speakReply(answer.replace(/[*#]/g, ''));
+      return;
+    }
+    if (isQuestion && pendingRecordChangeRef.current && !localChange) {
+      const waiting = pendingRecordChangeRef.current;
+      appendAssistant(`That question did not confirm or change anything. The entry below is still waiting: ${waiting.category || waiting.name || 'entry'} ₹${Number(waiting.amount || waiting.target || 0).toLocaleString('en-IN')}${waiting.date ? ` on ${waiting.date}` : ''}${ACCOUNT_MODES.includes(waiting.mode) ? `, account ${accountLabelFor(waiting.accountId)}` : ''}. Tap Confirm to save it, say “change …” to modify it, or Cancel.`);
+      return;
+    }
     if (pendingRecordChangeRef.current) {
       if (isCancelPhrase) { showUserMsg(); void cancelPendingRecordChange(); return; }
       // A clear new expense/income is a NEW entry, never a modification of
@@ -1574,10 +1629,6 @@ export const FloatingAIAssistant = () => {
       }
     }
     const lastAssistantText = [...messagesRef.current].reverse().find((message) => message.role === 'assistant')?.content || '';
-    if (/where.*saved|already saved/i.test(outgoingText) && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
-      appendAssistant(`It is saved in Expenses. ${lastAssistantText}`);
-      return;
-    }
     if (isConfirmPhrase && /^(Saved|Recorded|Created|Updated)\b/.test(lastAssistantText)) {
       appendAssistant('Already saved. Send the next expense, for example “Spent 80 Dinner yesterday”.');
       if (voiceReplyRef.current || conversationModeRef.current) void speakReply('Already saved.');
@@ -2153,6 +2204,20 @@ export const FloatingAIAssistant = () => {
             ? `Created the ${change.investmentType === 'Custom' ? change.customType : change.investmentType} investment holding ${change.name}.`
             : `Saved ${changeLabels[change.mode]}${change.category ? ` (${change.category})` : change.targetName ? ` for ${change.targetName}` : ''} of INR ${change.amount.toLocaleString('en-IN')} on ${change.date}.`) + savedAccountSuffix
         + (savedOffline && transactionModes.includes(change.mode) ? ' Saved in phone · will sync when internet returns.' : '');
+      rememberSavedAiEntry({
+        label: (parseExpenseTextStatement(change.sourceText || '')?.notes
+          || parseIncomeTextStatement(change.sourceText || '')?.notes
+          || change.notes?.trim() || change.category || change.name || change.targetName || changeLabels[change.mode]),
+        category: change.category || undefined,
+        amount: Number(change.amount || change.target || 0) || undefined,
+        date: change.date || undefined,
+        account: ACCOUNT_MODES.includes(change.mode) ? accountLabelFor(change.accountId) : undefined,
+        location: change.mode.includes('income') ? 'Income'
+          : change.mode.includes('budget') ? 'Budgets'
+          : change.mode.includes('savings') ? 'Savings'
+          : change.mode.includes('investment') ? 'Investments' : 'Expenses',
+        sourceText: change.sourceText,
+      });
       const confirmation: Message = { id: crypto.randomUUID(), role: 'assistant', content: finalSuccessText };
       learnFromConfirmed(change);
       markSourceHandled(change.sourceText);
@@ -2316,6 +2381,14 @@ export const FloatingAIAssistant = () => {
         ...(targetName ? [`- **${transactionType === 'savings' ? 'Savings goal' : 'Investment'}:** ${targetName}`] : []),
         ...(description.trim() ? [`- **Description:** ${description.trim()}`] : []),
       ].join('\n');
+      rememberSavedAiEntry({
+        label: description.trim() || category.trim() || transactionType,
+        category: category.trim() || undefined,
+        amount,
+        date,
+        account: accountLabelFor(draftAccountId),
+        location: transactionType === 'income' ? 'Income' : transactionType === 'savings' ? 'Savings' : transactionType === 'investment' ? 'Investments' : 'Expenses',
+      });
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
         role: 'assistant',

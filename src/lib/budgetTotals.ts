@@ -333,3 +333,33 @@ export function safeGuidance(input: {
   };
   return periodSafeGuidance(input.remaining, interval, input.now ?? new Date());
 }
+
+export interface MergedDuplicateDisplay {
+  displaySpent: number;
+  displayLimit: number;
+  duplicateCount: number;
+}
+
+/**
+ * Duplicate cards must all show the SAME combined spent/total.
+ * Individual matching can differ per card (an old "Groceries" card
+ * matched ₹4,839 while the new taxonomy card matched ₹4,919 after an
+ * ₹80 dinner), so one card looked stale. The merged group unions the
+ * matched entries once; every duplicate card displays that union and
+ * the summed limit. Recomputed from current expenses on every render
+ * memo, so expense save/delete refreshes all cards together.
+ */
+export function withMergedDuplicateDisplay<
+  T extends BudgetPeriodFields & { category: string; limit_amount: number; spent?: number; matchedEntries?: MatchedEntry[] },
+>(rows: T[], fallback?: { year: number; month: number; week?: number }): Array<T & MergedDuplicateDisplay> {
+  const groups = new Map(mergedBudgetGroups(rows, fallback).map((group) => [group.key, group]));
+  return rows.map((row) => {
+    const group = groups.get(duplicateBudgetKey(row, fallback));
+    return {
+      ...row,
+      displaySpent: group ? group.spent : Number(row.spent || 0),
+      displayLimit: group ? group.limit : Number(row.limit_amount || 0),
+      duplicateCount: group ? group.rows.length : 1,
+    };
+  });
+}
