@@ -65,7 +65,7 @@ const emptyAccount = (): Omit<FinancialAccount, 'id'> => ({
 });
 
 export const AccountManagement = () => {
-  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, deleteAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer, withdrawFromSavingsGoal } = useFinancial();
+  const { data, isLoading, accountFeaturesAvailable, addAccount, updateAccount, deleteAccount, setDefaultAccount, addAccountTransfer, deleteAccountTransfer, adjustSavingsGoalForAccountBalance, deleteSavingsTransaction } = useFinancial();
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -229,20 +229,20 @@ export const AccountManagement = () => {
         const balanceChanged = originalBalance
           && (originalBalance.amount !== savedAccount.openingBalance
             || originalBalance.date !== savedAccount.openingBalanceDate);
-        const beforeAccount = data.accounts.find(item=>item.id===editingId);
-        await updateAccount(editingId, savedAccount, {
-          reason: balanceChanged ? balanceReason.trim() || null : null,
-        });
+        const adjustmentDate = savedAccount.openingBalanceDate > today() ? savedAccount.openingBalanceDate : today();
+        const adjustmentTxIds: string[] = [];
         try {
           for (const adjustment of goalAdjustments.filter(item=>item.amount>0)) {
-            const ok = await withdrawFromSavingsGoal(adjustment.goalId, adjustment.amount, today(),
-              `Balance adjustment for account ${editingId} [xpenzy-balance-adjustment:${editingId}]`, editingId);
-            if (!ok) throw new Error('Could not adjust selected savings goal.');
+            const txId = await adjustSavingsGoalForAccountBalance(adjustment.goalId, adjustment.amount, adjustmentDate, editingId);
+            if (!txId) throw new Error('Could not adjust selected savings goal.');
+            adjustmentTxIds.push(txId);
           }
+          await updateAccount(editingId, savedAccount, {
+            reason: balanceChanged ? balanceReason.trim() || null : null,
+          });
         } catch (adjustmentError) {
-          if (beforeAccount) {
-            const {id:_id,...beforeRest}=beforeAccount;
-            await updateAccount(editingId, beforeRest, {reason:'Rollback balance adjustment'}).catch(()=>undefined);
+          for (const txId of adjustmentTxIds.reverse()) {
+            await deleteSavingsTransaction(txId).catch(()=>undefined);
           }
           throw adjustmentError;
         }

@@ -55,6 +55,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   }, [custom]);
 
   const selected = value ? resolveCategory(value, subcategory, custom) : null;
+  const headerSelection = open && pending ? pending : selected;
   const activeMain = all.find((main) => main.name === expandedMain) || all.find((main) => main.name === pending?.main) || all.find((main) => main.name === selected?.main) || all[0];
 
   const results = useMemo(() => {
@@ -155,10 +156,10 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   return (
     <div className="w-full min-w-0">
       <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; setOpen(nextOpen); if (nextOpen) { setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {selected ? <CategoryIcon icon={selected.icon} color={selected.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
+        {headerSelection ? <CategoryIcon icon={headerSelection.icon} color={headerSelection.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
-          <span className={`block truncate text-sm font-semibold ${selected ? '' : 'text-muted-foreground'}`}>{selected?.sub || placeholder}</span>
-          {selected && <span className="block truncate text-xs text-muted-foreground">{selected.main}</span>}
+          <span className={`block truncate text-sm font-semibold ${headerSelection ? '' : 'text-muted-foreground'}`}>{headerSelection?.sub || placeholder}</span>
+          {headerSelection && <span className="block truncate text-xs text-muted-foreground">{headerSelection.main}</span>}
         </span>
         <ChevronDown className={`h-5 w-5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>

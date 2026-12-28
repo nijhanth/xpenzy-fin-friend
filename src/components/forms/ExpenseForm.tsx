@@ -228,7 +228,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   };
 
   const saveExpense = async (formData: ExpenseFormData) => {
-    if (formData.goalId) {
+    if (formData.goalId && extraNeeded <= 0) {
       const linkedGoal = data.savings.find(goal => goal.id === formData.goalId);
       const previousExpense = editingId ? data.expenses.find(expense => expense.id === editingId) : undefined;
       const availableFromGoal = linkedGoal
@@ -248,7 +248,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       accountId: formData.accountId,
       notes: formData.notes || '',
       customCategory: undefined,
-      goalId: formData.goalId || null,
+      goalId: extraNeeded > 0 ? null : formData.goalId || null,
       linkedNoteId: relatedReminderId || null,
       overspendAllocations: extraNeeded > 0 ? allocations : []
     };
@@ -280,7 +280,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     const linkedGoal = expenseData.goalId
       ? data.savings.find(g => g.id === expenseData.goalId)
       : null;
-    if (linkedGoal && (linkedGoal.status ?? 'active') === 'active') {
+    const previousLinkedAmount = editingId
+      ? Number(data.expenses.find(e => e.id === editingId && e.goalId === expenseData.goalId)?.amount || 0) : 0;
+    const usedAfter = linkedGoal
+      ? Number(linkedGoal.used_amount || 0) - previousLinkedAmount + Number(expenseData.amount || 0) : 0;
+    if (linkedGoal && (linkedGoal.status ?? 'active') === 'active'
+      && Number(linkedGoal.target || 0) > 0 && usedAfter >= Number(linkedGoal.target || 0)) {
       setCompletionPrompt({ goalId: linkedGoal.id, goalName: linkedGoal.name });
     }
 
@@ -289,7 +294,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
 
   const onSubmit = async (formData: ExpenseFormData) => {
     if (submitLock.current) return;
-    if (!formData.goalId && extraNeeded > 0 && allocationError) { openMapping(); return; }
+    if (extraNeeded > 0 && allocationError) { openMapping(); return; }
     submitLock.current = true;
     try {
       await saveExpense(formData);
@@ -422,7 +427,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
             />
 
 
-            {extraNeeded > 0 && !form.watch('goalId') && (
+            {extraNeeded > 0 && (
               <section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3" aria-label="Extra amount mapping">
                 <div>
                   <p className="text-sm font-bold">Extra ₹{extraNeeded.toLocaleString('en-IN')} from where?</p>

@@ -62,6 +62,7 @@ interface FinancialContextType {
   addSavingsTransaction: (transaction: Omit<SavingsTransaction, 'id'>) => Promise<boolean>;
   allocateExistingSavingsBalance: (goalId: string, amount: number, date: string, destinationAccountId?: string | null) => Promise<boolean>;
   withdrawFromSavingsGoal: (goalId: string, amount: number, date: string, notes?: string, accountId?: string | null) => Promise<boolean>;
+  adjustSavingsGoalForAccountBalance: (goalId: string, amount: number, date: string, accountId: string) => Promise<string | false>;
   updateSavingsTransaction: (id: string, transaction: Partial<SavingsTransaction>, showToast?: boolean) => Promise<boolean>;
   deleteSavingsTransaction: (id: string) => Promise<void>;
   getSavingsTransactions: (savingsGoalId: string) => SavingsTransaction[];
@@ -2222,7 +2223,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     // Every entry path (split, AI, Waiting Approval, quick add, local
     // recurring) stops here instead of silently going minus. The full
     // Add/Edit expense form is where the extra amount gets mapped.
-    if (expense.accountId && !expense.goalId && !overspendAllocations.length) {
+    if (expense.accountId && !overspendAllocations.length) {
       const available = expenseAvailableBalance(dataRef.current, expense.accountId, expense.date);
       const extra = Math.round((Number(expense.amount || 0) - available) * 100) / 100;
       if (extra > 0.005) {
@@ -3101,9 +3102,56 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
+  // Balance restart adjustment: allocation-only reduction in the same
+  // account. Direct negative history row avoids withdrawal RPC
+  // destination/transfer semantics; account cash stays at edited
+  // balance and goal allocation drops by exactly the mapped amount.
+  const adjustSavingsGoalForAccountBalance = async (goalId: string, amount: number, date: string, accountId: string): Promise<string | false> => {
+    const goal = dataRef.current.savings.find(item => item.id === goalId);
+    const used = dataRef.current.expenses.filter(e => e.goalId === goalId).reduce((sum,e)=>sum+Number(e.amount||0),0);
+    const available = goal ? Math.max(0, Number(goal.current||0)-used) : 0;
+    if (!goal || !(amount>0) || amount > available + 0.005 || !date || !accountId) {
+      toast({ variant:'destructive', title:'Could not adjust selected savings goal', description:`Enter an amount up to ₹${available.toLocaleString('en-IN')}.` });
+      return false;
+    }
+    const tx: Omit<SavingsTransaction,'id'> = {
+      savings_goal_id: goalId, amount: -amount, date,
+      notes: `Balance adjustment for account ${accountId} [xpenzy-balance-adjustment:${accountId}]`,
+      account_id: accountId, from_account_id: accountId, destination_account_id: accountId,
+    };
+    const applyLocally = (id: string) => setData(prev => ({
+      ...prev,
+      savings: prev.savings.map(g=>g.id===goalId?{...g,current:Math.max(0,Number(g.current||0)-amount)}:g),
+      savingsTransactions: prev.savingsTransactions.some(t=>t.id===id)?prev.savingsTransactions:[{...tx,id},...prev.savingsTransactions],
+    }));
+    if (!getOnline() || isTempId(goalId) || isTempId(accountId)) {
+      const queued = queueCreate('savingsTransaction', tx as any, 'Savings goal adjustment');
+      applyLocally(queued.id);
+      return queued.id;
+    }
+    try {
+      const created = await savingsTransactionService.create(tx);
+      applyLocally(created.id);
+      const [savings, savingsTransactions] = await Promise.all([
+        savingsService.getAll().catch(()=>null), savingsTransactionService.getAll().catch(()=>null),
+      ]);
+      if (savings || savingsTransactions) setData(prev=>({...prev,...(savings?{savings}:{}),...(savingsTransactions?{savingsTransactions}:{})}));
+      return created.id;
+    } catch (error) {
+      if (isNetworkError(error)) {
+        const queued = queueCreate('savingsTransaction', tx as any, 'Savings goal adjustment');
+        applyLocally(queued.id);
+        return queued.id;
+      }
+      console.error('Balance goal adjustment failed:', error);
+      toast({ variant:'destructive', title:'Could not adjust selected savings goal', description: plainSaveError(error) });
+      return false;
+    }
+  };
+
   const withdrawFromSavingsGoal = async (goalId: string, amount: number, date: string, notes?: string, accountId?: string | null): Promise<boolean> => {
-    const goal = data.savings.find(item => item.id === goalId);
-    const usedAmount = data.expenses
+    const goal = dataRef.current.savings.find(item => item.id === goalId);
+    const usedAmount = dataRef.current.expenses
       .filter(expense => expense.goalId === goalId)
       .reduce((total, expense) => total + Number(expense.amount || 0), 0);
     const available = goal ? Math.max(0, Number(goal.current || 0) - usedAmount) : 0;
@@ -3114,13 +3162,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     // Destination account is required: without it the money would
     // leave the goal but never reach any account balance.
     const destination = accountId
-      ? data.accounts.find(account => account.id === accountId && account.isActive)
+      ? dataRef.current.accounts.find(account => account.id === accountId && account.isActive)
       : undefined;
     if (!destination) {
       toast({
         variant: 'destructive',
         title: 'Choose destination account',
-        description: data.accounts.some(account => account.isActive)
+        description: dataRef.current.accounts.some(account => account.isActive)
           ? 'Select the account this withdrawal should go to.'
           : 'Add an account in Settings → Accounts first, then withdraw to it.',
       });
@@ -3360,7 +3408,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     const oldExpense = dataRef.current.expenses.find(e => e.id === id);
     const unchangedOrLower = oldExpense && Number(expense.amount ?? oldExpense.amount) <= Number(oldExpense.amount)
       && (expense.accountId ?? oldExpense.accountId) === oldExpense.accountId;
-    if (!unchangedOrLower && expense.accountId && !expense.goalId && !overspendAllocations?.length) {
+    if (!unchangedOrLower && expense.accountId && !overspendAllocations?.length) {
       const available = expenseAvailableBalance(dataRef.current, expense.accountId, expense.date || oldExpense?.date || '', id);
       const extra = Math.round((Number(expense.amount || 0) - available) * 100) / 100;
       if (extra > 0.005) {
@@ -3715,6 +3763,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
       addSavingsTransaction,
       allocateExistingSavingsBalance,
       withdrawFromSavingsGoal,
+      adjustSavingsGoalForAccountBalance,
       updateSavingsTransaction,
       deleteSavingsTransaction,
       getSavingsTransactions,
