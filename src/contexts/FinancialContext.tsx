@@ -3335,26 +3335,41 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const deleteSavingsTransaction = async (id: string) => {
+    const existing = data.savingsTransactions.find(t => t.id === id);
+    const existingGoal = existing ? data.savings.find(g => g.id === existing.savings_goal_id) : undefined;
+    const expectedGoalCurrent = existing && existingGoal
+      ? Number(existingGoal.current || 0) - Number(existing.amount || 0)
+      : undefined;
+    const applyLocalDelete = () => setData(prev => ({
+      ...prev,
+      savingsTransactions: prev.savingsTransactions.filter(t => t.id !== id),
+      // Goal totals update immediately, not only after server refresh.
+      savings: existing ? prev.savings.map(g => g.id === existing.savings_goal_id
+        ? { ...g, current: Number(g.current || 0) - Number(existing.amount || 0) }
+        : g) : prev.savings,
+    }));
     if (!getOnline() || isTempId(id)) {
-      const existing = data.savingsTransactions.find(t => t.id === id);
       queueDelete('savingsTransaction', id, 'Savings deposit');
-      if (existing) setData(prev => ({ ...prev, savings: prev.savings.map(g => g.id === existing.savings_goal_id ? { ...g, current: Number(g.current || 0) - Number(existing.amount || 0) } : g) }));
+      applyLocalDelete();
       return;
     }
     try {
       await savingsTransactionService.delete(id);
-      setData(prev => ({
-        ...prev,
-        savingsTransactions: prev.savingsTransactions.filter(t => t.id !== id)
-      }));
+      applyLocalDelete();
       
-      // Refresh savings data to get updated totals from the database trigger
+      // Refresh savings data to get updated totals from the database trigger.
+      // If refresh is stale (still pre-delete total), keep optimistic total.
       try {
         const updatedSavings = await savingsService.getAll();
         const updatedBudgets = await budgetService.getAll();
         setData(prev => ({
           ...prev,
-          savings: updatedSavings,
+          savings: updatedSavings.map(g => (
+            existing && expectedGoalCurrent !== undefined && g.id === existing.savings_goal_id
+            && Number(g.current || 0) === Number(existingGoal?.current || 0)
+              ? { ...g, current: expectedGoalCurrent }
+              : g
+          )),
           budgets: updatedBudgets
         }));
       } catch (refreshError) {

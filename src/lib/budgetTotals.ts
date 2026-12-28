@@ -1,3 +1,5 @@
+import { canonicalCategoryKey } from './categoryTaxonomy.ts';
+
 export interface BudgetPeriodFields {
   period: 'monthly' | 'weekly' | 'yearly';
   year?: number | null;
@@ -91,7 +93,9 @@ export function duplicateBudgetKey(
   const year = budget.year ?? fallback?.year ?? '';
   const month = budget.month ?? (budget.period === 'yearly' && !fallback ? 0 : fallback?.month ?? '');
   return [
-    normalizeBudgetName(budget.category),
+    // Old names (Groceries, Food) and new taxonomy values
+    // (Food & Groceries › Groceries) are the same budget category.
+    linkedType === 'expenses' ? canonicalCategoryKey(budget.category) : normalizeBudgetName(budget.category),
     budget.period,
     linkedType,
     linkedType === 'expenses' ? '' : (budget.linked_id || normalizeBudgetName(budget.category)),

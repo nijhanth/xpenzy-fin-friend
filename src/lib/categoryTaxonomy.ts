@@ -2213,6 +2213,8 @@ export function categoryMatchesBudget(expenseCategory?: string|null, expenseSubc
   return budgetIsSubOnly && (norm(expenseCategory)===norm(budget.sub) || norm(customCategory)===norm(budget.sub) || norm(expenseSubcategory)===norm(budget.sub));
 }
 
+export const canonicalCategoryKey = (value?: string | null) => norm(resolveCategory(value).value);
+
 export const categoryDisplay = (value?: string|null, subcategory?: string|null) => {
   const r=resolveCategory(value,subcategory); return { ...r, label:r.sub, detail:r.main };
 };

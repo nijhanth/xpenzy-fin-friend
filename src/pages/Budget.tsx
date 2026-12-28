@@ -633,6 +633,9 @@ export const Budget = () => {
     const year = selectedYear === -1 ? getYear(currentDate) : selectedYear;
     const month = selectedMonth === -1 ? getMonth(currentDate) : selectedMonth;
     setEditingBudget(null); setBudgetFormError(''); setShowBudgetIcons(false);
+    // Fresh form on every Add open (deleted/cancelled values must not
+    // return); values are preserved only while this dialog stays open.
+    setNewBudget({ name: '', limit: '', icon: '💰', period: 'monthly', type: 'expenses' });
     setDialogYear(year);
     setDialogMonth(month);
     setDialogWeek(selectedWeek !== -1 ? selectedWeek
@@ -1582,7 +1585,7 @@ export const Budget = () => {
               const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
               const glow = pct > 100 ? 'rgba(220,38,38,.55)' : pct >= 80 ? 'rgba(245,158,11,.5)' : 'rgba(5,150,105,.45)';
               return (
-                <div key={budget.rowKey} className="rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
+                <div key={budget.rowKey} className="relative rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
                     {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} className="h-12 w-12 rounded-full" /> : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_4px_14px_rgba(0,0,0,.14),inset_0_1px_0_rgba(255,255,255,.9)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>}
                     <div className="min-w-0 flex-1">
@@ -1609,6 +1612,7 @@ export const Budget = () => {
                       <p className="text-[11px] text-muted-foreground">{pct.toFixed(0)}% used</p>
                     </div>
                     <EditDeleteMenu
+                      anchored
                       onEdit={() => handleEditBudget(budget)}
                       onDelete={() => handleDeleteBudget(budget.id)}
                       itemName="budget"

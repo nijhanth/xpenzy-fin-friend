@@ -28,6 +28,8 @@ interface EditDeleteMenuProps {
   deleteDescription?: string;
   canEdit?: boolean;
   canDelete?: boolean;
+  /** Render menu anchored to this trigger/card instead of a portal. */
+  anchored?: boolean;
 }
 
 export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
@@ -40,9 +42,20 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
   deleteDescription = 'Are you sure you want to delete this item? This action cannot be undone.',
   canEdit = true,
   canDelete = true,
+  anchored = false,
 }) => {
   const [showDeleteDialog, setShowDeleteDialog] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
+  const [anchoredOpen, setAnchoredOpen] = React.useState(false);
+  const anchoredRef = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    if (!anchoredOpen) return;
+    const close = (event: MouseEvent) => { if (!anchoredRef.current?.contains(event.target as Node)) setAnchoredOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setAnchoredOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape); };
+  }, [anchoredOpen]);
   const deletingRef = React.useRef(false);
 
   const handleDelete = async (event: React.MouseEvent) => {
@@ -65,6 +78,21 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
 
   return (
     <>
+      {anchored ? (
+        <span ref={anchoredRef} className="relative z-50 inline-flex shrink-0">
+          <Button type="button" variant="ghost" size="icon" className="h-11 w-11" aria-label={`View, edit or delete ${itemName}`} aria-expanded={anchoredOpen} onClick={() => setAnchoredOpen((v) => !v)}>
+            <MoreVertical className="w-4 h-4" />
+          </Button>
+          {anchoredOpen && (
+            <span role="menu" className="absolute right-0 top-11 z-50 block w-48 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
+              {onView && <button type="button" role="menuitem" className="flex min-h-11 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-accent" onClick={() => { setAnchoredOpen(false); onView(); }}><Eye className="w-4 h-4 mr-2" />View details</button>}
+              {onMoveCategory && <button type="button" role="menuitem" className="flex min-h-11 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-accent" onClick={() => { setAnchoredOpen(false); onMoveCategory(); }}><ArrowRightLeft className="w-4 h-4 mr-2" />Move category</button>}
+              {canEdit && <button type="button" role="menuitem" className="flex min-h-11 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-accent" onClick={() => { setAnchoredOpen(false); onEdit(); }}><Edit className="w-4 h-4 mr-2" />Edit</button>}
+              {canDelete && <button type="button" role="menuitem" className="flex min-h-11 w-full items-center rounded-sm px-2 text-left text-sm text-destructive hover:bg-accent" onClick={() => { setAnchoredOpen(false); setShowDeleteDialog(true); }}><Trash2 className="w-4 h-4 mr-2" />Delete</button>}
+            </span>
+          )}
+        </span>
+      ) : (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" className="h-11 w-11" aria-label={`View, edit or delete ${itemName}`}>
@@ -93,6 +121,7 @@ export const EditDeleteMenu: React.FC<EditDeleteMenuProps> = ({
           </DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
 
       <AlertDialog open={showDeleteDialog} onOpenChange={(open) => { if (!deletingRef.current) setShowDeleteDialog(open); }}>
         <AlertDialogContent className="max-w-sm rounded-3xl">

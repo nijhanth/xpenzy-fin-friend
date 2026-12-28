@@ -76,6 +76,8 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
     setPending(selection);
     setExpandedMain(selection.main);
     setCreating(null);
+    // Update the parent form preview immediately; Done only closes.
+    onChange(selection);
   };
   const done = () => {
     if (!pending) return;
@@ -178,11 +180,16 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
               <Input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder="Search rent, milk, petrol…" className="h-11 pl-9 pr-10" />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full"><X className="h-4 w-4" /></button>}
             </div>
+            {query.trim() && (
+              <Button type="button" variant="outline" className="mt-2 h-11 w-full whitespace-normal break-words" onClick={() => { setExpandedMain(activeMain.name); setCreating('sub'); setCustomName(query.trim()); }}>
+                <Plus className="mr-1 h-4 w-4 shrink-0" /><span>Create custom “{query.trim()}” in {activeMain.name}</span>
+              </Button>
+            )}
           </div>
 
           <div className="max-h-[min(42dvh,380px)] overflow-x-hidden overflow-y-auto overscroll-contain p-2">
             {query.trim() ? (
-              results.length ? results.map((item) => row(item, true)) : <p className="px-2 py-5 text-center text-sm text-muted-foreground">No category found. Clear search, open a main category, then create custom inside it.</p>
+              results.length ? results.map((item) => row(item, true)) : <p className="px-2 py-5 text-center text-sm text-muted-foreground">No category found. Use Create custom above.</p>
             ) : (
               <div className="space-y-2">
                 {all.map((main) => {
