@@ -495,11 +495,13 @@ export const Budget = () => {
     || (newBudget.type === 'investment' && data.investments.length === 0)
   );
 
-  const duplicateBudgetPreview = newBudget.name ? data.budgets.find((budget) => {
+  const duplicateBudgetsPreview = newBudget.name ? data.budgets.filter((budget) => {
     if (budget.id === editingBudget?.id) return false;
     const candidate = { category: newBudget.name, limit_amount: enteredBudgetLimit, period: newBudget.period, icon: newBudget.icon, year: dialogYear, month: newBudget.period === 'yearly' ? (newBudget.startMonth ?? 0) : dialogMonth, week: newBudget.period === 'weekly' ? dialogWeek : undefined, linked_type: newBudget.type, linked_id: newBudget.linkedId };
     return duplicateBudgetKey(budget, { year: candidate.year, month: candidate.month, week: candidate.week }) === duplicateBudgetKey(candidate as any);
-  }) : undefined;
+  }) : [];
+  const duplicateBudgetPreview = duplicateBudgetsPreview[0];
+  const duplicateBudgetTotal = duplicateBudgetsPreview.reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
 
   const handleAddBudget = async () => {
     if (savingBudgetRef.current) return;
@@ -556,16 +558,17 @@ export const Budget = () => {
     // Effective-period key: a legacy undated Food budget already covers
     // this month, so creating another Food budget here is a duplicate.
     const duplicateKey = duplicateBudgetKey(budgetData);
-    const duplicate = data.budgets.find((budget) => budget.id !== editingBudget?.id
+    const duplicates = data.budgets.filter((budget) => budget.id !== editingBudget?.id
       && duplicateBudgetKey(budget, {
         year: budgetData.year ?? getYear(currentDate),
         month: budgetData.month ?? getMonth(currentDate),
         week: budgetData.week,
       }) === duplicateKey);
-    if (duplicate) {
+    if (duplicates.length) {
+      const total = duplicates.reduce((sum, budget) => sum + Number(budget.limit_amount || 0), 0);
       toast({
         title: 'Budget already exists',
-        description: `A ${budgetData.period} budget for ${budgetData.category} already exists for this period. Edit that budget instead of creating a duplicate.`,
+        description: `${duplicates.length} ${budgetData.period} budget${duplicates.length > 1 ? 's' : ''} for ${budgetData.category} already exist${duplicates.length > 1 ? '' : 's'} for this period, total ${formatCurrency(total)}. Edit ${duplicates.length > 1 ? 'one of those budgets' : 'that budget'} instead of creating a duplicate.`,
         variant: 'destructive',
       });
       return;
@@ -1376,7 +1379,7 @@ export const Budget = () => {
                   Selected: {newBudget.name}{newBudget.limit ? ` · ₹${Number(newBudget.limit || 0).toLocaleString('en-IN')}` : ''} · {format(new Date(dialogYear, dialogMonth), 'MMM yyyy')} · {newBudget.period}
                 </p>
               )}
-              {duplicateBudgetPreview && <p role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium">Budget already exists for {duplicateBudgetPreview.category} in this period ({formatCurrency(duplicateBudgetPreview.limit_amount)}). Edit that budget instead of creating a duplicate.</p>}
+              {duplicateBudgetPreview && <p role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium">{duplicateBudgetsPreview.length} budget{duplicateBudgetsPreview.length > 1 ? 's' : ''} already exist{duplicateBudgetsPreview.length > 1 ? '' : 's'} for {duplicateBudgetPreview.category} in this period, total {formatCurrency(duplicateBudgetTotal)}. Edit {duplicateBudgetsPreview.length > 1 ? 'one of those budgets' : 'that budget'} instead of creating a duplicate.</p>}
               {budgetFormError && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">{budgetFormError}</p>}
               <div className={`grid gap-2 ${newBudget.period === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {newBudget.period !== 'yearly' && (

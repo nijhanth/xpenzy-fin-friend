@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountFreeBalance, allocationsForExpense, expenseAvailableBalance, validateAllocations } from './overspend.ts';
+import { accountFreeBalance, allocationsForExpense, expenseAvailableBalance, goalAllocationPortions, simulateOverspend, validateAllocations } from './overspend.ts';
 
 const data = {
   accounts: [
@@ -37,4 +37,57 @@ test('goal kept in another account does not reduce this account free balance', (
   const other={...data,savings:[{...data.savings[0],kept_account_id:'wallet'}]};
   assert.equal(accountFreeBalance(other,'bank'),30000);
   assert.equal(accountFreeBalance(other,'wallet'),-15000);
+});
+
+const walletData = (goal) => ({
+  accounts:[
+    {id:'wallet',name:'Wallet',openingBalance:1000,openingBalanceDate:'2026-12-01',isActive:true},
+    {id:'bank',name:'Bank',openingBalance:5000,openingBalanceDate:'2026-12-01',isActive:true},
+  ],
+  income:[],expenses:[],savings:[goal],investments:[{id:'inv',name:'Fund',invested:4000,current:5000}],
+  investmentTransactions:[],investmentAssetDetails:[],investmentAssetEvents:[],savingsTransactions:[],
+  budgets:[],transfers:[],lendBorrowEntries:[],lendBorrowPayments:[],
+});
+test('other-account goal: Wallet 1000 expense 1500 extra 500 ends Wallet 0, Bank -500, goal -500', () => {
+  const d=walletData({id:'g',name:'Emergency Fund',target:10000,current:5000,kept_account_id:'bank'});
+  const r=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'savings_goal',amount:500,goalId:'g'}]);
+  assert.equal(r.balances.get('wallet'),0);
+  assert.equal(r.balances.get('bank'),4500);
+  assert.equal(r.goals.get('g'),4500);
+  assert.equal(r.balances.get('wallet')+r.balances.get('bank'),4500); // total fell 1500 once
+});
+test('same-account goal: balance includes goal, free part only from free money', () => {
+  const d=walletData({id:'g',name:'Emergency Fund',target:10000,current:500,kept_account_id:'wallet'});
+  d.accounts[0].openingBalance=1500; // 1000 free + 500 goal inside
+  assert.equal(accountFreeBalance(d,'wallet'),1000);
+  const r=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'savings_goal',amount:500,goalId:'g'}]);
+  assert.equal(r.balances.get('wallet'),0);
+  assert.equal(r.goals.get('g'),0);
+});
+test('legacy goal kept inferred from history transfers; unknown kept is unresolved', () => {
+  const goal={id:'g',name:'Emergency Fund',target:10000,current:5000,kept_account_id:null};
+  const inferred=walletData(goal);
+  inferred.savingsTransactions=[{id:'s1',savings_goal_id:'g',amount:5000,date:'2026-12-02',destination_account_id:'bank',account_id:'bank'}];
+  assert.equal(goalAllocationPortions(inferred,{kind:'savings_goal',amount:500,goalId:'g'},'wallet').unresolved,0);
+  assert.equal(simulateOverspend(inferred,{amount:1500,accountId:'wallet'},[{kind:'savings_goal',amount:500,goalId:'g'}]).balances.get('wallet'),0);
+  const unknown=walletData(goal);
+  assert.equal(goalAllocationPortions(unknown,{kind:'savings_goal',amount:500,goalId:'g'},'wallet').unresolved,500);
+  assert.equal(goalAllocationPortions(unknown,{kind:'savings_goal',amount:500,goalId:'g',keptAccountId:'bank'},'wallet').unresolved,0);
+});
+test('account, card, borrowed, investment credit paid account extra once', () => {
+  const d=walletData({id:'g',name:'Emergency Fund',target:10000,current:5000,kept_account_id:'bank'});
+  let r=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'account',amount:500,accountId:'bank'}]);
+  assert.deepEqual([r.balances.get('wallet'),r.balances.get('bank')],[0,4500]);
+  r=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'credit_card',amount:500,personName:'Card'}]);
+  assert.deepEqual([r.balances.get('wallet'),r.balances.get('bank'),r.toPay],[0,5000,500]);
+  r=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'borrowed',amount:500,personName:'Friend'}]);
+  assert.deepEqual([r.balances.get('wallet'),r.toPay],[0,500]);
+  r=simulateOverspend(d,{amount:1500,accountId:'wallet'},[{kind:'investment',amount:500,investmentId:'inv'}]);
+  assert.deepEqual([r.balances.get('wallet'),r.investments.get('inv')],[0,4500]);
+});
+test('goal transfer does not rebuild as second account allocation', () => {
+  const d=walletData({id:'g',name:'Emergency Fund',target:10000,current:4500,kept_account_id:'bank'});
+  d.transfers=[{id:'t1',from_account_id:'bank',to_account_id:'wallet',amount:500,date:'2026-12-28',notes:'Goal money for expense [xpenzy-overspend:e1]'}];
+  d.savingsTransactions=[{id:'s1',savings_goal_id:'g',amount:-500,date:'2026-12-28',notes:'Extra [xpenzy-overspend:e1]',account_transfer_id:'t1'}];
+  assert.deepEqual(allocationsForExpense(d,'e1'),[{kind:'savings_goal',amount:500,goalId:'g'}]);
 });

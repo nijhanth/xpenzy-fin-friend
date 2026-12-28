@@ -19,7 +19,7 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { CategoryPicker } from '@/components/forms/CategoryPicker';
 import { categoryMatchesBudget, resolveCategory } from '@/lib/categoryTaxonomy';
-import { accountFreeBalance, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAvailable, validateAllocations } from '@/lib/overspend';
+import { accountFreeBalance, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, goalAvailable, goalKeptAllocations, validateAllocations } from '@/lib/overspend';
 import type { OverspendAllocation, OverspendSourceKind } from '@/types/financial';
 
 const expenseSchema = z.object({
@@ -220,11 +220,35 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   };
   const allocationError = extraNeeded > 0 ? validateAllocations(allocations, extraNeeded)
     || allocations.map(a => Number(a.amount) > capacityFor(a) + 0.005 ? 'One source does not have enough balance.' : null).find(Boolean)
+    || allocations.map(a => a.kind === 'savings_goal' && watchedAccountId
+      && goalAllocationPortions(data, a, watchedAccountId, editingId).unresolved > 0.005
+      ? 'Choose which account this goal money is kept in.' : null).find(Boolean)
     || allocations.map(a => (a.kind === 'account' && !a.accountId) || (a.kind === 'savings_goal' && !a.goalId)
       || (a.kind === 'investment' && !a.investmentId)
       || ((a.kind === 'borrowed' || a.kind === 'credit_card') && !a.personName?.trim())
       ? 'Choose/name every extra-money source.' : null).find(Boolean)
     : null;
+  // Editing amount/account/date auto-adjusts the mapped total and
+  // summary instead of leaving a stale extra amount to fix manually.
+  const prevExtraRef = useRef<number | null>(null);
+  useEffect(() => {
+    const prev = prevExtraRef.current;
+    prevExtraRef.current = extraNeeded;
+    if (prev === null || prev === extraNeeded) return;
+    setAllocations(current => {
+      if (!current.length) return current;
+      if (extraNeeded <= 0) return [];
+      const delta = Math.round((extraNeeded - prev) * 100) / 100;
+      const next = current.map((a, i) => {
+        if (i !== current.length - 1) return a;
+        const capacity = capacityFor(a);
+        const wanted = Math.max(0, Math.round((Number(a.amount || 0) + delta) * 100) / 100);
+        return { ...a, amount: Number.isFinite(capacity) ? Math.min(wanted, Math.max(0, capacity)) : wanted };
+      }).filter(a => Number(a.amount) > 0);
+      return next.length ? next : current;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extraNeeded]);
   const openMapping = () => {
     // No default source. Existing accounts/goals are shown first and
     // the user selects one; Borrowed is never pre-selected.
@@ -237,7 +261,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
     const wanted = split ? Math.max(0, mappingRemaining) : extraNeeded;
     const amount = Number.isFinite(capacity) ? Math.min(wanted, Math.max(0, capacity)) : wanted;
     const next = { ...allocation, amount: Math.round(amount * 100) / 100 };
-    setAllocations(prev => split ? [...prev, next] : [next, ...prev.slice(1)]);
+    setAllocations(prev => split ? (prev.some(a => a.kind === next.kind && (a.accountId||'') === (next.accountId||'') && (a.goalId||'') === (next.goalId||'') && (a.investmentId||'') === (next.investmentId||'')) ? prev : [...prev, next]) : [next]);
     setSplitSelecting(false);
   };
   const isSourceSelected = (allocation: OverspendAllocation) => allocations.some(a =>
@@ -251,25 +275,29 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       {data.accounts.filter(a => a.isActive && a.id !== watchedAccountId && accountFreeBalance(cleanData, a.id) > 0).map(a => {
         const allocation: OverspendAllocation = { kind: 'account', amount: 0, accountId: a.id };
         const selected = isSourceSelected(allocation);
+        if (split && selected) return null;
         return <button key={a.id} type="button" role="radio" aria-checked={selected} onClick={() => selectSource(allocation, split)} className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border bg-background px-3 py-2 text-left ${selected ? 'border-primary ring-1 ring-primary' : 'border-border'}`}>
           <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-primary' : 'border-muted-foreground'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}</span>
           <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{a.name}</span><span className="block text-xs text-muted-foreground">Another account</span></span>
-          <span className="shrink-0 text-right text-sm font-bold">₹{Math.max(0, accountFreeBalance(cleanData, a.id)).toLocaleString('en-IN')}<span className="block text-[11px] font-normal text-muted-foreground">free · balance ₹{Number(accountBalances[a.id] || 0).toLocaleString('en-IN')}</span></span>
+          <span className="shrink-0 text-right text-sm font-bold">₹{Math.max(0, accountFreeBalance(cleanData, a.id)).toLocaleString('en-IN')}<span className="block text-[11px] font-normal text-muted-foreground">free · balance ₹{Number(accountBalances.get(a.id) || 0).toLocaleString('en-IN')}</span></span>
         </button>;
       })}
       {activeGoals.filter(g => goalAvailable(data, g.id, editingId) > 0).map(g => {
         const allocation: OverspendAllocation = { kind: 'savings_goal', amount: 0, goalId: g.id };
         const selected = isSourceSelected(allocation);
-        const kept = data.accounts.find(a => a.id === g.kept_account_id);
+        if (split && selected) return null;
+        const keptAllocations = goalKeptAllocations(data, g.id, editingId);
+        const kept = data.accounts.find(a => a.id === (g.kept_account_id || keptAllocations[0]?.accountId));
         return <button key={g.id} type="button" role="radio" aria-checked={selected} onClick={() => selectSource(allocation, split)} className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border bg-background px-3 py-2 text-left ${selected ? 'border-primary ring-1 ring-primary' : 'border-border'}`}>
           <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-primary' : 'border-muted-foreground'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}</span>
-          <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{g.name}</span><span className="block text-xs text-muted-foreground">Savings goal{kept ? ` · kept in ${kept.name}` : ''}</span></span>
+          <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{g.name}</span><span className="block text-xs text-muted-foreground">Savings goal{kept ? ` · kept in ${kept.name}` : ' · kept account not set'}</span></span>
           <span className="shrink-0 text-right text-sm font-bold">₹{goalAvailable(data, g.id, editingId).toLocaleString('en-IN')}<span className="block text-[11px] font-normal text-muted-foreground">saved</span></span>
         </button>;
       })}
       {cleanData.investments.filter(inv => Number(inv.current) > 0 && !data.investmentAssetDetails.some(d => d.investment_id === inv.id)).map(inv => {
         const allocation: OverspendAllocation = { kind: 'investment', amount: 0, investmentId: inv.id };
         const selected = isSourceSelected(allocation);
+        if (split && selected) return null;
         return <button key={inv.id} type="button" role="radio" aria-checked={selected} onClick={() => selectSource(allocation, split)} className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border bg-background px-3 py-2 text-left ${selected ? 'border-primary ring-1 ring-primary' : 'border-border'}`}>
           <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-primary' : 'border-muted-foreground'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}</span>
           <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{inv.name}</span><span className="block text-xs text-muted-foreground">Investment sale</span></span>
@@ -279,6 +307,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       {(['credit_card', 'borrowed'] as const).map(kind => {
         const allocation: OverspendAllocation = { kind, amount: 0, personName: '' };
         const selected = isSourceSelected(allocation);
+        if (split && selected) return null;
         return <button key={kind} type="button" role="radio" aria-checked={selected} onClick={() => selectSource(allocation, split)} className={`flex min-h-[52px] w-full items-center gap-3 rounded-xl border bg-background px-3 py-2 text-left ${selected ? 'border-primary ring-1 ring-primary' : 'border-border'}`}>
           <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-primary' : 'border-muted-foreground'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}</span>
           <span className="flex-1 text-sm font-semibold">{kind === 'credit_card' ? 'Credit card' : 'Borrowed from friend'}</span>
@@ -519,6 +548,16 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                       {(allocation.kind === 'borrowed' || allocation.kind === 'credit_card') && <Input className="h-11" placeholder={allocation.kind==='credit_card'?'Card name':'Friend name'} value={allocation.personName || ''}
                         onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,personName:e.target.value}:a))} />}
                       {allocation.kind === 'savings_goal' && <p className="text-xs font-medium text-amber-700 dark:text-amber-300">₹{Number(allocation.amount||0).toLocaleString('en-IN')} will reduce this savings goal.</p>}
+                      {allocation.kind === 'savings_goal' && watchedAccountId && goalAllocationPortions(data, allocation, watchedAccountId, editingId).unresolved > 0.005 && (
+                        <label className="block space-y-1 text-xs font-medium">Goal money kept in which account?
+                          <select aria-label="Goal kept in account" className="h-11 w-full rounded-md border bg-background px-2 text-sm" value={allocation.keptAccountId || ''}
+                            onChange={e=>setAllocations(prev=>prev.map((a,i)=>i===index?{...a,keptAccountId:e.target.value || undefined}:a))}>
+                            <option value="">Select account</option>
+                            {data.accounts.filter(a=>a.isActive && a.id!==watchedAccountId).map(a=><option key={a.id} value={a.id}>{a.name} · balance ₹{Number(accountBalances.get(a.id)||0).toLocaleString('en-IN')}</option>)}
+                          </select>
+                          <span className="block font-normal text-muted-foreground">Extra amount will move from there to {selectedAccount?.name || 'paid account'}, so it does not go minus.</span>
+                        </label>
+                      )}
                       {allocations.length > 1 && <Button type="button" variant="ghost" className="h-10 text-destructive" onClick={()=>setAllocations(prev=>prev.filter((_,i)=>i!==index))}>Remove source</Button>}
                     </div>
                     );
@@ -535,7 +574,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                   </div>
                   <div className="rounded-xl bg-background p-3 text-sm">
                     <p className="font-semibold">Confirm split</p>
-                    <p>{selectedAccount?.name || 'Account'} ₹{availableBalance.toLocaleString('en-IN')}{allocations.map(a=>{const n=a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`;return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{Number(watchedAmount||0).toLocaleString('en-IN')}</p>
+                    <p>{selectedAccount?.name || 'Account'} ₹{Math.min(Number(watchedAmount||0), availableBalance).toLocaleString('en-IN')}{allocations.map(a=>{const n=a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`;return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{Number(watchedAmount||0).toLocaleString('en-IN')}</p>
                     <p className={mappingRemaining===0?'text-green-600':'text-destructive'}>{mappingRemaining===0?'Fully mapped. Bank will not go wrong minus.':`Remaining to map: ₹${mappingRemaining.toLocaleString('en-IN')}`}</p>
                     {allocationError && <p className="text-destructive">{allocationError}</p>}
                   </div>

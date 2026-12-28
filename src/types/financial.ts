@@ -16,6 +16,8 @@ export interface OverspendAllocation {
   amount: number;
   accountId?: string;
   goalId?: string;
+  /** For a savings-goal source whose kept account is not recorded on the goal. */
+  keptAccountId?: string;
   investmentId?: string;
   personName?: string;
 }

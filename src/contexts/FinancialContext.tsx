@@ -14,7 +14,7 @@ import { appendLocalAccountHistory, diffAccountEvents, linkedAccountEntryCount, 
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { PlanLimitDialogHost, planLimitHeadline, showPlanLimitReached } from '@/components/subscriptions/PlanLimitDialog';
-import { allocationsForExpense, expenseAvailableBalance, hasOverspendMarker, overspendMarker } from '@/lib/overspend';
+import { allocationsForExpense, expenseAvailableBalance, goalAllocationPortions, hasOverspendMarker, overspendMarker } from '@/lib/overspend';
 import { PAID_PLANS_NOT_OPEN, READ_ONLY_INVESTMENTS_COPY, READ_ONLY_SAVINGS_COPY, istMonthKey, istMonthRange, nextIstMonthStartLabel, pendingCreateCount } from '@/lib/planLimits';
 
 interface FinancialContextType {
@@ -1990,6 +1990,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       const saved = await accountTransferService.create(transfer);
       setData(prev => ({ ...prev, transfers: [saved, ...prev.transfers] }));
+      // Returned so overspend goal mapping can link/roll back this transfer.
+      const result = saved;
       try {
         const [savingsTransactions, savings] = await Promise.all([
           savingsTransactionService.getAll(),
@@ -2000,6 +2002,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         console.error('Transfer saved, but linked savings progress refresh failed:', refreshError);
         toast({ variant: 'destructive', title: 'Transfer saved, but savings progress could not refresh', description: 'Reload the app to see updated goal totals.' });
       }
+      return result;
     } catch (error) {
       if (isNetworkError(error)) return queueCreate('transfer', transfer as any, 'Transfer');
       console.error('Error adding account transfer:', error);
@@ -2181,27 +2184,35 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         const used = dataRef.current.expenses.filter(e => e.goalId === allocation.goalId && e.id !== expense.id).reduce((sum,e)=>sum+Number(e.amount||0),0);
         const available = goal ? Math.max(0, Number(goal.current||0)-used) : 0;
         if (!goal || !(allocation.amount>0) || allocation.amount > available + 0.005) throw new Error(`Selected savings goal has only ₹${available.toLocaleString('en-IN')} available.`);
-        if (!getOnline() || isTempId(allocation.goalId) || isTempId(expense.accountId)) {
+        // Correct accounting: expense deducts full amount from paid
+        // account, so other-account goal money must transfer INTO the
+        // paid account first. Same-account goal money is already inside
+        // it (free balance excluded it), so no transfer there. Legacy
+        // goals: kept account inferred from history or chosen in form.
+        const { portions, unresolved } = goalAllocationPortions(dataRef.current, allocation, expense.accountId, expense.id);
+        if (unresolved > 0.005) throw new Error(`Choose which account ${goal.name} money is kept in, so the extra ₹${unresolved.toLocaleString('en-IN')} can move to the paid account. Nothing was saved.`);
+        if ((!getOnline() || isTempId(allocation.goalId) || isTempId(expense.accountId)) && goal.kept_account_id && !allocation.keptAccountId) {
           const ok = await withdrawFromSavingsGoal(allocation.goalId, allocation.amount, expense.date, `Extra amount for expense ${marker}`, expense.accountId);
           if (!ok) throw new Error('Could not use the selected savings goal.');
         } else {
-          // Allocation-only extra deduction. Direct negative history avoids
-          // withdrawal RPC used_amount/destination rejection; transfer only
-          // when goal money is kept in a different account.
-          let transferId: string | null = null;
+          const transferIds: string[] = [];
+          const createdTransfers: any[] = [];
           try {
-            if (goal.kept_account_id && goal.kept_account_id !== expense.accountId) {
-              const transfer = await accountTransferService.create({ from_account_id: goal.kept_account_id, to_account_id: expense.accountId, savings_goal_id: null, amount: allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}` } as any);
-              transferId = transfer.id;
+            for (const portion of portions.filter(part => part.accountId !== expense.accountId)) {
+              const transfer: any = await addAccountTransfer({ from_account_id: portion.accountId, to_account_id: expense.accountId, amount: portion.amount, date: expense.date, notes: `Goal money for expense ${marker}` });
+              if (transfer?.id) { transferIds.push(transfer.id); createdTransfers.push(transfer); }
             }
-            const tx = await savingsTransactionService.create({ savings_goal_id: allocation.goalId, amount: -allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}`, account_id: expense.accountId, from_account_id: goal.kept_account_id ?? expense.accountId, destination_account_id: expense.accountId, account_transfer_id: transferId } as any);
+            const txPayload = { savings_goal_id: allocation.goalId, amount: -allocation.amount, date: expense.date, notes: `Extra amount for expense ${marker}`, account_id: expense.accountId, from_account_id: portions[0]?.accountId ?? expense.accountId, destination_account_id: expense.accountId, account_transfer_id: transferIds[0] ?? null } as any;
+            const tx: any = getOnline() && !isTempId(allocation.goalId)
+              ? await savingsTransactionService.create(txPayload)
+              : queueCreate('savingsTransaction', txPayload, 'Savings goal');
             setData(prev => ({ ...prev,
               savings: prev.savings.map(g=>g.id===allocation.goalId?{...g,current:Math.max(0,Number(g.current||0)-allocation.amount)}:g),
               savingsTransactions: prev.savingsTransactions.some(t=>t.id===tx.id)?prev.savingsTransactions:[tx,...prev.savingsTransactions],
-              transfers: transferId && !prev.transfers.some(t=>t.id===transferId) ? [{id:transferId,from_account_id:goal.kept_account_id!,to_account_id:expense.accountId!,savings_goal_id:null,amount:allocation.amount,date:expense.date,notes:`Extra amount for expense ${marker}`},...prev.transfers] : prev.transfers,
+              transfers: [...createdTransfers.filter(t=>!prev.transfers.some(x=>x.id===t.id)), ...prev.transfers],
             }));
           } catch (goalError) {
-            if (transferId) await accountTransferService.delete(transferId).catch(()=>undefined);
+            for (const transferId of transferIds) await deleteAccountTransfer(transferId).catch(()=>undefined);
             throw new Error(`Could not use the selected savings goal. ${plainSaveError(goalError)}`);
           }
         }
@@ -2259,6 +2270,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
     if (overspendAllocations.some(a => !getOnline() && (a.kind === 'borrowed' || a.kind === 'credit_card'))) {
       toast({ variant: 'destructive', title: 'Internet needed', description: 'Borrowed/credit-card mapping needs internet. Connect and try again.' });
+      return undefined;
+    }
+    const unresolvedGoal = expense.accountId ? overspendAllocations.find(a => a.kind === 'savings_goal'
+      && goalAllocationPortions(dataRef.current, a, expense.accountId!).unresolved > 0.005) : undefined;
+    if (unresolvedGoal) {
+      const goalName = dataRef.current.savings.find(g => g.id === unresolvedGoal.goalId)?.name || 'Savings goal';
+      toast({ variant: 'destructive', title: 'Choose goal kept account', description: `Choose which account ${goalName} money is kept in. Nothing was saved.` });
       return undefined;
     }
     const lockKey = `add:${expenseOnly.date}:${expenseOnly.amount}:${expenseOnly.accountId}:${expenseOnly.category}:${expenseOnly.notes}`;
@@ -3461,6 +3479,13 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     const hasMappingChange = overspendAllocations !== undefined || oldAllocations.length > 0;
     if (overspendAllocations?.some(a => !getOnline() && (a.kind === 'borrowed' || a.kind === 'credit_card'))) {
       toast({ variant: 'destructive', title: 'Internet needed', description: 'Borrowed/credit-card mapping needs internet. Connect and try again.' });
+      return false;
+    }
+    const unresolvedGoal = expense.accountId && overspendAllocations ? overspendAllocations.find(a => a.kind === 'savings_goal'
+      && goalAllocationPortions(dataRef.current, a, expense.accountId!, id).unresolved > 0.005) : undefined;
+    if (unresolvedGoal) {
+      const goalName = dataRef.current.savings.find(g => g.id === unresolvedGoal.goalId)?.name || 'Savings goal';
+      toast({ variant: 'destructive', title: 'Choose goal kept account', description: `Choose which account ${goalName} money is kept in. Nothing was changed.` });
       return false;
     }
     if (overspendLockRef.current.has(id)) return false;

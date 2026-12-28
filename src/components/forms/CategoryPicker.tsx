@@ -177,12 +177,12 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
           <div className="sticky top-0 z-10 border-b bg-background p-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder="Search rent, milk, petrol…" className="h-11 pl-9 pr-10" />
+              <Input ref={searchRef} type="text" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder="Search rent, milk, petrol…" className="h-11 pl-9 pr-10" />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full"><X className="h-4 w-4" /></button>}
             </div>
             {query.trim() && (
-              <Button type="button" variant="outline" className="mt-2 h-11 w-full whitespace-normal break-words" onClick={() => { setExpandedMain(activeMain.name); setCreating('sub'); setCustomName(query.trim()); }}>
-                <Plus className="mr-1 h-4 w-4 shrink-0" /><span>Create custom “{query.trim()}” in {activeMain.name}</span>
+              <Button type="button" variant="outline" className="mt-2 h-11 w-full whitespace-normal break-words" onClick={() => { setExpandedMain(activeMain.name); setCreating('sub'); setCustomName(query.trim().replace(/\s+/g, ' ')); }}>
+                <Plus className="mr-1 h-4 w-4 shrink-0" /><span className="whitespace-pre-wrap">Create custom “{query.trim().replace(/\s+/g, ' ')}” in {activeMain.name}</span>
               </Button>
             )}
           </div>
@@ -235,7 +235,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
               </div>
             ) : (
               <div className="space-y-2">
-                <Input ref={customNameRef} value={customName} onChange={(e) => setCustomName(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder={creating === 'main' ? 'Main category name' : `Subcategory in ${activeMain.name}`} className="h-11" />
+                <Input ref={customNameRef} type="text" autoComplete="off" value={customName} onChange={(e) => setCustomName(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder={creating === 'main' ? 'Main category name' : `Subcategory in ${activeMain.name}`} className="h-11" />
                 <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8" aria-label="Choose icon">
                   {ICON_CHOICES.map((icon) => <button key={icon} type="button" aria-label={`Icon ${icon}`} aria-pressed={customIcon === icon} onClick={() => setCustomIcon(icon)} className={`flex h-11 w-full shrink-0 items-center justify-center rounded-xl ${customIcon === icon ? 'ring-2 ring-primary' : ''}`}><CategoryIcon icon={icon} color={customColor} className="h-9 w-9" /></button>)}
                 </div>
