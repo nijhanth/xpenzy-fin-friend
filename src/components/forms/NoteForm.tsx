@@ -25,7 +25,7 @@ interface NoteFormProps {
   initialData?: any;
 }
 
-const categories = ['Bills', 'EMI', 'Subscription', 'Insurance', 'Investment', 'Tax', 'Other'];
+const categories = ['Bills', 'EMI', 'Subscription', 'Insurance', 'Investment', 'Tax', 'To receive', 'Other'];
 const priorities = ['low', 'medium', 'high'];
 const reminders = ['1 day before', '3 days before', '1 week before', '2 weeks before'];
 
@@ -91,7 +91,7 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
         <Input
           id="title"
           className="h-12 rounded-xl text-base"
-          placeholder="e.g., Netflix, Electricity Bill, Nippon MF SIP"
+          placeholder="e.g., Netflix, Electricity Bill, Receive from friend"
           value={formData.title}
           onChange={(e) => setFormData({ ...formData, title: e.target.value })}
           required
@@ -227,8 +227,8 @@ export const NoteForm = ({ onSubmit, onCancel, initialData }: NoteFormProps) => 
         </div>
         <p className="text-xs text-muted-foreground">
           {formData.repeat === 'monthly'
-            ? 'For SIP, EMI or rent. When you mark it paid, the due date moves to next month.'
-            : 'After you mark it paid, this reminder is done.'}
+            ? 'For SIP, EMI, rent or monthly income. When you mark it done, the due date moves to next month.'
+            : 'After you mark it done, this reminder is complete.'}
         </p>
       </div>
 

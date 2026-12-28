@@ -1,5 +1,5 @@
 // Pure reminder rules for Batch 4: monthly repeat, completion patch,
-// overdue age and the "Still to pay" hero totals. No imports, so the
+// overdue age and the To pay / To receive hero totals. No imports, so the
 // node test next to this file can exercise it directly.
 
 export interface RepeatableReminder {
@@ -68,37 +68,85 @@ export const daysOverdue = (dueDate: string, todayKey: string): number => {
   return Math.max(0, Math.round((today - due) / 86400000));
 };
 
-export interface StillToPaySummary {
+export type ReminderDirection = 'pay' | 'receive';
+
+export interface ReminderMoneyNote extends Pick<RepeatableReminder, 'due_date' | 'is_completed'> {
+  amount: number | string;
+  title?: string | null;
+  category?: string | null;
+  notes?: string | null;
+}
+
+/**
+ * Money direction. New reminders can choose category "To receive";
+ * existing ones such as "Receive from Siddarth" are recognised from
+ * their title/category/notes so they never count as money to pay.
+ * Everything else (rent, EMI, bills, SIP) stays To pay.
+ */
+export const reminderDirection = (
+  note: Pick<ReminderMoneyNote, 'title' | 'category' | 'notes'>,
+): ReminderDirection => {
+  const category = String(note.category || '').trim().toLowerCase();
+  if (category === 'to receive' || category === 'receive' || category === 'income') return 'receive';
+  const text = `${note.title || ''} ${note.notes || ''}`.toLowerCase();
+  return /\b(receive|receiving|collect|refund|cashback|salary|income|rent received|return(?:ed)? (?:from|by)|repayment from|will pay me|owes me)\b/.test(text)
+    ? 'receive'
+    : 'pay';
+};
+
+export interface ReminderMoneySummary {
   total: number;
   overdueAmount: number;
   overdueCount: number;
   upcomingAmount: number;
   upcomingCount: number;
+  thisMonthAmount: number;
+  thisMonthCount: number;
 }
 
+const emptySummary = (): ReminderMoneySummary => ({
+  total: 0, overdueAmount: 0, overdueCount: 0,
+  upcomingAmount: 0, upcomingCount: 0, thisMonthAmount: 0, thisMonthCount: 0,
+});
+
 /**
- * Hero total: everything not yet paid = overdue + upcoming (due today
- * counts as upcoming). Completed reminders never count; a monthly
- * reminder counts once, for its current due month only.
+ * Hero totals, separated by direction. Each total is ALL active
+ * reminders (overdue + upcoming, due today counts as upcoming), not
+ * this month only; thisMonth* separately counts reminders whose due
+ * date falls in the current calendar month. Completed never count;
+ * a monthly reminder counts once, for its current due month only.
  */
-export const summarizeStillToPay = (
-  notes: Array<Pick<RepeatableReminder, 'due_date' | 'is_completed'> & { amount: number | string }>,
+export const summarizeReminderMoney = (
+  notes: ReminderMoneyNote[],
   todayKey: string,
-): StillToPaySummary => {
-  const summary: StillToPaySummary = {
-    total: 0, overdueAmount: 0, overdueCount: 0, upcomingAmount: 0, upcomingCount: 0,
-  };
+): { toPay: ReminderMoneySummary; toReceive: ReminderMoneySummary } => {
+  const result = { toPay: emptySummary(), toReceive: emptySummary() };
+  const thisMonth = todayKey.slice(0, 7);
   for (const note of notes) {
     if (note.is_completed) continue;
+    const summary = reminderDirection(note) === 'receive' ? result.toReceive : result.toPay;
     const amount = Number(note.amount) || 0;
-    if (String(note.due_date).slice(0, 10) < todayKey) {
+    const due = String(note.due_date).slice(0, 10);
+    if (due < todayKey) {
       summary.overdueAmount += amount;
       summary.overdueCount += 1;
     } else {
       summary.upcomingAmount += amount;
       summary.upcomingCount += 1;
     }
+    if (due.slice(0, 7) === thisMonth) {
+      summary.thisMonthAmount += amount;
+      summary.thisMonthCount += 1;
+    }
   }
-  summary.total = summary.overdueAmount + summary.upcomingAmount;
-  return summary;
+  result.toPay.total = result.toPay.overdueAmount + result.toPay.upcomingAmount;
+  result.toReceive.total = result.toReceive.overdueAmount + result.toReceive.upcomingAmount;
+  return result;
 };
+
+/** Back-compat: To pay only (receive reminders excluded). */
+export type StillToPaySummary = ReminderMoneySummary;
+export const summarizeStillToPay = (
+  notes: ReminderMoneyNote[],
+  todayKey: string,
+): ReminderMoneySummary => summarizeReminderMoney(notes, todayKey).toPay;
