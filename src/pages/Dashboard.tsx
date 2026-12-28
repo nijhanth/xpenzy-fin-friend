@@ -705,7 +705,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
   if (!hasCompleteSnapshot) return <FinancialLoadGate label="home" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-40 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
+    <div className="mx-auto w-full max-w-6xl min-w-0 space-y-4 px-4 pb-2 pt-4 sm:space-y-6 sm:px-6 sm:pt-6">
       <FinancialLoadNotice />
       <header className="flex items-center justify-between gap-4">
         <div>

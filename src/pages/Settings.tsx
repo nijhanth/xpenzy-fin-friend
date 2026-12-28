@@ -1346,11 +1346,6 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
               ))}
             </ul>
           </div>
-          {history.length > 1 && (
-            <p className="text-xs text-muted-foreground">
-              Previous versions on this phone: {history.filter((e,i,a)=>a.findIndex(x=>x.version===e.version)===i).slice(1, 4).map((entry) => `${entry.version} (${new Date(entry.installedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })})`).join(' · ')}
-            </p>
-          )}
           {historyError && (
             <p className="text-xs text-muted-foreground">Update history could not be saved on this phone.</p>
           )}

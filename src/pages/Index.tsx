@@ -1,35 +1,31 @@
-import { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import type { AddKind } from '@/components/layout/BottomNavigation';
 import { Dashboard } from './Dashboard';
-// Screen-level code splitting: only Dashboard (first screen) loads
-// with the app. Other screens load on first tap, so opening the app
-// no longer downloads/parses every screen before React can mount.
-const Auth = lazy(() => import('./Auth').then((m) => ({ default: m.Auth })));
-const Home = lazy(() => import('./Home').then((m) => ({ default: m.Home })));
-const Income = lazy(() => import('./Income').then((m) => ({ default: m.Income })));
-const Expenses = lazy(() => import('./Expenses').then((m) => ({ default: m.Expenses })));
-const Budget = lazy(() => import('./Budget').then((m) => ({ default: m.Budget })));
-const Savings = lazy(() => import('./Savings').then((m) => ({ default: m.Savings })));
-const Investments = lazy(() => import('./Investments').then((m) => ({ default: m.Investments })));
-const Calendar = lazy(() => import('./Calendar').then((m) => ({ default: m.Calendar })));
-const Reports = lazy(() => import('./Reports').then((m) => ({ default: m.Reports })));
-const Notes = lazy(() => import('./Notes').then((m) => ({ default: m.Notes })));
-const Settings = lazy(() => import('./Settings').then((m) => ({ default: m.Settings })));
-const Subscription = lazy(() => import('./Subscription').then((m) => ({ default: m.Subscription })));
-const News = lazy(() => import('./News').then((m) => ({ default: m.News })));
-const WaitingApprovals = lazy(() => import('./WaitingApprovals').then((m) => ({ default: m.WaitingApprovals })));
-const LendBorrow = lazy(() => import('./LendBorrow').then((m) => ({ default: m.LendBorrow })));
-const ExpenseForm = lazy(() => import('@/components/forms/ExpenseForm').then((m) => ({ default: m.ExpenseForm })));
-const IncomeForm = lazy(() => import('@/components/forms/IncomeForm').then((m) => ({ default: m.IncomeForm })));
-const AppUpdatePopup = lazy(() => import('@/components/AppUpdatePopup').then((m) => ({ default: m.AppUpdatePopup })));
-const NewUserTour = lazy(() => import('@/components/onboarding/NewUserTour').then((m) => ({ default: m.NewUserTour })));
-const ScreenLoading = () => (
-  <div className="flex min-h-[50dvh] items-center justify-center" role="status" aria-label="Loading">
-    <div className="h-12 w-12 animate-spin rounded-full border-b-2 border-primary"></div>
-  </div>
-);
+import { Auth } from './Auth';
+import { Home } from './Home';
+import { Income } from './Income';
+import { Expenses } from './Expenses';
+import { Budget } from './Budget';
+import { Savings } from './Savings';
+import { Investments } from './Investments';
+import { Calendar } from './Calendar';
+import { Reports } from './Reports';
+import { Notes } from './Notes';
+import { Settings } from './Settings';
+import { Subscription } from './Subscription';
+import { News } from './News';
+import { WaitingApprovals } from './WaitingApprovals';
+import { LendBorrow } from './LendBorrow';
+import { ExpenseForm } from '@/components/forms/ExpenseForm';
+import { IncomeForm } from '@/components/forms/IncomeForm';
+import { AppUpdatePopup } from '@/components/AppUpdatePopup';
+import { NewUserTour } from '@/components/onboarding/NewUserTour';
+// Screens are bundled with Index on purpose: after a deploy, a stale
+// service-worker shell could open Home but fail every lazy screen chunk
+// (Expenses/Budgets/More never opened). Static imports make page
+// switching work as soon as Home opens, with no chunk fetch to fail.
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { OPEN_REMINDER_EVENT, reminderIdFromSearch, requestReminderFocus } from '@/lib/reminderHighlight';
 import { requestAppUpdatesFocus } from '@/lib/appUpdateNotification';
@@ -173,7 +169,7 @@ const Index = () => {
 
   // Show auth page if not authenticated
   if (!user) {
-    return <Suspense fallback={<ScreenLoading />}><Auth onAuthSuccess={() => window.location.reload()} /></Suspense>;
+    return <Auth onAuthSuccess={() => window.location.reload()} />;
   }
 
   const renderScreen = () => {
@@ -217,11 +213,11 @@ const Index = () => {
 
   return (
     <AppLayout activeTab={currentScreen} onTabChange={handleTabChange} onAdd={handleAdd}>
-      <Suspense fallback={<ScreenLoading />}>{renderScreen()}</Suspense>
-      {addOpen && <Suspense fallback={null}><ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} /></Suspense>}
-      {addIncomeOpen && <Suspense fallback={null}><IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} /></Suspense>}
-      <Suspense fallback={null}><AppUpdatePopup appUpdate={appUpdate} /></Suspense>
-      <Suspense fallback={null}><NewUserTour currentScreen={currentScreen} /></Suspense>
+      {renderScreen()}
+      {addOpen && <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />}
+      {addIncomeOpen && <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />}
+      <AppUpdatePopup appUpdate={appUpdate} />
+      <NewUserTour currentScreen={currentScreen} />
     </AppLayout>
   );
 };
