@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { categoryDisplay, categoryMatchesBudget } from '@/lib/categoryTaxonomy';
+import { matchedEntriesForBudget } from '@/lib/budgetCarryForward';
 import { PieChart, Pie, Cell, AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
 import { TrendingUp, TrendingDown, PiggyBank, Plus, CandlestickChart, Wallet, ArrowUpRight, ArrowDownRight, Lightbulb } from 'lucide-react';
 import { StatCard } from '@/components/ui/stat-card';
@@ -159,7 +160,9 @@ export const Home = () => {
     }
 
     const overBudget = data.budgets.map(budget => {
-      const spent = monthExpenses.filter(expense => categoryMatchesBudget(expense.category, expense.subcategory, expense.customCategory, budget.category)).reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+      const now = new Date();
+      const spent = matchedEntriesForBudget(budget, data, { year: now.getFullYear(), month: now.getMonth() })
+        .reduce((sum, entry) => sum + entry.amount, 0);
       return { ...budget, spent };
     }).filter(budget => budget.limit_amount > 0).sort((a, b) => (b.spent / b.limit_amount) - (a.spent / a.limit_amount))[0];
     if (overBudget) {
