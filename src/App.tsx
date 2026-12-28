@@ -8,6 +8,8 @@ import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
 import { useConnectivityState } from "@/lib/connectivity";
 import { useLastQueueDrainedAt, usePendingSyncCount, useQueueSyncState } from "@/lib/offlineQueue";
 import { trackVisit } from "@/lib/visitorSource";
+// Index static: dynamic Index chunk fetch failure showed error screen after deploy.
+import Index from "./pages/Index";
 // Route-level code splitting: opening the app must not download and
 // parse every page (landing, admin, guides, legal, auth) first. The
 // boot shell showed "taking too long" on phones when one 3.4 MB
@@ -49,7 +51,6 @@ const lazyWithRetry = <T extends ComponentType<never>>(
     throw error;
   }
 });
-const Index = lazyWithRetry(() => import("./pages/Index"));
 const Landing = lazyWithRetry(() => import("./pages/Landing"));
 const NotFound = lazyWithRetry(() => import("./pages/NotFound"));
 const Admin = lazyWithRetry(() => import("./pages/Admin"));
