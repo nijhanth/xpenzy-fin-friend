@@ -7,12 +7,14 @@ import { supabase, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/integrations
 import { useFinancial } from '@/contexts/FinancialContext';
 import { getNearestSavingsGoals, isSavingsContribution } from '@/lib/nearestSavingsGoal';
 import { formatDisplayDate } from '@/lib/dateFormat';
+import { canonicalCategoryKey } from '@/lib/categoryTaxonomy';
+import { duplicateBudgetTipText } from '@/lib/budgetTotals';
 
 const CHAT_URL = `${SUPABASE_URL}/functions/v1/ai-assistant`;
 
 type Focus = 'expenses' | 'budget' | 'income' | 'savings' | 'investments' | 'notes';
 export interface BudgetTipInput {
-  rows: { category: string; used: number; limit: number; period: string; linkedType: string; isDuplicate?: boolean }[];
+  rows: { category: string; used: number; limit: number; period: string; linkedType: string; isDuplicate?: boolean; duplicateCount?: number }[];
   totalLimit: number;
   totalUsed: number;
   remaining: number;
@@ -146,7 +148,7 @@ export const AIInsightsCard: React.FC<{
       budgetRows.forEach((row) => {
         const linkedType = row.budget.linked_type || 'expenses';
         const key = linkedType === 'expenses'
-          ? `expenses:${norm(row.budget.category)}`
+          ? `expenses:${canonicalCategoryKey(row.budget.category)}`
           : `${linkedType}:${row.budget.linked_id || norm(row.budget.category)}`;
         const existing = groups.get(key);
         if (existing) {
@@ -224,21 +226,26 @@ export const AIInsightsCard: React.FC<{
         period: row.budget.period,
         linkedType: row.budget.linked_type || 'expenses',
         isDuplicate: row.isDuplicate,
+        duplicateCount: row.count,
       }))).map((row) => ({ ...row, pct: row.limit ? (row.used / row.limit) * 100 : 0 }))
         .sort((a, b) => b.pct - a.pct);
       const viewLabel = budgetView?.periodLabel ?? monthName;
       const viewOver = rows.find((row) => row.pct >= 100 && row.linkedType === 'expenses');
       const viewNear = rows.find((row) => row.pct >= 80 && row.pct < 100 && row.linkedType === 'expenses');
-      const duplicateCategories = [...new Set(
-        rows.filter((row) => row.isDuplicate).map((row) => row.category),
-      )];
+      // Canonical merged count per duplicate group (4 Groceries rows
+      // merged = 4, never a hardcoded "two").
+      const duplicateGroups = [...new Map(
+        rows.filter((row) => row.isDuplicate)
+          .map((row) => [row.category, { category: row.category, count: row.duplicateCount || 2 }]),
+      ).values()];
+      const duplicateCategories = duplicateGroups.map((group) => group.category);
       if (duplicateCategories.length > 0) out.push({
         icon: '⚠️', tone: 'amber', priority: 95,
         title: duplicateCategories.length === 1
           ? `Duplicate ${duplicateCategories[0]} budget`
           : `Duplicate budgets: ${duplicateCategories.join(', ')}`,
-        body: `${duplicateCategories.join(' and ')} ${duplicateCategories.length === 1 ? 'has' : 'have'} two budgets covering the same period in ${viewLabel}. Their limits are added together and spend is counted once in totals.`,
-        detail: 'Edit or delete one duplicate so each category has one clear limit. Nothing was deleted automatically.',
+        body: duplicateBudgetTipText(duplicateGroups, viewLabel),
+        detail: 'Edit or delete the duplicates so each category has one clear limit. Nothing was deleted automatically.',
         actionLabel: 'Open Budgets', screen: 'budget',
       });
       if (viewOver) out.push({

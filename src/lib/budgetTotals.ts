@@ -162,6 +162,26 @@ export interface MergedBudgetGroup<T> {
   spent: number;
   remaining: number;
   isDuplicate: boolean;
+  /** Canonical merged count: how many budget rows this group combines
+   *  (old Food + Groceries + new taxonomy rows all count). AI tips and
+   *  cards must say this number, never assume "two". */
+  count: number;
+}
+
+/** AI-tip sentence for duplicate groups, using each group's canonical
+ *  merged count (4 Groceries budgets must read "4 budgets", not two). */
+export function duplicateBudgetTipText(
+  groups: { category: string; count?: number }[],
+  viewLabel: string,
+): string {
+  const parts = groups.map((group) => {
+    const count = Math.max(2, group.count || 2);
+    return `${group.category} has ${count} budgets`;
+  });
+  const subject = parts.length === 1
+    ? parts[0]
+    : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return `${subject} covering the same period in ${viewLabel}. Their limits are added together and spend is counted once in totals.`;
 }
 
 /**
@@ -198,6 +218,7 @@ export function mergedBudgetGroups<
       spent,
       remaining: limit - spent,
       isDuplicate: groupRows.length > 1,
+      count: groupRows.length,
     };
   });
 }

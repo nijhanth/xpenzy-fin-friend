@@ -112,6 +112,44 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
     }
   }, [editingId, open, form, data.savingsTransactions, data.accounts, data.savings, savingsGoalId, mode]);
 
+
+  // Free-balance check for Add Money, shared by submit and by
+  // clear/revalidate when the kept-in / From account (or date/amount)
+  // changes — switching kept-in from ICICI (low free) to another account
+  // must not leave the stale "Only ₹X free in ICICI" error behind.
+  const amountFreeError = (
+    amount: number,
+    destinationId: string | null | undefined,
+    fromId: string | null | undefined,
+    date: string,
+  ): string | null => {
+    const destination = activeAccounts.find(account => account.id === destinationId);
+    if (!destination || !(amount > 0)) return null;
+    const balances = getAccountBalances(data);
+    const allocated = allocatedByAccount(data);
+    const sourceId = fromId && fromId !== destination.id ? fromId : destination.id;
+    // Old history (before opening): allocation of opening money,
+    // so check against full balance, not free-after-goals.
+    const oldHistory = Boolean(destination.openingBalanceDate && date < destination.openingBalanceDate);
+    const freeInSource = oldHistory
+      ? Math.max(0, balances.get(sourceId) || 0)
+      : Math.max(0, (balances.get(sourceId) || 0) - (allocated.get(sourceId) || 0));
+    if (amount <= freeInSource) return null;
+    return `Only ${formatCurrency(freeInSource)} free in ${activeAccounts.find(a => a.id === sourceId)?.name || 'that account'} after goal allocations. Add income/opening balance or choose another From account.`;
+  };
+
+  // Only revalidate when an amount error is already showing, so picking
+  // an account before entering an amount never raises a fresh error.
+  const revalidateAmountError = (next: Partial<TransactionFormData>) => {
+    if (isWithdraw || editingId || !form.formState.errors.amount) return;
+    const values = { ...form.getValues(), ...next };
+    const message = amountFreeError(
+      Number(values.amount || 0), values.destination_account_id, values.from_account_id, values.date,
+    );
+    if (message) form.setError('amount', { message });
+    else form.clearErrors('amount');
+  };
+
   const onSubmit = async (formData: TransactionFormData) => {
     if (submitLock.current) return;
     submitLock.current = true;
@@ -147,18 +185,11 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
         return;
       }
       if (!editingId) {
-        const balances = getAccountBalances(data);
-        const allocated = allocatedByAccount(data);
-        const sourceId = formData.from_account_id && formData.from_account_id !== destination.id
-          ? formData.from_account_id : destination.id;
-        // Old history (before opening): allocation of opening money,
-        // so check against full balance, not free-after-goals.
-        const oldHistory = Boolean(destination.openingBalanceDate && formData.date < destination.openingBalanceDate);
-        const freeInSource = oldHistory
-          ? Math.max(0, balances.get(sourceId) || 0)
-          : Math.max(0, (balances.get(sourceId) || 0) - (allocated.get(sourceId) || 0));
-        if (formData.amount > freeInSource) {
-          form.setError('amount', { message: `Only ${formatCurrency(freeInSource)} free in ${activeAccounts.find(a => a.id === sourceId)?.name || 'that account'} after goal allocations. Add income/opening balance or choose another From account.` });
+        const freeError = amountFreeError(
+          formData.amount, formData.destination_account_id, formData.from_account_id, formData.date,
+        );
+        if (freeError) {
+          form.setError('amount', { message: freeError });
           form.setFocus('amount');
           return;
         }
@@ -251,7 +282,7 @@ export const SavingsTransactionForm: React.FC<SavingsTransactionFormProps> = ({
                       placeholder="Enter amount"
                       {...field}
                       value={field.value || ''}
-                      onChange={(e) => field.onChange(Number(e.target.value))}
+                      onChange={(e) => { const value = Number(e.target.value); field.onChange(value); revalidateAmountError({ amount: value }); }}
                       min="1"
                       max={availableBalance}
                       step="1"
@@ -278,7 +309,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
                 <FormItem>
                   <FormLabel>{t('date')}</FormLabel>
                   <FormControl>
-                    <Input type="date" {...field} />
+                    <Input type="date" {...field} onChange={(e) => { field.onChange(e); revalidateAmountError({ date: e.target.value }); }} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -296,7 +327,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
                       <select
                         id="savings-withdrawal-account"
                         value={field.value || ''}
-                        onChange={(event) => field.onChange(event.target.value || null)}
+                        onChange={(event) => { field.onChange(event.target.value || null); form.clearErrors('account_id'); }}
                         disabled={activeAccounts.length === 0}
                         className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -328,7 +359,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
                         <select
                           id="savings-kept-account"
                           value={field.value || ''}
-                          onChange={(event) => field.onChange(event.target.value || null)}
+                          onChange={(event) => { const value = event.target.value || null; field.onChange(value); form.clearErrors('destination_account_id'); revalidateAmountError({ destination_account_id: value }); }}
                           disabled={Boolean(editingId)}
                           className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -369,7 +400,7 @@ Goal money stays inside your accounts. Choose where it is kept below; a differen
                         <select
                           id="savings-from-account"
                           value={field.value || ''}
-                          onChange={(event) => field.onChange(event.target.value || null)}
+                          onChange={(event) => { const value = event.target.value || null; field.onChange(value); revalidateAmountError({ from_account_id: value }); }}
                           disabled={Boolean(editingId)}
                           className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                         >
