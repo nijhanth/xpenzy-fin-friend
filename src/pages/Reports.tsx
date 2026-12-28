@@ -3,7 +3,7 @@ import { categoryDisplay } from '@/lib/categoryTaxonomy';
 import { useCardGradient } from '@/lib/cardColors';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, Info, type LucideIcon } from 'lucide-react';
+import { FileText, Download, TrendingUp, TrendingDown, IndianRupee, ArrowUpRight, ArrowDownRight, Wallet, Layers3, ReceiptText, CreditCard, PiggyBank, Landmark, Info, ChevronRight, X, type LucideIcon } from 'lucide-react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { FinancialLoadGate, FinancialLoadNotice } from '@/components/layout/PageSkeleton';
 import { useMemo, useState } from 'react';
@@ -15,6 +15,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import jsPDF from 'jspdf';
 import { AdBanner } from '@/components/ads/AdBanner';
 import autoTable from 'jspdf-autotable';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { groupReportExpenses, groupedOtherReportExpenses } from '@/lib/reportCategoryDrilldown';
+import type { ExpenseEntry } from '@/types/financial';
 
 type DateRange = 'thisMonth' | 'lastMonth' | 'last7Days' | 'last30Days' | 'last90Days' | 'thisYear' | 'custom';
 type ReportType = 'overview' | 'expenses' | 'income' | 'savings' | 'investments' | 'payments';
@@ -180,7 +183,7 @@ const ChartEmpty = ({ text }: { text: string }) => (
   <div className="flex h-40 items-center justify-center rounded-2xl bg-muted/40 px-4 text-center text-sm text-muted-foreground">{text}</div>
 );
 
-type BreakdownRow = { name: string; value: number; count: number; pct: number; sub?: string };
+type BreakdownRow = { name: string; value: number; count: number; pct: number; sub?: string; entries?: ExpenseEntry[] };
 const SECTION_THEMES = {
   rose:    { card: 'border-rose-500/25 bg-gradient-to-br from-rose-500/[0.09] via-card to-amber-500/[0.07]', tile: 'bg-gradient-to-br from-rose-500 to-orange-400 text-white shadow-rose-500/30', bar: 'from-rose-500 to-amber-400', text: 'text-rose-600 dark:text-rose-400' },
   emerald: { card: 'border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.10] via-card to-teal-500/[0.07]', tile: 'bg-gradient-to-br from-emerald-500 to-teal-400 text-white shadow-emerald-500/30', bar: 'from-emerald-600 to-emerald-400', text: 'text-emerald-600 dark:text-emerald-400' },
@@ -213,28 +216,43 @@ const SectionCard = ({ theme, icon: Icon, title, total, detail, children }: {
 };
 
 // Data rows: name · amount · % · count, with animated share bar.
-const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '' }: {
+const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '', onRowClick }: {
   rows: BreakdownRow[]; theme: SectionTheme; emptyText: string; valueLabel?: string;
+  onRowClick?: (row: BreakdownRow) => void;
 }) => {
   if (rows.length === 0) return <ChartEmpty text={emptyText} />;
   const max = Math.max(1, ...rows.map(r => Math.abs(r.value)));
   return (
     <ul className="space-y-3">
-      {rows.map((row, i) => (
-        <li key={row.name}>
+      {rows.map((row, i) => {
+        const content = (<>
           <div className="flex items-baseline justify-between gap-2 text-[13px]">
             <span className="min-w-0 flex-1 truncate font-semibold">{row.name}</span>
             <span className="shrink-0 font-extrabold tabular-nums">{currency(row.value)}{valueLabel}</span>
             <span className="w-11 shrink-0 text-right font-bold tabular-nums text-muted-foreground">{row.pct}%</span>
-            <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{row.count} {row.count === 1 ? 'entry' : 'entries'}</span>
+            <span className="flex w-[4.75rem] shrink-0 items-center justify-end gap-0.5 text-right text-xs tabular-nums text-muted-foreground">
+              {row.count} {row.count === 1 ? 'entry' : 'entries'}
+              {onRowClick && <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+            </span>
           </div>
           {row.sub && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{row.sub}</p>}
           <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/10">
             <div className={`h-full rounded-full bg-gradient-to-r ${SECTION_THEMES[theme].bar} transition-all duration-700`}
               style={{ width: `${Math.max(3, (Math.abs(row.value) / max) * 100)}%`, transitionDelay: `${i * 60}ms` }} />
           </div>
-        </li>
-      ))}
+        </>);
+        return (
+          <li key={row.name}>
+            {onRowClick ? (
+              <button type="button" onClick={() => onRowClick(row)}
+                aria-label={`View ${row.count} ${row.count === 1 ? 'entry' : 'entries'} in ${row.name}`}
+                className="block w-full min-w-0 rounded-2xl px-2 py-2 text-left transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-black/[0.06] dark:hover:bg-white/[0.05] dark:active:bg-white/[0.08]">
+                {content}
+              </button>
+            ) : content}
+          </li>
+        );
+      })}
     </ul>
   );
 };
@@ -248,6 +266,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const [customStartDate, setCustomStartDate] = useState<Date | undefined>(undefined);
   const [customEndDate, setCustomEndDate] = useState<Date | undefined>(undefined);
   const [showReportInfo, setShowReportInfo] = useState(false);
+  const [selectedExpenseCategory, setSelectedExpenseCategory] = useState<string | null>(null);
   const customInvalid = dateRange === 'custom' && (!customStartDate || !customEndDate || customStartDate > customEndDate);
 
   // Calculate date range. Presets apply instantly; 7/30/90 include today.
@@ -341,8 +360,8 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       .map(([name, v]) => ({ name, value: v.value, count: v.count, pct: total ? Math.round((v.value / total) * 100) : 0 }))
       .sort((a, b) => b.value - a.value);
   };
-  const expensesByCategory = useMemo(
-    () => breakdown(filteredData.expenses.map(e => ({ name: categoryDisplay(e.category, e.subcategory).detail, amount: e.amount }))),
+  const expensesByCategory = useMemo<BreakdownRow[]>(
+    () => groupReportExpenses(filteredData.expenses, e => categoryDisplay(e.category, e.subcategory).detail),
     [filteredData.expenses]);
   const incomeByCategory = useMemo(
     () => breakdown(filteredData.income.map(i => ({ name: i.customCategory || i.category, amount: i.amount }))),
@@ -420,11 +439,18 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   }, [data.income, data.expenses, startDate, endDate]);
 
   // Category donut: top 5 + Other.
+  const donutOther = useMemo(
+    () => groupedOtherReportExpenses(expensesByCategory, totals.expenses),
+    [expensesByCategory, totals.expenses]);
   const donutData = useMemo(() => {
     const top = expensesByCategory.slice(0, 5);
-    const rest = expensesByCategory.slice(5).reduce((sum, c) => sum + c.value, 0);
-    return rest > 0 ? [...top, { name: 'Other', value: rest }] : top;
-  }, [expensesByCategory]);
+    return donutOther && donutOther.value > 0 ? [...top, donutOther] : top;
+  }, [expensesByCategory, donutOther]);
+  const selectedCategoryRow = useMemo(() => {
+    if (!selectedExpenseCategory) return null;
+    if (selectedExpenseCategory === 'Other') return donutOther;
+    return expensesByCategory.find(row => row.name === selectedExpenseCategory) || null;
+  }, [selectedExpenseCategory, expensesByCategory, donutOther]);
 
   // Spending trend: daily for short periods, weekly buckets for long ones.
   const trendData = useMemo(() => {
@@ -984,16 +1010,21 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                     </div>
                     <ul className="min-w-0 flex-1 space-y-1.5">
                       {donutData.map((entry, i) => (
-                        <li key={entry.name} className="flex items-center gap-2 text-[13px]">
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
-                          <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-                          <span className="shrink-0 font-bold tabular-nums">{totals.expenses ? Math.round((entry.value / totals.expenses) * 100) : 0}%</span>
+                        <li key={entry.name}>
+                          <button type="button" onClick={() => setSelectedExpenseCategory(entry.name)}
+                            aria-label={`View entries in ${entry.name}`}
+                            className="flex w-full min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 text-left text-[13px] transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/[0.05]">
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
+                            <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
+                            <span className="shrink-0 font-bold tabular-nums">{totals.expenses ? Math.round((entry.value / totals.expenses) * 100) : 0}%</span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                          </button>
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
-                <BreakdownRows rows={expensesByCategory} theme="rose" emptyText="No expenses in this period." />
+                <BreakdownRows rows={expensesByCategory} theme="rose" emptyText="No expenses in this period." onRowClick={row => setSelectedExpenseCategory(row.name)} />
               </SectionCard>
             )}
 
@@ -1186,6 +1217,92 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
               mobileValueIndex={3}
             />
           )}
+
+
+          <Dialog open={!!selectedCategoryRow} onOpenChange={open => { if (!open) setSelectedExpenseCategory(null); }}>
+            <DialogContent hideCloseButton
+              className="flex max-h-[min(92dvh,56rem)] w-[calc(100vw-1rem)] max-w-[min(36rem,calc(100vw-1rem))] flex-col gap-0 overflow-hidden rounded-[28px] border-rose-500/25 bg-gradient-to-br from-rose-500/[0.10] via-background to-amber-500/[0.08] p-0 shadow-2xl sm:w-[calc(100vw-2rem)]">
+              {selectedCategoryRow && (<>
+                <div className="shrink-0 border-b border-border/60 bg-background/75 px-4 pb-4 pt-4 backdrop-blur sm:px-5">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-orange-400 text-white shadow-lg shadow-rose-500/30">
+                      <TrendingDown className="h-5 w-5" aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <DialogTitle className="break-words text-lg font-extrabold leading-tight">{selectedCategoryRow.name}</DialogTitle>
+                      <DialogDescription className="mt-0.5 text-xs">
+                        {formatDisplayDate(format(startDate, 'yyyy-MM-dd'))} to {formatDisplayDate(format(endDate, 'yyyy-MM-dd'))}
+                      </DialogDescription>
+                    </div>
+                    <DialogClose asChild>
+                      <button type="button" aria-label="Close category entries"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-muted/80 transition hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                        <X className="h-5 w-5" aria-hidden />
+                      </button>
+                    </DialogClose>
+                  </div>
+                  <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                    <div className="min-w-0 rounded-2xl border border-rose-500/20 bg-card/80 px-2 py-2.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total</p>
+                      <p className="truncate text-base font-extrabold tabular-nums text-rose-600 dark:text-rose-400">{currencyExact(selectedCategoryRow.value)}</p>
+                    </div>
+                    <div className="min-w-0 rounded-2xl border border-border/60 bg-card/80 px-2 py-2.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Share</p>
+                      <p className="text-base font-extrabold tabular-nums">{selectedCategoryRow.pct}%</p>
+                    </div>
+                    <div className="min-w-0 rounded-2xl border border-border/60 bg-card/80 px-2 py-2.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Entries</p>
+                      <p className="text-base font-extrabold tabular-nums">{selectedCategoryRow.count}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 [touch-action:pan-y] sm:px-4">
+                  {(selectedCategoryRow.entries || []).length === 0 ? (
+                    <p className="px-2 py-8 text-center text-sm text-muted-foreground">No entries in this period.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {(selectedCategoryRow.entries || []).map(entry => {
+                        const display = categoryDisplay(entry.category, entry.subcategory);
+                        const accountName = data.accounts.find(account => account.id === entry.accountId)?.name;
+                        const title = entry.notes?.trim() || display.label;
+                        const details = [
+                          formatDisplayDate(entry.date),
+                          display.label,
+                          selectedCategoryRow.name === 'Other' ? display.detail : '',
+                          accountName || 'No account',
+                          entry.paymentMode,
+                        ].filter(Boolean).join(' · ');
+                        return (
+                          <li key={entry.id} className="flex min-w-0 items-start gap-3 rounded-2xl border border-border/60 bg-card/90 px-3.5 py-3 shadow-sm">
+                            <div className="min-w-0 flex-1">
+                              <p className="break-words text-sm font-bold leading-snug">{title}</p>
+                              <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">{details}</p>
+                            </div>
+                            <p className="shrink-0 pt-0.5 text-right text-sm font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                              {currencyExact(entry.amount)}
+                            </p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="shrink-0 border-t border-border/60 bg-background/85 px-4 py-3 backdrop-blur sm:px-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="min-w-0 text-xs text-muted-foreground">
+                      {selectedCategoryRow.count} {selectedCategoryRow.count === 1 ? 'entry' : 'entries'} total
+                    </p>
+                    <p className="shrink-0 text-base font-extrabold tabular-nums">{currencyExact(selectedCategoryRow.value)}</p>
+                  </div>
+                  <DialogClose asChild>
+                    <Button type="button" className="mt-3 h-11 w-full rounded-2xl">Close</Button>
+                  </DialogClose>
+                </div>
+              </>)}
+            </DialogContent>
+          </Dialog>
 
           <AdBanner placement="reports" />
         </>
