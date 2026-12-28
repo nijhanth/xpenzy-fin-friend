@@ -25,7 +25,7 @@ import {
   savingsAddedInRange,
   type AddedMoneyData,
 } from './addedMoney.ts';
-import { getAccountBalances, isPreOpeningHistory } from './financialAccounts.ts';
+import { getAccountBalances } from './financialAccounts.ts';
 import type { FinancialData } from '@/types/financial';
 
 export const ACTUAL_CASH_LEFT_LABEL = 'Actual cash left';
@@ -99,25 +99,26 @@ const inRange = (date: string | undefined, start: string, end: string) => {
 
 /**
  * Money for one period. Dates are yyyy-mm-dd, inclusive both ends.
- * Income/expenses are summed by entry date; savings/investments
- * "added" comes from addedMoney.ts. Reports passes
- * includePreOpeningHistory so a historical period total matches
- * every entry shown in its breakdown, even after an account reset;
- * Home/balance flow keeps the default pre-opening exclusion.
+ * This is a period FLOW: every entry dated in the period counts,
+ * even when an account was later reset to its current balance
+ * (balance date after the entry). The reset only stops old entries
+ * moving today's account balance again — it must not erase December
+ * salary/expenses/savings/investment buys from December flow, or
+ * Dec left cannot reconcile. Cumulative in-hand (budgetCarryForward)
+ * keeps its own pre-opening exclusion against opening balances.
+ * The includePreOpeningHistory option is kept for call-site
+ * compatibility; period flow always includes the period's entries.
  */
-export function moneyForRange(data: MoneyData, start: string, end: string, options: { includePreOpeningHistory?: boolean } = {}): MoneyPeriod {
+export function moneyForRange(data: MoneyData, start: string, end: string, _options: { includePreOpeningHistory?: boolean } = {}): MoneyPeriod {
   const sumInRange = (entries?: { amount: number; date: string; accountId?: string | null }[]) =>
     (entries || [])
-      // Pre-opening entries are old history inside the opening
-      // balance: shown in lists, never in period flow again.
-      .filter((entry) => inRange(entry.date, start, end)
-        && (options.includePreOpeningHistory || !isPreOpeningHistory(data.accounts, entry.accountId, entry.date)))
+      .filter((entry) => inRange(entry.date, start, end))
       .reduce((total, entry) => total + num(entry.amount), 0);
   return moneyFromTotals({
     income: sumInRange(data.income),
     expenses: sumInRange(data.expenses),
-    savingsAdded: savingsAddedInRange(data, start, end, options.includePreOpeningHistory),
-    investmentsAdded: investmentsAddedInRange(data, start, end, options.includePreOpeningHistory),
+    savingsAdded: savingsAddedInRange(data, start, end, true),
+    investmentsAdded: investmentsAddedInRange(data, start, end, true),
   });
 }
 
@@ -139,8 +140,8 @@ export function setAsideByDate(
   if (Number.isNaN(cursor.getTime()) || Number.isNaN(last.getTime())) return byDate;
   while (cursor <= last) {
     const key = cursor.toISOString().slice(0, 10);
-    const amount = savingsAddedInRange(data, key, key)
-      + investmentsAddedInRange(data, key, key);
+    const amount = savingsAddedInRange(data, key, key, true)
+      + investmentsAddedInRange(data, key, key, true);
     if (amount > 0) byDate.set(key, amount);
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }

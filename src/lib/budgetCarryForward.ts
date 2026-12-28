@@ -8,8 +8,7 @@ import {
   uniqueMatchedTotal,
   type MatchedEntry,
 } from './budgetTotals.ts';
-import { assetEventAddedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney.ts';
-import { isPreOpeningHistory } from './financialAccounts.ts';
+import { assetEventAddedAmount, assetEventReturnedAmount, investmentTransactionReturnedAmount, investmentsAddedInRange, savingsAddedInRange } from './addedMoney.ts';
 import { canonicalCategoryKey, categoryMatchesBudget } from './categoryTaxonomy.ts';
 
 /**
@@ -18,8 +17,8 @@ import { canonicalCategoryKey, categoryMatchesBudget } from './categoryTaxonomy.
  * Two different balances must never be mixed:
  * - Budget plan left = plan limit - budgeted used (plan only, not cash)
  * - Actual cash left = income - expenses - savings added (net of
- *   withdrawals, see addedMoney) - investments added + investment
- *   money returned (redemption proceeds, asset sales). Calculated in
+ *   withdrawals, see addedMoney) - investments added (net of
+ *   redemption/sale money returned). Calculated in
  *   hand is CUMULATIVE from the first
  *   record / account-opening anchor: Nov left ₹80k and Dec left ₹80k
  *   means January opens with ₹160k, and a month with no income does
@@ -84,28 +83,18 @@ const inMonth = (date: string | undefined, key: string) => Boolean(date?.startsW
 /**
  * Investment cash returned to hand in [start, end]: redemption
  * proceeds (the amount actually received, from the redemption note
- * when present) and detailed asset sales. Savings withdrawals are
- * NOT here — savingsAddedInRange is net of withdrawals, so they
- * already add back. Without this, redeemed money would vanish from
- * in-hand forever even after it comes back to the bank.
+ * when present), detailed asset sales and dividends. This is the
+ * gross returned amount for display; investmentsAddedInRange is
+ * already NET of it, so callers must not add it back again.
  */
 export function returnedCashInRange(data: CarryData, start: string, end: string): number {
   const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
   let total = data.investmentTransactions
-    .filter((entry) => inRange(entry.date) && Number(entry.amount || 0) < 0
-      && !entry.notes?.startsWith('Statement snapshot:')
-      && !isPreOpeningHistory(data.accounts, entry.account_id, entry.date))
-    .reduce((sum, entry) => {
-      const proceeds = entry.notes?.match(/Manual redemption: proceeds=([0-9.]+)/)?.[1];
-      return sum + (proceeds ? Number(proceeds) : Math.abs(Number(entry.amount || 0)));
-    }, 0);
+    .filter((entry) => inRange(entry.date))
+    .reduce((sum, entry) => sum + investmentTransactionReturnedAmount(entry), 0);
   total += (data.investmentAssetEvents || [])
-    .filter((event) => inRange(event.date) && (event.event_type === 'sale' || event.event_type === 'dividend')
-      && !isPreOpeningHistory(data.accounts, event.account_id, event.date))
-    .reduce((sum, event) => sum + (event.event_type === 'dividend'
-      ? Math.max(0, Number(event.total_value || 0))
-      : Math.max(0, Number(event.quantity || 0) * Number(event.unit_price || 0)
-        - Number(event.fees || 0) - Number(event.taxes || 0))), 0);
+    .filter((event) => inRange(event.date))
+    .reduce((sum, event) => sum + assetEventReturnedAmount(event), 0);
   return total;
 }
 
@@ -123,20 +112,20 @@ export interface MonthCashFlow {
 
 export function monthCashFlow(data: CarryData, year: number, month: number): MonthCashFlow {
   const key = monthKey(year, month);
+  // Period flow: entries dated in the month count even if an account
+  // was later reset to current balance (see moneyForRange).
   const income = data.income
-    .filter((entry) => inMonth(entry.date, key)
-      && !isPreOpeningHistory(data.accounts, entry.accountId, entry.date))
+    .filter((entry) => inMonth(entry.date, key))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   const expenses = data.expenses
-    .filter((entry) => inMonth(entry.date, key)
-      && !isPreOpeningHistory(data.accounts, entry.accountId, entry.date))
+    .filter((entry) => inMonth(entry.date, key))
     .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   // Shared "added" definition with Home (incl. starting holdings like
   // Digi Gold and detailed asset events) so in-hand reconciles.
   const monthStart = `${key}-01`;
   const monthEnd = `${key}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, '0')}`;
-  const savingsAdded = savingsAddedInRange(data, monthStart, monthEnd);
-  const investmentsAdded = investmentsAddedInRange(data, monthStart, monthEnd);
+  const savingsAdded = savingsAddedInRange(data, monthStart, monthEnd, true);
+  const investmentsAdded = investmentsAddedInRange(data, monthStart, monthEnd, true);
   const returned = returnedCashInRange(data, monthStart, monthEnd);
   return {
     income,
@@ -144,7 +133,7 @@ export function monthCashFlow(data: CarryData, year: number, month: number): Mon
     savingsAdded,
     investmentsAdded,
     returned,
-    left: income - expenses - savingsAdded - investmentsAdded + returned,
+    left: income - expenses - savingsAdded - investmentsAdded, // investmentsAdded is net of returned
   };
 }
 
@@ -243,7 +232,7 @@ export function cumulativeCashLeft(data: CarryData, throughDate: string): Cumula
   const investmentsAdded = investmentsAddedInRange(filtered, anchorDate, through);
   const returned = returnedCashInRange(filtered, anchorDate, through);
   return {
-    amount: openingBalances + income - expenses - savingsAdded - investmentsAdded + returned,
+    amount: openingBalances + income - expenses - savingsAdded - investmentsAdded, // net of returned
     anchorDate,
     anchorKind: empty.anchorKind,
     hasAnchor: true,
@@ -412,7 +401,6 @@ function savingsEntriesForBudget(
   if (goalIds.size === 0) return [];
   const entries: MatchedEntry[] = data.savingsTransactions
     .filter((transaction) => goalIds.has(transaction.savings_goal_id)
-      && !isPreOpeningHistory(data.accounts, transaction.destination_account_id || transaction.account_id, transaction.date)
       && !isSavingsBookkeeping(transaction.notes)
       && isDateInInterval(transaction.date, interval))
     .map((transaction) => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date }));
@@ -421,7 +409,6 @@ function savingsEntriesForBudget(
     const hasTransactions = data.savingsTransactions.some((entry) => entry.savings_goal_id === goal.id);
     const created = goal.created_at ? goal.created_at.slice(0, 10) : undefined;
     if (!hasTransactions && Number(goal.current || 0) > 0 && created
-      && !isPreOpeningHistory(data.accounts, null, created)
       && isDateInInterval(created, interval)) {
       entries.push({ id: `savings-starting:${goal.id}`, amount: Number(goal.current || 0), date: created });
     }
@@ -476,7 +463,6 @@ export function matchedEntriesForBudget(
   }
   const expenseEntries = data.expenses
     .filter((expense) => isDateInInterval(expense.date, interval)
-      && !isPreOpeningHistory(data.accounts, expense.accountId, expense.date)
       && categoryMatchesBudget(expense.category, (expense as any).subcategory, expense.customCategory, budget.category))
     .map((expense) => ({ id: `expense:${expense.id}`, amount: Number(expense.amount || 0), date: expense.date }));
   const investmentIds = new Set((data.investments || [])
@@ -625,7 +611,7 @@ export function monthAllocationSummary(
   month: number,
 ): MonthAllocationSummary {
   const cash = monthCashFlow(data, year, month);
-  const used = roundToPaise(cash.expenses + cash.savingsAdded + cash.investmentsAdded - cash.returned);
+  const used = roundToPaise(cash.expenses + cash.savingsAdded + cash.investmentsAdded); // net of returned
   const relevant = data.budgets.filter((budget) => budgetCoversMonth(budget, year, month));
 
   const monthInterval = {

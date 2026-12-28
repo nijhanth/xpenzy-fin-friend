@@ -37,7 +37,7 @@ import { PlanExpiryBanner } from '@/components/subscriptions/PlanExpiryBanner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, roundToPaise, safeSpendCap } from '@/lib/budgetTotals';
-import { matchedEntriesForBudget, monthAllocationSummary, returnedCashInRange } from '@/lib/budgetCarryForward';
+import { matchedEntriesForBudget, monthAllocationSummary } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
@@ -344,9 +344,8 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
       return total + roundToPaise(summary.allocation * Math.min(1, overlapDays / daysInMonth));
     }, 0);
     const rangeMoney = moneyForRange(data, budgetPeriodRange.start, budgetPeriodRange.end);
-    const rangeReturned = returnedCashInRange(data, budgetPeriodRange.start, budgetPeriodRange.end);
     const rangeSpent = roundToPaise(rangeMoney.expenses + rangeMoney.savingsAdded
-      + rangeMoney.investmentsAdded - rangeReturned);
+      + rangeMoney.investmentsAdded); // investmentsAdded is net of sells/redemptions
     const budgetCashLeft = roundToPaise(rangeMoney.income - rangeSpent);
     const unbudgetedUsed = allocationSummaries.reduce(
       (total, summary) => total + summary.unbudgetedUsed, 0);
