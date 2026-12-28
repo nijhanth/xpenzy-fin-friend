@@ -190,7 +190,7 @@ export const WaitingApprovals = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pb-28 pt-4 lg:max-w-6xl lg:px-6 lg:pb-10 lg:pt-6">
+    <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pb-4 pt-4 lg:max-w-6xl lg:px-6 lg:pb-10 lg:pt-6">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold">📩 Waiting Approvals</h1>

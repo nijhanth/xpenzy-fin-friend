@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import type { AddKind } from '@/components/layout/BottomNavigation';
+import { Dashboard } from './Dashboard';
 import { Auth } from './Auth';
 import { Home } from './Home';
 import { Income } from './Income';
@@ -12,18 +13,20 @@ import { Investments } from './Investments';
 import { Calendar } from './Calendar';
 import { Reports } from './Reports';
 import { Notes } from './Notes';
-import { Security } from './Security';
 import { Settings } from './Settings';
 import { Subscription } from './Subscription';
-import { Dashboard } from './Dashboard';
 import { News } from './News';
 import { WaitingApprovals } from './WaitingApprovals';
 import { LendBorrow } from './LendBorrow';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { IncomeForm } from '@/components/forms/IncomeForm';
-import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { AppUpdatePopup } from '@/components/AppUpdatePopup';
 import { NewUserTour } from '@/components/onboarding/NewUserTour';
+// Screens are bundled with Index on purpose: after a deploy, a stale
+// service-worker shell could open Home but fail every lazy screen chunk
+// (Expenses/Budgets/More never opened). Static imports make page
+// switching work as soon as Home opens, with no chunk fetch to fail.
+import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { OPEN_REMINDER_EVENT, reminderIdFromSearch, requestReminderFocus } from '@/lib/reminderHighlight';
 import { requestAppUpdatesFocus } from '@/lib/appUpdateNotification';
 
@@ -211,8 +214,8 @@ const Index = () => {
   return (
     <AppLayout activeTab={currentScreen} onTabChange={handleTabChange} onAdd={handleAdd}>
       {renderScreen()}
-      <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />
-      <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />
+      {addOpen && <ExpenseForm open={addOpen} onClose={() => setAddOpen(false)} />}
+      {addIncomeOpen && <IncomeForm open={addIncomeOpen} onClose={() => setAddIncomeOpen(false)} />}
       <AppUpdatePopup appUpdate={appUpdate} />
       <NewUserTour currentScreen={currentScreen} />
     </AppLayout>

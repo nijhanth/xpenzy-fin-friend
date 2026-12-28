@@ -9,12 +9,15 @@
  * withdrawal in the period adds the money back to cash left.
  * Existing-balance assignment (earmarking money already in the bank)
  * is excluded from added but included in the saved-in-goals total.
- * Investments added = positive investment transactions (statement
- * snapshots excluded — they are valuations, not cash added) + detailed
- * asset-event purchases (opening/old holdings excluded — no cash moved) + a holding's starting invested amount
- * in its start month when it has no transactions/events (e.g. Digi Gold
- * added as a simple holding). Counting the starting amount everywhere
- * is what makes Added-in-month match Monthly Flow Saved.
+ * Investments added (NET) = positive investment transactions
+ * (statement contributions count; statement snapshots excluded — they
+ * are valuations, not cash added) + detailed asset-event purchases
+ * (opening/old holdings excluded — no cash moved) + a holding's
+ * starting invested amount in its start month when it has no buy
+ * records (e.g. Digi Gold added as a simple holding), minus
+ * redemption/sale/dividend cash returned in the period. Counting the
+ * starting amount everywhere is what makes Added-in-month match
+ * Monthly Flow Saved.
  */
 
 import { isPreOpeningHistory, type OpeningCutoffAccount } from './financialAccounts.ts';
@@ -58,6 +61,22 @@ export function assetEventAddedAmount(event: NonNullable<AddedMoneyData['investm
   // cost in total_value with no quantity × unit price.
   const cost = gross > 0 ? gross : Math.max(0, Number(event.total_value || 0));
   return Math.max(0, cost + Number(event.fees || 0) + Number(event.taxes || 0));
+}
+
+/** Cash returned by an asset sale/dividend (proceeds actually received). */
+export function assetEventReturnedAmount(event: NonNullable<AddedMoneyData['investmentAssetEvents']>[number]): number {
+  if (event.event_type === 'dividend') return Math.max(0, Number(event.total_value || 0));
+  if (event.event_type !== 'sale') return 0;
+  const gross = Number(event.quantity || 0) * Number(event.unit_price || 0);
+  const proceeds = gross > 0 ? gross : Math.max(0, Number(event.total_value || 0));
+  return Math.max(0, proceeds - Number(event.fees || 0) - Number(event.taxes || 0));
+}
+
+/** Cash returned by a redemption transaction (proceeds, not basis). */
+export function investmentTransactionReturnedAmount(entry: NonNullable<AddedMoneyData['investmentTransactions']>[number]): number {
+  if (Number(entry.amount || 0) >= 0 || entry.notes?.startsWith('Statement snapshot:')) return 0;
+  const proceeds = entry.notes?.match(/Manual redemption: proceeds=([0-9.]+)/)?.[1];
+  return proceeds ? Number(proceeds) : Math.abs(Number(entry.amount || 0));
 }
 
 /**
@@ -140,28 +159,32 @@ export function savingsAddedInRange(data: AddedMoneyData, start: string, end: st
   return total;
 }
 
-/** Investments added with date in [start, end] (yyyy-mm-dd, inclusive). */
+/** Net investments added with date in [start, end] (yyyy-mm-dd, inclusive). */
 export function investmentsAddedInRange(data: AddedMoneyData, start: string, end: string, includePreOpeningHistory = false): number {
   const inRange = (date?: string) => Boolean(date && date >= start && date <= end);
+  const counts = (accountId: string | null | undefined, date?: string) =>
+    includePreOpeningHistory || !isPreOpeningHistory(data.accounts, accountId, date);
   let total = (data.investmentTransactions || [])
-    .filter((entry) => inRange(entry.date) && Number(entry.amount || 0) > 0
-      && !entry.notes?.startsWith('Statement snapshot:')
-      && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, entry.account_id, entry.date)))
-    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+    .filter((entry) => inRange(entry.date) && counts(entry.account_id, entry.date)
+      && !entry.notes?.startsWith('Statement snapshot:'))
+    .reduce((sum, entry) => sum + (Number(entry.amount || 0) > 0
+      ? Number(entry.amount || 0)
+      : -investmentTransactionReturnedAmount(entry)), 0);
   total += (data.investmentAssetEvents || [])
-    .filter((event) => inRange(event.date)
-      && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, event.account_id, event.date)))
-    .reduce((sum, event) => sum + assetEventAddedAmount(event), 0);
+    .filter((event) => inRange(event.date) && counts(event.account_id, event.date))
+    .reduce((sum, event) => sum + assetEventAddedAmount(event) - assetEventReturnedAmount(event), 0);
   for (const investment of data.investments || []) {
     if (investment.notes?.startsWith('Imported from mutual fund statement snapshots.')
       || investment.notes?.startsWith('Imported from Angel One statement snapshots.')) continue;
-    const hasTransactions = (data.investmentTransactions || [])
-      .some((entry) => entry.investment_id === investment.id);
-    const hasEvents = (data.investmentAssetEvents || [])
-      .some((event) => event.investment_id === investment.id);
-    if (hasTransactions || hasEvents) continue;
+    const hasBuyRecords = (data.investmentTransactions || [])
+      .some((entry) => entry.investment_id === investment.id && Number(entry.amount || 0) > 0
+        && !entry.notes?.startsWith('Statement snapshot:'))
+      || (data.investmentAssetEvents || [])
+        .some((event) => event.investment_id === investment.id
+          && (event.event_type === 'purchase' || event.event_type === 'opening'));
+    if (hasBuyRecords) continue;
     const startingInvestment = Number(investment.initial_invested || investment.invested || 0);
-    if (startingInvestment > 0 && inRange(investment.date) && (includePreOpeningHistory || !isPreOpeningHistory(data.accounts, null, investment.date))) total += startingInvestment;
+    if (startingInvestment > 0 && inRange(investment.date) && counts(null, investment.date)) total += startingInvestment;
   }
   return total;
 }

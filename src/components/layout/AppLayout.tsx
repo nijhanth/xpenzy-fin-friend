@@ -1,8 +1,7 @@
 import { BottomNavigation, type AddKind } from './BottomNavigation';
-import { FloatingAIAssistant } from '@/components/ui/floating-ai-assistant';
 import { DriveBackupReminderBanner } from '@/components/settings/DriveBackupReminderBanner';
 import { cn } from '@/lib/utils';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useFinancial } from '@/contexts/FinancialContext';
 import { unmappedMoneySummary } from '@/lib/moneySelectors';
 import { AccountManagement } from '@/components/settings/AccountManagement';
@@ -10,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { MapEntriesDialog } from '@/components/ui/bulk-account-map';
 import { processDueRecurring } from '@/lib/recurringExpenseService';
 import { useToast } from '@/hooks/use-toast';
+// AI assistant loads after first paint, not before the app can open.
+const FloatingAIAssistant = lazy(() => import('@/components/ui/floating-ai-assistant').then((m) => ({ default: m.FloatingAIAssistant })));
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -83,7 +84,7 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     {glow === 'gradient' && <div aria-hidden className="pointer-events-none fixed inset-0 bg-[linear-gradient(160deg,#ecfdf5,#fff7ed_45%,#fdf2f8)] dark:bg-[linear-gradient(160deg,#052e22,#1c1917_50%,#2b0f1c)]" />}
     {glow === 'dots' && <div aria-hidden className="pointer-events-none fixed inset-0 opacity-60 [background-image:radial-gradient(circle,hsl(var(--primary)/0.18)_1.5px,transparent_1.5px)] [background-size:22px_22px]" />}
     {glow === 'waves' && <div aria-hidden className="pointer-events-none fixed inset-0 bg-[radial-gradient(60%_40%_at_20%_0%,rgba(16,185,129,.28),transparent_70%),radial-gradient(55%_38%_at_90%_18%,rgba(59,130,246,.24),transparent_70%),radial-gradient(50%_35%_at_50%_100%,rgba(245,158,11,.22),transparent_70%)]" />}
-    <main className={cn('relative min-h-screen min-w-0 pb-[calc(11.5rem+env(safe-area-inset-bottom))] lg:pb-10 lg:pl-60 pt-[env(safe-area-inset-top)]', className)}>
+    <main className={cn('relative min-h-screen min-w-0 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:pb-6 lg:pl-60 pt-[env(safe-area-inset-top)]', activeTab === 'reports' && 'pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-6', className)}>
       {/* Drive backup due reminder; Settings shows its own due card. */}
       {activeTab !== 'settings' && activeTab !== 'security' && (
         <DriveBackupReminderBanner onOpenSettings={() => onTabChange('settings')} />
@@ -116,7 +117,7 @@ export const AppLayout = ({ children, className, activeTab, onTabChange, onAdd }
     </main>
     <MapEntriesDialog open={mapEntriesOpen} onClose={() => setMapEntriesOpen(false)} />
     <BottomNavigation activeTab={activeTab} onTabChange={onTabChange} onAdd={onAdd} />
-    <FloatingAIAssistant hideLauncher={activeTab === 'reports'} />
+    <Suspense fallback={null}><FloatingAIAssistant hideLauncher={activeTab === 'reports'} /></Suspense>
   </div>
   );
 };

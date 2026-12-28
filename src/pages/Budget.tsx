@@ -23,6 +23,7 @@ import { format, getYear, getMonth } from 'date-fns';
 import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeBudgetName, roundToPaise, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, withMergedDuplicateDisplay, type MatchedEntry } from '@/lib/budgetTotals';
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
+import { budgetExtraWarning } from '@/lib/accountSummary';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { netWorthSnapshot } from '@/lib/moneySelectors';
 import { getOnline } from '@/lib/connectivity';
@@ -964,7 +965,7 @@ export const Budget = () => {
   if (!hasCompleteSnapshot) return <FinancialLoadGate label="budgets" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-40 sm:p-4 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-4 sm:p-4 animate-fade-in">
       <FinancialLoadNotice />
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">
@@ -989,6 +990,15 @@ export const Budget = () => {
             : <b>{shownBudgets.length === 0 && !monthSummary ? 'No budgets in this view' : 'Safe ₹0/day'}</b>}
         </p>
         <p className="break-words text-xs font-medium tabular-nums text-white">{t('planLeft')} {inrExactSigned(remainingBudget)} · {t('used')} {inrExact(totalSpent)} {t('of')} {inrExact(totalBudget)}</p>
+        {monthSummary && (() => {
+          const warning = budgetExtraWarning(totalBudget, monthSummary.income);
+          if (!warning) return null;
+          return (
+            <p role="alert" className="mt-2 rounded-xl bg-amber-400/20 px-3 py-2 text-xs font-semibold tabular-nums text-amber-100">
+              Budget plan {inr(warning.plan)} · {warning.incomeMissing ? 'Income not added yet' : <>Income {inr(warning.income)} · Extra {inr(warning.extra)} from old balance</>}
+            </p>
+          );
+        })()}
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
           <div className={`h-full rounded-full transition-all ${budgetUsage >= 100 ? 'bg-red-400' : budgetUsage >= 80 ? 'bg-amber-300' : 'bg-emerald-300'}`} style={{ width: `${budgetUsage}%` }} />
         </div>
