@@ -12,11 +12,13 @@ const notes = [
 ];
 const money = summarizeReminderMoney(notes, '2026-12-28');
 assert.deepEqual(money.toReceive, {
-  total: 6340, overdueAmount: 6340, overdueCount: 1,
+  total: 6340, nowAmount: 6340, nowCount: 1, futureAmount: 0, futureCount: 0,
+  overdueAmount: 6340, overdueCount: 1,
   upcomingAmount: 0, upcomingCount: 0, thisMonthAmount: 6340, thisMonthCount: 1,
 });
 assert.deepEqual(money.toPay, {
-  total: 36940, overdueAmount: 0, overdueCount: 0,
+  total: 36940, nowAmount: 25440, nowCount: 1, futureAmount: 11500, futureCount: 1,
+  overdueAmount: 0, overdueCount: 0,
   upcomingAmount: 36940, upcomingCount: 2, thisMonthAmount: 25440, thisMonthCount: 1,
 });
 assert.equal(summarizeStillToPay(notes, '2026-12-28').total, 36940);
@@ -28,3 +30,13 @@ assert.equal(reminderDirection({ title: 'Rent', category: 'Bills' }), 'pay');
 assert.equal(reminderDirection({ title: 'Nippon MF SIP', category: 'Investment' }), 'pay');
 
 console.log('reminderRepeat tests passed');
+
+// Overdue from last month counts in now, not future, no double count.
+const mixed = summarizeReminderMoney([
+  { title: 'Old EMI', amount: 1000, due_date: '2026-11-15', is_completed: false },
+  { title: 'Dec EMI', amount: 2000, due_date: '2026-12-30', is_completed: false },
+  { title: 'Jan EMI', amount: 4000, due_date: '2027-01-15', is_completed: false },
+], '2026-12-28');
+assert.equal(mixed.toPay.nowAmount, 3000);
+assert.equal(mixed.toPay.futureAmount, 4000);
+assert.equal(mixed.toPay.total, 7000);
