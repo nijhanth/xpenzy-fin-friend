@@ -20,7 +20,7 @@ import { BudgetCategory } from '@/types/financial';
 import { EditDeleteMenu } from '@/components/ui/edit-delete-menu';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
-import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeBudgetName, roundToPaise, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, type MatchedEntry } from '@/lib/budgetTotals';
+import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeBudgetName, roundToPaise, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, withMergedDuplicateDisplay, type MatchedEntry } from '@/lib/budgetTotals';
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
@@ -351,7 +351,7 @@ export const Budget = () => {
         isDuplicate: (duplicateCounts.get(duplicateBudgetKey(budget, duplicateFallback)) || 0) > 1,
       };
     });
-  }, [filteredBudgets, data.expenses, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth]);
+  }, [filteredBudgets, data.expenses, data.accounts, data.investmentTransactions, data.investmentAssetEvents, data.savingsTransactions, selectedYear, selectedMonth, selectedWeek]);
 
   // Unbudgeted = expenses in the selected date view whose category has no
   // budget relevant to that view (not a whole extra year of expenses).
@@ -803,8 +803,17 @@ export const Budget = () => {
     + (newBudget.period === 'yearly' && Number.isFinite(enteredBudgetLimit) ? enteredBudgetLimit : 0);
   const yearlyPeriodLabel = `${format(new Date(yearlySummary.startYear, yearlySummary.startMonth), 'MMM yyyy')} – ${format(new Date(yearlySummary.endYear, yearlySummary.endMonth), 'MMM yyyy')}`;
 
-  const shownBudgets = (periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter))
-    .slice().sort((a, b) => (b.spent / Math.max(1, b.limit_amount)) - (a.spent / Math.max(1, a.limit_amount)));
+  // Duplicate cards share ONE combined spent/total (merged union), so
+  // no card stays stale at ₹4,839 while its duplicate shows ₹4,919.
+  // Recomputed from current expenses: save/delete refreshes all cards.
+  const shownBudgets = withMergedDuplicateDisplay(
+    periodFilter === 'all' ? budgetsWithRealSpent : budgetsWithRealSpent.filter((b) => b.period === periodFilter),
+    {
+      year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
+      month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
+      week: selectedWeek === -1 ? Math.ceil(currentDate.getDate() / 7) : selectedWeek,
+    },
+  ).slice().sort((a, b) => (b.displaySpent / Math.max(1, b.displayLimit)) - (a.displaySpent / Math.max(1, a.displayLimit)));
   // Duplicates merged for every total/count: limits summed (Food
   // ₹300 + ₹1,500 = ₹1,800 plan), spend counted once. Cards stay
   // individual with their warning; only aggregation merges, matching
@@ -1567,8 +1576,8 @@ export const Budget = () => {
         ) : (
           <>
             {shownBudgets.map((budget) => {
-              const pct = budget.limit_amount > 0 ? (budget.spent / budget.limit_amount) * 100 : 0;
-              const remaining = budget.limit_amount - budget.spent;
+              const pct = budget.displayLimit > 0 ? (budget.displaySpent / budget.displayLimit) * 100 : 0;
+              const remaining = budget.displayLimit - budget.displaySpent;
               const barColor = pct > 100 ? 'linear-gradient(90deg,#f87171,#dc2626)' : pct >= 80 ? 'linear-gradient(90deg,#fbbf24,#f59e0b)' : 'linear-gradient(90deg,#34d399,#059669)';
               const leftColor = pct > 100 ? 'text-red-500' : pct >= 80 ? 'text-amber-500' : 'text-emerald-500';
               const glow = pct > 100 ? 'rgba(220,38,38,.55)' : pct >= 80 ? 'rgba(245,158,11,.5)' : 'rgba(5,150,105,.45)';
@@ -1579,8 +1588,8 @@ export const Budget = () => {
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{categoryDisplay(budget.category).label}</h3><p className="truncate text-[11px] text-muted-foreground">{categoryDisplay(budget.category).detail}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        ₹{budget.spent.toLocaleString(locale)} / ₹{budget.limit_amount.toLocaleString(locale)}
-                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.limit_amount / 12).toLocaleString(locale)}/month` : ''}
+                        ₹{budget.displaySpent.toLocaleString(locale)} / ₹{budget.displayLimit.toLocaleString(locale)}{budget.duplicateCount > 1 ? ` combined (${budget.duplicateCount} budgets)` : ''}
+                        {budget.period === 'yearly' ? ` · ≈ ₹${Math.round(budget.displayLimit / 12).toLocaleString(locale)}/month` : ''}
                       </p>
                       <p className="truncate text-[11px] text-muted-foreground">{budgetPeriodLabel(budget)}</p>
                       {budget.isDuplicate && (() => {
@@ -1604,7 +1613,7 @@ export const Budget = () => {
                       onDelete={() => handleDeleteBudget(budget.id)}
                       itemName="budget"
                       deleteTitle="Delete this budget?"
-                      deleteDescription={`“${budget.category}” · ₹${Number(budget.limit_amount || 0).toLocaleString(locale)} limit · ${budgetPeriodLabel(budget)} · ₹${Number(budget.spent || 0).toLocaleString(locale)} spent/saved. The budget plan is removed; your entries stay. This cannot be undone.`}
+                      deleteDescription={`“${budget.category}” · ₹${Number(budget.limit_amount || 0).toLocaleString(locale)} limit · ${budgetPeriodLabel(budget)} · ₹${Number(budget.displaySpent || 0).toLocaleString(locale)} combined spent/saved. The budget plan is removed; your entries stay. This cannot be undone.`}
                     />
                   </div>
                   <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-muted">
