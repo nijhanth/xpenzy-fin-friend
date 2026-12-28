@@ -119,6 +119,80 @@ export function allocationsForExpense(data: FinancialData, expenseId: string): O
   return out;
 }
 
+/** Display maths for the edit/add split summary. The paid-account part
+ * is only its free balance; mapped sources make up the extra. The
+ * summary total is the sum of the shown parts, so an over/under-mapped
+ * split can never render a false equation. */
+export function overspendSplitDisplay(
+  amount: number,
+  availableBalance: number,
+  allocations: OverspendAllocation[],
+) {
+  const total = round2(Math.max(0, Number(amount || 0)));
+  const available = Number.isFinite(availableBalance)
+    ? Math.max(0, round2(availableBalance)) : total;
+  const extraNeeded = round2(Math.max(0, total - available));
+  const paidPart = round2(Math.min(total, available));
+  const mappedTotal = round2(allocations.reduce((sum, a) => sum + Number(a.amount || 0), 0));
+  return {
+    extraNeeded,
+    paidPart,
+    mappedTotal,
+    remaining: round2(extraNeeded - mappedTotal),
+    summaryTotal: round2(paidPart + mappedTotal),
+  };
+}
+
+/** Auto-adjust mapped sources when the user changes amount/account/date
+ * after the form has opened. `previousExtra === null` is the opening
+ * baseline: existing allocations are the actual saved extra and must
+ * be shown unchanged, never inflated by a stale baseline from a
+ * previous dialog open. */
+export function adjustAllocationsForExtraChange(
+  allocations: OverspendAllocation[],
+  previousExtra: number | null,
+  extraNeeded: number,
+  capacityFor: (allocation: OverspendAllocation) => number = () => Number.POSITIVE_INFINITY,
+): OverspendAllocation[] {
+  if (previousExtra === null || previousExtra === extraNeeded || !allocations.length) {
+    return allocations;
+  }
+  if (extraNeeded <= 0) return [];
+  const delta = round2(extraNeeded - previousExtra);
+  const next = allocations.map((a, i) => {
+    if (i !== allocations.length - 1) return a;
+    const capacity = capacityFor(a);
+    const wanted = Math.max(0, round2(Number(a.amount || 0) + delta));
+    return {
+      ...a,
+      amount: Number.isFinite(capacity) ? Math.min(wanted, Math.max(0, capacity)) : wanted,
+    };
+  }).filter(a => Number(a.amount) > 0);
+  return next.length ? next : allocations;
+}
+
+/** Goal name(s) for expense details. Overspend expenses store the goal
+ * in linked source records, not expense.goalId, so derive it from the
+ * mapping; a direct goal link is shown by name only. */
+export function linkedGoalSummary(
+  data: FinancialData,
+  expense: { id: string; goalId?: string | null },
+): string {
+  const parts: string[] = [];
+  const mappedGoalIds = new Set<string>();
+  for (const allocation of allocationsForExpense(data, expense.id)) {
+    if (allocation.kind !== 'savings_goal' || !allocation.goalId) continue;
+    mappedGoalIds.add(allocation.goalId);
+    const name = data.savings.find(goal => goal.id === allocation.goalId)?.name;
+    if (name) parts.push(`${name} · ₹${round2(allocation.amount).toLocaleString('en-IN')} extra`);
+  }
+  if (expense.goalId && !mappedGoalIds.has(expense.goalId)) {
+    const name = data.savings.find(goal => goal.id === expense.goalId)?.name;
+    if (name) parts.push(name);
+  }
+  return parts.join(', ');
+}
+
 export function goalAllocationsInAccount(data: FinancialData, accountId: string) {
   return data.savings.map(goal => {
     const used = data.expenses.filter(e => e.goalId === goal.id).reduce((s,e)=>s+Number(e.amount||0),0);

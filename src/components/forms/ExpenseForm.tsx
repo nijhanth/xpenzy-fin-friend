@@ -19,7 +19,7 @@ import { AccountPicker } from '@/components/forms/AccountPicker';
 import { getAccountBalances, getDefaultAccountId } from '@/lib/financialAccounts';
 import { CategoryPicker } from '@/components/forms/CategoryPicker';
 import { categoryMatchesBudget, resolveCategory } from '@/lib/categoryTaxonomy';
-import { accountFreeBalance, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, goalAvailable, goalKeptAllocations, validateAllocations } from '@/lib/overspend';
+import { accountFreeBalance, adjustAllocationsForExtraChange, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, goalAvailable, goalKeptAllocations, overspendSplitDisplay, validateAllocations } from '@/lib/overspend';
 import type { OverspendAllocation, OverspendSourceKind } from '@/types/financial';
 
 const expenseSchema = z.object({
@@ -62,6 +62,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const [newGoal, setNewGoal] = React.useState({ name: '', target: '', current: '', keptAccountId: '' });
   const submitLock = useRef(false);
   const initializedForRef = useRef<string | null>(null);
+  const [initializedKey, setInitializedKey] = React.useState<string | null>(null);
+  const prevExtraRef = useRef<number | null>(null);
 
   const form = useForm<ExpenseFormData>({
     resolver: zodResolver(expenseSchema),
@@ -127,29 +129,39 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
 
   // Load existing data when editing
   useEffect(() => {
-    if (!open) { initializedForRef.current = null; return; }
+    if (!open) {
+      initializedForRef.current = null;
+      prevExtraRef.current = null;
+      setInitializedKey(null);
+      return;
+    }
     const initKey = editingId || 'new';
     if (initializedForRef.current === initKey) return;
-    initializedForRef.current = initKey;
-    if (open && !editingId) setRelatedReminderId('');
-    if (editingId && open) {
+    if (editingId) {
       const existingEntry = data.expenses.find(entry => entry.id === editingId);
-      if (existingEntry) {
-        setRelatedReminderId(existingEntry.linkedNoteId ?? '');
-        setAllocations(allocationsForExpense(data, editingId)); setShowMapping(false); setSplitSelecting(false);
-        form.reset({
-          amount: existingEntry.amount,
-          date: existingEntry.date,
-          category: resolveCategory(existingEntry.customCategory || existingEntry.category, existingEntry.subcategory).value,
-          paymentMode: existingEntry.paymentMode as any,
-          accountId: existingEntry.accountId ?? '',
-          notes: existingEntry.notes,
-          customCategory: '',
-          subcategory: resolveCategory(existingEntry.customCategory || existingEntry.category, existingEntry.subcategory).sub,
-          goalId: existingEntry.goalId ?? null
-        });
-      }
-    } else if (!editingId) {
+      // Wait for the saved expense + mapping records; rendering before
+      // this shows a transient wrong split (e.g. Wallet ₹0 + Goal ₹1,500).
+      if (!existingEntry) return;
+      initializedForRef.current = initKey;
+      prevExtraRef.current = null;
+      setRelatedReminderId(existingEntry.linkedNoteId ?? '');
+      const existingAllocations = allocationsForExpense(data, editingId);
+      setAllocations(existingAllocations); setShowMapping(existingAllocations.length > 0); setSplitSelecting(false);
+      form.reset({
+        amount: existingEntry.amount,
+        date: existingEntry.date,
+        category: resolveCategory(existingEntry.customCategory || existingEntry.category, existingEntry.subcategory).value,
+        paymentMode: existingEntry.paymentMode as any,
+        accountId: existingEntry.accountId ?? '',
+        notes: existingEntry.notes,
+        customCategory: '',
+        subcategory: resolveCategory(existingEntry.customCategory || existingEntry.category, existingEntry.subcategory).sub,
+        goalId: existingEntry.goalId ?? null
+      });
+      setInitializedKey(initKey);
+    } else {
+      initializedForRef.current = initKey;
+      prevExtraRef.current = null;
       form.reset({
         amount: 0,
         date: new Date().toISOString().split('T')[0],
@@ -162,8 +174,9 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         goalId: null
       });
       setRelatedReminderId(''); setAllocations([]); setShowMapping(false); setSplitSelecting(false);
+      setInitializedKey(initKey);
     }
-  }, [editingId, open]); // initialize once per open; data refresh/save errors must preserve typed fields
+  }, [editingId, open, data]); // initialize once per open; data refresh/save errors must preserve typed fields
 
   // Active goals (status === 'active' OR no status set yet)
   const activeGoals = useMemo(
@@ -207,10 +220,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
   const cleanData = React.useMemo(() => dataWithoutExpenseMapping(data, editingId), [data, editingId]);
   const availableBalance = watchedAccountId && expenseDate
     ? expenseAvailableBalance(data, watchedAccountId, expenseDate, editingId) : 0;
-  const extraNeeded = Number.isFinite(availableBalance)
-    ? Math.max(0, Math.round((Number(watchedAmount || 0) - availableBalance) * 100) / 100) : 0;
-  const mappedTotal = allocations.reduce((sum, a) => sum + Number(a.amount || 0), 0);
-  const mappingRemaining = Math.round((extraNeeded - mappedTotal) * 100) / 100;
+  const formReady = initializedKey === (editingId || 'new');
+  const splitDisplay = overspendSplitDisplay(Number(watchedAmount || 0), availableBalance, allocations);
+  const extraNeeded = splitDisplay.extraNeeded;
+  const mappingRemaining = splitDisplay.remaining;
   const selectedAccount = data.accounts.find(a => a.id === watchedAccountId);
   const capacityFor = (a: OverspendAllocation) => {
     if (a.kind === 'account' && a.accountId) return Math.max(0, accountFreeBalance(cleanData, a.accountId));
@@ -228,27 +241,17 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
       || ((a.kind === 'borrowed' || a.kind === 'credit_card') && !a.personName?.trim())
       ? 'Choose/name every extra-money source.' : null).find(Boolean)
     : null;
-  // Editing amount/account/date auto-adjusts the mapped total and
-  // summary instead of leaving a stale extra amount to fix manually.
-  const prevExtraRef = useRef<number | null>(null);
+  // Editing amount/account/date after opening auto-adjusts the mapped
+  // total. The first ready render only sets the baseline, so a saved
+  // ₹500 extra stays ₹500 instead of being inflated by a stale baseline.
   useEffect(() => {
+    if (!formReady) { prevExtraRef.current = null; return; }
     const prev = prevExtraRef.current;
     prevExtraRef.current = extraNeeded;
     if (prev === null || prev === extraNeeded) return;
-    setAllocations(current => {
-      if (!current.length) return current;
-      if (extraNeeded <= 0) return [];
-      const delta = Math.round((extraNeeded - prev) * 100) / 100;
-      const next = current.map((a, i) => {
-        if (i !== current.length - 1) return a;
-        const capacity = capacityFor(a);
-        const wanted = Math.max(0, Math.round((Number(a.amount || 0) + delta) * 100) / 100);
-        return { ...a, amount: Number.isFinite(capacity) ? Math.min(wanted, Math.max(0, capacity)) : wanted };
-      }).filter(a => Number(a.amount) > 0);
-      return next.length ? next : current;
-    });
+    setAllocations(current => adjustAllocationsForExtraChange(current, prev, extraNeeded, capacityFor));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [extraNeeded]);
+  }, [extraNeeded, formReady]);
   const openMapping = () => {
     // No default source. Existing accounts/goals are shown first and
     // the user selects one; Borrowed is never pre-selected.
@@ -403,6 +406,9 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {!formReady ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">Loading expense…</p>
+            ) : (<>
             <FormField
               control={form.control}
               name="amount"
@@ -574,7 +580,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                   </div>
                   <div className="rounded-xl bg-background p-3 text-sm">
                     <p className="font-semibold">Confirm split</p>
-                    <p>{selectedAccount?.name || 'Account'} ₹{Math.min(Number(watchedAmount||0), availableBalance).toLocaleString('en-IN')}{allocations.map(a=>{const n=a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`;return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{Number(watchedAmount||0).toLocaleString('en-IN')}</p>
+                    <p>{selectedAccount?.name || 'Account'} ₹{splitDisplay.paidPart.toLocaleString('en-IN')}{allocations.map(a=>{const n=a.kind==='account'?data.accounts.find(x=>x.id===a.accountId)?.name:a.kind==='savings_goal'?activeGoals.find(g=>g.id===a.goalId)?.name:a.kind==='investment'?cleanData.investments.find(i=>i.id===a.investmentId)?.name:a.kind==='credit_card'?`Credit card${a.personName?' · '+a.personName:''}`:`Borrowed${a.personName?' · '+a.personName:''}`;return ` + ${n||'Source'} ₹${Number(a.amount||0).toLocaleString('en-IN')}`;}).join('')} = ₹{splitDisplay.summaryTotal.toLocaleString('en-IN')}</p>
                     <p className={mappingRemaining===0?'text-green-600':'text-destructive'}>{mappingRemaining===0?'Fully mapped. Bank will not go wrong minus.':`Remaining to map: ₹${mappingRemaining.toLocaleString('en-IN')}`}</p>
                     {allocationError && <p className="text-destructive">{allocationError}</p>}
                   </div>
@@ -693,14 +699,14 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({ open, onClose, editing
                 )}
               </>
             )}
-
+            </>)}
             </div>
 
             <div className="sticky bottom-0 flex shrink-0 justify-end gap-2 border-t border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
               <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none" onClick={onClose} disabled={form.formState.isSubmitting}>
                 Cancel
               </Button>
-              <Button type="submit" className="h-11 flex-[1.4] bg-gradient-expense sm:flex-none" disabled={form.formState.isSubmitting} aria-busy={form.formState.isSubmitting}>
+              <Button type="submit" className="h-11 flex-[1.4] bg-gradient-expense sm:flex-none" disabled={!formReady || form.formState.isSubmitting} aria-busy={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? 'Saving…' : isEditing ? 'Update Expense' : 'Add Expense'}
               </Button>
             </div>

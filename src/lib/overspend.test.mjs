@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountFreeBalance, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, simulateOverspend, validateAllocations } from './overspend.ts';
+import { accountFreeBalance, adjustAllocationsForExtraChange, allocationsForExpense, dataWithoutExpenseMapping, expenseAvailableBalance, goalAllocationPortions, linkedGoalSummary, overspendSplitDisplay, simulateOverspend, validateAllocations } from './overspend.ts';
 import { allocatedByAccount, goalAllocations } from './moneySelectors.ts';
 
 const data = {
@@ -148,4 +148,29 @@ test('partially assigned goal: extra deduction reduces kept-account allocation f
   assert.equal(clean.savings.find(g=>g.id==='emg').current,10000);
   assert.equal(allocatedByAccount(clean).get('icici'),7000);
   assert.equal(accountFreeBalance(clean,'icici'),208);
+});
+
+test('edit display: saved Emergency extra 500 stays 500, summary Wallet 1000 + Goal 500 = 1500', () => {
+  const saved=[{kind:'savings_goal',amount:500,goalId:'emg'}];
+  // Opening baseline (previousExtra null) must not inflate the saved
+  // extra, even if a previous dialog left a stale baseline behind.
+  assert.deepEqual(adjustAllocationsForExtraChange(saved,null,500),saved);
+  assert.deepEqual(overspendSplitDisplay(1500,1000,saved),{
+    extraNeeded:500,paidPart:1000,mappedTotal:500,remaining:0,summaryTotal:1500,
+  });
+  // Over-mapped display can never claim a false equation.
+  assert.deepEqual(overspendSplitDisplay(1500,1000,[{kind:'savings_goal',amount:1000,goalId:'emg'}]),{
+    extraNeeded:500,paidPart:1000,mappedTotal:1000,remaining:-500,summaryTotal:2000,
+  });
+  // After opening, a real amount change still auto-adjusts.
+  assert.deepEqual(adjustAllocationsForExtraChange(saved,500,200),
+    [{kind:'savings_goal',amount:200,goalId:'emg'}]);
+});
+
+test('details linked goal derives Emergency Fund extra from mapping records', () => {
+  const d=walletData({id:'emg',name:'Emergency Fund',target:10000,current:9500,kept_account_id:'bank'});
+  d.savingsTransactions=[{id:'s1',savings_goal_id:'emg',amount:-500,date:'2026-12-28',notes:'Extra [xpenzy-overspend:e1]',account_transfer_id:'t1'}];
+  assert.equal(linkedGoalSummary(d,{id:'e1',goalId:null}),'Emergency Fund · ₹500 extra');
+  assert.equal(linkedGoalSummary(d,{id:'other',goalId:'emg'}),'Emergency Fund');
+  assert.equal(linkedGoalSummary(d,{id:'other',goalId:null}),'');
 });
