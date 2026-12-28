@@ -664,10 +664,6 @@ export const Notes = () => {
   const next7DaysEnd = new Date(today);
   next7DaysEnd.setDate(next7DaysEnd.getDate() + 7);
   const next7DaysEndKey = [next7DaysEnd.getFullYear(), String(next7DaysEnd.getMonth() + 1).padStart(2, '0'), String(next7DaysEnd.getDate()).padStart(2, '0')].join('-');
-  // To pay and To receive are separate: "Receive from Siddarth" is
-  // money coming in, never part of Still to pay. Totals cover all
-  // active reminders (overdue + upcoming), not this month only.
-  const reminderMoney = summarizeReminderMoney(displayNotes, todayKey);
   const monthLabel = today.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
   // Paid months of monthly/auto reminders (Netflix December): the card
   // rolled to next month, so history is derived for Completed only.
@@ -717,6 +713,33 @@ export const Notes = () => {
     const matchesSearch = !query || [entry.title, entry.category].some((value) => value.toLowerCase().includes(query));
     return matchesCategory && matchesDate && matchesSearch;
   });
+  // Hero totals follow the selected filters (status/category/date/
+  // search), so changing a filter updates the amounts. To pay and
+  // To receive stay separate; big = current month + overdue within
+  // the filter, small = future. Completed shows paid/received totals
+  // including derived paid-month history.
+  const reminderMoney = summarizeReminderMoney(
+    [
+      ...filteredNotes,
+      ...(activeFilter === 'completed'
+        ? visibleHistory.map((entry) => ({
+            title: entry.title, category: entry.category, amount: entry.amount,
+            due_date: entry.paidDate, is_completed: true,
+          }))
+        : []),
+    ],
+    todayKey,
+    { includeCompleted: activeFilter === 'completed' },
+  );
+  const heroFilterLabel = [
+    filterOptions.find((option) => option.id === activeFilter)?.label,
+    selectedCategory !== 'all' ? selectedCategory : null,
+    dateFilter === 'today' ? 'Due today'
+      : dateFilter === 'next7days' ? 'Next 7 days'
+      : dateFilter === 'thisMonth' ? 'This month'
+      : dateFilter === 'custom' ? 'Custom dates' : null,
+    searchQuery.trim() ? `“${searchQuery.trim()}”` : null,
+  ].filter(Boolean).join(' · ');
   const hasActiveFilters = activeFilter !== 'all'
     || selectedCategory !== 'all'
     || dateFilter !== 'all'
@@ -868,7 +891,7 @@ export const Notes = () => {
                       setPulseReminderId(null);
                     }
                   }}
-                  className={`scroll-mt-24 overflow-hidden rounded-[24px] shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'border-border/70 opacity-70' : attention === 'overdue' ? 'border-2 border-rose-500/70 bg-rose-500/[0.04] ring-2 ring-rose-500/20' : attention ? 'border-2 border-amber-500/70 bg-amber-500/[0.05] ring-2 ring-amber-500/20' : 'border-emerald-600/15 bg-white shadow-[0_8px_24px_-16px_rgba(4,120,87,0.35)] dark:bg-card'} ${isFocus ? 'ring-4 ring-primary/30' : ''} ${pulseReminderId === note.id ? 'reminder-focus-pulse' : ''}`}
+                  className={`scroll-mt-24 overflow-hidden rounded-[24px] shadow-sm transition-shadow hover:shadow-md ${note.is_completed ? 'border-border/70 opacity-70' : attention === 'overdue' ? 'border-2 border-rose-500/70 bg-rose-500/[0.04] ring-2 ring-rose-500/20' : attention ? 'border-2 border-amber-500/70 bg-amber-500/[0.05] ring-2 ring-amber-500/20' : 'border-emerald-600/25 bg-gradient-to-br from-white via-emerald-50/80 to-teal-50/60 shadow-[0_10px_28px_-16px_rgba(4,120,87,0.45)] dark:from-emerald-950/60 dark:via-card dark:to-teal-950/40'} ${isFocus ? 'ring-4 ring-primary/30' : ''} ${pulseReminderId === note.id ? 'reminder-focus-pulse' : ''}`}
                 >
                   <CardContent className="p-3.5 sm:p-5">
                     <div className="flex items-start gap-3">
@@ -877,7 +900,7 @@ export const Notes = () => {
                             <SubscriptionBrandIcon title={note.title} />
                             {note.is_completed && <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm ring-2 ring-white dark:ring-zinc-900"><Check className="h-3 w-3" strokeWidth={3} /></span>}
                           </span>
-                        : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${note.is_completed ? 'bg-muted text-muted-foreground' : attention === 'overdue' ? 'bg-rose-500/10 text-rose-600' : attention ? 'bg-amber-500/10 text-amber-600' : 'bg-primary/10 text-primary'}`}>
+                        : <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${note.is_completed ? 'bg-muted text-muted-foreground' : attention === 'overdue' ? 'bg-rose-500/10 text-rose-600' : attention ? 'bg-amber-500/10 text-amber-600' : 'bg-gradient-to-br from-emerald-600 to-teal-600 text-white shadow-sm ring-1 ring-amber-300/40'}`}>
                             {note.is_completed ? <Check className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
                           </span>}
                       <div className="min-w-0 flex-1">
@@ -1026,26 +1049,30 @@ export const Notes = () => {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-8 pt-4 sm:px-6">
-      <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-white via-emerald-50 to-teal-50 p-4 text-emerald-950 shadow-[0_12px_32px_-16px_rgba(4,120,87,0.35)] ring-1 ring-emerald-600/15 dark:from-emerald-950 dark:via-emerald-900/70 dark:to-teal-950 dark:text-white dark:ring-emerald-400/20" aria-label="Reminder summary">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+      <section className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-emerald-800 via-emerald-700 to-teal-800 p-4 text-white shadow-[0_16px_36px_-16px_rgba(4,120,87,0.55)] ring-1 ring-amber-300/30 dark:from-emerald-950 dark:via-emerald-900 dark:to-teal-950 dark:ring-emerald-400/25" aria-label="Reminder summary">
+        <div aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-amber-300/20 blur-2xl" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-16 -left-8 h-36 w-36 rounded-full bg-teal-300/20 blur-2xl" />
+        <div className="relative flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Reminders</h1>
-            <p className="mt-0.5 text-[13px] font-medium text-emerald-800/70 dark:text-emerald-100/70">{monthLabel}</p>
+            <p className="mt-0.5 truncate text-[13px] font-medium text-emerald-50/80">{monthLabel} · {heroFilterLabel}</p>
           </div>
-          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-emerald-600 px-4 font-semibold text-white shadow-sm hover:bg-emerald-500" onClick={() => setShowAddDialog(true)}>
+          <Button data-tour="add-reminder" className="h-11 shrink-0 rounded-full bg-white px-4 font-bold text-emerald-800 shadow-sm hover:bg-emerald-50" onClick={() => setShowAddDialog(true)}>
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="relative mt-3 grid grid-cols-2 gap-2">
           {([
-            { label: 'To pay', summary: reminderMoney.toPay },
-            { label: 'To receive', summary: reminderMoney.toReceive },
+            { label: activeFilter === 'completed' ? 'Paid' : 'To pay', summary: reminderMoney.toPay },
+            { label: activeFilter === 'completed' ? 'Received' : 'To receive', summary: reminderMoney.toReceive },
           ] as const).map(({ label, summary }) => (
-            <div key={label} className="rounded-2xl bg-white/90 px-3.5 py-3 shadow-sm ring-1 ring-emerald-600/10 dark:bg-white/10 dark:ring-white/15">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-200">{label}</p>
-              <p className="mt-1 text-[24px] font-extrabold leading-none tabular-nums sm:text-[28px]">{currency(summary.nowAmount)}</p>
-              <p className="mt-1.5 text-[11px] font-medium tabular-nums text-emerald-900/55 dark:text-white/60">
-                {summary.overdueCount > 0 ? `Incl. overdue ${currency(summary.overdueAmount)} · ` : ''}Future {currency(summary.futureAmount)}
+            <div key={label} className="rounded-2xl bg-white/10 px-3.5 py-3 shadow-inner ring-1 ring-white/20 backdrop-blur-sm">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-200">{label}</p>
+              <p className="mt-1 text-[24px] font-extrabold leading-none tabular-nums sm:text-[28px]">{currency(activeFilter === 'completed' ? summary.total : summary.nowAmount)}</p>
+              <p className="mt-1.5 text-[11px] font-medium tabular-nums text-emerald-50/75">
+                {activeFilter === 'completed'
+                  ? `${summary.nowCount + summary.futureCount} completed`
+                  : `${summary.overdueCount > 0 ? `Incl. overdue ${currency(summary.overdueAmount)} · ` : ''}Future ${currency(summary.futureAmount)}`}
               </p>
             </div>
           ))}
@@ -1080,7 +1107,7 @@ export const Notes = () => {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="scrollbar-hide flex max-w-full snap-x gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1" role="tablist" aria-label="Filter reminders">
             {filterOptions.map(({ id, label }) => (
-              <button key={id} type="button" role="tab" aria-selected={activeFilter === id} onClick={() => setActiveFilter(id)} className={`min-h-11 shrink-0 snap-start rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${activeFilter === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+              <button key={id} type="button" role="tab" aria-selected={activeFilter === id} onClick={() => setActiveFilter(id)} className={`min-h-11 shrink-0 snap-start rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:text-sm ${activeFilter === id ? 'bg-gradient-to-r from-emerald-700 to-teal-700 text-white shadow-sm ring-1 ring-amber-300/40' : 'text-muted-foreground hover:text-foreground'}`}>
                 {label}<span className="ml-1.5 text-[10px] opacity-70">{id === 'all' ? displayNotes.length : id === 'upcoming' ? activeNotes.length - overdueNotes.length : id === 'overdue' ? overdueNotes.length : completedNotes.length + completedHistory.length}</span>
               </button>
             ))}
