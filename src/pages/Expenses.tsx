@@ -475,7 +475,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
   if (isFinancialLoading) return <PageSkeleton label="transactions" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-28 sm:p-6 sm:pb-28 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-3 p-4 pb-4 sm:p-6 sm:pb-6 animate-fade-in">
       <section className="overflow-hidden rounded-[24px] p-4 text-white shadow-lg" style={cardGradient}>
         <div className="flex items-start justify-between gap-3">
           <div>

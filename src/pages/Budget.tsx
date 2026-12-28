@@ -965,7 +965,7 @@ export const Budget = () => {
   if (!hasCompleteSnapshot) return <FinancialLoadGate label="budgets" />;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-40 sm:p-4 animate-fade-in">
+    <div className="mx-auto w-full max-w-6xl space-y-2.5 p-3 pb-4 sm:p-4 animate-fade-in">
       <FinancialLoadNotice />
       <section className="overflow-hidden rounded-[24px] p-3.5 text-white shadow-lg sm:p-4" style={cardGradient}>
         <div className="flex items-start justify-between gap-2">

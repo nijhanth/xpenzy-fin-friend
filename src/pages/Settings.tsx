@@ -797,7 +797,7 @@ export const Settings = ({ appUpdate, onNavigate }: SettingsProps) => {
   const closeRestoreDialog = () => { setRestorePreview(null); setRestoreSource(null); setRestoreResult(null); };
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-24 sm:space-y-4 animate-fade-in sm:p-6 lg:grid lg:max-w-6xl lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0 lg:pb-10 [&>*]:min-w-0">
+    <div className="mx-auto w-full max-w-3xl space-y-3 p-4 pb-4 sm:space-y-4 animate-fade-in sm:p-6 lg:grid lg:max-w-6xl lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0 lg:pb-10 [&>*]:min-w-0">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 overflow-hidden rounded-[28px] lg:col-span-2 bg-[linear-gradient(135deg,#0f2a23,#214b40_70%,#2da66a)] p-5 text-white shadow-lg">
         <div>

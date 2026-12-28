@@ -55,7 +55,7 @@ export const LendBorrow=({initialDirection}:{initialDirection?:'lend'|'borrow'})
   const remove=async(e:LendBorrowEntry)=>{if(!confirm(`Delete ${e.person_name}? Account balance and history will be reversed.`))return;
     if(await run(()=>lendBorrowService.remove(newId(),e.id),'Deleted'))setRemovedIds(prev=>new Set(prev).add(e.id));};
   const accountName=(id:string)=>data.accounts.find(a=>a.id===id)?.name||'Account';
-  return <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-40 pt-4 sm:px-6 md:pb-8">
+  return <div className="mx-auto w-full max-w-6xl space-y-3 px-4 pb-4 pt-4 sm:px-6 md:pb-8">
     <section className="relative overflow-hidden rounded-[24px] p-4 text-white shadow-lg sm:p-5" style={cardGradient} aria-label="Lend and borrow summary">
       <div className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-white/10 blur-2xl" aria-hidden />
       <div className="relative flex items-start justify-between gap-3">
