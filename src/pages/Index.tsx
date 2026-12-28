@@ -42,7 +42,10 @@ const initialScreenFromUrl = (): string => {
     const params = new URLSearchParams(window.location.search);
     if (reminderIdFromSearch(window.location.search)) return 'notes';
     const screen = params.get('screen');
-    return screen && KNOWN_SCREENS.has(screen) ? screen : 'dashboard';
+    // Default Home after login/open. Only explicit deep links
+    // (?screen=x&deep=1, or reminder link above) open another page;
+    // a leftover ?screen=settings from update/reload must not.
+    return screen && params.get('deep') === '1' && KNOWN_SCREENS.has(screen) ? screen : 'dashboard';
   } catch {
     return 'dashboard';
   }
