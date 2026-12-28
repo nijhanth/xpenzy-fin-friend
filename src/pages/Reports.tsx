@@ -16,7 +16,7 @@ import jsPDF from 'jspdf';
 import { AdBanner } from '@/components/ads/AdBanner';
 import autoTable from 'jspdf-autotable';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { groupReportExpenses, groupedOtherReportExpenses } from '@/lib/reportCategoryDrilldown';
+import { allocatePercentages, groupReportExpenses, groupedOtherReportExpenses } from '@/lib/reportCategoryDrilldown';
 import type { ExpenseEntry } from '@/types/financial';
 
 type DateRange = 'thisMonth' | 'lastMonth' | 'last7Days' | 'last30Days' | 'last90Days' | 'thisYear' | 'custom';
@@ -167,7 +167,14 @@ function filterByDate<T extends { date: string }>(items: T[], startDate: Date, e
 }
 
 const DONUT_COLORS = ['#f43f5e', '#f59e0b', '#8b5cf6', '#0ea5e9', '#22c55e', '#94a3b8'];
-const compactRupee = (v: number) => v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${v}`;
+const compactRupee = (v: number) => {
+  const sign = v < 0 ? '−' : '';
+  const abs = Math.abs(v);
+  return abs >= 100000 ? `${sign}₹${(abs / 100000).toFixed(1)}L`
+    : abs >= 1000 ? `${sign}₹${(abs / 1000).toFixed(abs >= 10000 ? 0 : 1)}k`
+    : `${sign}₹${Math.round(abs)}`;
+};
+const pctLabel = (pct: number, value: number) => value > 0 && pct === 0 ? '<1%' : `${pct}%`;
 const chartTooltipStyle = { background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 12, color: 'hsl(var(--foreground))', fontSize: 12 } as const;
 
 const ChartCard = ({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) => (
@@ -183,7 +190,7 @@ const ChartEmpty = ({ text }: { text: string }) => (
   <div className="flex h-40 items-center justify-center rounded-2xl bg-muted/40 px-4 text-center text-sm text-muted-foreground">{text}</div>
 );
 
-type BreakdownRow = { name: string; value: number; count: number; pct: number; sub?: string; entries?: ExpenseEntry[] };
+type BreakdownRow = { name: string; value: number; count: number; pct: number; barPct?: number; sub?: string; entries?: ExpenseEntry[] };
 const SECTION_THEMES = {
   rose:    { card: 'border-rose-500/25 bg-gradient-to-br from-rose-500/[0.09] via-card to-amber-500/[0.07]', tile: 'bg-gradient-to-br from-rose-500 to-orange-400 text-white shadow-rose-500/30', bar: 'from-rose-500 to-amber-400', text: 'text-rose-600 dark:text-rose-400' },
   emerald: { card: 'border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.10] via-card to-teal-500/[0.07]', tile: 'bg-gradient-to-br from-emerald-500 to-teal-400 text-white shadow-emerald-500/30', bar: 'from-emerald-600 to-emerald-400', text: 'text-emerald-600 dark:text-emerald-400' },
@@ -201,13 +208,13 @@ const SectionCard = ({ theme, icon: Icon, title, total, detail, children }: {
   return (
     <Card className={`overflow-hidden rounded-[24px] shadow-sm ${t.card}`}>
       <CardContent className="p-4">
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl shadow-lg ${t.tile}`}><Icon className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[15px] font-extrabold uppercase tracking-wide">{title}</h2>
-            <p className="truncate text-xs text-muted-foreground">{detail}</p>
+            <h2 className="break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide">{title}</h2>
+            <p className="mt-0.5 break-words text-xs leading-relaxed text-muted-foreground">{detail}</p>
           </div>
-          <p className={`shrink-0 text-lg font-extrabold tabular-nums ${t.text}`}>{total}</p>
+          <p className={`max-w-[42%] shrink-0 break-words text-right text-base font-extrabold tabular-nums sm:text-lg ${t.text}`}>{total}</p>
         </div>
         <div className="mt-4">{children}</div>
       </CardContent>
@@ -221,24 +228,25 @@ const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '', onRowClick }: 
   onRowClick?: (row: BreakdownRow) => void;
 }) => {
   if (rows.length === 0) return <ChartEmpty text={emptyText} />;
-  const max = Math.max(1, ...rows.map(r => Math.abs(r.value)));
   return (
-    <ul className="space-y-3">
+    <ul className="space-y-2.5">
       {rows.map((row, i) => {
         const content = (<>
-          <div className="flex items-baseline justify-between gap-2 text-[13px]">
-            <span className="min-w-0 flex-1 truncate font-semibold">{row.name}</span>
-            <span className="shrink-0 font-extrabold tabular-nums">{currency(row.value)}{valueLabel}</span>
-            <span className="w-11 shrink-0 text-right font-bold tabular-nums text-muted-foreground">{row.pct}%</span>
-            <span className="flex w-[4.75rem] shrink-0 items-center justify-end gap-0.5 text-right text-xs tabular-nums text-muted-foreground">
-              {row.count} {row.count === 1 ? 'entry' : 'entries'}
-              {onRowClick && <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+          <div className="min-w-0">
+            <span className="block break-words text-[13px] font-semibold leading-snug">{row.name}</span>
+            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+              <span className="text-[13px] font-extrabold text-foreground">{currencyExact(row.value)}{valueLabel}</span>
+              <span className="font-bold">{pctLabel(row.pct, row.value)}</span>
+              <span className="inline-flex items-center gap-0.5">
+                {row.count} {row.count === 1 ? 'entry' : 'entries'}
+                {onRowClick && <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              </span>
             </span>
           </div>
-          {row.sub && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{row.sub}</p>}
-          <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/10">
+          {row.sub && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-muted-foreground">{row.sub}</p>}
+          <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/10" aria-hidden>
             <div className={`h-full rounded-full bg-gradient-to-r ${SECTION_THEMES[theme].bar} transition-all duration-700`}
-              style={{ width: `${Math.max(3, (Math.abs(row.value) / max) * 100)}%`, transitionDelay: `${i * 60}ms` }} />
+              style={{ width: `${(row.barPct ?? row.pct) > 0 && (row.barPct !== undefined || row.value > 0) ? Math.max(2, Math.min(100, row.barPct ?? row.pct)) : 0}%`, transitionDelay: `${i * 60}ms` }} />
           </div>
         </>);
         return (
@@ -249,7 +257,7 @@ const BreakdownRows = ({ rows, theme, emptyText, valueLabel = '', onRowClick }: 
                 className="block w-full min-w-0 rounded-2xl px-2 py-2 text-left transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-black/[0.06] dark:hover:bg-white/[0.05] dark:active:bg-white/[0.08]">
                 {content}
               </button>
-            ) : content}
+            ) : <div className="px-2 py-1">{content}</div>}
           </li>
         );
       })}
@@ -266,7 +274,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const [customStartDate, setCustomStartDate] = useState<Date | undefined>(undefined);
   const [customEndDate, setCustomEndDate] = useState<Date | undefined>(undefined);
   const [showReportInfo, setShowReportInfo] = useState(false);
-  const [selectedExpenseCategory, setSelectedExpenseCategory] = useState<string | null>(null);
+  const [selectedCategoryRow, setSelectedCategoryRow] = useState<BreakdownRow | null>(null);
   const customInvalid = dateRange === 'custom' && (!customStartDate || !customEndDate || customStartDate > customEndDate);
 
   // Calculate date range. Presets apply instantly; 7/30/90 include today.
@@ -301,6 +309,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       setCustomStartDate(startOfDay(startDate));
       setCustomEndDate(startOfDay(endDate > new Date() ? new Date() : endDate));
     }
+    setSelectedCategoryRow(null);
     setDateRangeState(value);
   };
 
@@ -355,10 +364,12 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       const cur = map.get(e.name) || { value: 0, count: 0 };
       map.set(e.name, { value: cur.value + e.amount, count: cur.count + 1 });
     });
-    const total = entries.reduce((sum, e) => sum + e.amount, 0);
-    return Array.from(map.entries())
-      .map(([name, v]) => ({ name, value: v.value, count: v.count, pct: total ? Math.round((v.value / total) * 100) : 0 }))
-      .sort((a, b) => b.value - a.value);
+    const rows = Array.from(map.entries())
+      .map(([name, v]) => ({ name, value: v.value, count: v.count, pct: 0 }))
+      .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+    const percentages = allocatePercentages(rows.map(row => row.value));
+    rows.forEach((row, index) => { row.pct = percentages[index]; });
+    return rows;
   };
   const expensesByCategory = useMemo<BreakdownRow[]>(
     () => groupReportExpenses(filteredData.expenses, e => categoryDisplay(e.category, e.subcategory).detail),
@@ -381,15 +392,16 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     };
     filteredData.expenses.forEach(e => add(e.accountId, e.amount, 'expenses'));
     filteredData.income.forEach(i => add(i.accountId, i.amount, 'income'));
-    const totalMoved = Array.from(map.values()).reduce((sum, v) => sum + v.expenses + v.income, 0);
-    return Array.from(map.entries())
+    const rows = Array.from(map.entries())
       .map(([name, v]) => ({
-        name, value: v.income - v.expenses, count: v.count,
-        pct: totalMoved ? Math.round(((v.expenses + v.income) / totalMoved) * 100) : 0,
-        sub: `In ${currency(v.income)} · Out ${currency(v.expenses)}`,
+        name, value: v.income - v.expenses, count: v.count, pct: 0, barPct: 0,
+        sub: `In ${currencyExact(v.income)} · Out ${currencyExact(v.expenses)}`,
         expenses: v.expenses, income: v.income,
       }))
-      .sort((a, b) => (b.expenses + b.income) - (a.expenses + a.income));
+      .sort((a, b) => (b.expenses + b.income) - (a.expenses + a.income) || a.name.localeCompare(b.name));
+    const percentages = allocatePercentages(rows.map(row => row.expenses + row.income));
+    rows.forEach((row, index) => { row.pct = percentages[index]; row.barPct = percentages[index]; });
+    return rows;
   }, [filteredData, data.accounts]);
   // Savings goals: available, target, progress.
   const savingsBreakdown = useMemo<BreakdownRow[]>(() => filteredData.savings.map(goal => {
@@ -408,33 +420,48 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       const cur = map.get(name) || { current: 0, invested: 0, count: 0 };
       map.set(name, { current: cur.current + item.current, invested: cur.invested + item.invested, count: cur.count + 1 });
     });
-    const total = Array.from(map.values()).reduce((sum, v) => sum + v.current, 0);
-    return Array.from(map.entries())
+    const rows = Array.from(map.entries())
       .map(([name, v]) => ({
-        name, value: v.current, count: v.count,
-        pct: total ? Math.round((v.current / total) * 100) : 0,
+        name, value: v.current, count: v.count, pct: 0,
         invested: v.invested, gain: v.current - v.invested,
-        sub: `Invested ${currency(v.invested)} · ${v.current - v.invested >= 0 ? 'Gain +' : 'Loss −'}${currency(Math.abs(v.current - v.invested))}`,
+        sub: `Invested ${currencyExact(v.invested)} · ${v.current - v.invested >= 0 ? 'Gain +' : 'Loss −'}${currencyExact(Math.abs(v.current - v.invested))}`,
       }))
-      .sort((a, b) => b.value - a.value);
+      .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+    const percentages = allocatePercentages(rows.map(row => row.value));
+    rows.forEach((row, index) => { row.pct = percentages[index]; });
+    return rows;
   }, [filteredData.investments]);
   // Savings rate: (savings added + investments added) / income for the
   // period; null (shown as —) when there is no income. Same as Home.
   const savingsRate = totals.savingsRatePercent;
 
-  // Monthly income vs expenses: months in the period, or last 6 months for short periods.
+  // Income vs expenses for the selected period only. Long custom
+  // periods are grouped into month buckets so no month is silently cut.
   const monthlyBars = useMemo(() => {
-    const endMonth = startOfMonth(endDate > new Date() ? new Date() : endDate);
-    let firstMonth = startOfMonth(startDate);
-    const span = (endMonth.getFullYear() - firstMonth.getFullYear()) * 12 + endMonth.getMonth() - firstMonth.getMonth() + 1;
-    if (span < 2) firstMonth = subMonths(endMonth, 5);
-    const count = Math.min(12, Math.max(2, (endMonth.getFullYear() - firstMonth.getFullYear()) * 12 + endMonth.getMonth() - firstMonth.getMonth() + 1));
+    const latestEntry = [...data.income, ...data.expenses]
+      .map(item => parseLocalDate(item.date))
+      .filter(date => date >= startDate && date <= endDate)
+      .sort((a, b) => b.getTime() - a.getTime())[0];
+    const chartEnd = endDate > new Date() && (!latestEntry || latestEntry < new Date())
+      ? new Date() : endDate;
+    const firstMonth = startOfMonth(startDate);
+    const endMonth = startOfMonth(chartEnd < startDate ? startDate : chartEnd);
+    const span = Math.max(1, (endMonth.getFullYear() - firstMonth.getFullYear()) * 12 + endMonth.getMonth() - firstMonth.getMonth() + 1);
+    const bucketMonths = Math.ceil(span / 12);
+    const count = Math.ceil(span / bucketMonths);
     return Array.from({ length: count }, (_, i) => {
-      const month = addMonths(firstMonth, i);
-      const key = format(month, 'yyyy-MM');
+      const bucketStart = addMonths(firstMonth, i * bucketMonths);
+      const bucketEnd = endOfMonth(addMonths(bucketStart, bucketMonths - 1));
+      const rangeStart = bucketStart < startDate ? startDate : bucketStart;
+      const rangeEnd = bucketEnd > endDate ? endDate : bucketEnd;
       const sum = (items: { date: string; amount: number }[]) =>
-        items.filter(item => item.date.slice(0, 7) === key).reduce((total, item) => total + item.amount, 0);
-      return { label: format(month, 'MMM'), fullLabel: format(month, 'MMMM yyyy'), income: sum(data.income), expenses: sum(data.expenses) };
+        filterByDate(items, rangeStart, rangeEnd).reduce((total, item) => total + item.amount, 0);
+      const sameYear = bucketStart.getFullYear() === endMonth.getFullYear() && span <= 12;
+      return {
+        label: bucketMonths === 1 ? format(bucketStart, sameYear ? 'MMM' : "MMM ''yy") : format(bucketStart, "MMM ''yy"),
+        fullLabel: bucketMonths === 1 ? format(bucketStart, 'MMMM yyyy') : `${format(rangeStart, 'd MMM yyyy')} – ${format(rangeEnd, 'd MMM yyyy')}`,
+        income: sum(data.income), expenses: sum(data.expenses),
+      };
     });
   }, [data.income, data.expenses, startDate, endDate]);
 
@@ -442,23 +469,27 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
   const donutOther = useMemo(
     () => groupedOtherReportExpenses(expensesByCategory, totals.expenses),
     [expensesByCategory, totals.expenses]);
-  const donutData = useMemo(() => {
-    const top = expensesByCategory.slice(0, 5);
-    return donutOther && donutOther.value > 0 ? [...top, donutOther] : top;
+  const donutData = useMemo<BreakdownRow[]>(() => {
+    const rows = donutOther && donutOther.value > 0
+      ? [...expensesByCategory.slice(0, 5), donutOther]
+      : expensesByCategory.slice(0, 6);
+    const percentages = allocatePercentages(rows.map(row => row.value));
+    return rows.map((row, index) => ({ ...row, pct: percentages[index] }));
   }, [expensesByCategory, donutOther]);
-  const selectedCategoryRow = useMemo(() => {
-    if (!selectedExpenseCategory) return null;
-    if (selectedExpenseCategory === 'Other') return donutOther;
-    return expensesByCategory.find(row => row.name === selectedExpenseCategory) || null;
-  }, [selectedExpenseCategory, expensesByCategory, donutOther]);
 
   // Spending trend: daily for short periods, weekly buckets for long ones.
   const trendData = useMemo(() => {
-    const days = differenceInCalendarDays(endDate, startDate) + 1;
+    const latestEntry = [...filteredData.expenses, ...filteredData.income]
+      .map(item => parseLocalDate(item.date))
+      .sort((a, b) => b.getTime() - a.getTime())[0];
+    const chartEnd = endDate > new Date() && (!latestEntry || latestEntry < new Date())
+      ? endOfDay(new Date()) : endDate;
+    const days = differenceInCalendarDays(chartEnd, startDate) + 1;
     const bucketDays = days <= 62 ? 1 : 7;
     const buckets: { label: string; fullLabel: string; expenses: number; income: number }[] = [];
-    for (let cursor = startOfDay(startDate); cursor <= endDate; cursor = addDays(cursor, bucketDays)) {
-      const bucketEnd = endOfDay(addDays(cursor, bucketDays - 1));
+    for (let cursor = startOfDay(startDate); cursor <= chartEnd; cursor = addDays(cursor, bucketDays)) {
+      const bucketEnd = endOfDay(addDays(cursor, bucketDays - 1)) > chartEnd
+        ? chartEnd : endOfDay(addDays(cursor, bucketDays - 1));
       const inBucket = (item: { date: string }) => {
         const d = parseLocalDate(item.date);
         return d >= cursor && d <= bucketEnd;
@@ -564,7 +595,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
     currency(item.invested),
     currency(item.current),
   ]);
-  const paymentRows = paymentModeData.map(item => [item.name, currency(item.value), `${item.pct}%`, String(item.count)]);
+  const paymentRows = paymentModeData.map(item => [item.name, currencyExact(item.value), pctLabel(item.pct, item.value), String(item.count)]);
 
   // Export function
   const exportData = (exportFormat: 'csv' | 'json' | 'pdf') => {
@@ -923,7 +954,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
             {reportTypes.map(type => {
               const TypeIcon = type.icon;
               const selected = reportType === type.id;
-              return <Button key={type.id} type="button" data-tour={type.id === 'overview' ? 'reports-filter' : undefined} aria-pressed={selected} variant="ghost" className={'h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => setReportType(type.id)}><TypeIcon className="h-3.5 w-3.5" />{type.label}</Button>;
+              return <Button key={type.id} type="button" data-tour={type.id === 'overview' ? 'reports-filter' : undefined} aria-pressed={selected} variant="ghost" className={'h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] ' + (selected ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} onClick={() => { setSelectedCategoryRow(null); setReportType(type.id); }}><TypeIcon className="h-3.5 w-3.5" />{type.label}</Button>;
             })}
           </div>
           {(
@@ -957,12 +988,12 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           <div className="mt-2 grid grid-cols-2 gap-2">
             <label className="min-w-0 space-y-1 text-[11px] font-semibold text-foreground">From
               <input type="date" value={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : ''} max={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : undefined}
-                onChange={event => setCustomStartDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined)}
+                onChange={event => { setSelectedCategoryRow(null); setCustomStartDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined); }}
                 className="block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" />
             </label>
             <label className="min-w-0 space-y-1 text-[11px] font-semibold text-foreground">To
               <input type="date" value={customEndDate ? format(customEndDate, 'yyyy-MM-dd') : ''} min={customStartDate ? format(customStartDate, 'yyyy-MM-dd') : undefined}
-                onChange={event => setCustomEndDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined)}
+                onChange={event => { setSelectedCategoryRow(null); setCustomEndDate(event.target.value ? new Date(event.target.value + 'T00:00:00') : undefined); }}
                 className="block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-border bg-background px-3 text-sm font-normal text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" />
             </label>
           </div>
@@ -972,9 +1003,17 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
         )}
       </div>
 
-      {!hasData ? (
+      {customInvalid ? (
+        <Card className="border-border/50 shadow-card">
+          <CardContent className="p-6 text-center sm:p-10">
+            <FileText className="mx-auto mb-3 h-10 w-10 text-primary/50" aria-hidden />
+            <p className="text-lg font-semibold">Pick a valid custom period</p>
+            <p className="mt-1 text-sm text-muted-foreground">Choose both From and To dates. Charts will update for that exact period.</p>
+          </CardContent>
+        </Card>
+      ) : !hasData ? (
         <Card className="bg-gradient-card border-border/50 shadow-card">
-          <CardContent className="p-12 text-center">
+          <CardContent className="p-6 text-center sm:p-12">
             <div className="text-muted-foreground">
               <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-primary/10 flex items-center justify-center">
                 <FileText className="w-12 h-12 text-primary/50" />
@@ -990,33 +1029,33 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           <div className="grid gap-3 lg:grid-cols-2">
             {(reportType === 'overview' || reportType === 'expenses') && (
               <SectionCard theme="rose" icon={TrendingDown} title="Expenses by category"
-                total={currency(totals.expenses)}
+                total={currencyExact(totals.expenses)}
                 detail={`${filteredData.expenses.length} entries · biggest ${expensesByCategory[0]?.name || '—'}`}>
                 {donutData.length > 0 && (
-                  <div className="mb-4 flex items-center gap-3">
-                    <div className="relative h-36 w-36 shrink-0">
+                  <div className="mb-4 flex flex-col items-center gap-3 min-[430px]:flex-row">
+                    <div className="relative h-36 w-36 shrink-0" role="img" aria-label={`Expense donut chart, total ${currencyExact(totals.expenses)}`}>
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
-                          <Pie data={donutData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={64} paddingAngle={2} strokeWidth={0}>
+                          <Pie data={donutData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={64} paddingAngle={2} strokeWidth={0} onClick={(_, index) => setSelectedCategoryRow(donutData[index])} className="cursor-pointer outline-none">
                             {donutData.map((entry, i) => <Cell key={entry.name} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />)}
                           </Pie>
-                          <Tooltip contentStyle={chartTooltipStyle} formatter={(value: number, name: string) => [`${currency(value)} · ${totals.expenses ? Math.round((value / totals.expenses) * 100) : 0}%`, name]} />
+                          <Tooltip contentStyle={chartTooltipStyle} formatter={(value: number, name: string) => [`${currencyExact(value)} · ${pctLabel(donutData.find(row => row.name === name)?.pct ?? 0, value)}`, name]} />
                         </PieChart>
                       </ResponsiveContainer>
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Spent</span>
-                        <span className="text-sm font-extrabold tabular-nums">{currency(totals.expenses)}</span>
+                        <span className="max-w-[5.5rem] break-words text-center text-sm font-extrabold tabular-nums">{currencyExact(totals.expenses)}</span>
                       </div>
                     </div>
-                    <ul className="min-w-0 flex-1 space-y-1.5">
+                    <ul className="w-full min-w-0 flex-1 space-y-1.5">
                       {donutData.map((entry, i) => (
                         <li key={entry.name}>
-                          <button type="button" onClick={() => setSelectedExpenseCategory(entry.name)}
+                          <button type="button" onClick={() => setSelectedCategoryRow(entry)}
                             aria-label={`View entries in ${entry.name}`}
                             className="flex w-full min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 text-left text-[13px] transition hover:bg-black/[0.035] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-white/[0.05]">
                             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
-                            <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-                            <span className="shrink-0 font-bold tabular-nums">{totals.expenses ? Math.round((entry.value / totals.expenses) * 100) : 0}%</span>
+                            <span className="min-w-0 flex-1 break-words font-medium leading-snug">{entry.name}</span>
+                            <span className="shrink-0 text-right font-bold tabular-nums">{currencyExact(entry.value)} · {pctLabel(entry.pct, entry.value)}</span>
                             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                           </button>
                         </li>
@@ -1024,15 +1063,15 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                     </ul>
                   </div>
                 )}
-                <BreakdownRows rows={expensesByCategory} theme="rose" emptyText="No expenses in this period." onRowClick={row => setSelectedExpenseCategory(row.name)} />
+                <BreakdownRows rows={expensesByCategory} theme="rose" emptyText="No expenses in this period." onRowClick={row => setSelectedCategoryRow(row)} />
               </SectionCard>
             )}
 
             {(reportType === 'overview' || reportType === 'income') && (
               <SectionCard theme="emerald" icon={TrendingUp} title="Income by source"
-                total={currency(totals.income)}
+                total={currencyExact(totals.income)}
                 detail={`${filteredData.income.length} entries · ${incomeByCategory.length} sources`}>
-                {monthlyBars.some(m => m.income > 0) && (
+                {monthlyBars.some(m => m.income > 0 || m.expenses > 0) && (
                   <div className="mb-4 h-36">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={monthlyBars} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barGap={3}>
@@ -1044,7 +1083,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                         <Bar dataKey="expenses" fill="#f43f5e" radius={[5, 5, 0, 0]} maxBarSize={20} />
                       </BarChart>
                     </ResponsiveContainer>
-                    <p className="mt-1 text-[11px] text-muted-foreground">Green income vs red expenses, month by month</p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">Green income vs red expenses in the selected period</p>
                   </div>
                 )}
                 <BreakdownRows rows={incomeByCategory} theme="emerald" emptyText="No income in this period." />
@@ -1053,7 +1092,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
             {(reportType === 'overview' || reportType === 'savings') && (
               <SectionCard theme="sky" icon={PiggyBank} title="Savings goals"
-                total={currency(totals.savings)}
+                total={currencyExact(totals.savings)}
                 detail={`Snapshot today · ${filteredData.savings.length} goals · ${savingsGoalProgress}% of ${currency(savingsTarget)} target · Added in period ${currency(totals.savingsAdded)}`}>
                 <BreakdownRows rows={savingsBreakdown} theme="sky" emptyText="No savings goals yet." />
               </SectionCard>
@@ -1061,14 +1100,14 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
             {(reportType === 'overview' || reportType === 'investments') && (
               <SectionCard theme="amber" icon={Wallet} title="Investments by type"
-                total={currency(totals.investments)}
+                total={currencyExact(totals.investments)}
                 detail={`Snapshot today · ${filteredData.investments.length} holdings · ${investmentNetChange >= 0 ? 'Profit +' : 'Loss −'}${currency(Math.abs(investmentNetChange))} · Added in period ${currency(totals.investmentsAdded)}`}>
                 {investmentsByType.length > 0 && (
                   <div className="mb-4 h-36">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={investmentsByType} margin={{ top: 8, right: 4, left: 0, bottom: 0 }} barGap={3}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} interval={0} angle={-18} textAnchor="end" height={42} />
+                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} interval={0} angle={-24} textAnchor="end" height={54} tickFormatter={(name: string) => name.length > 14 ? `${name.slice(0, 13)}…` : name} />
                         <YAxis tickFormatter={compactRupee} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} width={44} />
                         <Tooltip contentStyle={chartTooltipStyle} formatter={(value: number, name: string) => [currency(value), name === 'invested' ? 'Invested' : 'Current value']} cursor={{ fill: 'hsl(var(--muted))', opacity: 0.4 }} />
                         <Bar dataKey="invested" fill="#94a3b8" radius={[5, 5, 0, 0]} maxBarSize={20} />
@@ -1084,7 +1123,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
             {(reportType === 'overview' || reportType === 'expenses' || reportType === 'income' || reportType === 'payments') && (
               <SectionCard theme="indigo" icon={CreditCard} title="Payment mode"
-                total={currency(paymentModeData.reduce((sum, i) => sum + i.value, 0))}
+                total={currencyExact(paymentModeData.reduce((sum, i) => sum + i.value, 0))}
                 detail={`${paymentModeData.reduce((sum, i) => sum + i.count, 0)} transactions · money in + out`}>
                 <BreakdownRows rows={paymentModeData} theme="indigo" emptyText="No payments in this period." />
               </SectionCard>
@@ -1092,7 +1131,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
 
             {(reportType === 'overview' || reportType === 'expenses' || reportType === 'income' || reportType === 'payments') && (
               <SectionCard theme="teal" icon={Landmark} title="Account wise"
-                total={currency(accountWise.reduce((sum, a) => sum + a.value, 0))}
+                total={currencyExact(accountWise.reduce((sum, a) => sum + a.value, 0))}
                 detail="Net = income − expenses, per account">
                 <BreakdownRows rows={accountWise} theme="teal" emptyText="No account activity in this period." />
               </SectionCard>
@@ -1219,7 +1258,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
           )}
 
 
-          <Dialog open={!!selectedCategoryRow} onOpenChange={open => { if (!open) setSelectedExpenseCategory(null); }}>
+          <Dialog open={!!selectedCategoryRow} onOpenChange={open => { if (!open) setSelectedCategoryRow(null); }}>
             <DialogContent hideCloseButton
               className="flex max-h-[min(92dvh,56rem)] w-[calc(100vw-1rem)] max-w-[min(36rem,calc(100vw-1rem))] flex-col gap-0 overflow-hidden rounded-[28px] border-rose-500/25 bg-gradient-to-br from-rose-500/[0.10] via-background to-amber-500/[0.08] p-0 shadow-2xl sm:w-[calc(100vw-2rem)]">
               {selectedCategoryRow && (<>
@@ -1248,7 +1287,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                     </div>
                     <div className="min-w-0 rounded-2xl border border-border/60 bg-card/80 px-2 py-2.5">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Share</p>
-                      <p className="text-base font-extrabold tabular-nums">{selectedCategoryRow.pct}%</p>
+                      <p className="text-base font-extrabold tabular-nums">{pctLabel(selectedCategoryRow.pct, selectedCategoryRow.value)}</p>
                     </div>
                     <div className="min-w-0 rounded-2xl border border-border/60 bg-card/80 px-2 py-2.5">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Entries</p>
@@ -1269,7 +1308,7 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
                         const details = [
                           formatDisplayDate(entry.date),
                           display.label,
-                          selectedCategoryRow.name === 'Other' ? display.detail : '',
+                          selectedCategoryRow.name === 'Other categories' ? display.detail : '',
                           accountName || 'No account',
                           entry.paymentMode,
                         ].filter(Boolean).join(' · ');
