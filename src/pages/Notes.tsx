@@ -19,7 +19,7 @@ import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { getOnline, isNetworkError } from '@/lib/connectivity';
 import { enqueueOp, newClientId, tempIdFor, isTempId } from '@/lib/offlineQueue';
 import { loadCachedNotes, saveCachedNotes, applyNoteQueue } from '@/lib/notesCache';
-import { daysOverdue, isMonthlyRepeat, summarizeStillToPay } from '@/lib/reminderRepeat';
+import { daysOverdue, isMonthlyRepeat, reminderDirection, summarizeReminderMoney } from '@/lib/reminderRepeat';
 import { applyReminderCompletion, toastReminderCompletion, REMINDERS_CHANGED_EVENT } from '@/lib/reminderCompletion';
 import {
   clearPendingReminderFocus, hasSeenReminderPulse, markReminderPulseSeen,
@@ -666,8 +666,11 @@ export const Notes = () => {
   const next7DaysEnd = new Date(today);
   next7DaysEnd.setDate(next7DaysEnd.getDate() + 7);
   const next7DaysEndKey = [next7DaysEnd.getFullYear(), String(next7DaysEnd.getMonth() + 1).padStart(2, '0'), String(next7DaysEnd.getDate()).padStart(2, '0')].join('-');
-  // Still to pay = overdue + upcoming (due today counts as upcoming).
-  const stillToPay = summarizeStillToPay(displayNotes, todayKey);
+  // To pay and To receive are separate: "Receive from Siddarth" is
+  // money coming in, never part of Still to pay. Totals cover all
+  // active reminders (overdue + upcoming), not this month only.
+  const reminderMoney = summarizeReminderMoney(displayNotes, todayKey);
+  const monthLabel = today.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
   // Paid months of monthly/auto reminders (Netflix December): the card
   // rolled to next month, so history is derived for Completed only.
   const completedHistory = useMemo(() => buildCompletedHistory(
@@ -1011,7 +1014,7 @@ export const Notes = () => {
                                 {noteLinkedInvestments.length ? 'Link another month' : hasLinkedTransactions ? 'Change link' : 'Link transaction'}
                               </Button>
                               <Button variant={note.is_completed ? 'outline' : 'secondary'} onClick={() => handleMarkComplete(note)} disabled={completingIds.has(note.id)} aria-busy={completingIds.has(note.id)} className="min-h-11 w-full px-2 text-xs sm:min-h-9 sm:w-auto sm:px-3 sm:text-sm">
-                                {note.is_completed ? 'Reopen' : isMonthlyRepeat(note) ? 'Mark paid' : 'Mark complete'}
+                                {note.is_completed ? 'Reopen' : reminderDirection(note) === 'receive' ? 'Mark received' : isMonthlyRepeat(note) ? 'Mark paid' : 'Mark complete'}
                               </Button>
                             </div>
                           )}
@@ -1035,11 +1038,24 @@ export const Notes = () => {
             <Plus className="mr-1 h-4 w-4" /> Add
           </Button>
         </div>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">Still to pay</p>
-        <p className="mt-1 text-[28px] font-extrabold leading-tight tabular-nums">{currency(stillToPay.total)}</p>
-        <p className="mt-1 text-[13px] tabular-nums text-white/75">
-          Overdue {currency(stillToPay.overdueAmount)} ({stillToPay.overdueCount}) · Upcoming {currency(stillToPay.upcomingAmount)} ({stillToPay.upcomingCount})
-        </p>
+        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">All active reminders · not {monthLabel} only</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {([
+            { label: 'To pay', summary: reminderMoney.toPay },
+            { label: 'To receive', summary: reminderMoney.toReceive },
+          ] as const).map(({ label, summary }) => (
+            <div key={label} className="rounded-2xl bg-white/10 px-3 py-2.5 ring-1 ring-white/15">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-white/65">{label}</p>
+              <p className="mt-0.5 text-[22px] font-extrabold leading-tight tabular-nums sm:text-[26px]">{currency(summary.total)}</p>
+              <p className="mt-1 text-[11px] leading-snug tabular-nums text-white/75 sm:text-xs">
+                Overdue {currency(summary.overdueAmount)} ({summary.overdueCount}) · Upcoming {currency(summary.upcomingAmount)} ({summary.upcomingCount})
+              </p>
+              <p className="mt-0.5 text-[11px] leading-snug tabular-nums text-white/60 sm:text-xs">
+                Due in {monthLabel}: {currency(summary.thisMonthAmount)} ({summary.thisMonthCount})
+              </p>
+            </div>
+          ))}
+        </div>
       </section>
 
       {attentionNotes.length > 0 && (
@@ -1058,7 +1074,7 @@ export const Notes = () => {
             <span className="block truncate text-xs text-muted-foreground">
               {attentionNotes.slice(0, 3).map((note) => {
                 const attention = reminderAttention(note, todayKey);
-                return `${attention === 'overdue' ? 'Overdue' : attention === 'due-today' ? 'Due now' : 'Due tomorrow'}: ${note.title}${Number(note.amount) > 0 ? ` · ${currency(note.amount)}` : ''}`;
+                return `${attention === 'overdue' ? (reminderDirection(note) === 'receive' ? 'Overdue to receive' : 'Overdue') : attention === 'due-today' ? 'Due now' : 'Due tomorrow'}: ${note.title}${Number(note.amount) > 0 ? ` · ${currency(note.amount)}` : ''}`;
               }).join('  ·  ')}
             </span>
           </span>
