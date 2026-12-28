@@ -416,7 +416,7 @@ export const Savings = () => {
                 max={goalAmountLimit}
                 step="1"
                 value={goalAmountDraft === '0' ? '' : goalAmountDraft}
-                onChange={(event) => setGoalAmountDraft(event.target.value)}
+                onChange={(event) => { setGoalAmountDraft(event.target.value); setGoalAmountError(''); }}
               />
               {goalAmountError && <p role="alert" className="text-xs font-medium text-destructive">{goalAmountError}</p>}
               <p className="text-xs text-muted-foreground">Up to {formatCurrency(goalAmountLimit)} can be assigned to this goal.</p>
@@ -424,7 +424,7 @@ export const Savings = () => {
             <div className="space-y-2">
               <label htmlFor="existing-goal-account" className="text-sm font-medium">Where is this money kept? (required)</label>
               <select id="existing-goal-account" value={goalAmountAccountId || ''}
-                onChange={(event) => setGoalAmountAccountId(event.target.value || null)}
+                onChange={(event) => { setGoalAmountAccountId(event.target.value || null); setGoalAmountError(''); }}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
                 <option value="">Select kept-in account</option>
                 {data.accounts.filter(a => a.isActive).map(account => (

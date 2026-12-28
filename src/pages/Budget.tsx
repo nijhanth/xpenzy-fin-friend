@@ -1679,6 +1679,7 @@ export const Budget = () => {
             period: group.period,
             linkedType: group.linkedType,
             isDuplicate: group.isDuplicate,
+            duplicateCount: group.count,
           })),
           totalLimit: totalBudget,
           totalUsed: totalSpent,
