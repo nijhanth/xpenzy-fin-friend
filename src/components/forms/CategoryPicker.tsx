@@ -39,8 +39,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   const [customColor, setCustomColor] = useState(COLOR_CHOICES[0]);
   const searchRef = useRef<HTMLInputElement>(null);
   const customNameRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (open && !creating) searchRef.current?.focus(); }, [open, creating]);
-  useEffect(() => { if (creating) customNameRef.current?.focus(); }, [creating]);
+  // Never auto-open the phone keypad. Search/custom fields focus only when tapped.
 
   useEffect(() => {
     try { setCustom(JSON.parse(localStorage.getItem(storageKey) || '[]')); } catch { setCustom([]); }
@@ -74,6 +73,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   };
   const done = () => {
     if (!pending) return;
+    (document.activeElement as HTMLElement | null)?.blur();
     onChange(pending);
     setOpen(false);
     setQuery('');
@@ -155,7 +155,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
 
   return (
     <div className="w-full min-w-0">
-      <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; setOpen(nextOpen); if (nextOpen) { setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; if (nextOpen) (document.activeElement as HTMLElement | null)?.blur(); setOpen(nextOpen); if (nextOpen) { setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {headerSelection ? <CategoryIcon icon={headerSelection.icon} color={headerSelection.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm font-semibold ${headerSelection ? '' : 'text-muted-foreground'}`}>{headerSelection?.sub || placeholder}</span>
@@ -174,7 +174,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
             </div>
           </div>
 
-          <div className="max-h-[min(52dvh,430px)] overflow-x-hidden overflow-y-auto overscroll-contain p-2">
+          <div className="max-h-[min(42dvh,380px)] overflow-x-hidden overflow-y-auto overscroll-contain p-2">
             {query.trim() ? (
               results.length ? results.map((item) => row(item, true)) : <p className="px-2 py-5 text-center text-sm text-muted-foreground">No category found. Clear search, open a main category, then create custom inside it.</p>
             ) : (
@@ -211,7 +211,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
             )}
           </div>
 
-          <div className="border-t bg-background p-2">
+          <div className="sticky bottom-0 border-t bg-background p-2">
             {!creating ? (
               <div className="flex min-w-0 items-center gap-2">
                 <div className="min-w-0 flex-1 px-1">
