@@ -191,3 +191,5 @@ export const loadCardStylesFromAccount = async () => {
     window.dispatchEvent(new CustomEvent('xpenzy-card-color', { detail: {} }));
   }
 };
+
+// Unique section colours are the default; Home keeps brand green.
