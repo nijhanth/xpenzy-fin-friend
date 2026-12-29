@@ -12,6 +12,14 @@ export const CARD_COLORS = [
   { id: 'teal', label: 'Teal', hex: '#0b3d3d', gradient: 'linear-gradient(135deg,#062a2a,#0b3d3d 45%,#115e59)' },
   { id: 'burgundy', label: 'Burgundy', hex: '#45172c', gradient: 'linear-gradient(135deg,#2b0f1c,#45172c 45%,#5f1f3a)' },
   { id: 'slate', label: 'Slate', hex: '#1f2937', gradient: 'linear-gradient(135deg,#111827,#1f2937 45%,#334155)' },
+  { id: 'rose', label: 'Rose coral', hex: '#881337', gradient: 'linear-gradient(135deg,#4c0519,#881337 45%,#be123c)' },
+  { id: 'sky', label: 'Sky blue', hex: '#075985', gradient: 'linear-gradient(135deg,#082f49,#075985 45%,#0284c7)' },
+  { id: 'amber', label: 'Amber orange', hex: '#92400e', gradient: 'linear-gradient(135deg,#451a03,#92400e 45%,#d97706)' },
+  { id: 'violet', label: 'Violet', hex: '#5b21b6', gradient: 'linear-gradient(135deg,#2e1065,#5b21b6 45%,#7c3aed)' },
+  { id: 'navy', label: 'Navy gold', hex: '#172554', gradient: 'linear-gradient(135deg,#0b1026,#172554 45%,#1e3a8a)' },
+  { id: 'graphite', label: 'Graphite grey gold', hex: '#374151', gradient: 'linear-gradient(135deg,#111827,#374151 45%,#4b5563)' },
+  { id: 'multi', label: 'Multi colour', hex: '#312e81', gradient: 'linear-gradient(120deg,#312e81,#7c2d12 55%,#134e4a)' },
+  { id: 'blackgold', label: 'Black gold', hex: '#171717', gradient: 'linear-gradient(135deg,#050505,#171717 45%,#292524)' },
 ] as const;
 
 export type CardPage = 'home' | 'expenses' | 'income' | 'budget' | 'savings' | 'investments' | 'reports' | 'notes' | 'calendar' | 'lendborrow';
@@ -21,9 +29,17 @@ export const CARD_PAGE_LABELS: Record<CardPage, string> = {
   savings: 'Savings', investments: 'Investments', reports: 'Reports', notes: 'Reminders', calendar: 'Calendar', lendborrow: 'Lend & Borrow',
 };
 
+// Unique premium default per section; Home stays brand green (untouched).
 const DEFAULTS: Record<CardPage, string> = {
-  home: 'green', expenses: 'red', income: 'green', budget: 'green',
-  savings: 'blue', investments: 'purple', reports: 'charcoal', notes: 'teal', calendar: 'green', lendborrow: 'teal',
+  home: 'green', expenses: 'rose', income: 'sky', budget: 'amber',
+  savings: 'violet', investments: 'navy', reports: 'multi', notes: 'graphite', calendar: 'sky', lendborrow: 'violet',
+};
+// Colours that were the old defaults; a saved config still on one of these
+// (and not customised) moves to the new unique default. Explicit user picks stay.
+const OLD_DEFAULTS: Record<CardPage, string[]> = {
+  home: [], expenses: ['red', 'green'], income: ['green'], budget: ['green'],
+  savings: ['blue', 'green'], investments: ['purple', 'green'], reports: ['charcoal', 'green'],
+  notes: ['teal', 'green'], calendar: ['green'], lendborrow: ['teal', 'green'],
 };
 
 export interface CardStyleConfig {
@@ -40,9 +56,13 @@ export const defaultCardConfig = (page: CardPage): CardStyleConfig => ({
 export const getCardConfig = (page: CardPage): CardStyleConfig => {
   try {
     const raw = localStorage.getItem(`xpenzy-card-style-${page}`);
-    if (raw) return { ...defaultCardConfig(page), ...JSON.parse(raw) };
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (page !== 'home' && OLD_DEFAULTS[page].includes(saved.colorId)) return defaultCardConfig(page);
+      return { ...defaultCardConfig(page), ...saved };
+    }
     const old = localStorage.getItem(`xpenzy-card-color-${page}`);
-    if (old) return { ...defaultCardConfig(page), colorId: old };
+    if (old && !(page !== 'home' && OLD_DEFAULTS[page].includes(old))) return { ...defaultCardConfig(page), colorId: old };
   } catch { /* ignore */ }
   return defaultCardConfig(page);
 };
