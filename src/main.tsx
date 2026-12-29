@@ -35,6 +35,14 @@ document.addEventListener(
   { passive: false },
 );
 
+// App always opens at the top: stop the browser/PWA restoring the
+// previous session's scroll position (it landed mid-Home on reopen,
+// after async data made the page tall enough to restore into).
+if ('scrollRestoration' in window.history) {
+  window.history.scrollRestoration = 'manual';
+}
+window.scrollTo(0, 0);
+
 const rootElement = document.getElementById("root");
 if (rootElement) {
   createRoot(rootElement).render(
