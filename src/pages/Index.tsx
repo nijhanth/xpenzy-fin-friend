@@ -61,11 +61,23 @@ const Index = () => {
   const { user, loading } = useAuth();
   const appUpdate = useAppUpdate();
 
-  // Every page opens from the top when switching screens.
+  // Every page opens from the top: app open, login, and switching
+  // screens. Repeat after paint/data load, because on reopen the
+  // browser restored the old scroll once async content made the
+  // page tall (landed mid-Home instead of top). Reminder deep link
+  // keeps its focus scroll.
   useLayoutEffect(() => {
+    if (loading) return;
     if (currentScreen === 'notes' && reminderIdFromSearch(window.location.search)) return;
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-  }, [currentScreen]);
+    const toTop = () => window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    toTop();
+    const frame = window.requestAnimationFrame(toTop);
+    const timers = [60, 300].map((ms) => window.setTimeout(toTop, ms));
+    return () => {
+      window.cancelAnimationFrame(frame);
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [currentScreen, loading, user?.id]);
 
   // Central Add menu. Expense/Income forms live here, so they open in
   // place from any screen. The other four add flows live on their own
