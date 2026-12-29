@@ -122,7 +122,7 @@ export const Subscription = () => {
       <header className="space-y-2">
         <Badge
           variant="secondary"
-          className="gap-1.5 border border-emerald-600/15 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+          className="gap-1.5 border border-amber-400/40 bg-gradient-to-r from-neutral-900 to-stone-800 text-amber-200"
         >
           <CreditCard className="h-3.5 w-3.5" aria-hidden />
           Membership
@@ -167,8 +167,8 @@ export const Subscription = () => {
           Investments: data.investments.length,
         };
         return (
-          <Card>
-            <CardContent className="space-y-4 p-6">
+          <Card className="overflow-hidden border-amber-400/40 bg-gradient-to-br from-neutral-950 via-neutral-900 to-stone-800 text-white shadow-lg ring-1 ring-amber-300/30">
+            <CardContent className="space-y-4 p-6 [&_.text-muted-foreground]:text-white/70 [&_.text-foreground]:text-white">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-sm text-muted-foreground">Your current plan</p>

@@ -1182,21 +1182,21 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
               <div>
                 <h2 className="font-semibold">Download {reportTypes.find(type => type.id === reportType)?.label.toLowerCase()} report</h2>
                 <p className="text-xs text-muted-foreground">
-                  Excel (CSV), JSON and PDF include every breakdown above: category, source, goals, investment type, payment mode and account wise, with amount, % and count.
+                  For {formatDisplayDate(startDate)} to {formatDisplayDate(endDate)}. Excel opens in Excel/Google Sheets, PDF is easy to share or print, JSON is raw data for backup or another app. All include category, source, goals, investment type, payment mode and account wise, with amount, % and count.
                 </p>
               </div>
               <div className="grid w-full grid-cols-3 gap-2 sm:w-auto">
-                <Button variant="outline" className="h-11 w-full px-2" onClick={() => exportData('csv')}>
-                  <Download className="mr-1.5 h-4 w-4" aria-hidden />
-                  Excel
+                <Button variant="outline" className="h-auto min-h-11 w-full flex-col gap-0 px-2 py-1.5" onClick={() => exportData('csv')} aria-label="Download Excel report">
+                  <span className="flex items-center font-bold"><Download className="mr-1.5 h-4 w-4" aria-hidden />Excel</span>
+                  <span className="text-[10px] font-medium text-muted-foreground">Sheets</span>
                 </Button>
-                <Button variant="outline" className="h-11 w-full px-2" onClick={() => exportData('json')}>
-                  <Download className="mr-1.5 h-4 w-4" aria-hidden />
-                  JSON
+                <Button variant="outline" className="h-auto min-h-11 w-full flex-col gap-0 px-2 py-1.5" onClick={() => exportData('json')} aria-label="Download JSON report">
+                  <span className="flex items-center font-bold"><Download className="mr-1.5 h-4 w-4" aria-hidden />JSON</span>
+                  <span className="text-[10px] font-medium text-muted-foreground">Raw data</span>
                 </Button>
-                <Button variant="outline" className="h-11 w-full px-2" onClick={() => exportData('pdf')}>
-                  <Download className="mr-1.5 h-4 w-4" aria-hidden />
-                  PDF
+                <Button variant="outline" className="h-auto min-h-11 w-full flex-col gap-0 px-2 py-1.5" onClick={() => exportData('pdf')} aria-label="Download PDF report">
+                  <span className="flex items-center font-bold"><Download className="mr-1.5 h-4 w-4" aria-hidden />PDF</span>
+                  <span className="text-[10px] font-medium text-muted-foreground">Share / print</span>
                 </Button>
               </div>
             </CardContent>
