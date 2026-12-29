@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { AdBanner } from '@/components/ads/AdBanner';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { allocatePercentages, groupReportExpenses, groupedOtherReportExpenses } from '@/lib/reportCategoryDrilldown';
+import { buildReportXlsx, renderReportPdf, type ReportExportData } from '@/lib/reportExport';
 import type { ExpenseEntry } from '@/types/financial';
 
 type DateRange = 'thisMonth' | 'lastMonth' | 'last7Days' | 'last30Days' | 'last90Days' | 'thisYear' | 'custom';
@@ -667,207 +668,59 @@ export const Reports = ({ initialReportType = 'overview' }: { initialReportType?
       investmentsByType, paymentMethods: paymentModeData, accountWise,
     };
 
+    const exportLayout: ReportExportData = {
+      reportType,
+      reportLabel: reportTypes.find(type => type.id === reportType)?.label || 'Overview',
+      periodLabel: `${format(startDate, 'd MMM yyyy')} - ${format(endDate, 'd MMM yyyy')}`,
+      generatedLabel: format(reportDate, 'd MMM yyyy'),
+      totals: {
+        income: totals.income, expenses: totals.expenses, savingsAdded: totals.savingsAdded,
+        investmentsAdded: totals.investmentsAdded, cashLeft: totals.cashLeft,
+        savingsRatePercent: totals.savingsRatePercent, accountsBalance: totals.accountsBalance,
+        savings: totals.savings, freeBalance: totals.freeBalance, investments: totals.investments,
+        investmentsInvested: totals.investmentsInvested, investmentsProfit: investmentNetChange,
+        netWorth: totals.netWorth,
+      },
+      expenses: sortedExpenses.map(e => ({
+        date: formatDisplayDate(e.date),
+        category: categoryDisplay(e.category, e.subcategory).detail,
+        subcategory: categoryDisplay(e.category, e.subcategory).label,
+        paymentMode: e.paymentMode, amount: e.amount, notes: e.notes || '',
+      })),
+      income: sortedIncome.map(i => ({
+        date: formatDisplayDate(i.date), category: i.customCategory || i.category,
+        paymentMode: i.paymentMode, amount: i.amount, notes: i.notes || '',
+      })),
+      expensesByCategory, incomeByCategory,
+      savingsGoals: filteredData.savings.map(g => ({
+        name: g.name, saved: g.current || 0, used: g.used_amount || 0,
+        available: Math.max(0, (g.current || 0) - (g.used_amount || 0)), target: g.target,
+      })),
+      savingsTarget, savingsGoalProgress,
+      investments: filteredData.investments.map(i => ({
+        name: i.name, type: i.customType || i.type, invested: i.invested, current: i.current,
+      })),
+      investmentsByType, paymentMethods: paymentModeData,
+      accountWise: accountWise.map(a => ({
+        name: a.name, income: a.income, expenses: a.expenses, net: a.value, pct: a.pct, count: a.count,
+      })),
+    };
+
     if (exportFormat === 'json') {
       downloadFile(`${fileName}.json`, JSON.stringify(reportData, null, 2), 'application/json;charset=utf-8');
     } else if (exportFormat === 'csv') {
-      const csvRows: (string | number)[][] = [
-        ['Xpenzy Financial Report'],
-        ['Period / snapshot', periodString],
-        [],
-        ['Summary'],
-        ['Metric', 'Value'],
-        ...(reportType === 'overview' ? [
-          ['Total Income (period)', totals.income], ['Total Expenses (period)', totals.expenses],
-          ['Savings Added (period)', totals.savingsAdded], ['Investments Added (period)', totals.investmentsAdded],
-          ['Period Flow Left', totals.cashLeft], ['Actual Cash Left Today (accounts - goals)', totals.freeBalance], ['Accounts Balance Today', totals.accountsBalance], ['Savings Rate % (period)', totals.savingsRatePercent ?? ''],
-          ['Accounts Balance (snapshot)', totals.accountsBalance], ['Savings Allocated Inside Accounts (snapshot)', totals.savings], ['Free Balance (snapshot)', totals.freeBalance],
-          ['Investments Value (snapshot)', totals.investments], ['Net Worth (snapshot)', totals.netWorth],
-        ] : reportType === 'expenses' ? [
-          ['Total Expenses', totals.expenses], ['Transactions', sortedExpenses.length],
-          ['Largest Category', expensesByCategory[0]?.name || '—'],
-          ['Largest Category Amount', expensesByCategory[0]?.value || 0],
-        ] : reportType === 'income' ? [
-          ['Total Income', totals.income], ['Transactions', sortedIncome.length], ['Income Sources', incomeByCategory.length],
-        ] : reportType === 'savings' ? [
-          ['Current Saved in Goals (snapshot)', totals.savings], ['Added in Period', totals.savingsAdded], ['Goals', filteredData.savings.length],
-          ['Goal Target', savingsTarget], ['Goal Progress', `${savingsGoalProgress}%`],
-        ] : reportType === 'investments' ? [
-          ['Current Investments Value (snapshot)', totals.investments], ['Invested (snapshot)', totals.investmentsInvested], ['Profit/Loss (snapshot)', investmentNetChange], ['Added in Period', totals.investmentsAdded], ['Investments', filteredData.investments.length],
-        ] : [
-          ['Transactions', paymentModeData.reduce((sum, item) => sum + item.count, 0)],
-          ['Payment Methods', paymentModeData.length], ['Most Used Method', mostUsedPaymentMode?.name || '—'],
-        ]),
-      ];
-
-      if (reportType === 'overview' || reportType === 'expenses') {
-        csvRows.push(
-          [],
-          ['Expenses by Category'],
-          ['Category', 'Amount (INR)', 'Share %', 'Entries'],
-          ...expensesByCategory.map(category => [category.name, category.value, category.pct, category.count]),
-          [],
-          ['Expense Transactions'],
-          ['Date', 'Category', 'Subcategory', 'Payment Mode', 'Amount (INR)', 'Notes'],
-          ...sortedExpenses.map(expense => [
-            formatDisplayDate(expense.date),
-            categoryDisplay(expense.category, expense.subcategory).detail,
-            categoryDisplay(expense.category, expense.subcategory).label,
-            expense.paymentMode,
-            expense.amount,
-            expense.notes || '',
-          ])
-        );
-      }
-
-      if (reportType === 'overview' || reportType === 'income') {
-        csvRows.push(
-          [],
-          ['Income by Source'],
-          ['Source', 'Amount (INR)', 'Share %', 'Entries'],
-          ...incomeByCategory.map(category => [category.name, category.value, category.pct, category.count]),
-          [],
-          ['Income Transactions'],
-          ['Date', 'Category', 'Payment Mode', 'Amount (INR)', 'Notes'],
-          ...sortedIncome.map(income => [
-            formatDisplayDate(income.date),
-            income.customCategory || income.category,
-            income.paymentMode,
-            income.amount,
-            income.notes || '',
-          ])
-        );
-      }
-
-      if (reportType === 'overview' || reportType === 'savings') {
-        csvRows.push([], ['Savings Goals'], ['Goal', 'Saved (INR)', 'Used (INR)', 'Available (INR)', 'Target (INR)', 'Progress %'],
-          ...filteredData.savings.map(goal => [goal.name, goal.current || 0, goal.used_amount || 0, Math.max(0, (goal.current || 0) - (goal.used_amount || 0)), goal.target, goal.target > 0 ? Math.min(100, Math.round((Math.max(0, (goal.current || 0) - (goal.used_amount || 0)) / goal.target) * 100)) : 0]));
-      }
-      if (reportType === 'overview' || reportType === 'investments') {
-        csvRows.push([], ['Investments by Type'], ['Type', 'Current (INR)', 'Share %', 'Holdings', 'Invested (INR)', 'Gain/Loss (INR)'],
-          ...investmentsByType.map(t => [t.name, t.value, t.pct, t.count, t.invested, t.gain]));
-        csvRows.push([], ['Investments'], ['Investment', 'Type', 'Invested (INR)', 'Current (INR)'],
-          ...filteredData.investments.map(item => [item.name, item.customType || item.type, item.invested, item.current]));
-      }
-      if (reportType === 'overview' || reportType === 'payments') {
-        csvRows.push([], ['Payment Methods'], ['Method', 'Amount (INR)', 'Share %', 'Transactions'],
-          ...paymentModeData.map(item => [item.name, item.value, item.pct, item.count]));
-        csvRows.push([], ['Account Wise'], ['Account', 'Income (INR)', 'Expenses (INR)', 'Net (INR)', 'Share %', 'Entries'],
-          ...accountWise.map(a => [a.name, a.income, a.expenses, a.value, a.pct, a.count]));
-      }
-
-      const csvContent = `\uFEFF${csvRows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n')}`;
-      downloadFile(`${fileName}.csv`, csvContent, 'text/csv;charset=utf-8');
-    } else if (exportFormat === 'pdf') {
+      downloadFile(`${fileName}.xlsx`, buildReportXlsx(exportLayout) as BlobPart, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    } else {
       // Load the PDF library only when exporting, not on app open.
       const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
         import('jspdf'), import('jspdf-autotable'),
       ]);
-      const doc = new jsPDF({ orientation: reportType === 'overview' || reportType === 'expenses' || reportType === 'income' ? 'landscape' : 'portrait' });
-      const pageWidth = doc.internal.pageSize.width;
-      doc.setFontSize(20);
-      doc.setTextColor(40, 40, 40);
-      doc.text(`Xpenzy ${reportTypes.find(type => type.id === reportType)?.label} Report`, pageWidth / 2, 20, { align: 'center' });
-      doc.setFontSize(12);
-      doc.setTextColor(100, 100, 100);
-      doc.text(periodString, pageWidth / 2, 30, { align: 'center' });
-
-      const pdfSummaryRows: string[][] = reportType === 'overview'
-        ? [
-            ['Total Income (period)', currency(totals.income)],
-            ['Total Expenses (period)', currency(totals.expenses)],
-            ['Savings Added (period)', currency(totals.savingsAdded)],
-            ['Investments Added (period)', currency(totals.investmentsAdded)],
-            ['Actual Cash Left (period)', currency(totals.cashLeft)],
-            ['Savings Rate (period)', formatSavingsRate(totals.savingsRatePercent)],
-            ['Accounts Balance (snapshot)', currency(totals.accountsBalance)],
-            ['Savings Allocated Inside Accounts (snapshot)', currency(totals.savings)], ['Free Balance (snapshot)', currency(totals.freeBalance)],
-            ['Investments Value (snapshot)', currency(totals.investments)],
-            ['Net Worth (snapshot)', currency(totals.netWorth)],
-          ]
-        : reportType === 'expenses'
-            ? [
-                ['Total Expenses', currency(totals.expenses)],
-                ['Transactions', String(sortedExpenses.length)],
-                ['Largest Category', expensesByCategory[0]?.name || '—'],
-                ['Largest Category Amount', currency(expensesByCategory[0]?.value || 0)],
-              ]
-          : reportType === 'income'
-              ? [['Total Income', currency(totals.income)], ['Transactions', String(sortedIncome.length)], ['Income Sources', String(incomeByCategory.length)]]
-            : reportType === 'savings'
-                ? [
-                    ['Current Saved in Goals (snapshot)', currency(totals.savings)],
-                    ['Added in Period', currency(totals.savingsAdded)],
-                    ['Goals', String(filteredData.savings.length)],
-                    ['Goal Target', currency(savingsTarget)],
-                    ['Goal Progress', `${savingsGoalProgress}%`],
-                  ]
-              : reportType === 'investments'
-                  ? [
-                      ['Current Investments Value (snapshot)', currency(totals.investments)],
-                      ['Invested (snapshot)', currency(totals.investmentsInvested)],
-                      ['Profit/Loss (snapshot)', currency(investmentNetChange)],
-                      ['Added in Period', currency(totals.investmentsAdded)],
-                      ['Investments', String(filteredData.investments.length)],
-                    ]
-                : [
-                    ['Transactions', String(paymentModeData.reduce((sum, item) => sum + item.count, 0))],
-                    ['Payment Methods', String(paymentModeData.length)],
-                      ['Most Used Method', mostUsedPaymentMode?.name || '—'],
-                  ];
-
-      let cursorY = 42;
-      const addPdfTable = (title: string, headers: string[], rows: string[][]) => {
-        if (rows.length === 0) return;
-        if (cursorY > doc.internal.pageSize.height - 38) {
-          doc.addPage();
-          cursorY = 20;
-        }
-        doc.setFontSize(13);
-        doc.setTextColor(40, 40, 40);
-        doc.text(title, 14, cursorY);
-        const tableStartY = cursorY + 5;
-        autoTable(doc, {
-          startY: tableStartY,
-          head: [headers],
-          body: rows,
-          theme: 'striped',
-          headStyles: { fillColor: [66, 139, 202] },
-          styles: { fontSize: 8, cellPadding: 2, overflow: 'linebreak' },
-          margin: { left: 14, right: 14 },
-        });
-        const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY;
-        cursorY = (finalY ?? tableStartY) + 12;
-      };
-
-      addPdfTable('Summary', ['Metric', 'Value'], pdfSummaryRows);
-      if (reportType === 'overview' || reportType === 'expenses') {
-        addPdfTable('Expenses by Category', ['Category', 'Amount (INR)', 'Share', 'Entries'],
-          expensesByCategory.map(category => [category.name, currency(category.value), `${category.pct}%`, String(category.count)]));
-        addPdfTable('Expense Transactions',
-          ['Date', 'Category', 'Subcategory', 'Payment Mode', 'Amount (INR)', 'Notes'],
-          expenseRows);
-      }
-      if (reportType === 'overview' || reportType === 'income') {
-        addPdfTable('Income by Source', ['Source', 'Amount (INR)', 'Share', 'Entries'],
-          incomeByCategory.map(category => [category.name, currency(category.value), `${category.pct}%`, String(category.count)]));
-        addPdfTable('Income Transactions',
-          ['Date', 'Category', 'Payment Mode', 'Amount (INR)', 'Notes'],
-          incomeRows);
-      }
-      if (reportType === 'overview' || reportType === 'savings') {
-        addPdfTable('Savings Goals', ['Goal', 'Saved (INR)', 'Used (INR)', 'Available (INR)', 'Target (INR)'], savingsRows);
-      }
-      if (reportType === 'overview' || reportType === 'investments') {
-        addPdfTable('Investments by Type', ['Type', 'Current (INR)', 'Share', 'Holdings', 'Invested (INR)', 'Gain/Loss (INR)'],
-          investmentsByType.map(t => [t.name, currency(t.value), `${t.pct}%`, String(t.count), currency(t.invested), currency(t.gain)]));
-        addPdfTable('Investments', ['Investment', 'Type', 'Invested (INR)', 'Current (INR)'], investmentRows);
-      }
-      if (reportType === 'overview' || reportType === 'payments') {
-        addPdfTable('Payment Methods', ['Method', 'Amount (INR)', 'Share', 'Transactions'], paymentRows);
-        addPdfTable('Account Wise', ['Account', 'Income (INR)', 'Expenses (INR)', 'Net (INR)', 'Share', 'Entries'],
-          accountWise.map(a => [a.name, currency(a.income), currency(a.expenses), currency(a.value), `${a.pct}%`, String(a.count)]));
-      }
-
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      renderReportPdf(
+        doc as unknown as Parameters<typeof renderReportPdf>[0],
+        autoTable as unknown as Parameters<typeof renderReportPdf>[1],
+        exportLayout,
+      );
       doc.save(`${fileName}.pdf`);
     }
   };
