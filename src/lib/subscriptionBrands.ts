@@ -96,9 +96,34 @@ export const allReminderBrands = [...subscriptionBrands, ...Object.values(remind
 
 export const brandIconUrl = (brand: SubscriptionBrand) =>
   `https://www.google.com/s2/favicons?domain=${brand.domain}&sz=128`;
+const normalizeBrandText = (value?: string | null) =>
+  ` ${(value || '').toLowerCase().replace(/[^a-z0-9+]+/g, ' ').trim()} `;
+const brandKey = (name: string) =>
+  name.toLowerCase().replace(/\b(premium|plus|pro|one|gold|unlimited)\b/g, '').replace(/[^a-z0-9+]+/g, ' ').trim();
+/** Exact whole-word/phrase brand match only. Substring matching made
+ *  "Hero Honda Splendor service" show the Vi logo ("ser**vi**ce"). */
 export const findSubscriptionBrand = (title?: string) => {
-  const t = (title || '').trim().toLowerCase();
-  if (!t) return undefined;
-  return allReminderBrands.find((b) => t.includes(b.name.toLowerCase().replace(/ premium| plus| pro| one| gold| unlimited/g, '').trim())
-    || b.name.toLowerCase().includes(t));
+  const t = normalizeBrandText(title);
+  if (t.trim().length < 2) return undefined;
+  return allReminderBrands.find((b) => t.includes(` ${brandKey(b.name)} `));
+};
+const TELECOM_BRANDS = new Set(['Jio', 'Airtel', 'Vi', 'BSNL', 'ACT Fibernet', 'JioFiber', 'Airtel Xstream']);
+const OTT_BRANDS = new Set(['Netflix', 'Prime Video', 'Disney+ Hotstar', 'Sony LIV', 'ZEE5', 'JioCinema', 'YouTube Premium', 'Amazon Prime', 'Tata Play']);
+const MUSIC_BRANDS = new Set(['Spotify', 'Apple Music', 'Amazon Music', 'JioSaavn', 'Gaana', 'Audible', 'Kindle Unlimited']);
+/** A brand logo may replace the category icon only when the expense
+ *  category actually is that brand's kind (recharge, OTT, EMI...).
+ *  Otherwise the subcategory icon wins (Amazon + Mobile Recharge must
+ *  not show Prime Video just because a reminder is linked). */
+export const brandMatchesExpenseCategory = (brand: SubscriptionBrand, categoryText?: string | null) => {
+  const c = (categoryText || '').toLowerCase();
+  if (!c) return false;
+  if (TELECOM_BRANDS.has(brand.name)) return /recharge|mobile|broadband|internet|wi-?fi|postpaid|dth|landline/.test(c);
+  if (OTT_BRANDS.has(brand.name)) return /ott|streaming|subscription|entertainment|movie|tv|dth/.test(c);
+  if (MUSIC_BRANDS.has(brand.name)) return /music|subscription|entertainment|ott|streaming|books|reading/.test(c);
+  if (/emi|loan/.test(brand.name.toLowerCase())) return /emi|loan|credit/.test(c);
+  if (/insurance|lic|health|life|prudential|niva|care|acko|digit|policy/.test(brand.name.toLowerCase())) return /insurance|protection/.test(c);
+  if (/tax|gst|tds/.test(brand.name.toLowerCase())) return /tax|gst|government|fees/.test(c);
+  if (/bill|electricity|gas|water|fastag|rent/.test(brand.name.toLowerCase())) return /bill|electricity|gas|water|fastag|rent|utilities/.test(c);
+  // Software/cloud subscriptions (iCloud+, Google One, ChatGPT...)
+  return /subscription|software|cloud|apps|technology|membership|ai tools/.test(c);
 };
