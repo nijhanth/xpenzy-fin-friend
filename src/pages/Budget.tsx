@@ -1263,7 +1263,7 @@ export const Budget = () => {
                                 return next;
                               })}
                             />
-                            {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} className="h-9 w-9" /> : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-base shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>}
+                            {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} label={budget.category} className="h-10 w-10" /> : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-base shadow-sm ring-1 ring-black/10 dark:bg-zinc-100">{displayBudgetIcon(budget.icon, budget.category)}</span>}
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium leading-tight">{categoryDisplay(budget.category).label}</span><span className="block truncate text-[11px] text-muted-foreground">{categoryDisplay(budget.category).detail}</span>
                               <span className="block text-xs text-muted-foreground">
@@ -1609,7 +1609,7 @@ export const Budget = () => {
               return (
                 <div key={budget.rowKey} className="relative rounded-[24px] border border-amber-500/40 bg-gradient-to-br from-card to-amber-500/[0.06] px-4 py-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.18)]">
                   <div className="flex items-center gap-3">
-                    {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} className="h-12 w-12" /> : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_8px_18px_-6px_rgba(0,0,0,.35),inset_0_1px_0_rgba(255,255,255,.95),inset_0_-4px_8px_rgba(0,0,0,.12)] [text-shadow:0_2px_3px_rgba(0,0,0,.25)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>}
+                    {budget.category.includes('›') ? <CategoryIcon icon={categoryDisplay(budget.category).icon} color={categoryDisplay(budget.category).color} label={budget.category} className="h-14 w-14" /> : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-[26px] leading-none shadow-[0_8px_18px_-6px_rgba(0,0,0,.35),inset_0_1px_0_rgba(255,255,255,.95),inset_0_-4px_8px_rgba(0,0,0,.12)] [text-shadow:0_2px_3px_rgba(0,0,0,.25)] dark:border-white/25 dark:bg-zinc-100 dark:shadow-[0_4px_14px_rgba(0,0,0,.45)]" aria-hidden>{displayBudgetIcon(budget.icon, budget.category)}</span>}
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold">{categoryDisplay(budget.category).label}</h3><p className="truncate text-[11px] text-muted-foreground">{categoryDisplay(budget.category).detail}</p>
                       <p className="truncate text-xs text-muted-foreground">

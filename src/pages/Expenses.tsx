@@ -772,7 +772,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${categoryTone(entry.category)}`}
                         aria-hidden
                       >
-                        <CategoryIcon icon={categoryDisplay(entry.category, entry.subcategory).icon} color={categoryDisplay(entry.category, entry.subcategory).color} className="h-10 w-10" />
+                        <CategoryIcon icon={categoryDisplay(entry.category, entry.subcategory).icon} color={categoryDisplay(entry.category, entry.subcategory).color} label={entry.subcategory ? `${entry.category} › ${entry.subcategory}` : entry.category} className="h-11 w-11" />
                       </span>
                     )}
                     <button
