@@ -101,10 +101,10 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/dal|pulses/, e('Bowl with spoon', '🥣')],
   [/oil|ghee/, e('Olive', '🫒')],
   [/spice/, e('Hot pepper', '🌶️')],
-  [/snack|biscuit/, e('Cookie', '🍪')],
   [/tea|coffee/, e('Hot beverage', '☕')],
+  [/snack|biscuit/, e('Cookie', '🍪')],
   [/juice|soft drink/, e('Cup with straw', '🥤')],
-  [/restaurant|hotel food|canteen|tiffin|food delivery|office food|travel food/, e('Hamburger', '🍔')],
+  [/restaurant|hotel food|canteen|tiffin|food delivery|office food|travel food|lunch|dinner|breakfast|brunch|meal/, e('Hamburger', '🍔')],
   [/bakery|sweets|cake/, e('Birthday cake', '🎂')],
   [/ice cream/, e('Ice cream', '🍨')],
   [/fuel|petrol|diesel|fastag/, e('Fuel pump', '⛽')],
@@ -134,7 +134,7 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/tailor/, e('Sewing needle', '🪡')],
   [/tattoo/, e('Sparkles', '✨')],
   [/doctor|hospital|surgery|mental|health checkup|accidental/, e('Hospital', '🏥')],
-  [/medicine|vaccination/, e('Syringe', '💉')],
+  [/medical|medicine|pharmacy|vaccination/, e('Pill', '💊')],
   [/lab|scan|x-ray/, e('Microscope', '🔬')],
   [/dental/, e('Tooth', '🦷')],
   [/eye|glasses|contact lens/, e('Glasses', '👓')],
@@ -201,18 +201,41 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/miscellaneous|custom|adjustment|rounding|other/, e('Red question mark', '❓')],
 ];
 
-/** Resolve the real image for a category: specific name first, then its icon. */
+/** Generic buckets: a specific title (Lunch, Bus Ticket) beats these. */
+const GENERIC_PATTERN = /groceries|household items|toiletries|holiday|resort|homestay|sightseeing|tour|travel|emergency|unexpected|miscellaneous|custom|adjustment|rounding|other|shopping/;
+
+/** Resolve the real image for a category. Label may be
+ *  "Main › Subcategory" (picker) or "Subcategory | Title | Main"
+ *  (expense list). Subcategory icon first; a specific title rescues
+ *  a generic subcategory (Dinner under Groceries, Bus Ticket under
+ *  Holiday Package); main category only as last fallback, so
+ *  "Medical" under Other & Emergency is a pill, not a siren. */
 export function categoryEmoji(icon: string, label?: string | null): CategoryEmoji {
-  const text = (label || '').toLowerCase();
-  if (text) {
-    // Match on the subcategory part when a full "Main › Sub" label is passed.
-    const sub = text.split('›').pop()?.trim() || text;
+  const raw = (label || '').toLowerCase();
+  // "Sub | Title | Main" (expense list, already in priority order) vs
+  // "Main › Sub" (picker: subcategory is last and wins over main).
+  const parts = raw.includes('|')
+    ? raw.split('|').map((part) => part.trim()).filter(Boolean)
+    : raw.split('›').map((part) => part.trim()).filter(Boolean).reverse();
+  const match = (text: string, skipGeneric: boolean) => {
     for (const [pattern, emoji] of KEYWORD_EMOJI) {
-      if (pattern.test(sub)) return emoji;
+      // Per-alternative, whole-word matching: "groceries" must not hit
+      // "rice", "holiday" must not hit "holi", and a generic word in a
+      // pattern group must not skip its specific alternatives (lunch).
+      for (const alt of pattern.source.split('|')) {
+        if (skipGeneric && GENERIC_PATTERN.test(alt)) continue;
+        if (new RegExp(`\\b(?:${alt})\\b`).test(text)) return emoji;
+      }
     }
-    for (const [pattern, emoji] of KEYWORD_EMOJI) {
-      if (pattern.test(text)) return emoji;
-    }
+    return undefined;
+  };
+  if (parts.length >= 2) {
+    // Specific subcategory/title first, generic buckets last.
+    for (const part of parts) { const hit = match(part, true); if (hit) return hit; }
+    for (const part of parts) { const hit = match(part, false); if (hit) return hit; }
+  } else if (parts.length === 1) {
+    const hit = match(parts[0], false);
+    if (hit) return hit;
   }
   return ICON_EMOJI[icon] || ICON_EMOJI.CircleEllipsis;
 }

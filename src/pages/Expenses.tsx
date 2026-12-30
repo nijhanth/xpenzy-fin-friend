@@ -35,7 +35,7 @@ import { useLanguage } from '@/i18n/language';
 import { BulkAccountMap } from '@/components/ui/bulk-account-map';
 import { RecurringSplit } from '@/components/expenses/RecurringSplit';
 import { SubscriptionBrandIcon } from '@/components/ui/subscription-brand-icon';
-import { findSubscriptionBrand } from '@/lib/subscriptionBrands';
+import { brandMatchesExpenseCategory, findSubscriptionBrand } from '@/lib/subscriptionBrands';
 import { PageSkeleton } from '@/components/layout/PageSkeleton';
 import { ExpenseForm } from '@/components/forms/ExpenseForm';
 import { AIInsightsCard } from '@/components/ai/AIInsights';
@@ -757,9 +757,15 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                 // (e.g. Netflix), so show its brand instead of the
                 // generic category emoji. Linked reminder title is a
                 // fallback when notes were edited.
-                const expenseBrand = findSubscriptionBrand(title)
+                // Brand logo only when the category is that brand's kind
+                // (Vi recharge, Netflix OTT). Otherwise subcategory icon
+                // first: Hero Honda Bike Service, Amazon Mobile Recharge.
+                const brandCandidate = findSubscriptionBrand(title)
                   || findSubscriptionBrand(entry.subcategory)
                   || (entry.linkedNoteId ? findSubscriptionBrand(reminderTitles[entry.linkedNoteId]) : undefined);
+                const expenseBrand = brandCandidate && brandMatchesExpenseCategory(brandCandidate, `${entry.category} ${entry.subcategory || ''}`)
+                  ? brandCandidate
+                  : undefined;
                 return (
                   <li
                     key={entry.id}
@@ -772,7 +778,7 @@ export const Expenses = ({ onViewReport }: { onViewReport?: () => void }) => {
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 sm:h-12 sm:w-12 ${categoryTone(entry.category)}`}
                         aria-hidden
                       >
-                        <CategoryIcon icon={categoryDisplay(entry.category, entry.subcategory).icon} color={categoryDisplay(entry.category, entry.subcategory).color} label={entry.subcategory ? `${entry.category} › ${entry.subcategory}` : entry.category} className="h-11 w-11" />
+                        <CategoryIcon icon={categoryDisplay(entry.category, entry.subcategory).icon} color={categoryDisplay(entry.category, entry.subcategory).color} label={entry.subcategory ? `${entry.subcategory} | ${title} | ${entry.category}` : `${title} | ${entry.category}`} className="h-11 w-11" />
                       </span>
                     )}
                     <button
