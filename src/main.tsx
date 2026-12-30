@@ -8,6 +8,18 @@ import { registerServiceWorker } from './lib/registerSW'
 // Register service worker for PWA after the app has opened: the
 // precache download must not compete with the first bundle download
 // and parse, or phones sit on the boot shell ("taking too long").
+// Warm the 25 main-category 3D icons in idle time (~3 KB each) so opening
+// Add Budget / the category picker never waits on icon downloads.
+if (import.meta.env.PROD) {
+  const preloadIconsWhenIdle = () => {
+    const run = () => { void import('./lib/categoryEmoji').then((m) => m.preloadCategoryIcons()); };
+    if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 6000 });
+    else window.setTimeout(run, 2500);
+  };
+  if (document.readyState === 'complete') preloadIconsWhenIdle();
+  else window.addEventListener('load', preloadIconsWhenIdle, { once: true });
+}
+
 if (import.meta.env.PROD) {
   const registerWhenIdle = () => {
     if ('requestIdleCallback' in window) {

@@ -1,6 +1,10 @@
-// Real image-type 3D category icons (Microsoft Fluent Emoji 3D, MIT licence),
-// loaded lazily from a pinned CDN. If the image cannot load (offline), the
-// caller falls back to the matching emoji glyph, so an icon always shows.
+// Real image-type 3D category icons (Microsoft Fluent Emoji 3D, MIT licence).
+// The original PNGs are ~40 KB each, so a picker full of them buffered for
+// seconds on phone data. They are served resized to 96px WebP (~3 KB each,
+// 14x smaller) through the weserv image CDN, with the pinned jsDelivr PNG as
+// fallback, and the matching emoji glyph underneath so an icon shows
+// instantly and never as a blank tile. The service worker runtime-caches
+// both hosts, so repeat opens are instant/offline.
 const FLUENT_BASE =
   'https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/';
 
@@ -9,7 +13,43 @@ export interface CategoryEmoji { name: string; glyph: string }
 const e = (name: string, glyph: string): CategoryEmoji => ({ name, glyph });
 
 export const fluentEmojiUrl = (name: string) =>
-  `${FLUENT_BASE}${encodeURIComponent(name)}/3D/${name.toLowerCase().replace(/[\s-]/g, '_')}_3d.png`;
+  // Flexed biceps lives in a skin-tone subfolder in the Fluent repo.
+  name === 'Flexed biceps'
+    ? `${FLUENT_BASE}Flexed%20biceps/Default/3D/flexed_biceps_3d_default.png`
+    : `${FLUENT_BASE}${encodeURIComponent(name)}/3D/${name.toLowerCase().replace(/\s/g, '_')}_3d.png`;
+
+/** Fast 96px WebP version of the same 3D image (~3 KB instead of ~40 KB). */
+export const fluentEmojiFastUrl = (name: string) =>
+  `https://images.weserv.nl/?url=${encodeURIComponent(fluentEmojiUrl(name).replace('https://', ''))}&w=96&h=96&fit=contain&output=webp`;
+
+/** Emoji image names for the 25 main categories (picker first paint). */
+const MAIN_EMOJI_NAMES = [
+  'House', 'High voltage', 'Basket', 'Automobile', 'Shopping bags', 'Sparkles',
+  'Red heart', 'Flexed biceps', 'Graduation cap', 'Baby bottle',
+  'Busts in silhouette', 'Dog', 'Clapper board', 'Airplane',
+  'Wrapped gift', 'Handshake', 'Briefcase', 'Convenience store',
+  'Mobile phone', 'Bank', 'Umbrella', 'Receipt', 'Seedling',
+  'Hammer and wrench', 'Red question mark',
+];
+
+const preloaded = new Set<string>();
+/** Warm the browser/SW cache for icon images in idle time, in small batches
+ *  so it never competes with the page the user is looking at. */
+export function preloadCategoryIcons(names: string[] = MAIN_EMOJI_NAMES) {
+  if (typeof window === 'undefined') return;
+  const queue = names.filter((name) => !preloaded.has(name));
+  queue.forEach((name) => preloaded.add(name));
+  const loadBatch = () => {
+    queue.splice(0, 6).forEach((name) => { const img = new Image(); img.src = fluentEmojiFastUrl(name); });
+    if (queue.length) schedule();
+  };
+  const schedule = () => {
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
+    if (w.requestIdleCallback) w.requestIdleCallback(loadBatch, { timeout: 3000 });
+    else window.setTimeout(loadBatch, 300);
+  };
+  if (queue.length) schedule();
+}
 
 /** Icon-name (taxonomy) -> real 3D image. Covers every main + subcategory icon. */
 export const ICON_EMOJI: Record<string, CategoryEmoji> = {
@@ -73,7 +113,7 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/auto|cab|taxi/, e('Taxi', '🚕')],
   [/bike|helmet/, e('Motorcycle', '🏍️')],
   [/tyre/, e('Wheel', '🛞')],
-  [/parking/, e('Parking', '🅿️')],
+  [/parking/, e('P button', '🅿️')],
   [/toll/, e('Motorway', '🛣️')],
   [/clothes|uniform/, e('T-shirt', '👕')],
   [/saree/, e('Sari', '🥻')],
@@ -91,7 +131,7 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/hair care/, e('Scissors', '✂️')],
   [/soap|shampoo|cleaning|maid|deep cleaning|sofa|bathroom/, e('Soap', '🧼')],
   [/laundry|dry cleaning|washing/, e('Bubbles', '🫧')],
-  [/tailor/, e('Needle', '🪡')],
+  [/tailor/, e('Sewing needle', '🪡')],
   [/tattoo/, e('Sparkles', '✨')],
   [/doctor|hospital|surgery|mental|health checkup|accidental/, e('Hospital', '🏥')],
   [/medicine|vaccination/, e('Syringe', '💉')],
@@ -155,7 +195,7 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/security/, e('Shield', '🛡️')],
   [/cook/, e('Pot of food', '🍲')],
   [/furniture|decor/, e('Chair', '🪑')],
-  [/shifting|movers/, e('Truck', '🚚')],
+  [/shifting|movers/, e('Delivery truck', '🚚')],
   [/deposit|brokerage|rent|pg|hostel|home|housing/, e('House', '🏠')],
   [/emergency|unexpected|lost|stolen/, e('Police car light', '🚨')],
   [/miscellaneous|custom|adjustment|rounding|other/, e('Red question mark', '❓')],
