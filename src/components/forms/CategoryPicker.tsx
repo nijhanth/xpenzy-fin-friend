@@ -7,40 +7,45 @@ import {
   CATEGORY_ICONS, CATEGORY_TAXONOMY, categoryValue, resolveCategory,
   type CategoryMain, type CategorySelection,
 } from '@/lib/categoryTaxonomy';
+import { categoryEmoji, fluentEmojiUrl } from '@/lib/categoryEmoji';
 
 const ICON_CHOICES = ['Home','ShoppingBasket','Utensils','Car','ShoppingBag','HeartPulse','GraduationCap','Baby','Users','PawPrint','Clapperboard','Plane','Gift','Briefcase','Smartphone','Landmark','ShieldCheck','ReceiptText','Sprout','Wrench','Sparkles','CircleEllipsis'];
 const COLOR_CHOICES = ['#059669','#0284c7','#db2777','#f59e0b','#7c3aed','#dc2626','#0f766e','#64748b'];
 
 /**
- * Premium glossy 3D category tile (lightweight CSS, no image assets).
- * Main categories get a rich gradient tile with gloss highlight, bevel
- * ring and coloured drop shadow; subcategories stay small and clean.
+ * Real image-type 3D category icon (Fluent Emoji 3D PNG, lazy-loaded),
+ * matching the approved preview: object image on a soft tinted tile.
+ * Main and subcategories both get the real image; if it cannot load
+ * (offline), the matching emoji glyph shows instead — never a flat tile.
  */
-export function CategoryIcon({ icon, color, className = 'h-10 w-10', variant = 'main' }: { icon: string; color: string; className?: string; variant?: 'main' | 'sub' }) {
-  const Icon = CATEGORY_ICONS[icon] || CATEGORY_ICONS.CircleEllipsis;
-  if (variant === 'sub') {
-    return (
-      <span className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl ${className}`} style={{ background: `linear-gradient(145deg, ${color}30, ${color}14)`, color, boxShadow: `inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 2px ${color}26` }} aria-hidden>
-        <Icon className="h-[55%] w-[55%]" strokeWidth={2.1} style={{ filter: `drop-shadow(0 1px 1px ${color}55)` }} />
-      </span>
-    );
-  }
+export function CategoryIcon({ icon, color, className = 'h-10 w-10', label }: { icon: string; color: string; className?: string; variant?: 'main' | 'sub'; label?: string }) {
+  const emoji = categoryEmoji(icon, label);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [emoji.name]);
   return (
     <span
       className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-[28%] ${className}`}
       style={{
-        background: `linear-gradient(145deg, color-mix(in srgb, ${color} 72%, white) 0%, ${color} 46%, color-mix(in srgb, ${color} 68%, black) 100%)`,
-        boxShadow: `0 6px 14px -4px ${color}99, inset 0 1px 1px rgba(255,255,255,.65), inset 0 -3px 6px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.18)`,
+        background: `linear-gradient(145deg, ${color}2e, ${color}14)`,
+        boxShadow: `inset 0 1px 0 rgba(255,255,255,.6), inset 0 0 0 1px ${color}26, 0 4px 10px -4px ${color}66`,
       }}
       aria-hidden
     >
-      <span className="pointer-events-none absolute inset-x-[8%] top-[4%] h-[46%] rounded-full bg-gradient-to-b from-white/55 to-white/0 blur-[1px]" />
-      <span className="pointer-events-none absolute -bottom-[30%] -right-[20%] h-[70%] w-[70%] rounded-full bg-black/15 blur-md" />
-      <Icon className="relative h-[56%] w-[56%] text-white" strokeWidth={2.15} style={{ filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.35))' }} />
+      {failed ? (
+        <span className="leading-none" style={{ fontSize: '62%' }}>{emoji.glyph}</span>
+      ) : (
+        <img
+          src={fluentEmojiUrl(emoji.name)}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="h-[86%] w-[86%] object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,.25)]"
+        />
+      )}
     </span>
   );
 }
-
 interface Props {
   value?: string;
   subcategory?: string;
@@ -200,7 +205,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   const row = (item: CategorySelection, showPath = false) => (
     <div key={item.value} className={`flex min-h-[52px] w-full min-w-0 items-center rounded-xl ${pending?.value === item.value ? 'bg-primary/10 ring-1 ring-primary' : 'hover:bg-muted'}`}>
       <button type="button" onClick={() => choose(item)} className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <CategoryIcon icon={item.icon} color={item.color} variant="sub" className="h-9 w-9" />
+        <CategoryIcon icon={item.icon} color={item.color} variant="sub" label={item.value} className="h-10 w-10" />
         <span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold leading-snug">{showPath ? `${item.main} > ${item.sub}` : item.sub}</span>{!showPath && <span className="block break-words text-xs text-muted-foreground">{item.main}</span>}</span>
         {pending?.value === item.value && <Check className="h-5 w-5 shrink-0 text-primary" />}
       </button>
@@ -216,7 +221,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
   return (
     <div className="w-full min-w-0">
       <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; if (nextOpen) { (document.activeElement as HTMLElement | null)?.blur(); setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } else if (pending) { onChange(pending); setQuery(''); setCreating(null); } setOpen(nextOpen); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {headerSelection ? <CategoryIcon icon={headerSelection.icon} color={headerSelection.color} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
+        {headerSelection ? <CategoryIcon icon={headerSelection.icon} color={headerSelection.color} label={headerSelection.value} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm font-semibold ${headerSelection ? '' : 'text-muted-foreground'}`}>{headerSelection?.sub || placeholder}</span>
           {headerSelection && <span className="block truncate text-xs text-muted-foreground">{headerSelection.main}</span>}
@@ -255,7 +260,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
                   return (
                     <section key={main.name} className={`overflow-hidden rounded-2xl border ${expanded ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-background'}`}>
                       <button type="button" aria-expanded={expanded} onClick={() => setExpandedMain(expanded ? '' : main.name)} className="flex min-h-[60px] w-full min-w-0 items-center gap-3 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        <CategoryIcon icon={main.icon} color={main.color} className="h-11 w-11" />
+                        <CategoryIcon icon={main.icon} color={main.color} label={main.name} className="h-12 w-12" />
                         <span className="min-w-0 flex-1">
                           <span className="block break-words text-sm font-bold leading-snug">{main.name}</span>
                           <span className="block text-xs text-muted-foreground">{main.subs.length} subcategories</span>
