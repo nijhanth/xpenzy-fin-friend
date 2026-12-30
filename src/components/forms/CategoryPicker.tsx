@@ -7,7 +7,7 @@ import {
   CATEGORY_ICONS, CATEGORY_TAXONOMY, categoryValue, resolveCategory,
   type CategoryMain, type CategorySelection,
 } from '@/lib/categoryTaxonomy';
-import { categoryEmoji, fluentEmojiUrl } from '@/lib/categoryEmoji';
+import { categoryEmoji, fluentEmojiFastUrl, fluentEmojiUrl, preloadCategoryIcons } from '@/lib/categoryEmoji';
 
 const ICON_CHOICES = ['Home','ShoppingBasket','Utensils','Car','ShoppingBag','HeartPulse','GraduationCap','Baby','Users','PawPrint','Clapperboard','Plane','Gift','Briefcase','Smartphone','Landmark','ShieldCheck','ReceiptText','Sprout','Wrench','Sparkles','CircleEllipsis'];
 const COLOR_CHOICES = ['#059669','#0284c7','#db2777','#f59e0b','#7c3aed','#dc2626','#0f766e','#64748b'];
@@ -18,10 +18,12 @@ const COLOR_CHOICES = ['#059669','#0284c7','#db2777','#f59e0b','#7c3aed','#dc262
  * Main and subcategories both get the real image; if it cannot load
  * (offline), the matching emoji glyph shows instead — never a flat tile.
  */
-export function CategoryIcon({ icon, color, className = 'h-10 w-10', label }: { icon: string; color: string; className?: string; variant?: 'main' | 'sub'; label?: string }) {
+export const CategoryIcon = React.memo(function CategoryIcon({ icon, color, className = 'h-10 w-10', label }: { icon: string; color: string; className?: string; variant?: 'main' | 'sub'; label?: string }) {
   const emoji = categoryEmoji(icon, label);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [emoji.name]);
+  // 0 = fast 96px WebP, 1 = original PNG fallback, 2 = glyph only (offline).
+  const [stage, setStage] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setStage(0); setLoaded(false); }, [emoji.name]);
   return (
     <span
       className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-[28%] ${className}`}
@@ -31,21 +33,24 @@ export function CategoryIcon({ icon, color, className = 'h-10 w-10', label }: { 
       }}
       aria-hidden
     >
-      {failed ? (
-        <span className="leading-none" style={{ fontSize: '62%' }}>{emoji.glyph}</span>
-      ) : (
+      {/* Glyph shows instantly underneath; the 3D image fades in over it,
+          so the tile is never blank/buffering while the image loads. */}
+      <span className="absolute leading-none" style={{ fontSize: `${Math.round((Number(className.match(/h-(\d+)/)?.[1] || 10) * 4) * 0.55)}px` }}>{emoji.glyph}</span>
+      {stage < 2 && (
         <img
-          src={fluentEmojiUrl(emoji.name)}
+          src={stage === 0 ? fluentEmojiFastUrl(emoji.name) : fluentEmojiUrl(emoji.name)}
           alt=""
-          loading="lazy"
+          loading="eager"
+          decoding="async"
           draggable={false}
-          onError={() => setFailed(true)}
-          className="h-[86%] w-[86%] object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,.25)]"
+          onLoad={() => setLoaded(true)}
+          onError={() => { setLoaded(false); setStage((s) => s + 1); }}
+          className={`relative h-[86%] w-[86%] object-contain drop-shadow-[0_2px_2px_rgba(0,0,0,.25)] transition-opacity duration-150 ${loaded ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
     </span>
   );
-}
+});
 interface Props {
   value?: string;
   subcategory?: string;
@@ -220,7 +225,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
 
   return (
     <div className="w-full min-w-0">
-      <button type="button" aria-expanded={open} onClick={() => { const nextOpen = !open; if (nextOpen) { (document.activeElement as HTMLElement | null)?.blur(); setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } else if (pending) { onChange(pending); setQuery(''); setCreating(null); } setOpen(nextOpen); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <button type="button" aria-expanded={open} onPointerDown={() => preloadCategoryIcons()} onClick={() => { const nextOpen = !open; if (nextOpen) { (document.activeElement as HTMLElement | null)?.blur(); setPending(selected); setExpandedMain(selected?.main || ''); setQuery(''); setCreating(null); } else if (pending) { onChange(pending); setQuery(''); setCreating(null); } setOpen(nextOpen); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-input bg-background px-3 py-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {headerSelection ? <CategoryIcon icon={headerSelection.icon} color={headerSelection.color} label={headerSelection.value} /> : <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground"><Search className="h-5 w-5" /></span>}
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm font-semibold ${headerSelection ? '' : 'text-muted-foreground'}`}>{headerSelection?.sub || placeholder}</span>
@@ -258,8 +263,8 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
                 {all.map((main) => {
                   const expanded = expandedMain === main.name;
                   return (
-                    <section key={main.name} className={`overflow-hidden rounded-2xl border ${expanded ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-background'}`}>
-                      <button type="button" aria-expanded={expanded} onClick={() => setExpandedMain(expanded ? '' : main.name)} className="flex min-h-[60px] w-full min-w-0 items-center gap-3 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <section key={main.name} style={expanded ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' }} className={`overflow-hidden rounded-2xl border ${expanded ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-background'}`}>
+                      <button type="button" aria-expanded={expanded} onClick={() => { if (!expanded) preloadCategoryIcons(main.subs.map((sub) => categoryEmoji(sub.icon, `${main.name} › ${sub.name}`).name)); setExpandedMain(expanded ? '' : main.name); }} className="flex min-h-[60px] w-full min-w-0 items-center gap-3 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <CategoryIcon icon={main.icon} color={main.color} label={main.name} className="h-12 w-12" />
                         <span className="min-w-0 flex-1">
                           <span className="block break-words text-sm font-bold leading-snug">{main.name}</span>

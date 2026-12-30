@@ -76,6 +76,21 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Category 3D icons (resized WebP + original PNG fallback): cache-first for
+// a year, so the picker/Budget icons are instant after the first load and
+// still show offline. Pinned/immutable URLs, safe to keep.
+registerRoute(
+  ({ url }) => url.hostname === 'images.weserv.nl'
+    || (url.hostname === 'cdn.jsdelivr.net' && url.pathname.includes('fluentui-emoji')),
+  new CacheFirst({
+    cacheName: 'xpenzy-category-icons-cache',
+    plugins: [
+      new ExpirationPlugin({ maxEntries: 250, maxAgeSeconds: 60 * 60 * 24 * 365 }),
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+    ],
+  }),
+);
+
 // Cache Google Fonts
 registerRoute(
   /^https:\/\/fonts\.googleapis\.com\/.*/i,
