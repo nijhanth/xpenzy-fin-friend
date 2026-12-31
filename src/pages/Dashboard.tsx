@@ -1,5 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useCardGradient } from '@/lib/cardColors';
+import { CategoryIcon } from '@/components/forms/CategoryPicker';
+import { categoryDisplay } from '@/lib/categoryTaxonomy';
 import { NotificationCenter } from '@/components/ui/notification-center';
 import {
   ArrowDownLeft,
@@ -476,6 +478,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         type: 'expense' as const,
         title: entry.notes?.trim() || entry.category,
         detail: entry.category,
+        subcategory: (entry as { subcategory?: string }).subcategory,
         date: entry.date,
         amount: Number(entry.amount || 0),
       })),
@@ -484,6 +487,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
         type: 'income' as const,
         title: entry.notes?.trim() || entry.category,
         detail: entry.category,
+        subcategory: (entry as { subcategory?: string }).subcategory,
         date: entry.date,
         amount: Number(entry.amount || 0),
       })),
@@ -1075,7 +1079,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               const isIncome = entry.type === 'income';
               return <li key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 ${categoryTone(entry.detail)}`} aria-hidden>{categoryEmoji(entry.detail)}</span>
+                  <CategoryIcon icon={categoryDisplay(entry.detail, entry.subcategory).icon} color={categoryDisplay(entry.detail, entry.subcategory).color} label={entry.subcategory ? `${entry.title} | ${entry.subcategory} | ${entry.detail}` : `${entry.title} | ${entry.detail}`} className="h-11 w-11" />
                   <div className="min-w-0"><p className="truncate text-[15px] font-bold text-foreground">{entry.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{entry.detail} · {new Date(`${entry.date}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short' })}</p></div>
                 </div>
                 <p className={`shrink-0 text-[15px] font-extrabold tabular-nums ${isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{isIncome ? '+' : '−'}{inr(entry.amount)}</p>
@@ -1123,7 +1127,7 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               <li key={expense.id} className="px-4 py-3 sm:px-5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[20px] leading-none shadow-sm ring-1 dark:bg-zinc-100 ${categoryTone(expense.category)}`} aria-hidden>{categoryEmoji(expense.category)}</span>
+                    <CategoryIcon icon={categoryDisplay(expense.category, (expense as { subcategory?: string }).subcategory).icon} color={categoryDisplay(expense.category, (expense as { subcategory?: string }).subcategory).color} label={`${expense.notes?.trim() || expense.category} | ${(expense as { subcategory?: string }).subcategory || expense.category} | ${expense.category}`} className="h-11 w-11" />
                     <div className="min-w-0">
                       <p className="flex items-center gap-1.5 truncate text-[15px] font-bold text-foreground"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black tabular-nums ${rankTone}`}>{index + 1}</span><span className="truncate">{expense.notes?.trim() || expense.category}</span></p>
                       <p className="mt-0.5 truncate text-xs text-muted-foreground">{expense.category} · {new Date(`${expense.date}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
