@@ -30,6 +30,7 @@ import { getOnline } from '@/lib/connectivity';
 import { formatDisplayDate } from '@/lib/dateFormat';
 import { CategoryIcon, CategoryPicker } from '@/components/forms/CategoryPicker';
 import { categoryDisplay, categoryMatchesBudget } from '@/lib/categoryTaxonomy';
+import { categoryEmoji } from '@/lib/categoryEmoji';
 
 const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
   { emoji: '🍽️', label: 'Food' }, { emoji: '🍔', label: 'Fast food' }, { emoji: '☕', label: 'Coffee' },
@@ -51,22 +52,31 @@ const BUDGET_EMOJIS: { emoji: string; label: string }[] = [
 ];
 
 const SAVINGS_EMOJIS: { emoji: string; label: string }[] = [
-  { emoji: '🎯', label: 'Goal' }, { emoji: '🐷', label: 'Piggy bank' }, { emoji: '🏥', label: 'Health / Insurance' },
-  { emoji: '🛡️', label: 'Protection' }, { emoji: '🏠', label: 'Home' }, { emoji: '🚗', label: 'Car' },
-  { emoji: '🏍️', label: 'Bike' }, { emoji: '✈️', label: 'Travel' }, { emoji: '🎓', label: 'Education' },
-  { emoji: '💍', label: 'Wedding' }, { emoji: '👶', label: 'Children' }, { emoji: '📱', label: 'Phone' },
-  { emoji: '💻', label: 'Laptop' }, { emoji: '🎁', label: 'Gift' }, { emoji: '🆘', label: 'Emergency' },
-  { emoji: '💰', label: 'Money' }, { emoji: '🏦', label: 'Bank' }, { emoji: '❤️', label: 'Family' },
+  { emoji: '🛟', label: 'Emergency fund' }, { emoji: '🏥', label: 'Health insurance' }, { emoji: '🛡️', label: 'Term insurance' },
+  { emoji: '🎯', label: 'General goal' }, { emoji: '🐷', label: 'Piggy saving' }, { emoji: '🏡', label: 'Home down payment' },
+  { emoji: '🚗', label: 'Car' }, { emoji: '🏍️', label: 'Bike' }, { emoji: '✈️', label: 'Travel' },
+  { emoji: '🏨', label: 'Hotel stay' }, { emoji: '🎓', label: 'Education' }, { emoji: '🎒', label: 'Child education' },
+  { emoji: '💍', label: 'Wedding' }, { emoji: '👶', label: 'Baby' }, { emoji: '📱', label: 'Phone' },
+  { emoji: '💻', label: 'Laptop' }, { emoji: '🎉', label: 'Festival' }, { emoji: '🎁', label: 'Gift' },
+  { emoji: '❤️', label: 'Parents / Family' }, { emoji: '👴', label: 'Retirement' }, { emoji: '🌱', label: 'Business seed' },
+  { emoji: '💳', label: 'Debt payoff' }, { emoji: '🧾', label: 'Tax saving' }, { emoji: '💎', label: 'Jewellery' },
+  { emoji: '🛋️', label: 'Furniture' }, { emoji: '🚲', label: 'Bicycle' }, { emoji: '⌚', label: 'Watch / Gadget' },
+  { emoji: '🏦', label: 'Bank saving' },
 ];
 const INVESTMENT_EMOJIS: { emoji: string; label: string }[] = [
-  { emoji: '📈', label: 'Growth' }, { emoji: '📊', label: 'Mutual fund' }, { emoji: '🥇', label: 'Gold' },
-  { emoji: '🥈', label: 'Silver' }, { emoji: '₿', label: 'Crypto' }, { emoji: '🏠', label: 'Real estate' },
-  { emoji: '🏦', label: 'FD / Bank' }, { emoji: '📉', label: 'Stocks' }, { emoji: '💹', label: 'Market' },
-  { emoji: '🎯', label: 'Goal' }, { emoji: '💰', label: 'Money' }, { emoji: '🌱', label: 'Wealth' },
+  { emoji: '📊', label: 'Mutual fund' }, { emoji: '🔁', label: 'SIP' }, { emoji: '📈', label: 'Equity / Stocks' },
+  { emoji: '🗂️', label: 'ETF' }, { emoji: '🫙', label: 'RD' }, { emoji: '🔐', label: 'FD' },
+  { emoji: '🪙', label: 'Digital gold' }, { emoji: '🥇', label: 'Physical gold' }, { emoji: '🥈', label: 'Silver' },
+  { emoji: '₿', label: 'Crypto' }, { emoji: '🏠', label: 'Real estate' }, { emoji: '🗺️', label: 'Land / Plot' },
+  { emoji: '🏛️', label: 'PPF' }, { emoji: '🌅', label: 'NPS' }, { emoji: '📜', label: 'Bonds' },
+  { emoji: '🤝', label: 'Chit fund' }, { emoji: '☂️', label: 'ULIP' }, { emoji: '💸', label: 'Dividend' },
+  { emoji: '⭐', label: 'Custom investment' }, { emoji: '💹', label: 'Other investment' },
 ];
 const budgetEmojisFor = (type: string) => type === 'savings' ? SAVINGS_EMOJIS : type === 'investment' ? INVESTMENT_EMOJIS : BUDGET_EMOJIS;
 
 const emojiForCategory = (category: string) => {
+  const byName = categoryEmoji('', category.split('›').pop()?.trim() || category).glyph;
+  if (byName && byName !== '❓') return byName;
   const name = category.toLocaleLowerCase();
   const match = BUDGET_EMOJIS.find(item => name.includes(item.label.split(' /')[0].toLocaleLowerCase()));
   if (match) return match.emoji;
@@ -1328,7 +1338,7 @@ export const Budget = () => {
                   ) : (
                     <Select value={newBudget.linkedId || ''} onValueChange={(value) => {
                       const selectedGoal = data.savings.find(s => s.id === value);
-                      setNewBudget((prev) => ({ ...prev, linkedId: value, name: selectedGoal ? selectedGoal.name : '' })); setBudgetFormError('');
+                      setNewBudget((prev) => ({ ...prev, linkedId: value, name: selectedGoal ? selectedGoal.name : '', icon: selectedGoal ? emojiForCategory(selectedGoal.name) : prev.icon })); setBudgetFormError('');
                     }}>
                       <SelectTrigger className="h-11 text-sm">
                         <SelectValue placeholder="Select a savings goal" />
@@ -1353,7 +1363,7 @@ export const Budget = () => {
                   ) : (
                     <Select value={newBudget.linkedId || ''} onValueChange={(value) => {
                       const selectedInvestment = data.investments.find(i => i.id === value);
-                      setNewBudget((prev) => ({ ...prev, linkedId: value, name: selectedInvestment ? selectedInvestment.name : '' })); setBudgetFormError('');
+                      setNewBudget((prev) => ({ ...prev, linkedId: value, name: selectedInvestment ? selectedInvestment.name : '', icon: selectedInvestment ? emojiForCategory(`${selectedInvestment.name} ${selectedInvestment.type || ''}`) : prev.icon })); setBudgetFormError('');
                     }}>
                       <SelectTrigger className="h-11 text-sm">
                         <SelectValue placeholder="Select an investment" />

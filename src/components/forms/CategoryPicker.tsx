@@ -304,6 +304,7 @@ export const CategoryPicker: React.FC<Props> = ({ value, subcategory, onChange, 
             ) : (
               <div className="space-y-2">
                 <Input ref={customNameRef} type="text" autoComplete="off" value={customName} onChange={(e) => setCustomName(e.target.value)} onKeyDown={(e) => { if (e.key === " ") e.stopPropagation(); }} placeholder={creating === 'main' ? 'Main category name' : `Subcategory in ${activeMain.name}`} className="h-11" />
+                {customName.trim() && <div className="flex items-center gap-2 rounded-xl bg-muted/50 px-2 py-1.5"><CategoryIcon icon={customIcon} color={customColor} variant="sub" label={customName.trim()} className="h-9 w-9" /><span className="text-xs text-muted-foreground">Auto icon for “{customName.trim()}” — or pick below</span></div>}
                 <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8" aria-label="Choose icon">
                   {ICON_CHOICES.map((icon) => <button key={icon} type="button" aria-label={`Icon ${icon}`} aria-pressed={customIcon === icon} onClick={() => setCustomIcon(icon)} className={`flex h-11 w-full shrink-0 items-center justify-center rounded-xl ${customIcon === icon ? 'ring-2 ring-primary' : ''}`}><CategoryIcon icon={icon} color={customColor} variant="sub" className="h-9 w-9" /></button>)}
                 </div>

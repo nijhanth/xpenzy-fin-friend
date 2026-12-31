@@ -157,7 +157,7 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/baby|diaper|nanny|daycare|children|kids|pocket money/, e('Baby bottle', '🍼')],
   [/birthday/, e('Birthday cake', '🎂')],
   [/parents|elder|family|spouse|sibling/, e('Red heart', '❤️')],
-  [/pet food|vet|pet|animal|cattle|poultry|birds/, e('Dog', '🐶')],
+  [/pet food|vet|pet|animal|cattle|poultry|birds|dog|cat|grooming/, e('Dog', '🐶')],
   [/movie|theatre|events|concert|hobbies/, e('Clapper board', '🎬')],
   [/music/, e('Musical note', '🎵')],
   [/amusement|outing|party|function/, e('Ferris wheel', '🎡')],
@@ -206,6 +206,64 @@ const KEYWORD_EMOJI: Array<[RegExp, CategoryEmoji]> = [
   [/miscellaneous|custom|adjustment|rounding|other/, e('Red question mark', '❓')],
 ];
 
+
+
+/** Investment & savings budget names/types -> unique real image (approved
+ *  list). Checked before expense keywords, so "Emergency Fund" is a life
+ *  buoy (not a siren) and "Digi Gold" is a coin (not a basket). */
+const FINANCE_EMOJI: Array<[RegExp, CategoryEmoji]> = [
+  [/emergency fund|emergency saving/, e('Ring buoy', '🛟')],
+  [/term insurance|term plan/, e('Shield', '🛡️')],
+  [/health insurance|mediclaim|star health/, e('Hospital', '🏥')],
+  [/digi ?gold|digital gold/, e('Coin', '🪙')],
+  [/mutual fund|index fund|flexi ?cap|large ?cap|mid ?cap|small ?cap|elss|liquid fund|debt fund|hybrid fund|balanced advantage|prudential|nippon|mirae|parag parikh|motilal|quant fund/, e('Bar chart', '📊')],
+  [/\bsip\b|systematic investment/, e('Counterclockwise arrows button', '🔁')],
+  [/\betf\b/, e('Card index dividers', '🗂️')],
+  [/recurring deposit|\brd\b/, e('Jar', '🫙')],
+  [/fixed deposit|\bfd\b/, e('Locked with key', '🔐')],
+  [/\bppf\b|public provident/, e('Classical building', '🏛️')],
+  [/\bnps\b|national pension/, e('Sunrise', '🌅')],
+  [/chit fund|chit\b/, e('Handshake', '🤝')],
+  [/ulip/, e('Umbrella', '☂️')],
+  [/bond|debenture|g-?sec/, e('Scroll', '📜')],
+  [/crypto|bitcoin|ethereum/, e('Coin', '₿')],
+  [/silver/, e('2nd place medal', '🥈')],
+  [/physical gold|gold coin|gold bar|\bgold\b/, e('1st place medal', '🥇')],
+  [/real estate|property investment/, e('House', '🏠')],
+  [/\bland\b|\bplot\b/, e('World map', '🗺️')],
+  [/equity|stocks?|shares?|demat/, e('Chart increasing', '📈')],
+  [/dividend/, e('Money with wings', '💸')],
+  [/piggy/, e('Pig face', '🐷')],
+  [/home down payment|house down payment|down payment|dream home|own home/, e('House with garden', '🏡')],
+  [/child education|kids education/, e('Backpack', '🎒')],
+  [/\bcar\b/, e('Automobile', '🚗')],
+  [/\bbike\b|motorcycle/, e('Motorcycle', '🏍️')],
+  [/^(travel|vacation)$|travel fund|vacation fund|trip fund/, e('Airplane', '✈️')],
+  [/hotel stay|^hotel$/, e('Hotel', '🏨')],
+  [/education|college fund|school fund/, e('Graduation cap', '🎓')],
+  [/wedding|marriage/, e('Ring', '💍')],
+  [/^baby$|baby fund|child fund/, e('Baby', '👶')],
+  [/\bphone\b|iphone|smartphone/, e('Mobile phone', '📱')],
+  [/laptop|macbook/, e('Laptop', '💻')],
+  [/festival fund|^festival$/, e('Party popper', '🎉')],
+  [/\bgift\b/, e('Wrapped gift', '🎁')],
+  [/parents|family fund/, e('Red heart', '❤️')],
+  [/jewellery|jewelry/, e('Gem stone', '💎')],
+  [/furniture/, e('Couch and lamp', '🛋️')],
+  [/bicycle|cycle fund/, e('Bicycle', '🚲')],
+  [/watch|gadget/, e('Watch', '⌚')],
+  [/retirement|old age/, e('Old man', '👴')],
+  [/business seed|startup fund|business fund/, e('Seedling', '🌱')],
+  [/debt payoff|loan payoff|debt free/, e('Credit card', '💳')],
+  [/tax saving|tax saver/, e('Receipt', '🧾')],
+  [/bank saving|bank balance/, e('Bank', '🏦')],
+  [/general goal|savings goal|\bgoal\b/, e('Bullseye', '🎯')],
+  [/other investment|investment/, e('Chart increasing with yen', '💹')],
+];
+const financeMatch = (text: string) => {
+  for (const [pattern, emoji] of FINANCE_EMOJI) if (pattern.test(text)) return emoji;
+  return undefined;
+};
 
 /** Exact title items beat a generic subcategory (Banana under Groceries). */
 const TITLE_EMOJI: Array<[RegExp, CategoryEmoji]> = [
@@ -650,6 +708,8 @@ export function categoryEmoji(icon: string, label?: string | null): CategoryEmoj
     // "Title | Subcategory | Main": exact title first, then the unique
     // subcategory icon, then main. Generic title (Groceries) never wins.
     const [title, sub, ...rest] = raw.split('|').map((part) => part.trim()).filter(Boolean);
+    const byFinance = (title && financeMatch(title)) || (sub && financeMatch(sub));
+    if (byFinance) return byFinance;
     const byTitle = title && !GENERIC_PATTERN.test(title) ? titleMatch(title) : undefined;
     if (byTitle) return byTitle;
     if (sub && SUBCATEGORY_EMOJI[sub]) return SUBCATEGORY_EMOJI[sub];
@@ -658,9 +718,12 @@ export function categoryEmoji(icon: string, label?: string | null): CategoryEmoj
     // Picker "Main › Subcategory": unique subcategory icon first.
     const parts = raw.split('›').map((part) => part.trim()).filter(Boolean);
     const sub = parts[parts.length - 1];
+    if (sub) { const byFinance = financeMatch(sub); if (byFinance) return byFinance; }
     if (sub && SUBCATEGORY_EMOJI[sub]) return SUBCATEGORY_EMOJI[sub];
     for (const part of [...parts].reverse()) { const hit = match(part, false); if (hit) return hit; }
   } else if (raw) {
+    const byFinance = financeMatch(raw);
+    if (byFinance) return byFinance;
     if (SUBCATEGORY_EMOJI[raw]) return SUBCATEGORY_EMOJI[raw];
     const hit = titleMatch(raw) || match(raw, false);
     if (hit) return hit;
