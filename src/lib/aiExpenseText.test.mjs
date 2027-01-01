@@ -93,3 +93,53 @@ test('Home Floor Mat maps to Home Decor, never Other & Emergency', () => {
   assert.equal(parseExpenseTextStatement('sofa 15000 bought', now)?.category, 'Home & Housing › Furniture');
   assert.equal(parseExpenseTextStatement('detergent 120 spent', now)?.category, 'Home & Housing › Cleaning Supplies');
 });
+
+test('Unknown items map to nearest subcategory, never Other', () => {
+  const cases = [
+    ['spent home cleaning duster 100', 'Home & Housing › Cleaning Supplies'],
+    ['spent duster 60', 'Home & Housing › Cleaning Supplies'],
+    ['bought harpic 95', 'Home & Housing › Cleaning Supplies'],
+    ['spent bucket 250', 'Shopping › Household Items'],
+    ['spent plumber 500', 'Home Services & Repairs › Deep Cleaning'],
+    ['spent maid 3000', 'Home & Housing › Maid'],
+    ['spent haircut 150', 'Personal Care & Beauty › Haircut'],
+    ['bought shampoo 199', 'Personal Care & Beauty › Soap/Shampoo'],
+    ['bought toothpaste 85', 'Personal Care & Beauty › Soap/Shampoo'],
+    ['spent perfume 899', 'Personal Care & Beauty › Perfume'],
+    ['bought paracetamol 40', 'Health & Medical › Medicine'],
+    ['spent dental 1000', 'Health & Medical › Dental'],
+    ['spent blood test 650', 'Health & Medical › Lab Test'],
+    ['bought charger 499', 'Shopping › Charger/Cable'],
+    ['bought earbuds 1499', 'Shopping › Headphones'],
+    ['bought saree 1200', 'Shopping › Clothes'],
+    ['bought slippers 299', 'Shopping › Shoes'],
+    ['spent chicken 320', 'Food & Groceries › Meat'],
+    ['spent fish 400', 'Food & Groceries › Fish'],
+    ['bought biscuits 50', 'Food & Groceries › Bakery'],
+    ['spent ice cream 120', 'Food & Groceries › Ice Cream'],
+    ['paid gas cylinder 950', 'Utilities & Bills › LPG Cylinder'],
+    ['paid wifi 799', 'Utilities & Bills › Internet Wi-Fi'],
+    ['spent parking 50', 'Transport & Vehicle › Parking'],
+    ['bought helmet 1100', 'Transport & Vehicle › Helmet'],
+    ['spent bike service 1800', 'Transport & Vehicle › Bike Service'],
+    ['bought notebook 70', 'Education & Learning › Stationery'],
+    ['bought diaper 399', 'Children & Baby › Diapers'],
+    ['bought dog food 650', 'Pets & Animals › Pet Food'],
+    ['spent movie ticket 250', 'Entertainment & Fun › Movies'],
+    ['paid hotel booking 2500', 'Travel & Stay › Hotel'],
+    ['bought flowers 200', 'Festivals, Events & Gifts › Flowers'],
+    ['spent temple donation 101', 'Religion & Giving › Temple Donation'],
+    ['spent courier 120', 'Work & Career › Courier'],
+    ['paid term insurance 12000', 'Insurance & Protection › Term Insurance'],
+    ['paid credit card bill 8000', 'Loans, EMI & Credit › Credit Card Bill'],
+    ['paid challan 500', 'Taxes, Fees & Government › Challan'],
+    ['bought protein 1999', 'Fitness & Sports › Protein/Supplements'],
+  ];
+  for (const [text, category] of cases) {
+    assert.equal(parseExpenseTextStatement(text, now)?.category, category, text);
+    // Server returning item name / Other bucket must not hide it.
+    assert.equal(mapAiExpenseCategory('Other & Emergency › ' + text, text), category, text);
+  }
+  // Truly unknown stays custom/Other, not forced into a wrong bucket.
+  assert.equal(parseExpenseTextStatement('spent zqxwobble 100', now)?.category, 'Zqxwobble');
+});
