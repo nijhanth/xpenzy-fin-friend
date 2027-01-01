@@ -4,7 +4,8 @@ import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip,
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
-import { currentInvestmentsValue, currentSavingsInGoals } from '@/lib/moneySelectors';
+import { currentInvestmentsValue, currentSavingsInGoals, moneyForRange } from '@/lib/moneySelectors';
+import { averageMonthlyAdd, portfolioExpectedValue, portfolioPeriodLabel, portfolioPeriodPoints, type PortfolioPeriod } from '@/lib/portfolioChart';
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const toDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -31,7 +32,7 @@ const localCopy = {
       cash_flow_missing: () => 'Add income entries as well as expenses to get a useful cash-flow comparison.',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `Your “${t.name}” goal has ${formatCurrency(t.saved)} saved of ${formatCurrency(t.target)}. Choose contributions that fit your cash flow.`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `Your tracked portfolio includes ${formatCurrency(t.savings)} in savings and ${formatCurrency(t.investments)} in investments.`; },
-      expected_contribution: (v: RecordTip) => `Based on average income after expenses, the expected line adds about ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} per month to savings and investments.`,
+      expected_contribution: (v: RecordTip) => `Based on savings and investments you actually added, the expected line adds about ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} per month to savings and investments.`,
       no_records: () => 'Add income, expense, savings, and investment records to see observations based on your activity.',
     },
   },
@@ -45,7 +46,7 @@ const localCopy = {
       cash_flow_missing: () => 'आय और खर्च दोनों दर्ज करें, ताकि नकदी प्रवाह की तुलना हो सके।',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `“${t.name}” लक्ष्य में ${formatCurrency(t.saved)} जमा हैं; लक्ष्य ${formatCurrency(t.target)} है। नकदी प्रवाह के अनुसार योगदान तय करें।`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `आपके पोर्टफोलियो में ${formatCurrency(t.savings)} की बचत और ${formatCurrency(t.investments)} का निवेश शामिल है।`; },
-      expected_contribution: (v: RecordTip) => `औसत आय और खर्चों के आधार पर, अनुमान में बचत और निवेश में हर महीने लगभग ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} जोड़े जाते हैं।`,
+      expected_contribution: (v: RecordTip) => `आपकी वास्तविक बचत और निवेश के आधार पर, अनुमान में हर महीने लगभग ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} जोड़े जाते हैं।`,
       no_records: () => 'अपनी गतिविधि पर सुझाव देखने के लिए आय, खर्च, बचत और निवेश दर्ज करें।',
     },
   },
@@ -59,7 +60,7 @@ const localCopy = {
       cash_flow_missing: () => 'வரவு செலவு ஒப்பீட்டிற்கு வருமானத்தையும் செலவுகளையும் பதிவு செய்யுங்கள்.',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `“${t.name}” இலக்கில் ${formatCurrency(t.saved)} சேமிக்கப்பட்டுள்ளது; இலக்கு ${formatCurrency(t.target)}. உங்கள் பணப்புழக்கத்திற்கு ஏற்ற தொகையைச் செலுத்துங்கள்.`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `உங்கள் போர்ட்ஃபோலியோவில் ${formatCurrency(t.savings)} சேமிப்பும் ${formatCurrency(t.investments)} முதலீடும் உள்ளன.`; },
-      expected_contribution: (v: RecordTip) => `சராசரி வருமானம் மற்றும் செலவுகளின் அடிப்படையில், சேமிப்பு மற்றும் முதலீடுகளில் மாதத்திற்கு சுமார் ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} சேர்க்கப்படும்.`,
+      expected_contribution: (v: RecordTip) => `நீங்கள் உண்மையில் சேர்த்த சேமிப்பு மற்றும் முதலீடுகளின் அடிப்படையில், மாதத்திற்கு சுமார் ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} சேர்க்கப்படும்.`,
       no_records: () => 'உங்கள் செயல்பாட்டின் அடிப்படையில் குறிப்புகள் பெற வருமானம், செலவு, சேமிப்பு, முதலீடுகளைப் பதிவு செய்யுங்கள்.',
     },
   },
@@ -73,7 +74,7 @@ const localCopy = {
       cash_flow_missing: () => 'నగదు ప్రవాహాన్ని పోల్చడానికి ఆదాయం, ఖర్చులు రెండింటినీ నమోదు చేయండి.',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `“${t.name}” లక్ష్యానికి ${formatCurrency(t.saved)} ఆదా చేశారు; లక్ష్యం ${formatCurrency(t.target)}. మీ నగదు ప్రవాహానికి సరిపోయే మొత్తాన్ని జమ చేయండి.`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `మీ పోర్ట్‌ఫోలియోలో ${formatCurrency(t.savings)} పొదుపు, ${formatCurrency(t.investments)} పెట్టుబడులు ఉన్నాయి.`; },
-      expected_contribution: (v: RecordTip) => `సగటు ఆదాయం, ఖర్చుల ఆధారంగా పొదుపు, పెట్టుబడులకు నెలకు సుమారు ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} జోడించబడుతుంది.`,
+      expected_contribution: (v: RecordTip) => `మీరు నిజంగా జోడించిన పొదుపు, పెట్టుబడుల ఆధారంగా నెలకు సుమారు ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} జోడించబడుతుంది.`,
       no_records: () => 'మీ కార్యకలాపాల ఆధారంగా సూచనలు పొందడానికి ఆదాయం, ఖర్చు, పొదుపు, పెట్టుబడులను నమోదు చేయండి.',
     },
   },
@@ -85,13 +86,13 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
   const year = now.getFullYear();
   const currentMonth = now.getMonth();
   const todayKey = toDateKey(now);
-  const annualReturn = 0;
   const [language, setLanguage] = useState<Language>('en');
   const [chartInView, setChartInView] = useState(false);
   const [chartRun, setChartRun] = useState(0);
   const chartRef = useRef<HTMLDivElement>(null);
   const copy = localCopy[language];
   const [expandedTip, setExpandedTip] = useState<number | null>(0);
+  const [portfolioPeriod, setPortfolioPeriod] = useState<PortfolioPeriod>('month');
 
   const incomeProjection = useMemo(() => {
     const months = Array.from({ length: currentMonth + 1 }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`);
@@ -115,15 +116,27 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
     };
   }, [data.income, data.expenses, year, currentMonth, todayKey]);
 
+  // Expected growth uses money actually added to savings + investments
+  // (e.g. Dec ₹7,000 + ₹3,000 = ₹10,000/month), never income surplus.
+  const expectedMonthlyAdd = useMemo(() => {
+    const monthlyAdds = Array.from({ length: 6 }, (_, index) => {
+      const offset = 5 - index;
+      const start = new Date(year, currentMonth - offset, 1);
+      const end = offset === 0 ? now : new Date(year, currentMonth - offset + 1, 0);
+      return moneyForRange(data, toDateKey(start), toDateKey(end)).setAside;
+    });
+    return averageMonthlyAdd(monthlyAdds);
+  }, [data, year, currentMonth, todayKey]);
+
   const portfolioData = useMemo(() => {
     // Goal date is the target date (often next year), not start date.
     const currentSavingsValue = currentSavingsInGoals(data.savings, data.expenses);
     const currentInvestmentValue = currentInvestmentsValue(data.investments);
     const currentPortfolioValue = currentSavingsValue + currentInvestmentValue;
-    const months = Array.from({ length: 12 }, (_, index) => {
-      const end = index === currentMonth ? todayKey : toDateKey(new Date(year, index + 1, 0));
+    const valueAt = (end: string): number | null => {
       const investmentStarted = data.investments.some(item => item.date <= end) || data.investmentTransactions.some(item => item.date <= end);
-      const savingsStarted = data.savingsTransactions.some(item => item.date <= end) || (index === currentMonth && currentSavingsValue > 0);
+      const savingsStarted = data.savingsTransactions.some(item => item.date <= end) || (end >= todayKey && currentSavingsValue > 0);
+      if (!investmentStarted && !savingsStarted) return null;
       const investmentValue = investmentStarted ? data.investments.reduce((total, investment) => {
         if (investment.date > end) return total;
         const transactions = data.investmentTransactions.filter(item => item.investment_id === investment.id && item.date <= end);
@@ -133,40 +146,51 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       }, 0) : 0;
       const savingsValue = savingsStarted ? data.savings.reduce((total, goal) => {
         const transactions = data.savingsTransactions.filter(item => item.savings_goal_id === goal.id);
-        const transactionsAfterMonth = transactions
+        const transactionsAfterPoint = transactions
           .filter(item => item.date > end && item.date <= todayKey)
           .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-        const expensesAfterMonth = data.expenses
+        const expensesAfterPoint = data.expenses
           .filter(item => item.goalId === goal.id && item.date > end && item.date <= todayKey)
           .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const currentGoalBalance = Math.max(0, Number(goal.current || 0) - Number(goal.used_amount || 0));
-        return total + Math.max(0, currentGoalBalance - transactionsAfterMonth + expensesAfterMonth);
+        return total + Math.max(0, currentGoalBalance - transactionsAfterPoint + expensesAfterPoint);
       }, 0) : 0;
-      const started = investmentStarted || savingsStarted;
-      const actual = index <= currentMonth && started
-        ? index === currentMonth ? currentPortfolioValue : investmentValue + savingsValue
-        : null;
-      return { month: new Date(year, index, 1).toLocaleDateString('en-IN', { month: 'short' }), actual, expected: null as number | null };
+      return investmentValue + savingsValue;
+    };
+    return portfolioPeriodPoints(portfolioPeriod, now).map(point => {
+      const actual = point.dateKey > todayKey
+        ? null
+        : point.dateKey === todayKey
+          ? currentPortfolioValue
+          : valueAt(point.dateKey);
+      const expected = portfolioExpectedValue({
+        period: portfolioPeriod,
+        pointDateKey: point.dateKey,
+        today: now,
+        actualToday: currentPortfolioValue,
+        actualAtPoint: actual,
+        monthlyContribution: expectedMonthlyAdd,
+      });
+      return { ...point, month: point.label, actual, expected };
     });
-    // For completed months, expected and actual share the recorded historical value.
-    // The forward scenario starts from the current portfolio value.
-    for (let index = 0; index < currentMonth; index += 1) {
-      months[index].expected = months[index].actual;
-    }
-    let projected = currentPortfolioValue;
-    for (let index = currentMonth; index < months.length; index += 1) {
-      if (index > currentMonth) {
-        projected = Math.max(0, projected * Math.pow(1 + annualReturn / 100, 1 / 12) + incomeProjection.expectedMonthlyContribution);
-      }
-      months[index].expected = projected;
-    }
-    return months;
-  }, [data.savings, data.savingsTransactions, data.expenses, data.investments, data.investmentTransactions, year, currentMonth, todayKey, annualReturn, incomeProjection.expectedMonthlyContribution]);
+  }, [data.savings, data.savingsTransactions, data.expenses, data.investments, data.investmentTransactions, todayKey, expectedMonthlyAdd, portfolioPeriod]);
+
+  // December expected stays the headline figure in every filter.
+  const expectedDecember = useMemo(() => {
+    const currentPortfolioValue = currentSavingsInGoals(data.savings, data.expenses) + currentInvestmentsValue(data.investments);
+    return portfolioExpectedValue({
+      period: 'year',
+      pointDateKey: `${year}-12-31`,
+      today: now,
+      actualToday: currentPortfolioValue,
+      actualAtPoint: null,
+      monthlyContribution: expectedMonthlyAdd,
+    }) ?? currentPortfolioValue;
+  }, [data.savings, data.expenses, data.investments, year, todayKey, expectedMonthlyAdd]);
 
   const actualValue = [...portfolioData].reverse().find(item => item.actual != null)?.actual ?? 0;
-  const expectedDecember = portfolioData[11]?.expected ?? actualValue;
   const reachedPercent = expectedDecember > 0 ? Math.min(100, Math.max(0, Math.round((actualValue / expectedDecember) * 100))) : 0;
-  const monthlyContribution = incomeProjection.expectedMonthlyContribution;
+  const monthlyContribution = expectedMonthlyAdd;
   const trackBadge = actualValue <= 0 && monthlyContribution <= 0
     ? { label: '● Add records', className: 'bg-muted text-muted-foreground' }
     : monthlyContribution > 0
@@ -206,12 +230,12 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       const investments = currentInvestmentsValue(data.investments);
       suggestions.push({ kind: 'portfolio', savings, investments });
     }
-    if (incomeProjection.expectedMonthlyContribution > 0) {
-      suggestions.push({ kind: 'expected_contribution', amount: incomeProjection.expectedMonthlyContribution });
+    if (expectedMonthlyAdd > 0) {
+      suggestions.push({ kind: 'expected_contribution', amount: expectedMonthlyAdd });
     }
     if (!suggestions.length) suggestions.push({ kind: 'no_records' });
     return suggestions.slice(0, 3);
-  }, [incomeProjection, data.savings, data.investments, data.expenses]);
+  }, [incomeProjection, expectedMonthlyAdd, data.savings, data.investments, data.expenses]);
 
   const translateRecordTip = (tip: RecordTip) =>
     (copy.tips[tip.kind] as (value: RecordTip) => string)(tip);
@@ -242,9 +266,28 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       <div className="mt-3 h-3 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={reachedPercent} aria-valuemin={0} aria-valuemax={100} aria-label="Portfolio progress to expected December value">
         <div className="h-full rounded-full bg-gradient-to-r from-green-600 to-[#f5d76e] transition-[width] duration-1000 ease-out" style={{ width: chartInView ? `${reachedPercent}%` : '0%' }} />
       </div>
-      <div ref={chartRef} className="mt-2 h-44 min-w-0" role="img" aria-label={`Portfolio actual ${formatCurrency(actualValue)}, expected by December ${formatCurrency(expectedDecember)}`}>
+      <div className="mt-3 grid grid-cols-4 gap-1 rounded-full bg-muted/60 p-1" role="group" aria-label="Portfolio period">
+        {([
+          { value: 'month', label: 'This month' },
+          { value: '3m', label: '3M' },
+          { value: '6m', label: '6M' },
+          { value: 'year', label: 'This year' },
+        ] as Array<{ value: PortfolioPeriod; label: string }>).map(option => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={portfolioPeriod === option.value}
+            onClick={() => setPortfolioPeriod(option.value)}
+            className={`h-9 rounded-full text-[11px] font-bold transition sm:text-xs ${portfolioPeriod === option.value ? 'bg-gradient-to-r from-green-700 to-green-600 text-white shadow ring-1 ring-[#d4af37]/70' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-1.5 text-center text-[11px] font-semibold text-muted-foreground">{portfolioPeriodLabel(portfolioPeriod, now)}</p>
+      <div ref={chartRef} className="mt-1 h-44 min-w-0" role="img" aria-label={`Portfolio ${portfolioPeriodLabel(portfolioPeriod, now)}, actual ${formatCurrency(actualValue)}, expected by December ${formatCurrency(expectedDecember)}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart key={chartRun} data={portfolioData} margin={{ top: 10, right: 8, left: 8, bottom: 0 }}>
+          <ComposedChart key={`${chartRun}-${portfolioPeriod}`} data={portfolioData} margin={{ top: 10, right: 8, left: 8, bottom: 0 }}>
             <defs>
               <linearGradient id="portfolioActualFill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#22c55e" stopOpacity={0.35} />
@@ -252,24 +295,27 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
               </linearGradient>
             </defs>
             <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.35} vertical={false} />
-            <XAxis dataKey="month" ticks={['Jan', 'Jun', 'Dec']} axisLine={false} tickLine={false} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} />
+            <XAxis dataKey="month" interval={0} minTickGap={0} axisLine={false} tickLine={false} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: portfolioPeriod === 'year' ? 9.5 : 11 }} />
             <Tooltip
               allowEscapeViewBox={{ x: false, y: false }}
               wrapperStyle={{ maxWidth: 'calc(100% - 8px)' }}
               contentStyle={{ maxWidth: 180, padding: '8px 10px', whiteSpace: 'normal', overflowWrap: 'anywhere', background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 10, fontSize: 12 }}
               labelStyle={{ marginBottom: 4, fontWeight: 600 }}
+              labelFormatter={(_label, payload) => payload?.[0]?.payload?.tooltipLabel ?? _label}
               formatter={(value, name) => [value == null ? 'No data' : formatCurrency(Number(value)), name === 'actual' ? 'Actual' : 'Expected']}
             />
-            <Area type="monotone" dataKey="actual" name="actual" stroke="#16a34a" strokeWidth={3.5} fill="url(#portfolioActualFill)" connectNulls={false} dot={false} activeDot={{ r: 6 }} isAnimationActive={chartInView} animationDuration={1200} animationEasing="ease-out" />
-            <Line type="monotone" dataKey="expected" name="expected" stroke="#d4af37" strokeWidth={2.5} strokeDasharray="6 6" connectNulls={false} dot={false} activeDot={{ r: 5 }} isAnimationActive={chartInView} animationDuration={1200} animationEasing="ease-out" />
+            <Area type="monotone" dataKey="actual" name="actual" stroke="#16a34a" strokeWidth={3.5} fill="url(#portfolioActualFill)" connectNulls={false} dot={portfolioPeriod === 'year' ? false : { r: 3, fill: '#16a34a', strokeWidth: 0 }} activeDot={{ r: 6 }} isAnimationActive={chartInView} animationDuration={1200} animationEasing="ease-out" />
+            <Line type="monotone" dataKey="expected" name="expected" stroke="#d4af37" strokeWidth={2.5} strokeDasharray="6 6" connectNulls={false} dot={portfolioPeriod === 'year' ? false : { r: 3, fill: '#d4af37', strokeWidth: 0 }} activeDot={{ r: 5 }} isAnimationActive={chartInView} animationDuration={1200} animationEasing="ease-out" />
           </ComposedChart>
         </ResponsiveContainer>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-green-50 px-3.5 py-2.5 text-xs dark:bg-white/5">
         <span>🟢 Actual <strong>{formatCurrency(actualValue)}</strong></span>
-        <span>🟡 Expected <strong>{formatCurrency(expectedDecember)}</strong></span>
+        <span>🟡 Expected {portfolioPeriod === 'year' ? 'Dec' : portfolioData[portfolioData.length - 1]?.tooltipLabel.replace(/\s\d{4}$/, '')} <strong>{formatCurrency(portfolioData[portfolioData.length - 1]?.expected ?? expectedDecember)}</strong></span>
       </div>
-      {monthlyContribution !== 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month that you add from income after expenses — money you add, not market growth (0% return assumed).</p>}
+      {monthlyContribution !== 0
+        ? <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month — average savings + investments you added in months you added (last 6 months), not market growth (0% return assumed).</p>
+        : actualValue > 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Add savings or investments to see expected growth.</p>}
       <div className="mt-5 border-t border-border/70 pt-4">
         <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Smart Tips</p>
         <h3 className="mt-0.5 flex items-center gap-2 text-[20px] font-black text-foreground"><Lightbulb className="h-5 w-5 text-[#b8860b] dark:text-[#d4af37]" /> For you</h3>
