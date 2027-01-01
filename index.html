@@ -53,23 +53,73 @@
         <img src="/xpenzy-logo.svg" alt="Xpenzy" width="72" height="72" onerror="this.style.display='none'" />
         <div style="font-size:22px;font-weight:700">Xpenzy</div>
         <p id="xpenzy-boot-text" style="margin:0;max-width:340px;line-height:1.5;color:#374151">Loading your money…</p>
-        <button id="xpenzy-boot-retry" type="button" onclick="location.reload()" style="display:none;min-height:48px;padding:0 22px;border-radius:999px;border:none;background:#047857;color:#ffffff;font-size:16px;font-weight:600;cursor:pointer">Retry</button>
+        <button id="xpenzy-boot-retry" type="button" style="display:none;min-height:48px;padding:0 22px;border-radius:999px;border:none;background:#047857;color:#ffffff;font-size:16px;font-weight:600;cursor:pointer">Reload app</button>
       </div>
     </div>
     <script>
       (function () {
-        var showOffline = function () {
+        // Boot recovery: after an update, a stale service worker can serve a
+        // shell whose hashed JS chunk no longer exists, leaving this loading
+        // screen forever. A plain reload repeats the same stale cache, so
+        // recovery clears Cache Storage + unregisters the worker, then
+        // reloads fresh. Login and finance data (localStorage/IndexedDB)
+        // are NOT touched.
+        var recovering = false;
+        var recover = function () {
+          if (recovering) return;
+          recovering = true;
+          var text = document.getElementById('xpenzy-boot-text');
+          if (text) text.textContent = 'Updating Xpenzy… please wait.';
+          var done = function () {
+            var url = new URL(window.location.href);
+            url.searchParams.set('xpenzy_recovered', String(Date.now()));
+            window.location.replace(url.toString());
+          };
+          var jobs = [];
+          try {
+            if ('caches' in window) {
+              jobs.push(caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }));
+            }
+            if ('serviceWorker' in navigator) {
+              jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }));
+            }
+          } catch (e) { /* fall through to reload */ }
+          Promise.race([
+            Promise.all(jobs),
+            new Promise(function (resolve) { window.setTimeout(resolve, 4000); }),
+          ]).then(done, done);
+        };
+        var showStuck = function () {
           var boot = document.getElementById('xpenzy-boot');
           if (!boot) return; // React mounted; nothing to do.
-          var text = document.getElementById('xpenzy-boot-text');
-          var retry = document.getElementById('xpenzy-boot-retry');
-          if (text) text.textContent = navigator.onLine
-            ? 'The app is taking too long to open. Tap Retry.'
-            : 'You are offline. Tap Retry, or reconnect to the internet and open Xpenzy once so it can save for offline use.';
-          if (retry) retry.style.display = 'block';
+          if (!navigator.onLine) {
+            var text = document.getElementById('xpenzy-boot-text');
+            var retry = document.getElementById('xpenzy-boot-retry');
+            if (text) text.textContent = 'You are offline. Reconnect to the internet and tap Reload app.';
+            if (retry) retry.style.display = 'block';
+            return;
+          }
+          // Online but React never mounted: stale shell/asset. Recover
+          // automatically once per session; after that show the button.
+          var tried = false;
+          try {
+            tried = sessionStorage.getItem('xpenzy-boot-recovered') === '1';
+            if (!tried) sessionStorage.setItem('xpenzy-boot-recovered', '1');
+          } catch (e) { /* private mode: still recover once via button */ }
+          if (!tried) { recover(); return; }
+          var text2 = document.getElementById('xpenzy-boot-text');
+          var retry2 = document.getElementById('xpenzy-boot-retry');
+          if (text2) text2.textContent = 'The app is taking too long to open. Tap Reload app.';
+          if (retry2) retry2.style.display = 'block';
         };
-        window.setTimeout(showOffline, 12000);
-        window.addEventListener('offline', function () { window.setTimeout(showOffline, 3000); });
+        var retryBtn = document.getElementById('xpenzy-boot-retry');
+        if (retryBtn) retryBtn.addEventListener('click', recover);
+        window.setTimeout(showStuck, 10000);
+        window.addEventListener('offline', function () { window.setTimeout(showStuck, 3000); });
       })();
     </script>
     <noscript>
