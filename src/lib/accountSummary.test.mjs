@@ -1,10 +1,44 @@
 import assert from 'node:assert/strict';
-import { budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from './accountSummary.ts';
+import { accountExtraBreakup, budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection } from './accountSummary.ts';
 
 // Salary ₹38,000, budget plan ₹40,000 -> extra ₹2,000 from old balance.
 assert.deepEqual(budgetExtraWarning(40000, 38000), {
   plan: 40000, income: 38000, extra: 2000, incomeMissing: false,
 });
+// Account-wise extra: Dec plan ₹40,333, income ₹38,250, extra
+// ₹2,083 comes from the account with most free balance first.
+assert.deepEqual(accountExtraBreakup(2083, [
+  { id: 'sbi', name: 'SBI', free: 1140 },
+  { id: 'icici', name: 'ICICI', free: 29576 },
+  { id: 'wallet', name: 'Wallet', free: 915 },
+]), {
+  rows: [{ id: 'icici', name: 'ICICI', free: 29576, amount: 2083 }],
+  allocated: 2083, shortfall: 0,
+});
+// Extra bigger than one account free splits to next account and
+// rows + shortfall reconcile to the extra total.
+assert.deepEqual(accountExtraBreakup(5000, [
+  { id: 'sbi', name: 'SBI', free: 1140 },
+  { id: 'icici', name: 'ICICI', free: 1082 },
+  { id: 'wallet', name: 'Wallet', free: 915 },
+]), {
+  rows: [
+    { id: 'sbi', name: 'SBI', free: 1140, amount: 1140 },
+    { id: 'icici', name: 'ICICI', free: 1082, amount: 1082 },
+    { id: 'wallet', name: 'Wallet', free: 915, amount: 915 },
+  ],
+  allocated: 3137, shortfall: 1863,
+});
+// Unassigned goals lower true free: allocation capped, goal money
+// is never suggested, shortfall shows the rest.
+assert.deepEqual(accountExtraBreakup(2083, [
+  { id: 'icici', name: 'ICICI', free: 29576 },
+], 1000), {
+  rows: [{ id: 'icici', name: 'ICICI', free: 29576, amount: 1000 }],
+  allocated: 1000, shortfall: 1083,
+});
+// Negative/zero free accounts are skipped.
+assert.equal(accountExtraBreakup(100, [{ id: 'a', name: 'A', free: -50 }]).shortfall, 100);
 // Plan within income: no warning.
 assert.equal(budgetExtraWarning(35000, 38000), null);
 assert.equal(budgetExtraWarning(38000, 38000), null);
