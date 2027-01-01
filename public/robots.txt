@@ -1,16 +1,22 @@
+User-agent: Mediapartners-Google
+Allow: /
+
 User-agent: Googlebot
 Allow: /
+Disallow: /app
+Disallow: /admin
+Disallow: /auth
 
 User-agent: Bingbot
 Allow: /
-
-User-agent: Twitterbot
-Allow: /
-
-User-agent: facebookexternalhit
-Allow: /
+Disallow: /app
+Disallow: /admin
+Disallow: /auth
 
 User-agent: *
 Allow: /
+Disallow: /app
+Disallow: /admin
+Disallow: /auth
 
 Sitemap: https://xpenzy.in/sitemap.xml
