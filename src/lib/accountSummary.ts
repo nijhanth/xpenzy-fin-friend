@@ -235,6 +235,52 @@ export function budgetExtraWarning(plan: number, income: number): BudgetExtraWar
   };
 }
 
+export interface AccountExtraRow {
+  id: string;
+  name: string;
+  /** Balance - goals kept in this account; extra never uses goal money. */
+  free: number;
+  /** Suggested part of the extra to adjust from this account. */
+  amount: number;
+}
+
+/**
+ * Account-wise breakup of budget extra from old balance, so the user
+ * can adjust easily: take from the account with the most free balance
+ * first, never more than that account's free (goal money stays), then
+ * the next account. Rows + shortfall always reconcile to the extra:
+ * plan ₹40,333, income ₹38,250, extra ₹2,083, ICICI free ₹29,576 ->
+ * ICICI ₹2,083, shortfall ₹0. Extra ₹5,000 with free ₹3,137 total ->
+ * rows ₹3,137 + shortfall ₹1,863 still to arrange.
+ * availableTotal caps allocation when unassigned goals / money with
+ * friends make true free-to-spend lower than per-account free sums.
+ */
+export function accountExtraBreakup(
+  extra: number,
+  accounts: { id: string; name: string; free: number }[],
+  availableTotal?: number,
+): { rows: AccountExtraRow[]; allocated: number; shortfall: number } {
+  const target = Math.max(0, roundPaise(extra));
+  const sorted = (accounts || [])
+    .map((a) => ({ id: a.id, name: a.name, free: roundPaise(a.free) }))
+    .filter((a) => a.free > 0.005)
+    .sort((a, b) => b.free - a.free);
+  const cap = availableTotal === undefined
+    ? target
+    : Math.min(target, Math.max(0, roundPaise(availableTotal)));
+  let remaining = cap;
+  const rows: AccountExtraRow[] = [];
+  for (const account of sorted) {
+    if (remaining <= 0.005) break;
+    const amount = roundPaise(Math.min(account.free, remaining));
+    if (amount <= 0.005) continue;
+    rows.push({ ...account, amount });
+    remaining = roundPaise(remaining - amount);
+  }
+  const allocated = roundPaise(rows.reduce((t, r) => t + r.amount, 0));
+  return { rows, allocated, shortfall: roundPaise(target - allocated) };
+}
+
 export interface LendBorrowAccountLike {
   id: string;
   isActive?: boolean;

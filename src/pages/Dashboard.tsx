@@ -47,7 +47,7 @@ import { matchedEntriesForBudget, monthAllocationSummary, yearlySavingsBudgetEnt
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
-import { budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection, unappliedLendBorrowAdjustment } from '@/lib/accountSummary';
+import { accountExtraBreakup, budgetExtraWarning, currentLendBorrowRows, monthFlowBreakdown, monthLendBorrowFlow, monthSelectionRange, reconcileAccountGoals, shiftMonthSelection, unappliedLendBorrowAdjustment } from '@/lib/accountSummary';
 import { ACTUAL_CASH_LEFT_FORMULA, allocatedByAccount, currentInvestmentsValue, currentSavingsInGoals, formatSavingsRate, moneyForRange, netWorthSnapshot, savingsRatePercent } from '@/lib/moneySelectors';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -1294,6 +1294,18 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
               {(() => {
                 const warning = budgetExtraWarning(accountsFlowBudgetPlan, monthFlow.income);
                 if (!warning || isLoading) return null;
+                // Account-wise extra breakup: adjust from the account
+                // with most free balance first, goal money untouched,
+                // rows + shortfall reconcile to the extra total.
+                const extraBreakup = warning.incomeMissing ? null : accountExtraBreakup(
+                  warning.extra,
+                  activeAccounts.map((item) => ({
+                    id: item.id,
+                    name: `${item.bankName} · ${item.name}`,
+                    free: (accountBalances.get(item.id) || 0) - (allocatedGoalsByAccount.get(item.id) || 0),
+                  })),
+                  accountGoalSummary.freeToSpend,
+                );
                 return (
                   <div role="alert" className="flex gap-3 rounded-[20px] border border-amber-500/30 bg-[linear-gradient(130deg,rgba(245,158,11,0.14),rgba(255,255,255,0.55))] px-4 py-3 text-sm shadow-[0_14px_30px_-20px_rgba(217,119,6,0.7)] backdrop-blur dark:bg-[linear-gradient(130deg,rgba(245,158,11,0.16),rgba(255,255,255,0.04))]"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400"><Info className="h-4 w-4" aria-hidden /></span><div className="min-w-0">
                     <p className="font-bold">Budget plan {accountsFlowLabel} {inr(warning.plan)}</p>
@@ -1302,6 +1314,23 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
                         ? 'Income not added yet'
                         : <>Income {inr(warning.income)} · <span className="font-bold">Extra {inr(warning.extra)} from old balance</span></>}
                     </p>
+                    {extraBreakup && (extraBreakup.rows.length > 0 || extraBreakup.shortfall > 0.005) && (
+                      <div className="mt-2 space-y-1 border-t border-amber-500/20 pt-2 text-[13px] tabular-nums">
+                        <p className="font-bold">Adjust extra from:</p>
+                        {extraBreakup.rows.map((row) => (
+                          <p key={row.id} className="flex items-center justify-between gap-3">
+                            <span className="min-w-0 truncate font-medium text-foreground/80">{row.name} <span className="text-muted-foreground">· Free {inrExact(row.free)}</span></span>
+                            <span className="shrink-0 font-extrabold">{inrExact(row.amount)}</span>
+                          </p>
+                        ))}
+                        {extraBreakup.shortfall > 0.005 && (
+                          <p className="flex items-center justify-between gap-3 text-amber-700 dark:text-amber-300">
+                            <span className="font-medium">Still short — no free balance</span>
+                            <span className="shrink-0 font-extrabold">{inrExact(extraBreakup.shortfall)}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
                     </div>
                   </div>
                 );
