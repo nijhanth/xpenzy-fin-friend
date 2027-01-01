@@ -287,7 +287,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       <p className="mt-1.5 text-center text-[11px] font-semibold text-muted-foreground">{portfolioPeriodLabel(portfolioPeriod, now)}</p>
       <div ref={chartRef} className="mt-1 h-44 min-w-0" role="img" aria-label={`Portfolio ${portfolioPeriodLabel(portfolioPeriod, now)}, actual ${formatCurrency(actualValue)}, expected by December ${formatCurrency(expectedDecember)}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart key={`${chartRun}-${portfolioPeriod}`} data={portfolioData} margin={{ top: 10, right: 8, left: 8, bottom: 0 }}>
+          <ComposedChart key={`${chartRun}-${portfolioPeriod}`} data={portfolioData} margin={{ top: 10, right: 16, left: 24, bottom: 0 }}>
             <defs>
               <linearGradient id="portfolioActualFill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#22c55e" stopOpacity={0.35} />
