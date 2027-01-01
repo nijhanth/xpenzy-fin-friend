@@ -161,6 +161,14 @@ const CATEGORY_MAP: Array<[RegExp, string]> = [
   [/\bfood\b/i, 'Food & Groceries › Restaurant'],
   [/\b(?:spotify|netflix|prime video|hotstar|youtube premium)\b/i, 'Entertainment & Fun › OTT Streaming'],
   [/\b(?:entertainment|movie)\b/i, 'Entertainment & Fun › Movies'],
+  // Home items not in the subcategory list by name (floor mat, rug,
+  // curtain) belong to Home Decor — never Other & Emergency. The icon
+  // already matched by title; the category must match too.
+  [/\b(?:floor\s*mat|door\s*mat|doormat|bath\s*mat|yoga\s*mat|rug|carpet|curtains?|bed\s*sheets?|bedsheets?|pillows?|blankets?|home\s*decor|decor|wall\s*clock|lamps?|cushions?|table\s*cloth|towels?)\b/i, 'Home & Housing › Home Decor'],
+  [/\b(?:furniture|sofa|wardrobe|dining\s*table|study\s*table|chairs?|cot|bed\s*frame|bookshelf|cupboard)\b/i, 'Home & Housing › Furniture'],
+  [/\b(?:appliances?|fridge|refrigerator|washing\s*machine|microwave|mixer|grinder|ceiling\s*fan|air\s*conditioner|water\s*purifier|geyser|iron\s*box)\b/i, 'Home & Housing › Appliances'],
+  [/\b(?:kitchen\s*setup|utensils?|cooker|pressure\s*cooker|frying\s*pan|tawa|kadai|plates?|glasses?|cups?|bottles?|storage\s*box|containers?)\b/i, 'Home & Housing › Kitchen Setup'],
+  [/\b(?:cleaning\s*supplies|detergent|floor\s*cleaner|toilet\s*cleaner|dishwash|mop|broom|dustbin|garbage\s*bags?)\b/i, 'Home & Housing › Cleaning Supplies'],
   [/\b(?:amazon|flipkart|myntra|ajio|shopping|clothes?|dress|shoes?)\b/i, 'Shopping › Clothes'],
   [/\b(?:recharge|mobile|jio|airtel|vodafone|vi)\b/i, 'Utilities & Bills › Mobile Recharge'],
   [/\b(?:electricity|electric|current bill)\b/i, 'Utilities & Bills › Electricity'],
@@ -180,12 +188,6 @@ const CATEGORY_MAP: Array<[RegExp, string]> = [
 export const inferExpenseCategory = (text: string, fallback = '') =>
   CATEGORY_MAP.find(([pattern]) => pattern.test(text))?.[1] || fallback;
 
-const GENERIC_AI_CATEGORIES = new Set([
-  'food', 'transport', 'travel', 'groceries', 'grocery', 'petrol', 'fuel',
-  'bills', 'bill', 'shopping', 'entertainment', 'healthcare', 'health',
-  'education', 'recharge', 'other', 'miscellaneous', 'general',
-]);
-
 /**
  * Server AI often returns a generic category ("Transport", "Food").
  * Resolving that alone picks Fuel/Groceries. When the user's words name
@@ -194,22 +196,28 @@ const GENERIC_AI_CATEGORIES = new Set([
  */
 export const mapAiExpenseCategory = (category: string, text: string): string => {
   const raw = (category || '').trim();
-  const inferred = inferExpenseCategory(text);
+  const inferred = inferExpenseCategory(text) || inferExpenseCategory(raw);
   if (raw.includes('›')) {
     // A generic subcategory from the server (Groceries) must not hide a
-    // specific item the user named (vegetables) in the same main.
+    // specific item the user named (vegetables) in the same main. An
+    // Other & Emergency bucket must never hide a known item either:
+    // "Home Floor Mat" saved as Other & Emergency while only its icon
+    // was right — the named home item wins as Home Decor.
     const [main, sub] = raw.split('›').map((part) => part.trim());
-    if (inferred && inferred !== raw && inferred.startsWith(`${main} ›`)
-      && ['groceries', 'grocery', 'other', 'general'].includes((sub || '').toLowerCase())) {
+    if (inferred && inferred !== raw && (main.toLowerCase() === 'other & emergency'
+      || (inferred.startsWith(`${main} ›`)
+        && ['groceries', 'grocery', 'other', 'general', 'miscellaneous'].includes((sub || '').toLowerCase())))) {
       return inferred;
     }
     return raw;
   }
   // Main-category-only replies ("Food & Groceries") are generic too:
-  // resolving them alone picks the first subcategory (Groceries).
-  if (inferred && (!raw || GENERIC_AI_CATEGORIES.has(raw.toLowerCase())
-    || inferred.startsWith(`${raw} ›`))) return inferred;
-  return raw || inferred || 'Other';
+  // resolving them alone picks the first subcategory (Groceries). An
+  // unknown item name returned as the category ("Home Floor Mat") is
+  // not a taxonomy category at all — resolving it falls back to
+  // Other & Emergency, so the item the user named wins instead.
+  if (inferred) return inferred;
+  return raw || 'Other';
 };
 
 export const detectPaymentMode = (text: string): string => {
