@@ -44,6 +44,17 @@ test('Dinner and tea map to Restaurant/Tea, never Groceries', () => {
   assert.equal(parseExpenseTextStatement('Zepto groceries 254', now)?.category, 'Food & Groceries › Groceries');
 });
 
+test('Spent vegetables 90 maps to Vegetables, never generic Groceries', () => {
+  const draft = parseExpenseTextStatement('spent vegetables 90', now);
+  assert.equal(draft?.amount, 90);
+  assert.equal(draft?.category, 'Food & Groceries › Vegetables');
+  assert.equal(mapAiExpenseCategory('Food & Groceries', 'spent vegetables 90'), 'Food & Groceries › Vegetables');
+  assert.equal(mapAiExpenseCategory('Groceries', 'spent vegetables 90'), 'Food & Groceries › Vegetables');
+  assert.equal(mapAiExpenseCategory('Food & Groceries › Groceries', 'spent vegetables 90'), 'Food & Groceries › Vegetables');
+  assert.equal(parseExpenseTextStatement('spent fruits 120', now)?.category, 'Food & Groceries › Fruits');
+  assert.equal(parseExpenseTextStatement('milk 30 spent', now)?.category, 'Food & Groceries › Milk');
+});
+
 
 test('Where did you already save bus/dinner entries? lists both saved entries', () => {
   const history = [

@@ -146,7 +146,18 @@ const CATEGORY_MAP: Array<[RegExp, string]> = [
   [/\bcoffee\b/i, 'Food & Groceries › Coffee'],
   [/\b(?:swiggy|zomato|food\s*delivery)\b/i, 'Food & Groceries › Food Delivery'],
   [/\b(?:restaurant|hotel|lunch|dinner|breakfast|biryani|biriyani|omelette|omlet|tiffin|canteen|eating\s*out)\b/i, 'Food & Groceries › Restaurant'],
-  [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|vegetables?|fruits?|banana|curd|milk|rice|atta|dal|eggs?|bread|snacks?)\b/i, 'Food & Groceries › Groceries'],
+  // Specific food items before generic Groceries: "spent vegetables 90"
+  // is Vegetables, never the Groceries list.
+  [/\b(?:vegetables?|veggies?|broccoli|cauliflower|tomatoes?|potatoes?|onions?|carrots?|spinach|brinjal|okra|beans|cabbage)\b/i, 'Food & Groceries › Vegetables'],
+  [/\b(?:fruits?|banana|apple|mango|orange|grapes?|papaya|watermelon|pineapple)\b/i, 'Food & Groceries › Fruits'],
+  [/\bcurd\b|\bpaneer\b/i, 'Food & Groceries › Curd/Paneer'],
+  [/\bmilk\b/i, 'Food & Groceries › Milk'],
+  [/\beggs?\b/i, 'Food & Groceries › Eggs'],
+  [/\brice\b/i, 'Food & Groceries › Rice'],
+  [/\batta\b/i, 'Food & Groceries › Atta'],
+  [/\b(?:dal|pulses?|lentils?)\b/i, 'Food & Groceries › Dal/Pulses'],
+  [/\bsnacks?\b/i, 'Food & Groceries › Snacks'],
+  [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|bread)\b/i, 'Food & Groceries › Groceries'],
   [/\bfood\b/i, 'Food & Groceries › Restaurant'],
   [/\b(?:spotify|netflix|prime video|hotstar|youtube premium)\b/i, 'Entertainment & Fun › OTT Streaming'],
   [/\b(?:entertainment|movie)\b/i, 'Entertainment & Fun › Movies'],
@@ -183,9 +194,21 @@ const GENERIC_AI_CATEGORIES = new Set([
  */
 export const mapAiExpenseCategory = (category: string, text: string): string => {
   const raw = (category || '').trim();
-  if (raw.includes('›')) return raw;
   const inferred = inferExpenseCategory(text);
-  if (inferred && (!raw || GENERIC_AI_CATEGORIES.has(raw.toLowerCase()))) return inferred;
+  if (raw.includes('›')) {
+    // A generic subcategory from the server (Groceries) must not hide a
+    // specific item the user named (vegetables) in the same main.
+    const [main, sub] = raw.split('›').map((part) => part.trim());
+    if (inferred && inferred !== raw && inferred.startsWith(`${main} ›`)
+      && ['groceries', 'grocery', 'other', 'general'].includes((sub || '').toLowerCase())) {
+      return inferred;
+    }
+    return raw;
+  }
+  // Main-category-only replies ("Food & Groceries") are generic too:
+  // resolving them alone picks the first subcategory (Groceries).
+  if (inferred && (!raw || GENERIC_AI_CATEGORIES.has(raw.toLowerCase())
+    || inferred.startsWith(`${raw} ›`))) return inferred;
   return raw || inferred || 'Other';
 };
 

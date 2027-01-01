@@ -1654,7 +1654,15 @@ Predict total month-end spending, compare with budget, and give a risk assessmen
         .replace(/\s+/g, " ").trim().slice(0, 100);
       const lower = text.toLowerCase();
       const categoryMap: [RegExp, string][] = [
-        [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies)|vegetables?|fruits?|banana|curd|milk|rice|atta|dal|eggs?)\b/, "Groceries"],
+        [/\b(?:vegetables?|veggies?|broccoli|cauliflower|tomatoes?|potatoes?|onions?|carrots?|spinach|brinjal|okra|beans|cabbage)\b/, "Food & Groceries › Vegetables"],
+        [/\b(?:fruits?|banana|apple|mango|orange|grapes?|papaya|watermelon|pineapple)\b/, "Food & Groceries › Fruits"],
+        [/\b(?:curd|paneer)\b/, "Food & Groceries › Curd/Paneer"],
+        [/\bmilk\b/, "Food & Groceries › Milk"],
+        [/\beggs?\b/, "Food & Groceries › Eggs"],
+        [/\brice\b/, "Food & Groceries › Rice"],
+        [/\batta\b/, "Food & Groceries › Atta"],
+        [/\b(?:dal|pulses?|lentils?)\b/, "Food & Groceries › Dal/Pulses"],
+        [/\b(?:zepto(?:now)?|blinkit|instamart|bigbasket|jiomart|dmart|supermarket|grocer(?:y|ies))\b/, "Groceries"],
         [/\b(?:swiggy|zomato|restaurant|hotel|food|lunch|dinner|breakfast|bread|omelette|omlet|biryani|biriyani|tea|coffee|snacks?)\b/, "Food"],
         [/\b(?:spotify|netflix|prime video|hotstar|youtube premium|entertainment|movie)\b/, "Entertainment"],
         [/\b(?:petrol|diesel|fuel)\b/, "Petrol"],
