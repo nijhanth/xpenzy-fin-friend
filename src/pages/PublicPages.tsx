@@ -16,6 +16,10 @@ import { FinanceLogo } from '@/components/ui/finance-logo';
  * education only, not financial advice.
  */
 
+export const GUIDE_AUTHOR = 'Xpenzy Team';
+export const GUIDE_UPDATED = '1 January 2027';
+export const GUIDE_UPDATED_ISO = '2027-01-01';
+
 const usePageMeta = (title: string, description: string) => {
   useEffect(() => {
     const previousTitle = document.title;
@@ -23,13 +27,29 @@ const usePageMeta = (title: string, description: string) => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     const previousDescription = meta?.content;
     if (meta) meta.content = description;
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const previousCanonical = canonical?.href;
+    if (canonical) canonical.href = `https://xpenzy.in${window.location.pathname}`;
+    const author = document.querySelector<HTMLMetaElement>('meta[name="author"]');
+    const previousAuthor = author?.content;
+    if (author) author.content = GUIDE_AUTHOR;
     window.scrollTo({ top: 0 });
     return () => {
       document.title = previousTitle;
       if (meta && previousDescription) meta.content = previousDescription;
+      if (canonical && previousCanonical) canonical.href = previousCanonical;
+      if (author && previousAuthor) author.content = previousAuthor;
     };
   }, [title, description]);
 };
+
+const GuideByline = () => (
+  <p className="text-sm text-muted-foreground">
+    By <Link className="font-medium text-primary hover:underline" to="/about">{GUIDE_AUTHOR}</Link>
+    {' · '}Updated <time dateTime={GUIDE_UPDATED_ISO}>{GUIDE_UPDATED}</time>
+    {' · '}General education, not financial advice.
+  </p>
+);
 
 const PublicHeader = () => (
   <header className="sticky top-0 z-50 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur">
@@ -78,7 +98,7 @@ export const PublicFooter = () => (
       <nav aria-label="Money guides">
         <h2 className="mb-3 font-semibold">Money guides</h2>
         <ul className="space-y-2 text-sm text-muted-foreground">
-          {GUIDES.slice(0, 5).map((guide) => (
+          {GUIDES.map((guide) => (
             <li key={guide.slug}>
               <Link className="hover:text-foreground" to={`/guides/${guide.slug}`}>{guide.shortTitle}</Link>
             </li>
@@ -883,6 +903,26 @@ export const GUIDES: Guide[] = [
   },
 ];
 
+const GUIDE_SOURCES: Record<string, { label: string; href: string }[]> = {
+  'sip-investing-basics': [
+    { label: 'SEBI Investor Education — Mutual Funds: What They Are and How They Work', href: 'https://investor.sebi.gov.in/ssis/investing-through-mutual-funds-01.html' },
+    { label: 'SEBI Investor Education — Choosing a Mutual Fund Scheme', href: 'https://investor.sebi.gov.in/ssis/investing-through-mutual-funds-02.html' },
+    { label: 'AMFI Investor Corner', href: 'https://www.amfiindia.com/investor' },
+  ],
+  'emergency-fund': [
+    { label: 'DICGC — deposit insurance safety net for bank deposits (PDF)', href: 'https://www.dicgc.org.in/sites/default/files/2025-02/dicgc-poster.pdf' },
+  ],
+  'savings-goals': [
+    { label: 'DICGC — deposit insurance safety net for bank deposits (PDF)', href: 'https://www.dicgc.org.in/sites/default/files/2025-02/dicgc-poster.pdf' },
+  ],
+  'credit-card-smart-use': [
+    { label: 'Reserve Bank of India — Credit card frequently asked questions', href: 'https://rbi.org.in/scripts/FAQView.aspx?Id=103' },
+  ],
+  'recurring-bills-reminders': [
+    { label: 'NPCI — UPI Autopay for recurring payments', href: 'https://www.npci.org.in/product/autopay' },
+  ],
+};
+
 /* ------------------------------------------------------------------ */
 /* Pages                                                               */
 /* ------------------------------------------------------------------ */
@@ -898,6 +938,15 @@ export const GuidesPage = () => {
       title="Simple money guides, written for real households"
       intro="Plain-language guides on budgeting, saving, investing basics, and everyday money decisions in India. Free to read, no sign-up needed."
     >
+      <div className="mb-8 rounded-3xl border border-border bg-card p-6">
+        <GuideByline />
+        <p className="mt-3 leading-relaxed text-muted-foreground">
+          Every guide is written in plain language for Indian households, with worked examples in rupees.
+          Examples are illustrations, not promises. These guides explain general concepts only and are not
+          financial, investment, tax, or legal advice. Where a guide mentions regulated products, we link to
+          the official regulator or industry source so you can check the current rules yourself.
+        </p>
+      </div>
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {GUIDES.map((guide) => (
           <Link
@@ -912,7 +961,10 @@ export const GuidesPage = () => {
               {guide.title}
             </h2>
             <p className="mt-2 flex-1 text-sm leading-relaxed text-muted-foreground">{guide.description}</p>
-            <span className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary">
+            <span className="mt-4 text-xs text-muted-foreground">
+              {GUIDE_AUTHOR} · Updated {GUIDE_UPDATED}
+            </span>
+            <span className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-primary">
               Read guide · {guide.readMinutes} min <ArrowRight className="h-4 w-4" />
             </span>
           </Link>
@@ -931,12 +983,29 @@ export const GuidePage = () => {
     guide?.description ?? 'Free money guides for Indian households from Xpenzy.',
   );
   if (!guide) return <Navigate to="/guides" replace />;
-  const related = GUIDES.filter((item) => item.slug !== guide.slug).slice(0, 3);
+  const guideIndex = GUIDES.findIndex((item) => item.slug === guide.slug);
+  const related = [1, 2, 3].map((offset) => GUIDES[(guideIndex + offset) % GUIDES.length]);
+  const sources = GUIDE_SOURCES[guide.slug] ?? [];
 
   return (
     <Shell eyebrow={`Money guide · ${guide.readMinutes} min read`} title={guide.title} intro={guide.intro}>
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
         <article className="min-w-0">
+          <nav aria-label="Breadcrumb" className="mb-4 text-sm text-muted-foreground">
+            <Link className="hover:text-primary" to="/">Home</Link>
+            {' › '}
+            <Link className="hover:text-primary" to="/guides">Money guides</Link>
+            {' › '}
+            <span aria-current="page">{guide.shortTitle}</span>
+          </nav>
+          <GuideByline />
+          <p className="mt-4 rounded-2xl bg-muted p-4 text-sm leading-relaxed text-muted-foreground">
+            Please read this first: this article is general education from the {GUIDE_AUTHOR}. It does not
+            recommend any product and is not financial, investment, tax, or legal advice. Figures are worked
+            examples for learning, not guaranteed outcomes. Check current product terms and official sources
+            before you decide, or speak to a qualified adviser about your own situation.
+          </p>
+          <div className="mt-10" />
           {guide.sections.map((section) => (
             <section key={section.heading} className="mb-10">
               <h2 className="text-2xl font-bold font-poppins">{section.heading}</h2>
@@ -959,6 +1028,25 @@ export const GuidePage = () => {
               {guide.example.lines.map((line) => <li key={line}>{line}</li>)}
             </ul>
           </section>
+
+          {sources.length > 0 && (
+            <section className="mt-10">
+              <h2 className="text-2xl font-bold font-poppins">Official sources to check</h2>
+              <p className="mt-3 leading-relaxed text-muted-foreground">
+                Rules, limits, and product terms can change. Use these official sources to verify the
+                current position before acting on this guide.
+              </p>
+              <ul className="mt-4 list-disc space-y-2 pl-6 leading-relaxed">
+                {sources.map((source) => (
+                  <li key={source.href}>
+                    <a className="font-medium text-primary hover:underline" href={source.href} target="_blank" rel="noreferrer">
+                      {source.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section className="mt-10">
             <h2 className="text-2xl font-bold font-poppins">Quick checklist</h2>
@@ -1094,6 +1182,36 @@ export const AboutPage = () => {
               stays untouched if a plan expires. The free plan may show clearly labelled sponsored offers.
               We do not sell your personal information or finance data, and the admin panel is designed to
               show account details such as email and plan, not your finance entries.
+            </p>
+          </section>
+          <section>
+            <h2 className="text-2xl font-bold font-poppins">Who runs Xpenzy</h2>
+            <p className="mt-3 leading-relaxed text-muted-foreground">
+              Xpenzy is operated by the {GUIDE_AUTHOR} in India. The team builds and supports the app at
+              xpenzy.in and publishes these guides under the Xpenzy name. For account help, payment questions,
+              privacy requests, corrections to a guide, or feedback, contact us at{' '}
+              <a className="font-medium text-primary hover:underline" href="mailto:support@xpenzy.in">
+                support@xpenzy.in
+              </a>{' '}
+              or through the <Link className="font-medium text-primary hover:underline" to="/contact">contact page</Link>.
+              We will never ask for your password, bank PIN, card number, or a one-time code.
+            </p>
+          </section>
+          <section>
+            <h2 className="text-2xl font-bold font-poppins">How we write and review guides</h2>
+            <p className="mt-3 leading-relaxed text-muted-foreground">
+              Guides are written by the {GUIDE_AUTHOR} in plain language, using everyday Indian household
+              examples in rupees. We show the calculation behind each example, separate facts from opinions,
+              and link to official regulator or industry sources where a guide covers regulated products such
+              as mutual funds, bank deposits, credit cards, or recurring payments. Each guide shows its last
+              updated date. If you spot an error or an out-of-date rule, email support@xpenzy.in and we will
+              review and correct it.
+            </p>
+            <p className="mt-3 leading-relaxed text-muted-foreground">
+              Our guides are general education only. They are not financial, investment, tax, or legal advice,
+              they do not recommend any specific product, and market investments carry risk, including possible
+              loss of principal. Sponsored offers inside the app, when shown, are labelled as sponsored and do
+              not decide what our guides say.
             </p>
           </section>
           <section>
