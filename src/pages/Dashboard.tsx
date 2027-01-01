@@ -43,7 +43,7 @@ import { PlanExpiryBanner } from '@/components/subscriptions/PlanExpiryBanner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAccountBalances } from '@/lib/financialAccounts';
 import { formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeLinkedType, periodSafeGuidance, roundToPaise, safeSpendCap } from '@/lib/budgetTotals';
-import { matchedEntriesForBudget, monthAllocationSummary } from '@/lib/budgetCarryForward';
+import { matchedEntriesForBudget, monthAllocationSummary, yearlySavingsBudgetEntries } from '@/lib/budgetCarryForward';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { getOnline } from '@/lib/connectivity';
 import { assetEventAddedAmount } from '@/lib/addedMoney';
@@ -406,7 +406,11 @@ export const Dashboard = ({ onAdd, onAddIncome, onNavigate }: Props) => {
             ? { start: new Date(b.year ?? year, b.month ?? 0, 1).toISOString().slice(0, 10), end: new Date((b.year ?? year) + 1, b.month ?? 0, 0).toISOString().slice(0, 10) }
             : { start, end };
           const type = b.linked_type || 'expenses'; let spent = 0;
-          if (type === 'savings' && b.linked_id) spent = data.savingsTransactions.filter((t) => t.savings_goal_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0);
+          const yearlySavings = period === 'yearly'
+            ? yearlySavingsBudgetEntries(b, data, { year, month: today.getMonth() })
+            : null;
+          if (yearlySavings) spent = yearlySavings.reduce((sum, entry) => sum + entry.amount, 0);
+          else if (type === 'savings' && b.linked_id) spent = data.savingsTransactions.filter((t) => t.savings_goal_id === b.linked_id && inRange(t.date, range) && !t.notes?.startsWith('Goal allocation moved:') && !t.notes?.startsWith('Existing balance adjustment:') && !t.notes?.startsWith('Existing balance allocation:')).reduce((sum, t) => sum + Number(t.amount || 0), 0);
           else if (type === 'investment' && b.linked_id) spent = data.investmentTransactions.filter((t) => t.investment_id === b.linked_id && inRange(t.date, range) && Number(t.amount || 0) > 0).reduce((sum, t) => sum + Number(t.amount || 0), 0)
             + (data.investmentAssetEvents || []).filter((e) => e.investment_id === b.linked_id && inRange(e.date, range)).reduce((sum, e) => sum + assetEventAddedAmount(e), 0);
           else { const norm = (v?: string) => (v || '').trim().toLowerCase().replace(/s$/, ''); spent = data.expenses.filter((e) => inRange(e.date, range) && (norm(e.category) === norm(b.category) || norm((e as any).customCategory) === norm(b.category))).reduce((sum, e) => sum + Number(e.amount || 0), 0); }
