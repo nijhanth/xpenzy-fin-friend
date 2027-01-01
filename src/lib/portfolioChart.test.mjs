@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { portfolioExpectedValue, portfolioPeriodLabel, portfolioPeriodPoints } from './portfolioChart.ts';
+import { averageMonthlyAdd, portfolioExpectedValue, portfolioPeriodLabel, portfolioPeriodPoints } from './portfolioChart.ts';
 
 const jan1 = new Date(2027, 0, 1);
 
@@ -36,4 +36,14 @@ test('expected December keeps existing model, short period prorates', () => {
   assert.equal(portfolioExpectedValue({ ...base, period: 'year', pointDateKey: '2027-12-31' }), 512567);
   assert.equal(Math.round(portfolioExpectedValue({ ...base, period: 'month', pointDateKey: '2027-01-31' })), 129514);
   assert.equal(portfolioExpectedValue({ ...base, period: '3m', pointDateKey: '2026-12-31', actualAtPoint: 80000 }), 80000);
+});
+
+test('expected uses actual savings + investments added average, not income', () => {
+  // Dec: savings 7000 + investments 3000, other months no adds yet.
+  assert.equal(averageMonthlyAdd([0, 0, 0, 0, 0, 7000 + 3000]), 10000);
+  assert.equal(averageMonthlyAdd([10000, 5000, 0]), 7500);
+  assert.equal(averageMonthlyAdd([0, 0]), 0);
+  assert.equal(averageMonthlyAdd([10000, -2000]), 4000);
+  const base = { today: jan1, actualToday: 91817, actualAtPoint: null, monthlyContribution: averageMonthlyAdd([10000]) };
+  assert.equal(portfolioExpectedValue({ ...base, period: 'year', pointDateKey: '2027-12-31' }), 91817 + 11 * 10000);
 });

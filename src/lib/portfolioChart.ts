@@ -90,3 +90,15 @@ export function portfolioExpectedValue(args: {
   const daysAhead = Math.round((pointDate.getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000);
   return Math.max(0, actualToday + monthlyContribution * (daysAhead / 30.44));
 }
+
+/**
+ * Average actual savings + investments added per month, over the
+ * months in the window where money was actually added (or net
+ * withdrawn). Empty months do not dilute a new user's monthly
+ * pattern: Dec savings ₹7,000 + investments ₹3,000 = ₹10,000/month.
+ */
+export function averageMonthlyAdd(monthlyAdds: number[]): number {
+  const active = monthlyAdds.filter(amount => amount !== 0);
+  if (!active.length) return 0;
+  return active.reduce((sum, amount) => sum + amount, 0) / active.length;
+}

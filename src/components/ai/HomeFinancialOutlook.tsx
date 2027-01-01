@@ -4,8 +4,8 @@ import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip,
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFinancial } from '@/contexts/FinancialContext';
-import { currentInvestmentsValue, currentSavingsInGoals } from '@/lib/moneySelectors';
-import { portfolioExpectedValue, portfolioPeriodLabel, portfolioPeriodPoints, type PortfolioPeriod } from '@/lib/portfolioChart';
+import { currentInvestmentsValue, currentSavingsInGoals, moneyForRange } from '@/lib/moneySelectors';
+import { averageMonthlyAdd, portfolioExpectedValue, portfolioPeriodLabel, portfolioPeriodPoints, type PortfolioPeriod } from '@/lib/portfolioChart';
 
 const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const toDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -32,7 +32,7 @@ const localCopy = {
       cash_flow_missing: () => 'Add income entries as well as expenses to get a useful cash-flow comparison.',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `Your “${t.name}” goal has ${formatCurrency(t.saved)} saved of ${formatCurrency(t.target)}. Choose contributions that fit your cash flow.`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `Your tracked portfolio includes ${formatCurrency(t.savings)} in savings and ${formatCurrency(t.investments)} in investments.`; },
-      expected_contribution: (v: RecordTip) => `Based on average income after expenses, the expected line adds about ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} per month to savings and investments.`,
+      expected_contribution: (v: RecordTip) => `Based on savings and investments you actually added, the expected line adds about ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} per month to savings and investments.`,
       no_records: () => 'Add income, expense, savings, and investment records to see observations based on your activity.',
     },
   },
@@ -46,7 +46,7 @@ const localCopy = {
       cash_flow_missing: () => 'आय और खर्च दोनों दर्ज करें, ताकि नकदी प्रवाह की तुलना हो सके।',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `“${t.name}” लक्ष्य में ${formatCurrency(t.saved)} जमा हैं; लक्ष्य ${formatCurrency(t.target)} है। नकदी प्रवाह के अनुसार योगदान तय करें।`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `आपके पोर्टफोलियो में ${formatCurrency(t.savings)} की बचत और ${formatCurrency(t.investments)} का निवेश शामिल है।`; },
-      expected_contribution: (v: RecordTip) => `औसत आय और खर्चों के आधार पर, अनुमान में बचत और निवेश में हर महीने लगभग ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} जोड़े जाते हैं।`,
+      expected_contribution: (v: RecordTip) => `आपकी वास्तविक बचत और निवेश के आधार पर, अनुमान में हर महीने लगभग ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} जोड़े जाते हैं।`,
       no_records: () => 'अपनी गतिविधि पर सुझाव देखने के लिए आय, खर्च, बचत और निवेश दर्ज करें।',
     },
   },
@@ -60,7 +60,7 @@ const localCopy = {
       cash_flow_missing: () => 'வரவு செலவு ஒப்பீட்டிற்கு வருமானத்தையும் செலவுகளையும் பதிவு செய்யுங்கள்.',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `“${t.name}” இலக்கில் ${formatCurrency(t.saved)} சேமிக்கப்பட்டுள்ளது; இலக்கு ${formatCurrency(t.target)}. உங்கள் பணப்புழக்கத்திற்கு ஏற்ற தொகையைச் செலுத்துங்கள்.`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `உங்கள் போர்ட்ஃபோலியோவில் ${formatCurrency(t.savings)} சேமிப்பும் ${formatCurrency(t.investments)} முதலீடும் உள்ளன.`; },
-      expected_contribution: (v: RecordTip) => `சராசரி வருமானம் மற்றும் செலவுகளின் அடிப்படையில், சேமிப்பு மற்றும் முதலீடுகளில் மாதத்திற்கு சுமார் ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} சேர்க்கப்படும்.`,
+      expected_contribution: (v: RecordTip) => `நீங்கள் உண்மையில் சேர்த்த சேமிப்பு மற்றும் முதலீடுகளின் அடிப்படையில், மாதத்திற்கு சுமார் ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} சேர்க்கப்படும்.`,
       no_records: () => 'உங்கள் செயல்பாட்டின் அடிப்படையில் குறிப்புகள் பெற வருமானம், செலவு, சேமிப்பு, முதலீடுகளைப் பதிவு செய்யுங்கள்.',
     },
   },
@@ -74,7 +74,7 @@ const localCopy = {
       cash_flow_missing: () => 'నగదు ప్రవాహాన్ని పోల్చడానికి ఆదాయం, ఖర్చులు రెండింటినీ నమోదు చేయండి.',
       savings_goal: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'savings_goal' }>; return `“${t.name}” లక్ష్యానికి ${formatCurrency(t.saved)} ఆదా చేశారు; లక్ష్యం ${formatCurrency(t.target)}. మీ నగదు ప్రవాహానికి సరిపోయే మొత్తాన్ని జమ చేయండి.`; },
       portfolio: (v: RecordTip) => { const t = v as Extract<RecordTip, { kind: 'portfolio' }>; return `మీ పోర్ట్‌ఫోలియోలో ${formatCurrency(t.savings)} పొదుపు, ${formatCurrency(t.investments)} పెట్టుబడులు ఉన్నాయి.`; },
-      expected_contribution: (v: RecordTip) => `సగటు ఆదాయం, ఖర్చుల ఆధారంగా పొదుపు, పెట్టుబడులకు నెలకు సుమారు ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} జోడించబడుతుంది.`,
+      expected_contribution: (v: RecordTip) => `మీరు నిజంగా జోడించిన పొదుపు, పెట్టుబడుల ఆధారంగా నెలకు సుమారు ${formatCurrency((v as Extract<RecordTip, { kind: 'expected_contribution' }>).amount)} జోడించబడుతుంది.`,
       no_records: () => 'మీ కార్యకలాపాల ఆధారంగా సూచనలు పొందడానికి ఆదాయం, ఖర్చు, పొదుపు, పెట్టుబడులను నమోదు చేయండి.',
     },
   },
@@ -115,6 +115,18 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       expectedMonthlyContribution: averageMonthlySurplus,
     };
   }, [data.income, data.expenses, year, currentMonth, todayKey]);
+
+  // Expected growth uses money actually added to savings + investments
+  // (e.g. Dec ₹7,000 + ₹3,000 = ₹10,000/month), never income surplus.
+  const expectedMonthlyAdd = useMemo(() => {
+    const monthlyAdds = Array.from({ length: 6 }, (_, index) => {
+      const offset = 5 - index;
+      const start = new Date(year, currentMonth - offset, 1);
+      const end = offset === 0 ? now : new Date(year, currentMonth - offset + 1, 0);
+      return moneyForRange(data, toDateKey(start), toDateKey(end)).setAside;
+    });
+    return averageMonthlyAdd(monthlyAdds);
+  }, [data, year, currentMonth, todayKey]);
 
   const portfolioData = useMemo(() => {
     // Goal date is the target date (often next year), not start date.
@@ -157,11 +169,11 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
         today: now,
         actualToday: currentPortfolioValue,
         actualAtPoint: actual,
-        monthlyContribution: incomeProjection.expectedMonthlyContribution,
+        monthlyContribution: expectedMonthlyAdd,
       });
       return { ...point, month: point.label, actual, expected };
     });
-  }, [data.savings, data.savingsTransactions, data.expenses, data.investments, data.investmentTransactions, todayKey, incomeProjection.expectedMonthlyContribution, portfolioPeriod]);
+  }, [data.savings, data.savingsTransactions, data.expenses, data.investments, data.investmentTransactions, todayKey, expectedMonthlyAdd, portfolioPeriod]);
 
   // December expected stays the headline figure in every filter.
   const expectedDecember = useMemo(() => {
@@ -172,13 +184,13 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       today: now,
       actualToday: currentPortfolioValue,
       actualAtPoint: null,
-      monthlyContribution: incomeProjection.expectedMonthlyContribution,
+      monthlyContribution: expectedMonthlyAdd,
     }) ?? currentPortfolioValue;
-  }, [data.savings, data.expenses, data.investments, year, todayKey, incomeProjection.expectedMonthlyContribution]);
+  }, [data.savings, data.expenses, data.investments, year, todayKey, expectedMonthlyAdd]);
 
   const actualValue = [...portfolioData].reverse().find(item => item.actual != null)?.actual ?? 0;
   const reachedPercent = expectedDecember > 0 ? Math.min(100, Math.max(0, Math.round((actualValue / expectedDecember) * 100))) : 0;
-  const monthlyContribution = incomeProjection.expectedMonthlyContribution;
+  const monthlyContribution = expectedMonthlyAdd;
   const trackBadge = actualValue <= 0 && monthlyContribution <= 0
     ? { label: '● Add records', className: 'bg-muted text-muted-foreground' }
     : monthlyContribution > 0
@@ -218,12 +230,12 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
       const investments = currentInvestmentsValue(data.investments);
       suggestions.push({ kind: 'portfolio', savings, investments });
     }
-    if (incomeProjection.expectedMonthlyContribution > 0) {
-      suggestions.push({ kind: 'expected_contribution', amount: incomeProjection.expectedMonthlyContribution });
+    if (expectedMonthlyAdd > 0) {
+      suggestions.push({ kind: 'expected_contribution', amount: expectedMonthlyAdd });
     }
     if (!suggestions.length) suggestions.push({ kind: 'no_records' });
     return suggestions.slice(0, 3);
-  }, [incomeProjection, data.savings, data.investments, data.expenses]);
+  }, [incomeProjection, expectedMonthlyAdd, data.savings, data.investments, data.expenses]);
 
   const translateRecordTip = (tip: RecordTip) =>
     (copy.tips[tip.kind] as (value: RecordTip) => string)(tip);
@@ -301,7 +313,9 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
         <span>🟢 Actual <strong>{formatCurrency(actualValue)}</strong></span>
         <span>🟡 Expected {portfolioPeriod === 'year' ? 'Dec' : portfolioData[portfolioData.length - 1]?.tooltipLabel.replace(/\s\d{4}$/, '')} <strong>{formatCurrency(portfolioData[portfolioData.length - 1]?.expected ?? expectedDecember)}</strong></span>
       </div>
-      {monthlyContribution !== 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month that you add from income after expenses — money you add, not market growth (0% return assumed).</p>}
+      {monthlyContribution !== 0
+        ? <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month — average savings + investments you added in months you added (last 6 months), not market growth (0% return assumed).</p>
+        : actualValue > 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Add savings or investments to see expected growth.</p>}
       <div className="mt-5 border-t border-border/70 pt-4">
         <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Smart Tips</p>
         <h3 className="mt-0.5 flex items-center gap-2 text-[20px] font-black text-foreground"><Lightbulb className="h-5 w-5 text-[#b8860b] dark:text-[#d4af37]" /> For you</h3>
