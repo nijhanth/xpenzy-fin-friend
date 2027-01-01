@@ -426,6 +426,52 @@ function savingsEntriesForBudget(
  *  in Digi Gold this month is 100% used, not 0%). An expense entry
  *  recording the same purchase again (same date + amount) is counted
  *  once, as the investment/savings entry. */
+/** Yearly savings-goal budget progress entries.
+ *
+ *  A yearly goal budget is target progress for its year (Star Health
+ *  ₹8,000 of ₹11,000), so existing money assigned to the goal inside
+ *  that year counts, deposits count, and withdrawals subtract.
+ *  "Goal allocation moved:" rows never count: moving goal money
+ *  ICICI -> SBI only changes where it is kept, it is not new saving
+ *  (counting only the +₹1,000 destination leg showed ₹9,000).
+ *  Monthly matching (matchedEntriesForBudget) is unchanged: existing
+ *  assignment is not this month's cash out. Returns null when the
+ *  budget is not a yearly savings-goal budget. */
+export function yearlySavingsBudgetEntries(
+  budget: CarryBudget,
+  data: CarryData,
+  fallback: { year: number; month: number },
+): MatchedEntry[] | null {
+  if (budget.period !== 'yearly') return null;
+  let goalIds: Set<string>;
+  if (budget.linked_type === 'savings' && budget.linked_id) {
+    goalIds = new Set([budget.linked_id]);
+  } else if (budget.linked_type === 'savings' || !budget.linked_type || budget.linked_type === 'expenses') {
+    goalIds = new Set((data.savings || [])
+      .filter((goal) => budgetNameMatchesRecord(budget.category, goal.name))
+      .map((goal) => goal.id));
+    if (goalIds.size === 0) return null;
+  } else {
+    return null;
+  }
+  const interval = budgetInterval(budget, fallback);
+  const entries: MatchedEntry[] = data.savingsTransactions
+    .filter((transaction) => goalIds.has(transaction.savings_goal_id)
+      && !transaction.notes?.startsWith('Goal allocation moved:')
+      && isDateInInterval(transaction.date, interval))
+    .map((transaction) => ({ id: `savings-transaction:${transaction.id}`, amount: Number(transaction.amount || 0), date: transaction.date }));
+  for (const goal of data.savings || []) {
+    if (!goalIds.has(goal.id)) continue;
+    const hasTransactions = data.savingsTransactions.some((entry) => entry.savings_goal_id === goal.id);
+    const created = goal.created_at ? goal.created_at.slice(0, 10) : undefined;
+    if (!hasTransactions && Number(goal.current || 0) > 0 && created
+      && isDateInInterval(created, interval)) {
+      entries.push({ id: `savings-starting:${goal.id}`, amount: Number(goal.current || 0), date: created });
+    }
+  }
+  return entries;
+}
+
 export function matchedEntriesForBudget(
   budget: CarryBudget,
   data: CarryData,

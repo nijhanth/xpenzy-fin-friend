@@ -22,7 +22,7 @@ import { AIInsightsCard } from '@/components/ai/AIInsights';
 import { format, getYear, getMonth } from 'date-fns';
 import { budgetInterval, duplicateBudgetKey, expandLegacyMonthlyBudgets, formatBudgetPeriod, inrExact, inrExactSigned, mergedBudgetGroups, normalizeBudgetName, roundToPaise, safeGuidance, safeSpendCap, uniqueMatchedTotal, weeksInMonth, withMergedDuplicateDisplay, type MatchedEntry } from '@/lib/budgetTotals';
 import { getAccountBalances } from '@/lib/financialAccounts';
-import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
+import { carryForwardSummary, copyCarryRows, cumulativeCashLeft, cumulativeCashNow, matchedEntriesForBudget, monthAllocationSummary, monthIndex, plannedYearlyTotal, yearlyCarrySummary, yearlySavingsBudgetEntries, type CarryForwardSummary, type CumulativeCash } from '@/lib/budgetCarryForward';
 import { budgetExtraWarning } from '@/lib/accountSummary';
 import { loadNotesOfflineFirst, type CachedNote } from '@/lib/notesCache';
 import { netWorthSnapshot } from '@/lib/moneySelectors';
@@ -351,10 +351,16 @@ export const Budget = () => {
         year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
         month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
       });
-      const matchedEntries: MatchedEntry[] = matchedEntriesForBudget(budget, data, {
+      const fallback = {
         year: selectedYear === -1 ? getYear(currentDate) : selectedYear,
         month: selectedMonth === -1 ? getMonth(currentDate) : selectedMonth,
-      });
+      };
+      // Yearly savings card = goal progress in its year (existing
+      // assignment inside the year counts, allocation moves do not),
+      // so it reconciles with the Savings page and Home yearly rows.
+      const matchedEntries: MatchedEntry[] = (budget.period === 'yearly' && budget.linked_type === 'savings'
+        ? yearlySavingsBudgetEntries(budget, data, fallback)
+        : null) ?? matchedEntriesForBudget(budget, data, fallback);
 
       return {
         ...budget,
