@@ -119,8 +119,8 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
   // Expected growth uses money actually added to savings + investments
   // (e.g. Dec ₹7,000 + ₹3,000 = ₹10,000/month), never income surplus.
   const expectedMonthlyAdd = useMemo(() => {
-    const monthlyAdds = Array.from({ length: 6 }, (_, index) => {
-      const offset = 5 - index;
+    const monthlyAdds = Array.from({ length: 3 }, (_, index) => {
+      const offset = 2 - index;
       const start = new Date(year, currentMonth - offset, 1);
       const end = offset === 0 ? now : new Date(year, currentMonth - offset + 1, 0);
       return moneyForRange(data, toDateKey(start), toDateKey(end)).setAside;
@@ -314,7 +314,7 @@ export const HomeFinancialOutlook = ({ isFinancialLoading: _isFinancialLoading =
         <span>🟡 Expected {portfolioPeriod === 'year' ? 'Dec' : portfolioData[portfolioData.length - 1]?.tooltipLabel.replace(/\s\d{4}$/, '')} <strong>{formatCurrency(portfolioData[portfolioData.length - 1]?.expected ?? expectedDecember)}</strong></span>
       </div>
       {monthlyContribution !== 0
-        ? <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month — average savings + investments you added in months you added (last 6 months), not market growth (0% return assumed).</p>
+        ? <p className="mt-2 text-center text-[11px] text-muted-foreground">Expected adds about {formatCurrency(monthlyContribution)}/month — average savings + investments you added in months you added (last 3 months), not market growth (0% return assumed).</p>
         : actualValue > 0 && <p className="mt-2 text-center text-[11px] text-muted-foreground">Add savings or investments to see expected growth.</p>}
       <div className="mt-5 border-t border-border/70 pt-4">
         <p className="text-[11px] font-extrabold uppercase tracking-[0.25em] text-[#b8860b] dark:text-[#d4af37]">Smart Tips</p>
