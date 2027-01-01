@@ -80,3 +80,16 @@ test('Where did you already save bus/dinner entries? lists both saved entries', 
   assert.equal((answer.match(/saved in \*\*Expenses\*\*/g) || []).length, 2);
   assert.doesNotMatch(answer, /haven't saved|have not saved|not saved/i);
 });
+
+test('Home Floor Mat maps to Home Decor, never Other & Emergency', () => {
+  const draft = parseExpenseTextStatement('spent home floor mat 85', now);
+  assert.equal(draft?.amount, 85);
+  assert.equal(draft?.category, 'Home & Housing › Home Decor');
+  // Server returned the unknown item name as the category (screenshot).
+  assert.equal(mapAiExpenseCategory('Home Floor Mat', 'Home Floor Mat'), 'Home & Housing › Home Decor');
+  assert.equal(mapAiExpenseCategory('Other & Emergency › Home Floor Mat', 'spent home floor mat 85'), 'Home & Housing › Home Decor');
+  assert.equal(mapAiExpenseCategory('Other', 'bought rug 499'), 'Home & Housing › Home Decor');
+  assert.equal(parseExpenseTextStatement('curtain 600 spent', now)?.category, 'Home & Housing › Home Decor');
+  assert.equal(parseExpenseTextStatement('sofa 15000 bought', now)?.category, 'Home & Housing › Furniture');
+  assert.equal(parseExpenseTextStatement('detergent 120 spent', now)?.category, 'Home & Housing › Cleaning Supplies');
+});
